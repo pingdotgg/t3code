@@ -730,6 +730,7 @@ export type Wire83 = {
   readonly cursor: string;
   readonly itemCount: number;
   readonly lastOrdinal: number;
+  readonly deferredTurn?: true;
 };
 
 export type Wire84 = "browser" | "computer" | undefined;
@@ -2614,6 +2615,7 @@ export type ThreadSnapshot = {
       readonly ordinalWithinScope: number;
       readonly appRunOrdinal: number | null;
       readonly ref: string;
+      readonly conversationOnly?: true | undefined;
       readonly status: "ready" | "missing" | "error" | "stale";
       readonly files: globalThis.ReadonlyArray<Wire110>;
       readonly filesTotal?: Wire111;
@@ -2658,6 +2660,7 @@ export type ThreadSnapshot = {
         | {
             readonly nativeThreadId: string;
             readonly status: "pending" | "injected" | "inline";
+            readonly runId?: Wire9;
             readonly itemIds: globalThis.ReadonlyArray<string>;
             readonly omittedItemIds?: globalThis.ReadonlyArray<string> | undefined;
           }
@@ -3287,7 +3290,12 @@ export type ServerSettings = {
   readonly enableAgentBrowserAccess?: Wire7;
   readonly enablePreviewTunnel?: Wire7;
   readonly cloudSpeechCredentials?:
-    | { readonly openai?: Wire141; readonly xai?: Wire141; readonly openrouter?: Wire141 }
+    | {
+        readonly openai?: Wire141;
+        readonly xai?: Wire141;
+        readonly openrouter?: Wire141;
+        readonly elevenlabs?: Wire141;
+      }
     | undefined;
   readonly speechModelId?: Wire33;
   readonly speechAcceleration?: Wire144 | undefined;
@@ -3488,6 +3496,7 @@ export type ServerSettingsPatch = {
     readonly openai?: Wire142;
     readonly xai?: Wire142;
     readonly openrouter?: Wire142;
+    readonly elevenlabs?: Wire142;
   };
   readonly speechModelId?: string;
   readonly speechAcceleration?: Wire144;
