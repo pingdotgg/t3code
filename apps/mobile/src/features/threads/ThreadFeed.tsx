@@ -393,6 +393,10 @@ import {
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
+// iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
+// composer, so a drag toward older messages dismisses it explicitly.
+const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
+
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
   hasThreadLinks(markdown)
     ? threadLinkRefs(markdown, environmentId).map((ref) => ref.environmentId)
@@ -1301,7 +1305,6 @@ function MessageAttachmentUnknown(props: { readonly name: string }) {
 
 // LegendList only computes hook visibility when the list has a viewability config.
 const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
-const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
 
 // The composer and overlays beside the feed keep UIKit from finding it on its own, so
 // register it with the screen controller. Header minimization observes this scroll view.
@@ -4072,7 +4075,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const autoLoadThreadKeyRef = useRef(feedThreadKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
-  const dragStartOffsetRef = useRef<number | null>(null);
+  const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
@@ -4330,15 +4333,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
     handleMetricsChange();
     readAloudFeedScrolled();
-    // The composer floats above the keyboard, so a feed drag never reaches the keyboard frame
-    // where UIKit's interactive dismissal starts. Close it once a drag heads toward older messages.
-    const dragStartOffset = dragStartOffsetRef.current;
+    const dragOrigin = keyboardDismissDragOriginRef.current;
     if (
-      dragStartOffset !== null &&
-      dragStartOffset - nativeEvent.contentOffset.y > KEYBOARD_DISMISS_DRAG_DISTANCE
+      dragOrigin !== null &&
+      dragOrigin - nativeEvent.contentOffset.y > KEYBOARD_DISMISS_DRAG_DISTANCE
     ) {
-      dragStartOffsetRef.current = null;
-      if (KeyboardController.isVisible()) void KeyboardController.dismiss();
+      keyboardDismissDragOriginRef.current = null;
+      void KeyboardController.dismiss();
     }
     if (props.historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
       const normalizedOffset = nativeEvent.contentOffset.y + contentTopInsetOffset;
@@ -5014,7 +5015,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
-              dragStartOffsetRef.current = event.nativeEvent.contentOffset.y;
+              keyboardDismissDragOriginRef.current =
+                Platform.OS === "ios" && KeyboardController.isVisible()
+                  ? event.nativeEvent.contentOffset.y
+                  : null;
               reflowAnchorRef.current = null;
               markReadAloudUserScroll();
               reflowScrollPendingRef.current = false;
@@ -5025,7 +5029,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             onScrollEndDrag={() => {
               isDraggingRef.current = false;
-              dragStartOffsetRef.current = null;
+              keyboardDismissDragOriginRef.current = null;
             }}
             scrollEventThrottle={16}
             ListHeaderComponent={

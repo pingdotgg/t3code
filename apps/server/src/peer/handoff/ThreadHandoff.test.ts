@@ -9,6 +9,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadProjection,
   type Project,
+  type TaskFolder,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -59,6 +60,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
@@ -294,6 +296,8 @@ const makeLaptop = (
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
+  laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
+  taskFolder?: TaskFolder,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -363,9 +367,15 @@ const makeLaptop = (
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(
-        layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
-          Layer.provideMerge(RepositoryIdentityResolver.layer),
-        ),
+        Layer.mock(TaskFolders.TaskFolders)({
+          find: (target) =>
+            Effect.succeed(
+              taskFolder !== undefined && target.startsWith(taskFolder.root) ? taskFolder : null,
+            ),
+        }),
+      ),
+      Layer.provide(
+        layerProjects(laptopProjects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -639,6 +649,149 @@ it.live("a thread outside git does not arrive without its files", () =>
       const there = yield* idle(b.orchestrator, moved.threadId);
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+/** A second repository each side's project tracks beside its root, cloned from one origin. */
+const makeLib = (root: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const libOrigin = path.join(root, "lib-origin.git");
+    const libSeed = path.join(root, "lib-seed");
+    const laptopLib = path.join(root, "laptop-lib");
+    const boxLib = path.join(root, "box-lib");
+    yield* fileSystem.makeDirectory(libSeed);
+    yield* git(root, ["init", "--quiet", "--bare", "--initial-branch=main", libOrigin]);
+    yield* git(libSeed, ["init", "--quiet", "--initial-branch=main"]);
+    yield* fileSystem.writeFileString(path.join(libSeed, "lib.ts"), "export const lib = 1;\n");
+    yield* git(libSeed, ["add", "."]);
+    yield* git(libSeed, ["commit", "--quiet", "-m", "start"]);
+    yield* git(libSeed, ["push", "--quiet", libOrigin, "main"]);
+    yield* git(root, ["clone", "--quiet", libOrigin, laptopLib]);
+    yield* git(root, ["clone", "--quiet", libOrigin, boxLib]);
+    return { laptopLib, boxLib };
+  });
+
+const trackLib = (project: Project, lib: string): Project => ({
+  ...project,
+  trackedFolders: [{ path: lib, name: "lib" }],
+});
+
+it.live("a thread does not arrive without the edits in its project's tracked repositories", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const { laptopLib, boxLib } = yield* makeLib(root);
+
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        trackLib(projectAt("project:box", boxRepo), boxLib),
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, undefined, undefined, [
+        trackLib(projectAt("project:laptop", laptopRepo), laptopLib),
+      ]);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* fileSystem.writeFileString(
+        path.join(laptopLib, "lib.ts"),
+        "export const lib = 'SIBLING_EDIT';\n",
+      );
+
+      const started = yield* Effect.result(
+        a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      // Either the move is refused, or the sibling's edit reaches a checkout on the box.
+      if (moved?.state !== "departed") {
+        expect(started._tag).toBe("Failure");
+        return;
+      }
+      const boxFiles = yield* fileSystem.readDirectory(root, { recursive: true });
+      const carried = yield* Effect.forEach(
+        boxFiles.filter(
+          (file) => file.endsWith("lib.ts") && !file.startsWith("laptop") && !file.includes(".git"),
+        ),
+        (file) => fileSystem.readFileString(path.join(root, file)),
+      );
+      expect(carried.some((text) => text.includes("SIBLING_EDIT"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a worktree thread is held to its own task folder's repositories", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const { laptopLib, boxLib } = yield* makeLib(root);
+      // The thread's task folder: a worktree of the project folder and one of the tracked lib.
+      const taskRoot = path.join(root, "task");
+      const taskApp = path.join(taskRoot, "app");
+      const taskLib = path.join(taskRoot, "lib");
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "t3/task", taskApp]);
+      yield* git(laptopLib, ["worktree", "add", "--quiet", "-b", "t3/task", taskLib]);
+      const taskFolder: TaskFolder = {
+        root: taskRoot,
+        projectId: ProjectId.make("project:laptop"),
+        projectRoot: laptopRepo,
+        anchor: root,
+        projectPath: taskApp,
+        projectIsWorktree: true,
+        repositories: [{ repositoryPath: laptopLib, worktreePath: taskLib, name: "lib" }],
+      };
+
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        trackLib(projectAt("project:box", boxRepo), boxLib),
+      ]);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        [trackLib(projectAt("project:laptop", laptopRepo), laptopLib)],
+        taskFolder,
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, taskApp);
+      // Someone else's work in the lib's own checkout is not this thread's to carry.
+      yield* fileSystem.writeFileString(path.join(laptopLib, "notes.md"), "unrelated\n");
+      yield* fileSystem.writeFileString(
+        path.join(taskLib, "lib.ts"),
+        "export const lib = 'SIBLING_EDIT';\n",
+      );
+      const move = a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+
+      const refused = yield* Effect.flip(move);
+      expect(refused.message).toContain("Tracked repository lib has uncommitted changes");
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).not.toBe(
+        "departed",
+      );
+
+      // A stash is saved work, not a change left in the working tree.
+      yield* git(taskLib, ["config", "status.showStash", "true"]);
+      yield* git(taskLib, ["stash", "push", "--quiet"]);
+      yield* move;
+      const departed = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.thread.handoff?.state === "departed",
+      );
+      expect(departed.thread.handoff?.state).toBe("departed");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
