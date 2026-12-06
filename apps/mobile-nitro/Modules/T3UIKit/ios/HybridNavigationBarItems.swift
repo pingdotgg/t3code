@@ -136,6 +136,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   private var composeButton: UIBarButtonItem?
   private var splitDetailComposeButton: UIBarButtonItem?
+  private var toolbarComposeButton: UIBarButtonItem?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -564,6 +565,16 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
             !inInspector && ComposeTab.hasVerticalRail()
             ? [filterButton, searchSlot]
             : [filterButton, UIBarButtonItem.fixedSpace(8), searchSlot]
+        } else if duoSidebarBottomSearch, railCompose, let action = WorkspaceComposeAction.action {
+          let button =
+            toolbarComposeButton
+            ?? UIBarButtonItem(
+              image: UIImage(systemName: action.systemImage),
+              primaryAction: UIAction(title: action.title) { _ in WorkspaceComposeAction.action?.run() })
+          button.accessibilityLabel = action.title
+          button.sharesBackground = false
+          toolbarComposeButton = button
+          desiredItems = [searchSlot, UIBarButtonItem.fixedSpace(8), button]
         } else {
           desiredItems = [searchSlot]
         }
@@ -571,6 +582,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
           !ownsBottomSearchToolbar
           || appliedBottomFilter != filterInBottomToolbar
           || controller.toolbarItems?.contains(searchSlot) != true
+          || desiredItems.count != controller.toolbarItems?.count
           || (filterInBottomToolbar && filterButton.map { controller.toolbarItems?.contains($0) != true } ?? false)
         if needsUpdate {
           controller.toolbarItems = desiredItems
@@ -717,7 +729,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   /// Places compose per device posture, matching apps/mobile:
   /// - Duo folded: Chats root's trailing bar (UIKit lifts it into the vertical rail); never on pushed threads.
-  /// - Duo unfolded (landscape & portrait): detail column's trailing bar (Thread & empty detail); never in sidebar.
+  /// - Duo unfolded: detail column's trailing bar (Thread & empty detail) only while the sidebar is hidden.
   /// - iPad Split View: detail column's leading bar beside the sidebar toggle.
   private func applyCompose(
     _ item: UINavigationItem, controller: UIViewController,
@@ -735,6 +747,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         || (isUnfoldedDuo
           && columnInfo?.column == .secondary
           && columnInfo?.split.isCollapsed == false
+          && columnInfo?.split.displayMode == .secondaryOnly
           && isRootOfColumn))
     let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
     if wantsTrailingCompose, let action = WorkspaceComposeAction.action {

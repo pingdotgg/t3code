@@ -838,7 +838,7 @@ private final class WorkspaceTabBar: UITabBar {
 
 /// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
 /// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
-/// on compact phone Chats, and full-sidebar width without compose on iPad Split View.
+/// on phone and unfolded Duo portrait Chats, and full-sidebar width without compose on iPad Split View.
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
@@ -1176,25 +1176,23 @@ final class ComposeTab: UIView, UITabBarDelegate {
       } else {
         measured = isDuoPortrait ? 350 : 336
       }
-      let columnWidth = max(280, min(maxReasonable, measured))
-      if isDuoPortrait {
-        // Matches apps/mobile's WorkspaceTabDock on Duo portrait (maxWidth: 280 centered in sidebar).
-        let barWidth = min(280, columnWidth)
-        return (leading: max(0, floor((columnWidth - barWidth) / 2)), width: barWidth)
-      }
-      return (leading: 0, width: columnWidth)
+      return (leading: 0, width: max(280, min(maxReasonable, measured)))
     }
     // Keep the floating dock anchored at bottom-left on regular widths even on full-width tabs like Usage.
-    let fallbackWidth: CGFloat = isDuoPortrait ? 280 : min(maxReasonable, 336)
-    return (leading: isDuoPortrait ? 8 : 0, width: fallbackWidth)
+    return (leading: 0, width: min(maxReasonable, isDuoPortrait ? 350 : 336))
   }
 
-  /// Matches apps/mobile's useWorkspaceCompose: compose appears beside the compact phone tab bar
+  /// Matches apps/mobile's useWorkspaceCompose: compose appears beside the floating tab bar
   /// only when the Chats tab is selected (identified by its filled bubble selected symbol).
   private func isChatsTabSelected(in controller: UITabBarController) -> Bool {
     let index = controller.selectedIndex
     return selectedSystemImages.indices.contains(index)
       && selectedSystemImages[index] == "text.bubble.fill"
+  }
+
+  private func wantsCompose(in controller: UITabBarController, compact: Bool, posture: String) -> Bool {
+    (compact ? !Self.isDuoDevice : posture == "duo-unfolded-portrait")
+      && isChatsTabSelected(in: controller)
   }
 
   private func isActiveSplitSidebarHidden(in controller: UITabBarController) -> Bool {
@@ -1227,12 +1225,12 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
-    let showsCompose = isCompact && !Self.isDuoDevice && isChatsTabSelected(in: controller)
+    let showsCompose = wantsCompose(in: controller, compact: isCompact, posture: posture)
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
     composeButton.isHidden = !showsCompose
-    tabBarTrailing.constant = showsCompose ? -64 : 0
+    tabBarTrailing.constant = posture == "duo-unfolded-portrait" ? -76 : showsCompose ? -64 : 0
 
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
       if let sidebarPlacement {
@@ -1401,8 +1399,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     Self.publishPostureIfNeeded()
     let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarPlacement(for: $0, posture: posture)?.width }
     let expectedCompose =
-      !rail && !Self.isDuoDevice && expectedSidebar == nil
-      && (controller.map { isChatsTabSelected(in: $0) } ?? false)
+      controller.map { wantsCompose(in: $0, compact: expectedSidebar == nil, posture: posture) } ?? false
     if appliedRail != rail
       || appliedSidebarWidth != expectedSidebar
       || appliedShowsCompose != expectedCompose
@@ -1435,7 +1432,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
 }
 
 /// Shared compose action provided by TabsScreen; NavigationBarItemsView places it per device posture
-/// (Duo folded list rail, Duo unfolded detail trailing bar, or iPad detail leading bar).
+/// (Duo folded list rail, Duo unfolded landscape sidebar toolbar or hidden-sidebar detail bar,
+/// or iPad detail leading bar).
 @MainActor
 enum WorkspaceComposeAction {
   typealias Action = (title: String, systemImage: String, run: () -> Void)
