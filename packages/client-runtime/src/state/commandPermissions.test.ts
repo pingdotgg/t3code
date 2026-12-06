@@ -16,6 +16,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   EnvironmentId,
   ScheduledTaskId,
@@ -148,7 +149,7 @@ describe("command permissions", () => {
     }),
   );
 
-  it.effect.each([WS_METHODS.scheduledTasksDelete])(
+  it.effect.each([WS_METHODS.scheduledTasksDelete, ORCHESTRATION_V2_WS_METHODS.backgroundCommand])(
     "uses the target grant for both availability and execution of %s",
     (method) =>
       Effect.gen(function* () {

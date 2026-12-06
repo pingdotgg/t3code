@@ -13615,5 +13615,8 @@
   "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
   "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
   "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
-  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab."
+  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
+  "5bd739684bfa3d07": "Befehl konnte nicht in den Hintergrund verschoben werden",
+  "4181d72bc64788a6": "Wird in den Hintergrund verschoben...",
+  "1ed5bcd8fa3ca199": "Im Hintergrund ausführen"
 }

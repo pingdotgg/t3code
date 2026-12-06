@@ -13362,5 +13362,8 @@
   "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
   "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
   "ed5a32eddd489a9d": "Waiting for the machine to connect",
-  "60886391b6fa0380": "This request's key does not match. Reject it."
+  "60886391b6fa0380": "This request's key does not match. Reject it.",
+  "5bd739684bfa3d07": "Could not move command to background",
+  "4181d72bc64788a6": "Backgrounding...",
+  "1ed5bcd8fa3ca199": "Run in background"
 }
