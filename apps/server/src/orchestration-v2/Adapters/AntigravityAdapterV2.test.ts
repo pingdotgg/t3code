@@ -4195,6 +4195,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     "direct",
     "after intervening user turn",
     "after intervening user turn before SQLite USER_INPUT",
+    "after intervening user turn with post-end_turn SQLite USER_INPUT",
     "after soft interrupt",
   ] as const)(
     "fails a continuation run when a post-finalize daemon wake ends in an upstream error (%s)",
@@ -4202,7 +4203,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       Effect.gen(function* () {
         const isInterveningUserTurn =
           mode === "after intervening user turn" ||
-          mode === "after intervening user turn before SQLite USER_INPUT";
+          mode === "after intervening user turn before SQLite USER_INPUT" ||
+          mode === "after intervening user turn with post-end_turn SQLite USER_INPUT";
+        const isPostEndTurnSqliteCommit =
+          mode === "after intervening user turn with post-end_turn SQLite USER_INPUT";
+        const postEndTurnSteerReturned = yield* Deferred.make<void>();
         const { profileDirectory, appendSteps } = yield* makeSessionStepAppender(
           "t3-agy-continuation-error-",
         );
@@ -4231,7 +4236,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               ? {
                   onSteerPrompt: ({ send: sendUpdate }) =>
                     Effect.gen(function* () {
-                      if (mode === "after intervening user turn before SQLite USER_INPUT") {
+                      if (
+                        mode === "after intervening user turn before SQLite USER_INPUT" ||
+                        isPostEndTurnSqliteCommit
+                      ) {
                         // Both the unnamed reply and its usage_update arrive before SQLite commits USER_INPUT.
                         yield* sendUpdate({
                           sessionUpdate: "agent_message_chunk",
@@ -4242,10 +4250,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                           size: 100,
                           used: 20,
                         });
-                        appendSteps([
-                          [14, Buffer.from("user follow-up")],
-                          [15, Buffer.from("User reply ok.")],
-                        ]);
+                        if (isPostEndTurnSqliteCommit) {
+                          yield* Deferred.succeed(postEndTurnSteerReturned, undefined);
+                        } else {
+                          appendSteps([
+                            [14, Buffer.from("user follow-up")],
+                            [15, Buffer.from("User reply ok.")],
+                          ]);
+                        }
                       } else {
                         appendSteps([
                           [14, Buffer.from("user follow-up")],
@@ -4314,6 +4326,16 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         });
         if (isInterveningUserTurn) {
           yield* startTurn(2, false);
+          if (isPostEndTurnSqliteCommit) {
+            yield* Deferred.await(postEndTurnSteerReturned);
+            // Let the immediate check and first 25ms retry observe USER_INPUT still uncommitted.
+            yield* TestClock.adjust("25 millis");
+            appendSteps([
+              [14, Buffer.from("user follow-up")],
+              [15, Buffer.from("User reply ok.")],
+            ]);
+            yield* TestClock.adjust("50 millis");
+          }
           const userEvents = yield* throughTerminal;
           const userTerminal = userEvents.at(-1);
           assert.equal(userTerminal?.type === "turn.terminal" && userTerminal.status, "completed");
