@@ -42,6 +42,14 @@ describe("injectMcpAppCsp", () => {
     expect(injected.indexOf("connect-src 'none'")).toBeLessThan(injected.indexOf("<script>"));
     expect(injectMcpAppCsp("<p>hi</p>", undefined).startsWith("<!doctype html><meta")).toBe(true);
   });
+
+  it("drops a leading BOM so it does not land after the injected doctype", () => {
+    const body = "<html><head><title>App</title></head><body>Hi</body></html>";
+    const injected = injectMcpAppCsp(`\uFEFF${body}`, undefined);
+    expect(injected).not.toContain("\uFEFF");
+    expect(injected.startsWith("<!doctype html><meta")).toBe(true);
+    expect(injected.endsWith(body)).toBe(true);
+  });
 });
 
 describe("injectMcpAppDocumentBootstrap", () => {
