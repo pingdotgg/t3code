@@ -578,42 +578,42 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         (typeof unwrappedUpperBound === "object" || typeof unwrappedUpperBound === "function")
           ? promptBaselines.get(unwrappedUpperBound)
           : undefined;
-      const stopBeforeUserInputAfterIndex =
-        sameFile &&
-        afterLookup._tag === "managed" &&
+      const upperBoundResolved =
         upperBoundBaseline !== undefined &&
         upperBoundBaseline.root === before.root &&
         upperBoundBaseline.sessionId === sessionId &&
         (upperBoundBaseline.identity === undefined ||
-          (afterLookup.file.info.dev === upperBoundBaseline.identity.dev &&
-            afterLookup.file.info.ino === upperBoundBaseline.identity.ino))
+          (sameFile &&
+            afterLookup._tag === "managed" &&
+            afterLookup.file.info.dev === upperBoundBaseline.identity.dev &&
+            afterLookup.file.info.ino === upperBoundBaseline.identity.ino));
+      const stopBeforeUserInputAfterIndex =
+        sameFile && afterLookup._tag === "managed" && upperBoundResolved
           ? upperBoundBaseline.startIndex
           : undefined;
-      const upperBoundUnresolved =
-        upperBoundRequested && stopBeforeUserInputAfterIndex === undefined;
+      const upperBoundUnresolved = upperBoundRequested && !upperBoundResolved;
       const readOutcome:
         | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
-        | { readonly _tag: "unreadable" } =
-        sameFile && afterLookup._tag === "managed"
-          ? upperBoundUnresolved
-            ? { _tag: "unreadable" as const }
-            : yield* readSteps(
-                afterLookup.file.path,
-                inspectStepsAfter(
-                  startIndex,
-                  turnStartIndex,
-                  options?.ignoreErrorAtOrBefore,
-                  options?.ignoreTurnEvidenceAtOrBefore,
-                  stopBeforeUserInputAfterIndex,
-                  options?.requireUserInputUpperBound,
-                ),
-              ).pipe(
-                Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
-                Effect.tapError(() =>
-                  Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-                ),
-                Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
-              )
+        | { readonly _tag: "unreadable" } = upperBoundUnresolved
+        ? { _tag: "unreadable" as const }
+        : sameFile && afterLookup._tag === "managed"
+          ? yield* readSteps(
+              afterLookup.file.path,
+              inspectStepsAfter(
+                startIndex,
+                turnStartIndex,
+                options?.ignoreErrorAtOrBefore,
+                options?.ignoreTurnEvidenceAtOrBefore,
+                stopBeforeUserInputAfterIndex,
+                options?.requireUserInputUpperBound,
+              ),
+            ).pipe(
+              Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
+              Effect.tapError(() =>
+                Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+              ),
+              Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
+            )
           : afterLookup._tag === "absent"
             ? { _tag: "ok" as const, inspection: undefined }
             : { _tag: "unreadable" as const };

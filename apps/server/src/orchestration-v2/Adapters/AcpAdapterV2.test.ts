@@ -10084,9 +10084,11 @@ describe("AcpAdapterV2", () => {
     "late wake failure after attach does not fail clean user turn",
     "late wake SQLite commit after early wake check does not fail clean user turn",
     "late wake SQLite commit does not fail retired prompt watchdog",
+    "late successful wake does not complete unanswered retired prompt watchdog",
     "late wake SQLite commit preserved across steered user turn",
     "delayed wake check bounded before next user failure",
     "delayed wake check with unavailable user baseline stays inconclusive",
+    "delayed wake check with timed-out user baseline stays inconclusive",
     "successful late wake does not make user first 404 retryable",
     "successful late wake preserves non-retryable 404 when recheck fails",
     "steered continuation after clean inferred wake separates reply",
@@ -10119,12 +10121,16 @@ describe("AcpAdapterV2", () => {
         mode === "late wake SQLite commit after early wake check does not fail clean user turn";
       const isLateWakeWatchdogRealSqliteMode =
         mode === "late wake SQLite commit does not fail retired prompt watchdog";
+      const isLateWakeUnansweredWatchdogRealSqliteMode =
+        mode === "late successful wake does not complete unanswered retired prompt watchdog";
       const isLateWakeSteeredRealSqliteMode =
         mode === "late wake SQLite commit preserved across steered user turn";
       const isDelayedWakeUserFailureRealSqliteMode =
         mode === "delayed wake check bounded before next user failure";
       const isUnavailableUpperBoundRealSqliteMode =
         mode === "delayed wake check with unavailable user baseline stays inconclusive";
+      const isTimedOutUpperBoundRealSqliteMode =
+        mode === "delayed wake check with timed-out user baseline stays inconclusive";
       const isSuccessfulLateWake404RealSqliteMode =
         mode === "successful late wake does not make user first 404 retryable";
       const isFailedRecheck404RealSqliteMode =
@@ -10161,9 +10167,11 @@ describe("AcpAdapterV2", () => {
         isLateWakeFailureRealSqliteMode ||
         isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
         isLateWakeWatchdogRealSqliteMode ||
+        isLateWakeUnansweredWatchdogRealSqliteMode ||
         isLateWakeSteeredRealSqliteMode ||
         isDelayedWakeUserFailureRealSqliteMode ||
         isUnavailableUpperBoundRealSqliteMode ||
+        isTimedOutUpperBoundRealSqliteMode ||
         isSuccessfulLateWake404RealSqliteMode ||
         isFailedRecheck404RealSqliteMode ||
         isOmittedUsagePromptEchoMode ||
@@ -10266,7 +10274,9 @@ describe("AcpAdapterV2", () => {
           capabilities: AcpProviderCapabilitiesV2,
           enablePostSettleContinuation: true,
           deferFinalizeForBackgroundWork: true,
-          ...(isLateWakeWatchdogRealSqliteMode ? { promptInactivityTimeout: "1 minute" } : {}),
+          ...(isLateWakeWatchdogRealSqliteMode || isLateWakeUnansweredWatchdogRealSqliteMode
+            ? { promptInactivityTimeout: "1 minute" }
+            : {}),
           ...(isPermissionDuringContinuationCarryoverMode || isInterruptedContinuationStartupMode
             ? { wakeOnDetachedRequest: true }
             : {}),
@@ -10326,9 +10336,11 @@ describe("AcpAdapterV2", () => {
             isLateWakeFailureRealSqliteMode ||
             isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
             isLateWakeWatchdogRealSqliteMode ||
+            isLateWakeUnansweredWatchdogRealSqliteMode ||
             isLateWakeSteeredRealSqliteMode ||
             isDelayedWakeUserFailureRealSqliteMode ||
             isUnavailableUpperBoundRealSqliteMode ||
+            isTimedOutUpperBoundRealSqliteMode ||
             isSuccessfulLateWake404RealSqliteMode ||
             isFailedRecheck404RealSqliteMode ||
             isSteeredCleanInferredWakeMode ||
@@ -10358,6 +10370,7 @@ describe("AcpAdapterV2", () => {
             if (
               (isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
                 isLateWakeWatchdogRealSqliteMode ||
+                isLateWakeUnansweredWatchdogRealSqliteMode ||
                 isLateWakeSteeredRealSqliteMode) &&
               id === 1
             ) {
@@ -10389,6 +10402,7 @@ describe("AcpAdapterV2", () => {
             if (
               (isDelayedWakeUserFailureRealSqliteMode ||
                 isUnavailableUpperBoundRealSqliteMode ||
+                isTimedOutUpperBoundRealSqliteMode ||
                 isSuccessfulLateWake404RealSqliteMode ||
                 isFailedRecheck404RealSqliteMode) &&
               id === 1
@@ -10457,6 +10471,10 @@ describe("AcpAdapterV2", () => {
                 ),
               );
             }
+            if (isTimedOutUpperBoundRealSqliteMode && id === 2) {
+              // Watcher factory stalls past Turn 2's 5s handoff budget so baseline capture returns undefined.
+              return Deferred.succeed(pauseEntered, undefined).pipe(Effect.andThen(Effect.never));
+            }
             if (isUnavailableUpperBoundRealSqliteMode && id === 2) {
               // SQLite is exclusively locked while Turn 2 captures its baseline -> returns typedOnly.
               return Effect.acquireUseRelease(
@@ -10480,9 +10498,11 @@ describe("AcpAdapterV2", () => {
               isLateWakeFailureRealSqliteMode ||
               isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
               isLateWakeWatchdogRealSqliteMode ||
+              isLateWakeUnansweredWatchdogRealSqliteMode ||
               isLateWakeSteeredRealSqliteMode ||
               isDelayedWakeUserFailureRealSqliteMode ||
               isUnavailableUpperBoundRealSqliteMode ||
+              isTimedOutUpperBoundRealSqliteMode ||
               isSuccessfulLateWake404RealSqliteMode ||
               isFailedRecheck404RealSqliteMode ||
               isOmittedUsagePromptEchoMode ||
@@ -10913,6 +10933,20 @@ describe("AcpAdapterV2", () => {
                       });
                       return { stopReason: "end_turn" as const };
                     }
+                    if (isLateWakeUnansweredWatchdogRealSqliteMode) {
+                      // Wake sends usage_update BEFORE SQLite commits its DONE planner response;
+                      // wait for the early wake check, commit ONLY the wake's planner response,
+                      // and hang Turn 2 without recording USER_INPUT or a user answer.
+                      yield* sessionUpdateHandler!({
+                        sessionId: "mock-session-1",
+                        update: { sessionUpdate: "usage_update", size: 100, used: 11 },
+                      });
+                      yield* Deferred.await(earlyWakeCheckDone);
+                      yield* Effect.yieldNow;
+                      appendRealSteps([[15, Buffer.from("Wake late planner reply")]]);
+                      yield* Deferred.succeed(turn2PromptStarted, undefined);
+                      return yield* Effect.never;
+                    }
                     if (
                       isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
                       isLateWakeWatchdogRealSqliteMode ||
@@ -11047,9 +11081,12 @@ describe("AcpAdapterV2", () => {
                         [15, Buffer.from("Answer 2")],
                       ]);
                     }
-                    if (isUnavailableUpperBoundRealSqliteMode) {
+                    if (
+                      isUnavailableUpperBoundRealSqliteMode ||
+                      isTimedOutUpperBoundRealSqliteMode
+                    ) {
                       // Wake closes cleanly; Turn 2 writes USER_INPUT + INVALID_ARGUMENT after its
-                      // baseline hit SQLITE_BUSY (typedOnly).
+                      // baseline was unavailable (SQLITE_BUSY or timed-out watcher factory).
                       yield* sessionUpdateHandler!({
                         sessionId: "mock-session-1",
                         update: { sessionUpdate: "usage_update", size: 100, used: 11 },
@@ -11199,6 +11236,7 @@ describe("AcpAdapterV2", () => {
                       isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
                       isDelayedWakeUserFailureRealSqliteMode ||
                       isUnavailableUpperBoundRealSqliteMode ||
+                      isTimedOutUpperBoundRealSqliteMode ||
                       isSuccessfulLateWake404RealSqliteMode ||
                       isFailedRecheck404RealSqliteMode ||
                       isSteeredCleanInferredWakeMode
@@ -11716,9 +11754,11 @@ describe("AcpAdapterV2", () => {
         isLateWakeFailureRealSqliteMode ||
         isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
         isLateWakeWatchdogRealSqliteMode ||
+        isLateWakeUnansweredWatchdogRealSqliteMode ||
         isLateWakeSteeredRealSqliteMode ||
         isDelayedWakeUserFailureRealSqliteMode ||
         isUnavailableUpperBoundRealSqliteMode ||
+        isTimedOutUpperBoundRealSqliteMode ||
         isSuccessfulLateWake404RealSqliteMode ||
         isFailedRecheck404RealSqliteMode ||
         isSteeredCleanInferredWakeMode
@@ -11744,7 +11784,9 @@ describe("AcpAdapterV2", () => {
                 ? { messageId: "wake-late-1" }
                 : isSuccessfulLateWake404RealSqliteMode ||
                     isFailedRecheck404RealSqliteMode ||
-                    isUnavailableUpperBoundRealSqliteMode
+                    isUnavailableUpperBoundRealSqliteMode ||
+                    isTimedOutUpperBoundRealSqliteMode ||
+                    isLateWakeUnansweredWatchdogRealSqliteMode
                   ? { messageId: "wake-clean-1" }
                   : {}),
             content: {
@@ -11757,24 +11799,44 @@ describe("AcpAdapterV2", () => {
                     ? "Wake text"
                     : isSuccessfulLateWake404RealSqliteMode ||
                         isFailedRecheck404RealSqliteMode ||
-                        isUnavailableUpperBoundRealSqliteMode
+                        isUnavailableUpperBoundRealSqliteMode ||
+                        isTimedOutUpperBoundRealSqliteMode ||
+                        isLateWakeUnansweredWatchdogRealSqliteMode
                       ? "Wake done"
                       : "502 Bad Gateway",
             },
           },
         });
         assert.lengthOf(continuationOffers, 1);
-        yield* runtime.startTurn(
-          makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now: yield* DateTime.now,
-            ordinal: 2,
-          }),
-        );
-        if (isLateWakeWatchdogRealSqliteMode) {
+        if (isTimedOutUpperBoundRealSqliteMode) {
+          const turn2StartFiber = yield* runtime
+            .startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal: 2,
+              }),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(pauseEntered);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.join(turn2StartFiber);
+        } else {
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 2,
+            }),
+          );
+        }
+        if (isLateWakeWatchdogRealSqliteMode || isLateWakeUnansweredWatchdogRealSqliteMode) {
           yield* Deferred.await(turn2PromptStarted);
           yield* TestClock.adjust("1 minute");
         }
@@ -11802,6 +11864,7 @@ describe("AcpAdapterV2", () => {
         if (
           isDelayedWakeUserFailureRealSqliteMode ||
           isUnavailableUpperBoundRealSqliteMode ||
+          isTimedOutUpperBoundRealSqliteMode ||
           isSuccessfulLateWake404RealSqliteMode ||
           isFailedRecheck404RealSqliteMode
         ) {
@@ -12088,6 +12151,7 @@ describe("AcpAdapterV2", () => {
         isLateWakeCommitAfterEarlyCheckRealSqliteMode ||
         isDelayedWakeUserFailureRealSqliteMode ||
         isUnavailableUpperBoundRealSqliteMode ||
+        isTimedOutUpperBoundRealSqliteMode ||
         isSuccessfulLateWake404RealSqliteMode ||
         isFailedRecheck404RealSqliteMode
       ) {
@@ -12122,7 +12186,7 @@ describe("AcpAdapterV2", () => {
         );
         return;
       }
-      if (isUnavailableUpperBoundRealSqliteMode) {
+      if (isUnavailableUpperBoundRealSqliteMode || isTimedOutUpperBoundRealSqliteMode) {
         assert.equal(
           delayedWakeCheckOutcome,
           "inconclusive",
@@ -12197,6 +12261,13 @@ describe("AcpAdapterV2", () => {
           turn2.terminal.status,
           "completed",
           "inactivity watchdog must filter late wake 502 and complete a finished user turn",
+        );
+        return;
+      } else if (isLateWakeUnansweredWatchdogRealSqliteMode) {
+        assert.equal(
+          turn2.terminal.status,
+          "failed",
+          "a late successful wake planner response must not complete an unanswered user prompt whose USER_INPUT was never recorded",
         );
         return;
       } else {
@@ -13961,8 +14032,10 @@ describe("AcpAdapterV2", () => {
         {
           let freshUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
           const freshOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
-          const freshTurn7PromptStarted = yield* Deferred.make<void>();
-          let freshPromptCalls = 0;
+          let nextFreshPromptMode: {
+            readonly entered: Deferred.Deferred<void>;
+            readonly release?: Deferred.Deferred<EffectAcpSchema.PromptResponse>;
+          } | null = null;
           const freshAdapter = yield* makeAcpAdapterV2({
             instanceId,
             flavor: {
@@ -13994,13 +14067,16 @@ describe("AcpAdapterV2", () => {
                     }).pipe(Effect.andThen(rt.handleSessionUpdate(handler))),
                   prompt: (_payload, promptOptions) =>
                     Effect.gen(function* () {
-                      freshPromptCalls += 1;
                       if (promptOptions?.dispatched !== undefined) {
                         yield* Deferred.succeed(promptOptions.dispatched, undefined);
                       }
-                      if (freshPromptCalls === 5) {
-                        yield* Deferred.succeed(freshTurn7PromptStarted, undefined);
-                        return yield* Effect.never;
+                      const mode = nextFreshPromptMode;
+                      if (mode !== null) {
+                        nextFreshPromptMode = null;
+                        yield* Deferred.succeed(mode.entered, undefined);
+                        return mode.release === undefined
+                          ? yield* Effect.never
+                          : yield* Deferred.await(mode.release);
                       }
                       return { stopReason: "end_turn" as const };
                     }),
@@ -14261,8 +14337,22 @@ describe("AcpAdapterV2", () => {
           assert.include(otherContItem.turnItem.diffStr ?? "", "+preserved-other-cont-diff");
           assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
 
-          // Confirm the stale pending entry was removed on adoption (a stray late chunk on the
-          // same id must not be absorbed into pendingWakeTools or wakeBuffer).
+          // Confirm stale pending entry was removed on terminal adoption: a later status-only
+          // completion on edit-wake-other-cont must not recover the old file_change kind or diff.
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "edit-wake-other-cont",
+              status: "completed",
+            },
+          });
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 15 },
+          });
+          assert.lengthOf(freshOffers, 3);
+          assert.isTrue(Option.isSome(yield* freshOffers[2]!.dispatchIfCurrent!(Effect.void)));
           yield* freshRuntime.startTurn(
             makeTurnInput({
               threadId: freshThreadId,
@@ -14271,21 +14361,243 @@ describe("AcpAdapterV2", () => {
               runtimePolicy,
               now: yield* DateTime.now,
               ordinal: 6,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
             }),
           );
-          assert.equal((yield* awaitFreshTurn(6)).terminal.status, "completed");
+          yield* TestClock.adjust("3 seconds");
+          const freshTurn6 = yield* awaitFreshTurn(6);
+          assert.equal(freshTurn6.terminal.status, "completed");
+          assert.isFalse(
+            freshTurn6.events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "file_change" &&
+                (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-wake-other-cont") ?? false),
+            ),
+            "stale pending edit entry must not survive genuine terminal adoption",
+          );
+          assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
+
+          // 3. Partial adoption (chunk-first during an unrelated continuation that settles before
+          // terminal completion) must preserve non-terminal ownership and diff across settlement.
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "edit-wake-partial-adopt",
+              title: "Partial adopt edit",
+              kind: "edit",
+              status: "pending",
+              locations: [{ path: insidePath }],
+            },
+          });
+          assert.lengthOf(freshOffers, 3);
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 7,
+            }),
+          );
+          assert.equal((yield* awaitFreshTurn(7)).terminal.status, "completed");
+          assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Partial adopt host wake" },
+            },
+          });
+          assert.lengthOf(freshOffers, 4);
+          assert.isTrue(Option.isSome(yield* freshOffers[3]!.dispatchIfCurrent!(Effect.void)));
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 8,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
+            }),
+          );
+          // Only a diff chunk arrives during Continuation Turn 8 (no terminal update before settle).
           yield* freshUpdateHandler!({
             sessionId: "mock-session-1",
             update: {
               sessionUpdate: "tool_call_content_chunk",
-              toolCallId: "edit-wake-other-cont",
-              content: { type: "content", content: { type: "text", text: "ignored-after-adopt" } },
+              toolCallId: "edit-wake-partial-adopt",
+              content: {
+                type: "diff",
+                changes: [{ operation: "modify", path: outsidePath }],
+                patch: { format: "unified", text: "+partial-adopt-diff" },
+              },
             },
           });
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 16 },
+          });
+          yield* TestClock.adjust("3 seconds");
+          assert.equal((yield* awaitFreshTurn(8)).terminal.status, "completed");
+          assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
+          // Start ordinary user Turn 9; status-only completion arrives while Turn 9 is active
+          // and must stay off Turn 9 while offering a continuation with the preserved edit/diff.
+          const turn9Gate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<EffectAcpSchema.PromptResponse>(),
+          };
+          nextFreshPromptMode = turn9Gate;
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 9,
+            }),
+          );
+          yield* Deferred.await(turn9Gate.entered);
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "edit-wake-partial-adopt",
+              status: "completed",
+            },
+          });
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 17 },
+          });
+          assert.lengthOf(freshOffers, 5);
+          yield* Deferred.succeed(turn9Gate.release, { stopReason: "end_turn" });
+          const freshTurn9 = yield* awaitFreshTurn(9);
+          assert.equal(freshTurn9.terminal.status, "completed");
+          assert.isFalse(
+            freshTurn9.events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-wake-partial-adopt") ??
+                  false),
+            ),
+            "terminal update for a partially adopted wake tool must stay off an active user turn",
+          );
+          assert.isTrue(Option.isSome(yield* freshOffers[4]!.dispatchIfCurrent!(Effect.void)));
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 10,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
+            }),
+          );
+          yield* TestClock.adjust("2 minutes");
+          const freshTurn10 = yield* awaitFreshTurn(10);
+          assert.equal(freshTurn10.terminal.status, "completed");
+          const partialAdoptedItem = freshTurn10.events.findLast(
+            (event): event is Extract<typeof event, { type: "turn_item.updated" }> =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "file_change" &&
+              (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-wake-partial-adopt") ??
+                false),
+          );
+          if (
+            partialAdoptedItem === undefined ||
+            partialAdoptedItem.turnItem.type !== "file_change"
+          ) {
+            return assert.fail(
+              "partially adopted wake tool must retain edit kind and diff after continuation settles",
+            );
+          }
+          assert.equal(partialAdoptedItem.turnItem.status, "completed");
+          assert.include(partialAdoptedItem.turnItem.diffStr ?? "", "+partial-adopt-diff");
           assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
 
-          // 3. Watchdog isolation: a fresh detached pending tool discarded by hung user Turn 7
-          // stays off Turn 7 and must not refresh Turn 7's inactivity timer.
+          // 4. Discarded terminal tool after failed continuation dispatch must NOT enter
+          // pendingWakeTools or resurrect a continuation on a later output-only patch.
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "edit-failed-dispatch",
+              title: "Discarded terminal edit",
+              kind: "edit",
+              status: "completed",
+              locations: [{ path: insidePath }],
+            },
+          });
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_content_chunk",
+              toolCallId: "edit-failed-dispatch",
+              content: {
+                type: "diff",
+                changes: [{ operation: "modify", path: insidePath }],
+                patch: { format: "unified", text: "+discarded-terminal-diff" },
+              },
+            },
+          });
+          assert.lengthOf(freshOffers, 6);
+          yield* freshOffers[5]!.dispatchIfCurrent!(Effect.fail("dispatch-boom")).pipe(
+            Effect.ignore,
+          );
+          // Ordinary user Turn 11 discards the unoffered wake buffer and must drop the terminal tool.
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 11,
+            }),
+          );
+          assert.equal((yield* awaitFreshTurn(11)).terminal.status, "completed");
+          assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
+          yield* freshUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "edit-failed-dispatch",
+              rawOutput: { output: "late patch after discard" },
+            },
+          });
+          assert.lengthOf(
+            freshOffers,
+            6,
+            "an output-only update must not resurrect a discarded terminal wake tool",
+          );
+          // Ordinary user Turn 12 clears the non-offered patch buffer cleanly.
+          yield* freshRuntime.startTurn(
+            makeTurnInput({
+              threadId: freshThreadId,
+              providerThread: freshProviderThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 12,
+            }),
+          );
+          assert.equal((yield* awaitFreshTurn(12)).terminal.status, "completed");
+          assert.isFalse(yield* freshRuntime.hasPendingBackgroundWork!);
+
+          // 5. Watchdog isolation: a fresh detached pending tool discarded by hung user Turn 13
+          // stays off Turn 13 and must not refresh Turn 13's inactivity timer.
           yield* freshUpdateHandler!({
             sessionId: "mock-session-1",
             update: {
@@ -14297,7 +14609,9 @@ describe("AcpAdapterV2", () => {
               locations: [{ path: insidePath }],
             },
           });
-          assert.lengthOf(freshOffers, 2);
+          assert.lengthOf(freshOffers, 6);
+          const turn13HungStarted = yield* Deferred.make<void>();
+          nextFreshPromptMode = { entered: turn13HungStarted };
           yield* freshRuntime.startTurn(
             makeTurnInput({
               threadId: freshThreadId,
@@ -14305,10 +14619,10 @@ describe("AcpAdapterV2", () => {
               instanceId,
               runtimePolicy,
               now: yield* DateTime.now,
-              ordinal: 7,
+              ordinal: 13,
             }),
           );
-          yield* Deferred.await(freshTurn7PromptStarted);
+          yield* Deferred.await(turn13HungStarted);
           yield* TestClock.adjust("55 seconds");
           yield* freshUpdateHandler!({
             sessionId: "mock-session-1",
@@ -14330,16 +14644,16 @@ describe("AcpAdapterV2", () => {
               },
             },
           });
-          // If wake-owned updates had refreshed Turn 7's lastProgressAt at 55s, +5s would not retire.
+          // If wake-owned updates had refreshed Turn 13's lastProgressAt at 55s, +5s would not retire.
           yield* TestClock.adjust("5 seconds");
-          const freshTurn7 = yield* awaitFreshTurn(7);
+          const freshTurn13 = yield* awaitFreshTurn(13);
           assert.equal(
-            freshTurn7.terminal.status,
+            freshTurn13.terminal.status,
             "failed",
             "delayed wake-owned tool updates and chunks must not refresh the user turn's inactivity timer even after discarding an unoffered wake buffer",
           );
           assert.isFalse(
-            freshTurn7.events.some(
+            freshTurn13.events.some(
               (event) =>
                 event.type === "turn_item.updated" &&
                 (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-wake-inactive") ?? false),
@@ -15049,6 +15363,7 @@ describe("AcpAdapterV2", () => {
             [];
           const offer1Ready = yield* Deferred.make<void>();
           const offer2Ready = yield* Deferred.make<void>();
+          const offer3Ready = yield* Deferred.make<void>();
           const turn1PromptStarted = yield* Deferred.make<void>();
           const turn1PromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
           const wake502Checked = yield* Deferred.make<void>();
@@ -15060,6 +15375,12 @@ describe("AcpAdapterV2", () => {
           let pauseCarryoverOnce = false;
           let countAtWorkAfterCarryover = false;
           let atWorkCallsAfterCarryover = 0;
+          let postReplayAtWorkCalls = 0;
+          let pausePostReplayAtWorkCall: {
+            readonly targetCall: number;
+            readonly entered: Deferred.Deferred<void>;
+            readonly release: Deferred.Deferred<void>;
+          } | null = null;
           let emitWake502 = false;
 
           const instanceId = ProviderInstanceId.make("acp-test");
@@ -15107,6 +15428,14 @@ describe("AcpAdapterV2", () => {
                       countAtWorkAfterCarryover = false;
                       yield* Deferred.succeed(liveReplayUsageEntered, undefined);
                       yield* Deferred.await(liveReplayUsageRelease);
+                    }
+                  } else if (pausePostReplayAtWorkCall !== null) {
+                    postReplayAtWorkCalls += 1;
+                    if (postReplayAtWorkCalls === pausePostReplayAtWorkCall.targetCall) {
+                      const gate = pausePostReplayAtWorkCall;
+                      pausePostReplayAtWorkCall = null;
+                      yield* Deferred.succeed(gate.entered, undefined);
+                      yield* Deferred.await(gate.release);
                     }
                   }
                   return [];
@@ -15158,6 +15487,8 @@ describe("AcpAdapterV2", () => {
                     yield* Deferred.succeed(offer1Ready, undefined);
                   } else if (continuationOffers.length === 2) {
                     yield* Deferred.succeed(offer2Ready, undefined);
+                  } else if (continuationOffers.length === 3) {
+                    yield* Deferred.succeed(offer3Ready, undefined);
                   }
                 }),
             },
@@ -15307,29 +15638,34 @@ describe("AcpAdapterV2", () => {
             sessionId: "mock-session-1",
             update: { sessionUpdate: "usage_update", size: 100, used: 80 },
           });
-          // Clear live watcher error so Turn 3 fails ONLY if Turn 2's captured 502 was restored.
+          // Clear live watcher error so retries fail ONLY if captured 502 was restored; pause Turn 3
+          // in post-replay reconcileOutlivingSubagents (call 3, after replay drains completely).
           emitWake502 = false;
-          yield* runtime.startTurn(
-            makeTurnInput({
-              threadId,
-              providerThread,
-              instanceId,
-              runtimePolicy,
-              now: yield* DateTime.now,
-              ordinal: 3,
-              messageCreatedBy: "agent",
-              messageCreationSource: "provider",
-              messageText: "Background task completed.",
-            }),
-          );
-          yield* TestClock.adjust("3 seconds");
+          const postReplayGate = {
+            targetCall: 3,
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          pausePostReplayAtWorkCall = postReplayGate;
+          const turn3Fiber = yield* runtime
+            .startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal: 3,
+                messageCreatedBy: "agent",
+                messageCreationSource: "provider",
+                messageText: "Background task completed.",
+              }),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(postReplayGate.entered);
+          yield* Fiber.interrupt(turn3Fiber);
           const turn3 = yield* awaitTurn(3);
-          assert.equal(
-            turn3.terminal.status,
-            "failed",
-            "interruption during queued live replay must restore capturedWakeFailure onto the replacement continuation",
-          );
-          assert.equal(turn3.terminal.failure?.message, "Preserved wake 502");
+          assert.equal(turn3.terminal.status, "interrupted");
           const turn3ThreadUsages = turn3.events
             .filter(
               (event): event is Extract<typeof event, { type: "provider_thread.updated" }> =>
@@ -15350,6 +15686,40 @@ describe("AcpAdapterV2", () => {
             .join("\n");
           assert.include(turn3Text, "Live tail C");
           assert.notInclude(turn3Text, "Wake before live replay");
+          // Post-replay interruption with zero remaining messages must still restore captured 502.
+          yield* Deferred.await(offer3Ready);
+          assert.isTrue(
+            Option.isSome(yield* continuationOffers[2]!.dispatchIfCurrent!(Effect.void)),
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 4,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
+            }),
+          );
+          yield* TestClock.adjust("3 seconds");
+          const turn4 = yield* awaitTurn(4);
+          assert.equal(
+            turn4.terminal.status,
+            "failed",
+            "interrupting post-replay reconcileOutlivingSubagents must still restore capturedWakeFailure onto the replacement continuation",
+          );
+          assert.equal(turn4.terminal.failure?.message, "Preserved wake 502");
+          const turn4Text = turn4.events
+            .filter(
+              (event): event is Extract<typeof event, { type: "message.updated" }> =>
+                event.type === "message.updated" && event.message.role === "assistant",
+            )
+            .map((event) => event.message.text)
+            .join("\n");
+          assert.notInclude(turn4Text, "Live tail C");
         }
 
         // Part 2: ACP v2 (followAgentWorkState) recovery preserves full agent_message offer
@@ -16065,6 +16435,14 @@ describe("AcpAdapterV2", () => {
           });
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp-historical-wake",
+              status: "completed",
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
             update: { sessionUpdate: "usage_update", size: 100, used: 20 },
           });
           assert.lengthOf(continuationOffers, 1);
@@ -16140,6 +16518,10 @@ describe("AcpAdapterV2", () => {
           assert.isFalse(
             observedTurn3Usages.includes(20),
             "interrupted continuation metadata cleanup must not roll contextUsage back from 80 to 20",
+          );
+          assert.isFalse(
+            observedTurn3Usages.includes(undefined),
+            "replaying a historical completed compaction_update must not clear newer contextUsage 80 to null",
           );
           assert.equal(
             observedTurn3Usages.at(-1),
@@ -16449,6 +16831,13 @@ describe("AcpAdapterV2", () => {
             update: {
               sessionUpdate: "config_option_update",
               configOptions: [],
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "   \n\t  " },
             },
           });
           const configUsageGate = {
