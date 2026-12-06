@@ -1,15 +1,20 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 
 import {
   ensureTailscaleServe,
+  manageTailscaleServe,
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
@@ -324,4 +329,141 @@ describe("tailscale", () => {
       assert.isTrue(Exit.isFailure(exit), "no Serve route was configured");
     });
   });
+
+  it.effect.each([
+    {
+      scenario: "subpath on current name",
+      initialStatus: {
+        TCP: { "8443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:8443": { Handlers: { "/docs": { Proxy: "http://localhost:4000" } } },
+        },
+      },
+    },
+    {
+      scenario: "former-name root with HTTPS TCP entry",
+      initialStatus: {
+        TCP: { "8443": { HTTPS: true } },
+        Web: {
+          "former.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+        },
+      },
+    },
+    {
+      scenario: "stale root on a dead loopback port",
+      initialStatus: {
+        TCP: { "8443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3774" } } },
+        },
+      },
+    },
+  ])("manageTailscaleServe publishes and cleans up only our root: $scenario", ({ initialStatus }) =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      let currentRoot: string | null =
+        (initialStatus.Web as Record<string, { Handlers?: Record<string, { Proxy?: string }> }>)[
+          "desktop.tail.ts.net:8443"
+        ]?.Handlers?.["/"]?.Proxy ?? null;
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          calls.push(args);
+          if (args[0] === "status") return { stdout: tailscaleStatusJson };
+          if (args[1] === "status") {
+            const web: Record<string, { Handlers: Record<string, { Proxy: string }> }> = {};
+            for (const [hostPort, site] of Object.entries(initialStatus.Web)) {
+              web[hostPort] = { Handlers: { ...site.Handlers } };
+            }
+            if (currentRoot !== null) {
+              const existing = web["desktop.tail.ts.net:8443"]?.Handlers ?? {};
+              web["desktop.tail.ts.net:8443"] = {
+                Handlers: { ...existing, "/": { Proxy: currentRoot } },
+              };
+            } else if (web["desktop.tail.ts.net:8443"]) {
+              delete web["desktop.tail.ts.net:8443"].Handlers["/"];
+            }
+            return { stdout: JSON.stringify({ TCP: initialStatus.TCP, Web: web }) };
+          }
+          if (args[args.length - 1] === "off") {
+            currentRoot = null;
+          } else {
+            currentRoot = "http://127.0.0.1:3773";
+          }
+          return { stdout: "" };
+        }),
+        Layer.mock(NetService.NetService, {
+          hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+        }),
+      );
+
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      assert.equal(currentRoot, "http://127.0.0.1:3773");
+      assert.isTrue(
+        calls.some((args) => args.join(" ") === "serve --bg --https=8443 http://127.0.0.1:3773"),
+      );
+
+      yield* Scope.close(scope, Exit.void);
+      assert.isNull(currentRoot);
+      assert.isTrue(calls.some((args) => args.join(" ") === "serve --https=8443 --set-path=/ off"));
+    }),
+  );
+
+  it.effect(
+    "manageTailscaleServe preserves a live third-party route and takes over once that listener dies",
+    () =>
+      Effect.gen(function* () {
+        let otherLive = true;
+        let currentRoot: string | null = "http://127.0.0.1:9000";
+        const calls: Array<ReadonlyArray<string>> = [];
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            calls.push(args);
+            if (args[0] === "status") return { stdout: tailscaleStatusJson };
+            if (args[1] === "status") {
+              return {
+                stdout:
+                  currentRoot === null
+                    ? "{}"
+                    : JSON.stringify({
+                        TCP: { "8443": { HTTPS: true } },
+                        Web: {
+                          "desktop.tail.ts.net:8443": {
+                            Handlers: { "/": { Proxy: currentRoot } },
+                          },
+                        },
+                      }),
+              };
+            }
+            if (args[args.length - 1] === "off") {
+              currentRoot = null;
+            } else {
+              currentRoot = "http://127.0.0.1:3773";
+            }
+            return { stdout: "" };
+          }),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: (port) => Effect.succeed(port === 9000 ? otherLive : port === 3773),
+          }),
+        );
+
+        const scope = yield* Scope.make("sequential");
+        yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        assert.equal(currentRoot, "http://127.0.0.1:9000");
+        assert.isFalse(calls.some((args) => args.includes("--bg")));
+
+        otherLive = false;
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.equal(currentRoot, "http://127.0.0.1:3773");
+
+        yield* Scope.close(scope, Exit.void);
+        assert.isNull(currentRoot);
+      }),
+  );
 });

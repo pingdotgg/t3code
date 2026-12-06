@@ -31,7 +31,9 @@ import {
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
+import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
+import { manageTailscaleServe } from "@t3tools/tailscale";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -61,7 +63,10 @@ const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
 const { logWarning: logBackendProcessWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-process");
 
-type BackendProcessLayerServices = ChildProcessSpawner.ChildProcessSpawner | HttpClient.HttpClient;
+type BackendProcessLayerServices =
+  | ChildProcessSpawner.ChildProcessSpawner
+  | HttpClient.HttpClient
+  | NetService.NetService;
 
 type BackendProcessRunRequirements = BackendProcessLayerServices | Scope.Scope;
 
@@ -94,6 +99,10 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly preflightFailure: Option.Option<PreflightFailure>;
   /** Set for a backend without a control channel; each evaluation yields a fresh probe. */
   readonly readinessProbe?: Effect.Effect<BackendReadinessProbe>;
+  readonly hostTailscaleServe?: {
+    readonly tailscaleServeEnabled: boolean;
+    readonly tailscaleServePort: number;
+  };
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
   readonly wslT3Home?: string | null;
@@ -666,7 +675,70 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     ),
   );
 
-  yield* probeReadiness().pipe(Effect.repeat({ while: (ready) => !ready }), Effect.forkScoped);
+  const hostServe = options.hostTailscaleServe;
+  const canPublishHostServe =
+    hostServe?.tailscaleServeEnabled === true &&
+    (options.httpBaseUrl.hostname === "127.0.0.1" || options.readinessProbe !== undefined);
+  const hostServeScope = canPublishHostServe ? yield* Scope.make("sequential") : undefined;
+  const publishHostServe =
+    canPublishHostServe && hostServeScope !== undefined
+      ? Effect.gen(function* () {
+          if (
+            options.httpBaseUrl.hostname !== "127.0.0.1" &&
+            options.readinessProbe !== undefined
+          ) {
+            let warnedLoopback = false;
+            // The distro IP can be ready before Windows forwards its port onto loopback.
+            yield* waitForHttpReady({
+              ...readinessContext,
+              readinessProbe: options.readinessProbe,
+              httpBaseUrl: new URL(`http://127.0.0.1:${options.bootstrap.port}`),
+              timeout: Duration.seconds(10),
+            }).pipe(
+              Effect.as(true),
+              Effect.catchTags({
+                BackendReadinessTimeoutError: () =>
+                  (warnedLoopback
+                    ? Effect.void
+                    : Effect.sync(() => {
+                        warnedLoopback = true;
+                      }).pipe(
+                        Effect.andThen(
+                          logBackendProcessWarning(
+                            "WSL localhost forwarding is not yet reachable; waiting before enabling Tailscale HTTPS",
+                            {
+                              localPort: options.bootstrap.port,
+                              servePort: hostServe.tailscaleServePort,
+                            },
+                          ),
+                        ),
+                      )
+                  ).pipe(Effect.as(false)),
+              }),
+              Effect.repeat({ while: (ready) => !ready }),
+            );
+          }
+          yield* manageTailscaleServe({
+            localPort: options.bootstrap.port,
+            servePort: hostServe.tailscaleServePort,
+          }).pipe(Scope.provide(hostServeScope));
+        })
+      : Effect.void;
+
+  const readinessFiber = yield* probeReadiness().pipe(
+    Effect.repeat({ while: (ready) => !ready }),
+    Effect.andThen(publishHostServe),
+    Effect.forkScoped,
+  );
+  const stopHostServe =
+    hostServeScope === undefined
+      ? Effect.void
+      : Fiber.interrupt(readinessFiber).pipe(
+          Effect.andThen(Scope.close(hostServeScope, Exit.void)),
+        );
+  if (hostServeScope !== undefined) {
+    yield* Effect.addFinalizer(() => stopHostServe);
+  }
 
   const exit = yield* handle.exitCode.pipe(
     Effect.withSpan("desktop.backendProcess.awaitExit"),
@@ -699,6 +771,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     Effect.exit,
   );
   yield* options.onExitObserved?.() ?? Effect.void;
+  // Retire the host Serve route before the supervisor can start the next launch.
+  yield* stopHostServe;
   // A cancelled run may leave a survivor. Only forget after observing a real exit.
   if (tracking && Exit.isSuccess(exit)) {
     const forgetProcess = yield* Fiber.join(tracking);
@@ -726,6 +800,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   | FileSystem.FileSystem
   | ChildProcessSpawner.ChildProcessSpawner
   | HttpClient.HttpClient
+  | NetService.NetService
   | DesktopObservability.DesktopBackendOutputLogFactory
   | DesktopTelemetryPublisher.DesktopTelemetryPublisher
   | DesktopBrowserHost.DesktopBrowserHost
@@ -741,6 +816,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
+  const net = yield* NetService.NetService;
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
@@ -1112,6 +1188,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         }).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(NetService.NetService, net),
           Scope.provide(runScope),
           Effect.matchEffect({
             onFailure: (error) => finalizeRun(error.message),
