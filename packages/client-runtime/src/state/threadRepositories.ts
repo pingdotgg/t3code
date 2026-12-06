@@ -102,11 +102,13 @@ export function repositoryCheckpointScopeIds(
  */
 export function rewindFileRestore(input: {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">;
-  readonly checkpoint: Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal"> | undefined;
+  readonly checkpoint:
+    | Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal" | "conversationOnly">
+    | undefined;
   readonly taskFolder: Pick<TaskFolder, "projectIsWorktree"> | null | undefined;
 }): "files" | "repositories" | null {
   const { checkpoint, projection } = input;
-  if (checkpoint === undefined) return null;
+  if (checkpoint === undefined || checkpoint.conversationOnly) return null;
   if (checkpoint.status === "ready") return "files";
   if (checkpoint.status !== "missing" || input.taskFolder?.projectIsWorktree !== false) return null;
   const targetOrdinal = checkpoint.appRunOrdinal ?? 0;

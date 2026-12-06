@@ -1,5 +1,6 @@
 {
   "integration/transferBudgetV2.integration.test.ts": 3.1,
+  "integration/wireTransferBenchmark.integration.test.ts": 4.3,
   "src/assets/AssetAccess.test.ts": 0.8,
   "src/auth/EnvironmentAuth.test.ts": 0.8,
   "src/auth/EnvironmentAuthAdmin.test.ts": 1.4,
