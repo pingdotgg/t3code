@@ -876,6 +876,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       // Keep older CLIs that predate `acp --help` as incompatible candidates so setup can offer `agy update`.
       if (probed.supportsAcp || !compatible) {
         incompatible ??= executable;
+      } else {
+        // `acp --help` failed or timed out on a supported version: keep it usable but unverified.
+        unversioned ??= { ...executable, version: null };
       }
     }
     const fallback = incompatible ?? unversioned;

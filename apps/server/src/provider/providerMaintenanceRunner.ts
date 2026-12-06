@@ -658,7 +658,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                           );
                         if (
                           updateLockKey(current) !== lockKey ||
-                          current.update?.executable !== fresh.update?.executable
+                          installationTargetKey(provider, current) !==
+                            installationTargetKey(provider, fresh)
                         ) {
                           postDrainFailure =
                             "Provider installation changed. Refresh and try again.";

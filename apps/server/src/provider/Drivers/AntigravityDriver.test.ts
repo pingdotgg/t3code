@@ -737,6 +737,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           args: ["update"],
           command: "agy update",
         });
+        // Present as undefined so the runner's extendEnv spawn removes a host value.
+        expect(Object.hasOwn(maintenance.update?.env ?? {}, "AGY_CLI_DISABLE_AUTO_UPDATE")).toBe(
+          true,
+        );
         expect(maintenance.update?.env?.AGY_CLI_DISABLE_AUTO_UPDATE).toBeUndefined();
 
         // A PATH agy at the manifest version stays current even if a newer managed build pins

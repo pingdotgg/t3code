@@ -99,6 +99,7 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
@@ -524,6 +525,10 @@ export const AntigravityDriver: ProviderDriver<
     const resolveMaintenance = Effect.gen(function* () {
       const state = yield* managedRuntimeState;
       if (state === undefined) return manualAntigravityMaintenance;
+      // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.
+      if (!settings.enabled) {
+        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
+      }
       const resolved = yield* installation
         .resolve(settings.binaryPath, processEnvironment)
         .pipe(Effect.option);
@@ -938,7 +943,15 @@ export const AntigravityDriver: ProviderDriver<
       if (checkedBeforeResolve) {
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
+      // A deferred periodic failure may be discarded with the ready draft kept, so it keeps the
+      // observation that produced that draft. Accepted failures replace it.
+      const deferringFailure = yield* DeferringFailedCheck;
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            if (!deferringFailure) activeObservation = undefined;
+          }),
+        ),
         Effect.mapError(
           (cause) =>
             new ProviderSetupError({
@@ -988,7 +1001,9 @@ export const AntigravityDriver: ProviderDriver<
       if (version) {
         const refused = yield* runtimeIncompatibility(executable, version);
         if (refused) {
-          activeObservation = { executable, pathCompatible: false, pathMaintenance };
+          if (!deferringFailure) {
+            activeObservation = { executable, pathCompatible: false, pathMaintenance };
+          }
           return yield* new AntigravityProbeIncompatibility({ version, detail: refused.detail });
         }
       }
