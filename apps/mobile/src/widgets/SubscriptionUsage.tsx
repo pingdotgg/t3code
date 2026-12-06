@@ -102,14 +102,12 @@ function SubscriptionUsage(
         ? tightest
           ? [tightest]
           : []
-        : family === "systemSmall" && compactWindows.length > 0
-          ? compactWindows
-          : period === "auto" && compactWindows.length > 0
-            ? [
-                ...compactWindows,
-                ...windows.filter((window) => !compactWindows.includes(window)),
-              ].slice(0, limit)
-            : windows.slice(0, limit);
+        : period === "auto" && compactWindows.length > 0
+          ? [
+              ...compactWindows,
+              ...windows.filter((window) => !compactWindows.includes(window)),
+            ].slice(0, limit)
+          : windows.slice(0, limit);
     const detail = stale
       ? text.refresh
       : period !== "auto" && windows.length === 0 && provider.windows.length > 0

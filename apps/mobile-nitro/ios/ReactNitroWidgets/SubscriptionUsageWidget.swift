@@ -318,9 +318,6 @@ private struct SubscriptionUsageWidgetView: View {
       if accessory {
         return tightest.map { [$0] } ?? []
       }
-      if family == .systemSmall && !compactWindows.isEmpty {
-        return compactWindows
-      }
       if period == .auto && !compactWindows.isEmpty {
         let rest = filtered.filter { candidate in !compactWindows.contains(candidate) }
         return Array((compactWindows + rest).prefix(limit))
