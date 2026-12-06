@@ -194,7 +194,7 @@ import type {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   buildThreadFeed,
-  latestResponseStartMessageId,
+  resolveLatestResponseStart,
   threadFeedEntryMatchesSource,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
@@ -963,10 +963,13 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
-  const responseStartMessageId =
+  const responseStartTarget =
     !props.draftMode && contentPresentationKind === "ready"
-      ? latestResponseStartMessageId(props.selectedThreadFeed)
-      : null;
+      ? resolveLatestResponseStart(props.selectedThreadFeed, {
+          hasMoreHistory: props.historyControls?.hasMoreHistory === true,
+          gaps: props.historyControls?.gaps,
+        })
+      : ({ kind: "none" } as const);
   const responseStartJump = useRef<AbortController | null>(null);
   const loadResponseStartHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     label: "load response start history",
@@ -976,12 +979,9 @@ function ThreadDetailBody(
   useEffect(() => () => responseStartJump.current?.abort(), []);
   const jumpToResponseStart = async () => {
     if (responseStartJump.current !== null && !responseStartJump.current.signal.aborted) return;
-    const loadedMessageId = latestResponseStartMessageId(
-      props.selectedThreadFeed,
-      props.historyControls?.hasMoreHistory === true,
-    );
-    if (loadedMessageId !== null) {
-      requestThreadMessageJump(selectedThreadKey, loadedMessageId);
+    if (responseStartTarget.kind === "none") return;
+    if (responseStartTarget.kind === "ready") {
+      requestThreadMessageJump(selectedThreadKey, responseStartTarget.messageId);
       return;
     }
     const ref = props.selectedThreadDetailRef;
@@ -995,19 +995,28 @@ function ThreadDetailBody(
         const feed = buildThreadFeed(
           appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(ref)),
         );
-        const messageId = latestResponseStartMessageId(feed, history.hasMoreHistory);
-        if (messageId !== null) {
-          requestThreadMessageJump(selectedThreadKey, messageId);
+        const resolution = resolveLatestResponseStart(feed, {
+          hasMoreHistory: history.hasMoreHistory,
+          gaps: history.gaps,
+        });
+        if (resolution.kind === "ready") {
+          requestThreadMessageJump(selectedThreadKey, resolution.messageId);
           return;
         }
         if (
-          !history.hasMoreHistory ||
+          resolution.kind === "none" ||
           history.loading ||
           page === RESPONSE_START_HISTORY_PAGE_LIMIT
         )
           return;
         const result = await loadResponseStartHistory(
-          { environmentId: ref.environmentId, input: { threadId: ref.threadId } },
+          {
+            environmentId: ref.environmentId,
+            input:
+              resolution.gapSeamItemId === null
+                ? { threadId: ref.threadId }
+                : { threadId: ref.threadId, gapSeamItemId: resolution.gapSeamItemId },
+          },
           { signal: controller.signal },
         );
         if (result._tag === "Failure" || result.value._tag !== "loaded") return;
@@ -1019,7 +1028,7 @@ function ThreadDetailBody(
   };
   const showFloatingStatus =
     showWorkingControl ||
-    responseStartMessageId !== null ||
+    responseStartTarget.kind !== "none" ||
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
@@ -1418,6 +1427,7 @@ function ThreadDetailBody(
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
+            responseStartJump.current?.abort();
             const feedbackTarget = approvalsToDecline[0];
             if (feedbackTarget?.supportsFeedback) {
               if (hasAttachmentsOrContext) {
@@ -1448,6 +1458,7 @@ function ThreadDetailBody(
         : undefined;
     let dismissingKeyboard = false;
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
+      responseStartJump.current?.abort();
       if (
         scope.aborted ||
         Platform.OS !== "ios" ||
@@ -1461,6 +1472,7 @@ function ThreadDetailBody(
     if (messageId === null || scope.aborted) {
       return messageId;
     }
+    responseStartJump.current?.abort();
 
     clearUsageLimitsFor(targetThreadKey);
 
@@ -1814,7 +1826,7 @@ function ThreadDetailBody(
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
                     onResponseStart={
-                      responseStartMessageId === null
+                      responseStartTarget.kind === "none"
                         ? null
                         : () => {
                             void Haptics.selectionAsync();

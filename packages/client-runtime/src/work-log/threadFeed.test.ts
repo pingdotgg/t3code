@@ -24,7 +24,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
-  latestResponseStartMessageId,
+  resolveLatestResponseStart,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
@@ -2469,7 +2469,7 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.getCopyText()).toContain(text);
 });
 
-describe("latestResponseStartMessageId", () => {
+describe("resolveLatestResponseStart", () => {
   const makeMessage = (
     id: string,
     role: "user" | "assistant",
@@ -2491,23 +2491,45 @@ describe("latestResponseStartMessageId", () => {
           ordinal,
         };
 
-  it("returns null when no assistant response exists", () => {
-    expect(latestResponseStartMessageId([])).toBeNull();
-    expect(latestResponseStartMessageId(buildThreadFeed([projected(userMessage(), 0)]))).toBeNull();
+  it("returns none when no assistant response exists and history boundary is known", () => {
+    expect(resolveLatestResponseStart([])).toEqual({ kind: "none" });
+    expect(resolveLatestResponseStart(buildThreadFeed([projected(userMessage(), 0)]))).toEqual({
+      kind: "none",
+    });
     expect(
-      latestResponseStartMessageId(
+      resolveLatestResponseStart(
         buildThreadFeed([projected(userMessage(), 0), projected(command(), 1)]),
+        { hasMoreHistory: true },
       ),
-    ).toBeNull();
+    ).toEqual({ kind: "none" });
     expect(
-      latestResponseStartMessageId(
+      resolveLatestResponseStart(
         buildThreadFeed([
           projected(makeMessage("user-1", "user", 0), 0),
           projected(makeMessage("assistant-1", "assistant", 1), 1),
           projected(makeMessage("user-2", "user", 2), 2),
         ]),
+        { hasMoreHistory: true },
       ),
-    ).toBeNull();
+    ).toEqual({ kind: "none" });
+  });
+
+  it("requests earlier history when a truncated prefix lacks a response boundary, even without a loaded assistant message", () => {
+    expect(resolveLatestResponseStart([], { hasMoreHistory: true })).toEqual({
+      kind: "load-history",
+      gapSeamItemId: null,
+    });
+    const toolsOnly = buildThreadFeed([
+      projected({ ...command("2026-06-20T00:00:05.000Z"), ordinal: 4 }, 0),
+      projected(makeMessage("steer-2", "user", 5, "steer"), 1),
+    ]);
+    expect(resolveLatestResponseStart(toolsOnly, { hasMoreHistory: true })).toEqual({
+      kind: "load-history",
+      gapSeamItemId: null,
+    });
+    expect(resolveLatestResponseStart(toolsOnly, { hasMoreHistory: false })).toEqual({
+      kind: "none",
+    });
   });
 
   it("selects the first assistant message of a multi-message response across tool calls and steers", () => {
@@ -2520,12 +2542,27 @@ describe("latestResponseStartMessageId", () => {
       projected(makeMessage("steer-2", "user", 5, "steer"), 5),
       projected(makeMessage("assistant-2b", "assistant", 6), 6),
     ]);
-    expect(latestResponseStartMessageId(feed)).toBe(MessageId.make("assistant-2a"));
-    expect(latestResponseStartMessageId(feed, true)).toBe(MessageId.make("assistant-2a"));
+    expect(resolveLatestResponseStart(feed)).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-2a"),
+    });
+    expect(resolveLatestResponseStart(feed, { hasMoreHistory: true })).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-2a"),
+    });
     const fragment = feed.slice(3);
-    expect(latestResponseStartMessageId(fragment, true)).toBeNull();
-    expect(latestResponseStartMessageId(fragment, false)).toBe(MessageId.make("assistant-2a"));
-    expect(latestResponseStartMessageId(feed.slice(5), true)).toBeNull();
+    expect(resolveLatestResponseStart(fragment, { hasMoreHistory: true })).toEqual({
+      kind: "load-history",
+      gapSeamItemId: null,
+    });
+    expect(resolveLatestResponseStart(fragment, { hasMoreHistory: false })).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-2a"),
+    });
+    expect(resolveLatestResponseStart(feed.slice(5), { hasMoreHistory: true })).toEqual({
+      kind: "load-history",
+      gapSeamItemId: null,
+    });
   });
 
   it("stops at notification boundaries that start a new response", () => {
@@ -2544,9 +2581,87 @@ describe("latestResponseStartMessageId", () => {
       projected({ ...command("2026-06-20T00:00:06.000Z"), ordinal: 5 }, 4),
       projected(makeMessage("assistant-2b", "assistant", 6), 5),
     ]);
-    expect(latestResponseStartMessageId(feed)).toBe(MessageId.make("assistant-2a"));
-    expect(latestResponseStartMessageId(feed, true)).toBe(MessageId.make("assistant-2a"));
-    expect(latestResponseStartMessageId(feed.slice(3), true)).toBeNull();
-    expect(latestResponseStartMessageId(feed.slice(0, 3), true)).toBeNull();
+    expect(resolveLatestResponseStart(feed)).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-2a"),
+    });
+    expect(resolveLatestResponseStart(feed, { hasMoreHistory: true })).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-2a"),
+    });
+    expect(resolveLatestResponseStart(feed.slice(3), { hasMoreHistory: true })).toEqual({
+      kind: "load-history",
+      gapSeamItemId: null,
+    });
+    expect(resolveLatestResponseStart(feed.slice(0, 3), { hasMoreHistory: true })).toEqual({
+      kind: "none",
+    });
+  });
+
+  it("stops at interior history gaps instead of crossing into an older response", () => {
+    const disjoint = buildThreadFeed([
+      projected(makeMessage("user-1", "user", 0), 0),
+      projected(makeMessage("assistant-1", "assistant", 1), 1),
+      projected(makeMessage("assistant-2b", "assistant", 6), 2),
+    ]);
+    const gaps = [{ seamItemId: "item-assistant-2b", ordinal: 6 }];
+    expect(resolveLatestResponseStart(disjoint, { hasMoreHistory: false, gaps })).toEqual({
+      kind: "load-history",
+      gapSeamItemId: "item-assistant-2b",
+    });
+    expect(resolveLatestResponseStart(disjoint, { hasMoreHistory: true, gaps })).toEqual({
+      kind: "load-history",
+      gapSeamItemId: "item-assistant-2b",
+    });
+
+    const disjointToolsOnly = buildThreadFeed([
+      projected(makeMessage("user-1", "user", 0), 0),
+      projected(makeMessage("assistant-1", "assistant", 1), 1),
+      projected({ ...command("2026-06-20T00:00:07.000Z"), ordinal: 6 }, 2),
+    ]);
+    expect(
+      resolveLatestResponseStart(disjointToolsOnly, {
+        hasMoreHistory: false,
+        gaps: [{ seamItemId: "item-cmd-6", ordinal: 6 }],
+      }),
+    ).toEqual({
+      kind: "load-history",
+      gapSeamItemId: "item-cmd-6",
+    });
+
+    const multipleGaps = [
+      { seamItemId: "item-earlier", ordinal: 3 },
+      { seamItemId: "item-assistant-2b", ordinal: 6 },
+    ];
+    expect(
+      resolveLatestResponseStart(disjoint, { hasMoreHistory: true, gaps: multipleGaps }),
+    ).toEqual({
+      kind: "load-history",
+      gapSeamItemId: "item-assistant-2b",
+    });
+
+    const boundedBelowGap = buildThreadFeed([
+      projected(makeMessage("user-1", "user", 0), 0),
+      projected(makeMessage("assistant-1", "assistant", 1), 1),
+      projected(makeMessage("user-2", "user", 4), 2),
+      projected(makeMessage("assistant-2a", "assistant", 5), 3),
+      projected(makeMessage("assistant-2b", "assistant", 6), 4),
+    ]);
+    expect(
+      resolveLatestResponseStart(boundedBelowGap, {
+        hasMoreHistory: true,
+        gaps: [{ seamItemId: "item-user-2", ordinal: 4 }],
+      }),
+    ).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-2a"),
+    });
+
+    expect(
+      resolveLatestResponseStart(boundedBelowGap.slice(0, 3), {
+        hasMoreHistory: true,
+        gaps: [{ seamItemId: "item-user-2", ordinal: 4 }],
+      }),
+    ).toEqual({ kind: "none" });
   });
 });

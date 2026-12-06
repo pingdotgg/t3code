@@ -1,4 +1,5 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import type { ThreadHistoryGapSeam } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -1726,21 +1727,74 @@ function startsResponse(entry: ThreadFeedEntry): boolean {
   );
 }
 
-export function latestResponseStartMessageId(
+type LatestResponseStart =
+  | { readonly kind: "ready"; readonly messageId: MessageId }
+  | { readonly kind: "load-history"; readonly gapSeamItemId: string | null }
+  | { readonly kind: "none" };
+
+interface LatestResponseStartHistory {
+  readonly hasMoreHistory?: boolean;
+  readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
+}
+
+function newestHistoryGap(
+  gaps: ReadonlyArray<ThreadHistoryGapSeam> | undefined,
+): ThreadHistoryGapSeam | undefined {
+  let newest: ThreadHistoryGapSeam | undefined;
+  if (!gaps) return newest;
+  for (const gap of gaps) {
+    if (newest === undefined || gap.ordinal > newest.ordinal) newest = gap;
+  }
+  return newest;
+}
+
+export function resolveLatestResponseStart(
   feed: ReadonlyArray<ThreadFeedEntry>,
-  hasMoreHistory = false,
-): MessageId | null {
+  history?: LatestResponseStartHistory,
+): LatestResponseStart {
+  const newestGap = newestHistoryGap(history?.gaps);
+  const gapOrdinal = newestGap?.ordinal;
   let firstMessageId: MessageId | null = null;
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
+    if (entry.type === "activity-group") {
+      for (
+        let activityIndex = entry.activities.length - 1;
+        activityIndex >= 0;
+        activityIndex -= 1
+      ) {
+        const activity = entry.activities[activityIndex]!;
+        if (gapOrdinal !== undefined && activity.projectedItem.item.ordinal < gapOrdinal) {
+          return { kind: "load-history", gapSeamItemId: newestGap!.seamItemId };
+        }
+        if (activity.projectedItem.item.type === "notification") {
+          return firstMessageId === null
+            ? { kind: "none" }
+            : { kind: "ready", messageId: firstMessageId };
+        }
+      }
+      continue;
+    }
+    const endOrdinal = feedEntryHistoryEndOrdinal(entry);
+    if (gapOrdinal !== undefined && endOrdinal !== undefined && endOrdinal < gapOrdinal) {
+      return { kind: "load-history", gapSeamItemId: newestGap!.seamItemId };
+    }
     if (startsResponse(entry)) {
-      return firstMessageId;
+      return firstMessageId === null
+        ? { kind: "none" }
+        : { kind: "ready", messageId: firstMessageId };
     }
     if (entry.type === "message" && entry.message.role === "assistant") {
       firstMessageId = entry.message.id;
     }
   }
-  return hasMoreHistory ? null : firstMessageId;
+  if (newestGap !== undefined) {
+    return { kind: "load-history", gapSeamItemId: newestGap.seamItemId };
+  }
+  if (history?.hasMoreHistory === true) {
+    return { kind: "load-history", gapSeamItemId: null };
+  }
+  return firstMessageId === null ? { kind: "none" } : { kind: "ready", messageId: firstMessageId };
 }
 
 function zenAnswerMessageIds(
