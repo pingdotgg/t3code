@@ -361,6 +361,46 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a retired instance's processes until the sessions retaining it end", () =>
+    Effect.gen(function* () {
+      let closed = 0;
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) =>
+          Effect.gen(function* () {
+            const instance = yield* CodexDriver.create(input);
+            // Stands in for a process the instance owns, such as a local OpenCode server.
+            yield* Effect.addFinalizer(() => Effect.sync(() => closed++));
+            return instance;
+          }),
+      };
+      const instanceId = ProviderInstanceId.make("account-a");
+      const entry = {
+        driver: CodexDriver.driverKind,
+        enabled: false,
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      });
+      const adapter = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      const session = yield* Scope.make();
+      yield* adapter.retain!.pipe(Effect.provideService(Scope.Scope, session));
+
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
+      });
+      yield* adapter.retired!;
+      expect(closed).toBe(0);
+      expect(yield* registry.getInstance(instanceId)).not.toBe(undefined);
+
+      yield* Scope.close(session, Exit.void);
+      yield* Effect.yieldNow;
+      expect(closed).toBe(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("lists a blocked driver's instances as unavailable without running them", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("codex");

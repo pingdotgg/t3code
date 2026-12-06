@@ -917,10 +917,15 @@ export class ProviderAdapterV2 extends Context.Service<
      */
     readonly checksVersionAtHandshake?: boolean;
     /**
-     * Completes once the provider instance behind this adapter is torn down (settings change,
-     * disable, removal). Sessions it opened are dead from then on and must not be reused.
+     * Completes once the provider instance behind this adapter is retired (settings change,
+     * disable, removal). Sessions it opened must not take new turns from then on.
      */
     readonly retired?: Effect.Effect<void>;
+    /**
+     * Keeps a retired instance's processes running until the scope closes, so a session can
+     * finish its running turn before the instance is torn down.
+     */
+    readonly retain?: Effect.Effect<void, never, Scope.Scope>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

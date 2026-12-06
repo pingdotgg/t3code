@@ -55,6 +55,8 @@ interface InstanceSecrets {
 interface LiveEntry {
   readonly instance: ProviderInstance;
   readonly scope: Scope.Closeable;
+  /** Signals `retired` at once; closes `scope` once no session retains the instance. */
+  readonly retire: Effect.Effect<void>;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
@@ -417,11 +419,34 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   // their processes are stopped.
   const retired = yield* Deferred.make<void>();
   yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
+  // Sessions retain the instance, so a running turn keeps its processes past a reconfigure.
+  const holds = yield* Ref.make(0);
+  const drained = yield* Deferred.make<void>();
+  const drainIfRetired = Effect.gen(function* () {
+    if ((yield* Ref.get(holds)) === 0 && (yield* Deferred.isDone(retired))) {
+      yield* Deferred.succeed(drained, undefined);
+    }
+  });
+  const retain = Effect.acquireRelease(
+    Ref.update(holds, (count) => count + 1),
+    () => Ref.update(holds, (count) => count - 1).pipe(Effect.andThen(drainIfRetired)),
+  ).pipe(Effect.asVoid);
+  const closeScope = Scope.close(childScope, Exit.void).pipe(Effect.ignore);
+  const retire = Effect.gen(function* () {
+    yield* Deferred.succeed(retired, undefined);
+    yield* drainIfRetired;
+    if (yield* Deferred.isDone(drained)) return yield* closeScope;
+    yield* Deferred.await(drained).pipe(Effect.andThen(closeScope), Effect.forkIn(parentScope));
+  });
   const created = createResult.success;
   const { instance, setPresentation } = withLivePresentation(
     {
       ...created,
-      orchestrationAdapter: { ...created.orchestrationAdapter, retired: Deferred.await(retired) },
+      orchestrationAdapter: {
+        ...created.orchestrationAdapter,
+        retired: Deferred.await(retired),
+        retain,
+      },
     },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
@@ -432,7 +457,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   };
   return {
     kind: "live" as const,
-    live: { instance, scope: childScope, entry, secrets, setPresentation: setLiveEntry },
+    live: { instance, scope: childScope, retire, entry, secrets, setPresentation: setLiveEntry },
   };
 });
 
@@ -458,7 +483,7 @@ const makeReconcile = <R>(input: {
         nextRaw.map(([raw]) => ProviderInstanceId.make(raw)),
       );
 
-      // Close changed/removed scopes before replacements to preserve one live scope per id.
+      // Retire changed/removed instances before replacements; one a session retains closes later.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
       for (const [instanceId, live] of previousEntries) {
@@ -483,7 +508,7 @@ const makeReconcile = <R>(input: {
       for (const id of retiredIds) {
         const live = previousEntries.get(id);
         if (live) {
-          yield* Scope.close(live.scope, Exit.void).pipe(Effect.ignore);
+          yield* live.retire;
         }
       }
 

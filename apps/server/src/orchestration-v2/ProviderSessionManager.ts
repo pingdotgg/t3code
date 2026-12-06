@@ -3582,8 +3582,8 @@ export const layerWithOptions = (
         );
       };
 
-      // A reconfigured instance stops its processes and a cached session would keep the old
-      // settings, but a running turn is let finish first.
+      // A cached session on a reconfigured instance would keep the old settings; a running turn
+      // finishes first, and the session's retain keeps the instance's processes until then.
       const releaseWhenRetired = Effect.fn("ProviderSessionManager.releaseWhenRetired")(function* (
         entry: LiveSessionEntry,
         retired: Effect.Effect<void>,
@@ -3745,6 +3745,10 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              // Released after the adapter's finalizers, once the session no longer needs its instance.
+              if (adapter.retain !== undefined) {
+                yield* adapter.retain.pipe(Effect.provideService(Scope.Scope, sessionScope));
+              }
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
