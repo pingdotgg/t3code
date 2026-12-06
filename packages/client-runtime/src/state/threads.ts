@@ -1538,22 +1538,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (sharedSave !== undefined) sharedSave.saved = true;
         return;
       }
-      const belowForeignFloor =
-        foreignRepairFloor !== undefined &&
-        DateTime.Equivalence(foreignRepairFloor.createdAt, snapshot.projection.thread.createdAt) &&
-        snapshot.snapshotSequence <= foreignRepairFloor.snapshotSequence;
-      const candidateOwned = repair?.ownedByClient !== false && !belowForeignFloor;
-      const effectiveCandidate =
-        belowForeignFloor &&
-        foreignRepairFloor !== undefined &&
-        snapshot.snapshotSequence < foreignRepairFloor.snapshotSequence
-          ? { ...snapshot, snapshotSequence: foreignRepairFloor.snapshotSequence }
-          : snapshot;
+      const resolveCandidateOwnership = () => {
+        const belowForeignFloor =
+          foreignRepairFloor !== undefined &&
+          DateTime.Equivalence(
+            foreignRepairFloor.createdAt,
+            snapshot.projection.thread.createdAt,
+          ) &&
+          snapshot.snapshotSequence <= foreignRepairFloor.snapshotSequence;
+        const candidateOwned = repair?.ownedByClient !== false && !belowForeignFloor;
+        const effectiveCandidate =
+          belowForeignFloor &&
+          foreignRepairFloor !== undefined &&
+          snapshot.snapshotSequence < foreignRepairFloor.snapshotSequence
+            ? { ...snapshot, snapshotSequence: foreignRepairFloor.snapshotSequence }
+            : snapshot;
+        return { candidateOwned, effectiveCandidate };
+      };
+      const initialCandidate = resolveCandidateOwnership();
+      let lastCandidateOwned = initialCandidate.candidateOwned;
       let observedDisk: OrchestrationV2ThreadDetailSnapshot | undefined;
       let skippedAsAlreadyCurrent = false;
       let ownsWrittenCursor = false;
       const activeWrite: InFlightCacheWrite = {
-        snapshot: effectiveCandidate,
+        snapshot: initialCandidate.effectiveCandidate,
         done: false,
         finished: yield* Deferred.make<void>(),
       };
@@ -1578,6 +1586,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             syncInvalidatedWrites();
             observedDisk = Option.getOrUndefined(disk);
+            const { candidateOwned, effectiveCandidate } = resolveCandidateOwnership();
+            lastCandidateOwned = candidateOwned;
             const plan = mergeThreadSnapshotForDisk(
               threadId,
               disk,
@@ -1613,6 +1623,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             syncInvalidatedWrites();
             observedDisk = Option.getOrUndefined(disk);
+            const { candidateOwned, effectiveCandidate } = resolveCandidateOwnership();
+            lastCandidateOwned = candidateOwned;
             const plan = mergeThreadSnapshotForDisk(
               threadId,
               disk,
@@ -1641,9 +1653,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.gen(function* () {
             inFlightLocalWrites.delete(activeWrite);
             sharedWrites?.delete(activeWrite);
+            const uncertainOutcome = Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause);
             const rawCommittedSnapshot = Exit.isSuccess(exit)
               ? Option.getOrUndefined(exit.value)
-              : activeWrite.attemptedSnapshot;
+              : uncertainOutcome
+                ? activeWrite.attemptedSnapshot
+                : undefined;
             const ownedCommittedSnapshot =
               rawCommittedSnapshot !== undefined && (!Exit.isSuccess(exit) || ownsWrittenCursor)
                 ? rawCommittedSnapshot
@@ -1678,7 +1693,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 if (ownedCommittedSnapshot !== undefined) {
                   sharedSave.committedSnapshot = ownedCommittedSnapshot;
                 } else if (
-                  candidateOwned &&
+                  lastCandidateOwned &&
                   skippedAsAlreadyCurrent &&
                   observedDisk !== undefined &&
                   observedDisk.snapshotSequence === snapshot.snapshotSequence &&
@@ -1696,7 +1711,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
               if (generation !== persistGeneration) return;
               if (resumeCache !== undefined && resumeCache.owner !== owner) return;
-              if (candidateOwned || ownsWrittenCursor) {
+              if (lastCandidateOwned || ownsWrittenCursor) {
                 invalidatedDisks = [];
                 invalidatedWrites.clear();
                 inheritedSharedWrites.clear();
@@ -1707,7 +1722,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               if (ownedCommittedSnapshot !== undefined) {
                 lastKnownDisk = ownedCommittedSnapshot;
               } else if (
-                candidateOwned &&
+                lastCandidateOwned &&
                 skippedAsAlreadyCurrent &&
                 observedDisk !== undefined &&
                 observedDisk.snapshotSequence === snapshot.snapshotSequence &&
@@ -2522,13 +2537,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 reopenedIds.push(id);
                 return item;
               }
-              if (!live && isStrictlyOlderTurnItemExecution(item, settled)) {
-                return settled;
-              }
               const sameExecution =
                 item.type === settled.type &&
                 item.runId === settled.runId &&
                 (item.providerTurnId === null || item.providerTurnId === settled.providerTurnId);
+              if (!live && sameExecution && isStrictlyOlderTurnItemExecution(item, settled)) {
+                return settled;
+              }
               if ((live && !sameExecution) || isStrictlyNewerTurnItemExecution(item, settled)) {
                 reopenedIds.push(id);
               }
@@ -3038,6 +3053,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 snapshotSequence: saved.snapshotSequence,
               };
               syncRetainedPersistence();
+              yield* cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void;
             }
           }
           const projection = settleTurnItems(threadId, saved.projection, itemsToSettle);

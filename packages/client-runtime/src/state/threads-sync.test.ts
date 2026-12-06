@@ -7243,4 +7243,274 @@ describe("EnvironmentThreads", () => {
         expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("running");
       }),
   );
+
+  it.effect(
+    "recalculates the foreign repair floor inside updateThread retries so an in-flight autosave cannot reverse Tab B's rollback or deletion",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdId = TurnItemId.make("inflight-autosave-foreign-floor-cmd");
+        const runningCmd = makeStopCommand(cmdId, 1, "running", at);
+        const completedCmd = makeStopCommand(cmdId, 1, "completed", at);
+
+        for (const tabBOutcome of ["rollback", "deleted"] as const) {
+          let disk: Option.Option<OrchestrationV2ThreadDetailSnapshot> = Option.some({
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeStopCommandProjection([runningCmd]),
+            historyCursor: "cursor-7",
+            hasMoreHistory: true,
+          });
+          const firstSavePaused = yield* Deferred.make<void>();
+          const releaseFirstSave = yield* Deferred.make<void>();
+          let pausedOnce = false;
+
+          const scopeA = yield* Scope.make();
+          const harnessA = yield* makeHarness({
+            loadCached: Effect.sync(() => disk),
+            historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
+            getTurnItem: () => Effect.succeed({ item: completedCmd }),
+            updateThread: (_env, _threadId, update) =>
+              Effect.gen(function* () {
+                const firstAttempt = update(disk);
+                if (!pausedOnce && Option.isSome(firstAttempt)) {
+                  pausedOnce = true;
+                  // Simulate CAS mismatch / retry pausing after the first attempt before committing.
+                  yield* Deferred.succeed(firstSavePaused, undefined);
+                  yield* Deferred.await(releaseFirstSave);
+                  const retryAttempt = update(disk);
+                  if (Option.isSome(retryAttempt)) disk = retryAttempt;
+                  return retryAttempt;
+                }
+                if (Option.isSome(firstAttempt)) disk = firstAttempt;
+                return firstAttempt;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+          yield* awaitThreadState(harnessA.observed, (value) => value.status === "live");
+
+          // Trigger an autosave at sequence 7 that pauses before its CAS retry.
+          yield* Queue.offer(harnessA.inputs, {
+            kind: "snapshot",
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: {
+              ...makeStopCommandProjection([runningCmd]),
+              thread: { ...BASE_PROJECTION.thread, title: "Autosave 7" },
+            },
+            historyCursor: "cursor-7",
+            hasMoreHistory: true,
+          });
+          yield* awaitThreadState(
+            harnessA.observed,
+            (value) => Option.isSome(value.data) && value.data.value.thread.title === "Autosave 7",
+          );
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.await(firstSavePaused);
+
+          // While autosave at 7 is paused, Tab A expands history and Tab B advances shared disk to 10.
+          expect(yield* harnessA.loadEarlier()).toEqual({ _tag: "loaded" });
+          disk = Option.some({
+            snapshotSequence: 10,
+            projection: {
+              ...makeStopCommandProjection([runningCmd]),
+              thread: { ...BASE_PROJECTION.thread, title: "Tab B at 10" },
+            },
+          });
+
+          // Tab A clicks Stop, advancing foreignRepairFloor to sequence 10.
+          yield* harnessA.reconcilePendingWork;
+
+          // Tab B now rolls back to sequence 6 or deletes disk before the paused autosave retries.
+          disk =
+            tabBOutcome === "rollback"
+              ? Option.some({
+                  snapshotSequence: 6,
+                  projection: {
+                    ...makeStopCommandProjection([runningCmd]),
+                    thread: { ...BASE_PROJECTION.thread, title: "Tab B reset 6" },
+                  },
+                })
+              : Option.none();
+
+          yield* Deferred.succeed(releaseFirstSave, undefined);
+          yield* Scope.close(scopeA, Exit.void);
+
+          if (tabBOutcome === "rollback") {
+            const final = Option.getOrThrow(disk);
+            expect(final.snapshotSequence).toBe(6);
+            expect(final.projection.thread.title).toBe("Tab B reset 6");
+            expect(final.projection.turnItems[0]?.status).toBe("running");
+          } else {
+            expect(Option.isNone(disk)).toBe(true);
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    "preserves a completed reopening in buffered replay when a backward clock correction makes its startedAt earlier",
+    () =>
+      Effect.gen(function* () {
+        const oldStartedAt = DateTime.makeUnsafe("2026-06-20T12:05:00.000Z");
+        const clockCorrectedStartedAt = DateTime.makeUnsafe("2026-06-20T12:00:00.000Z");
+        const cmdId = TurnItemId.make("clock-corrected-replay-completed-cmd");
+        const oldRunId = RunId.make("run-replay-old");
+        const newRunId = RunId.make("run-replay-new");
+        const oldRunning: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "running", oldStartedAt),
+          runId: oldRunId,
+          providerTurnId: null,
+        };
+        const oldCompleted: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "completed", oldStartedAt),
+          runId: oldRunId,
+          providerTurnId: null,
+        };
+        const newRunning: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "running", clockCorrectedStartedAt),
+          runId: newRunId,
+          providerTurnId: null,
+        };
+        const newCompleted: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "completed", clockCorrectedStartedAt),
+          runId: newRunId,
+          providerTurnId: null,
+        };
+
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeStopCommandProjection([oldRunning]),
+        };
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          completionMarker: true,
+          getTurnItem: () => Effect.succeed({ item: oldCompleted }),
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.some(disk));
+              if (Option.isSome(next)) disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        // Buffer a new run starting and completing at sequences 8-9 with an earlier startedAt.
+        yield* Queue.offer(harness.inputs, {
+          kind: "event",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+          event: {
+            id: EventId.make("replay-new-run-running"),
+            type: "turn-item.updated",
+            threadId: THREAD_ID,
+            occurredAt: clockCorrectedStartedAt,
+            payload: newRunning,
+          },
+        });
+        yield* Queue.offer(harness.inputs, {
+          kind: "event",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+          event: {
+            id: EventId.make("replay-new-run-completed"),
+            type: "turn-item.updated",
+            threadId: THREAD_ID,
+            occurredAt: clockCorrectedStartedAt,
+            payload: newCompleted,
+          },
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.status === "synchronizing");
+
+        // Stop settles oldRunId before synchronized flushes the buffered replay.
+        yield* harness.reconcilePendingWork;
+        yield* TestClock.adjust("1 second");
+        expect(disk.projection.turnItems[0]?.runId).toBe(oldRunId);
+        expect(disk.projection.turnItems[0]?.status).toBe("completed");
+
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitThreadState(
+          harness.observed,
+          (value) => value.status === "live" && value.sequence === CACHED_SNAPSHOT_SEQUENCE + 2,
+        );
+
+        const live = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
+        expect(live.turnItems[0]?.runId).toBe(newRunId);
+        expect(live.turnItems[0]?.status).toBe("completed");
+        expect(live.visibleTurnItems[0]?.item.runId).toBe(newRunId);
+        expect(live.visibleTurnItems[0]?.item.status).toBe("completed");
+
+        yield* Scope.close(scope, Exit.void);
+
+        expect(disk.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 2);
+        expect(disk.projection.turnItems[0]?.runId).toBe(newRunId);
+        expect(disk.projection.turnItems[0]?.status).toBe("completed");
+        expect(disk.projection.visibleTurnItems[0]?.item.runId).toBe(newRunId);
+        expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("completed");
+      }),
+  );
+
+  it.effect(
+    "does not retain obsolete snapshots in invalidatedDisks after definite persistence failures",
+    () =>
+      Effect.gen(function* () {
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: BASE_PROJECTION,
+        };
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        let failWrites = true;
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          resumeCache,
+          updateThread: (_env, _threadId, update) =>
+            Effect.gen(function* () {
+              const next = update(Option.some(disk));
+              if (Option.isNone(next)) return Option.none();
+              if (failWrites) {
+                return yield* new Persistence.ConnectionPersistenceError({
+                  operation: "save-thread",
+                  message: "QuotaExceededError",
+                });
+              }
+              disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+
+        // Trigger 10 definite quota failures on distinct snapshots.
+        for (let i = 1; i <= 10; i += 1) {
+          yield* Queue.offer(
+            harness.inputs,
+            titleUpdated(`Quota fail ${i}`, CACHED_SNAPSHOT_SEQUENCE + i),
+          );
+          yield* awaitThreadState(
+            harness.observed,
+            (value) => value.sequence === CACHED_SNAPSHOT_SEQUENCE + i,
+          );
+          yield* TestClock.adjust("1 second");
+        }
+
+        // An authoritative replacement must only invalidate lastKnownDisk (seq 7), not the 10 failed writes.
+        yield* Queue.offer(harness.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 6,
+          projection: {
+            ...BASE_PROJECTION,
+            thread: { ...BASE_PROJECTION.thread, title: "Reset 6" },
+          },
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 6);
+
+        expect(
+          resumeCache.snapshot?.invalidatedDisks?.map((snap) => snap.snapshotSequence),
+        ).toEqual([CACHED_SNAPSHOT_SEQUENCE]);
+
+        failWrites = false;
+        yield* Scope.close(scope, Exit.void);
+        expect(disk.snapshotSequence).toBe(6);
+      }),
+  );
 });
