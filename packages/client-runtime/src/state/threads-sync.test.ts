@@ -7066,4 +7066,181 @@ describe("EnvironmentThreads", () => {
         }
       }),
   );
+
+  it.effect(
+    "preserves the foreign repair constraint in the unexpanded active-run finalizer after another tab rolls back or deletes disk",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdId = TurnItemId.make("active-unexpanded-foreign-repair-cmd");
+        const runningCmd = makeStopCommand(cmdId, 1, "running", at);
+        const completedCmd = makeStopCommand(cmdId, 1, "completed", at);
+        const activeRun: OrchestrationV2ThreadProjection["runs"][number] = {
+          id: RunId.make("run-active-unexpanded-foreign"),
+          threadId: THREAD_ID,
+          ordinal: 1,
+          providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+          modelSelection: BASE_PROJECTION.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg-active-unexpanded-foreign"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: at,
+          startedAt: at,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
+
+        for (const flushRepairFirst of [false, true] as const) {
+          for (const tabBOutcome of ["rollback", "deleted"] as const) {
+            let disk: Option.Option<OrchestrationV2ThreadDetailSnapshot> = Option.some({
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: {
+                ...makeStopCommandProjection([runningCmd]),
+                runs: [activeRun],
+              },
+            });
+            const scopeA = yield* Scope.make();
+            const harnessA = yield* makeHarness({
+              loadCached: Effect.sync(() => disk),
+              getTurnItem: () => Effect.succeed({ item: completedCmd }),
+              updateThread: (_env, _threadId, update) =>
+                Effect.sync(() => {
+                  const next = update(disk);
+                  if (Option.isSome(next)) disk = next;
+                  return next;
+                }),
+            }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+            yield* awaitThreadState(harnessA.observed, (value) => value.status === "live");
+
+            // Tab B advances shared disk to sequence 10 (running).
+            disk = Option.some({
+              snapshotSequence: 10,
+              projection: {
+                ...makeStopCommandProjection([runningCmd]),
+                thread: { ...BASE_PROJECTION.thread, title: "Tab B at 10" },
+              },
+            });
+
+            // Tab A (unexpanded active run at seq 7) triggers Stop, creating a foreign repair against seq 10.
+            yield* harnessA.reconcilePendingWork;
+            if (flushRepairFirst) {
+              yield* TestClock.adjust("1 second");
+              expect(Option.getOrThrow(disk).projection.turnItems[0]?.status).toBe("completed");
+            }
+
+            // Tab B rolls back disk to sequence 6 (running) or deletes the cache entry.
+            disk =
+              tabBOutcome === "rollback"
+                ? Option.some({
+                    snapshotSequence: 6,
+                    projection: {
+                      ...makeStopCommandProjection([runningCmd]),
+                      thread: { ...BASE_PROJECTION.thread, title: "Tab B reset 6" },
+                    },
+                  })
+                : Option.none();
+
+            // Closing Tab A must not write its stale sequence 7 over Tab B's rollback or deletion.
+            yield* Scope.close(scopeA, Exit.void);
+
+            if (tabBOutcome === "rollback") {
+              const final = Option.getOrThrow(disk);
+              expect(final.snapshotSequence).toBe(6);
+              expect(final.projection.thread.title).toBe("Tab B reset 6");
+              expect(final.projection.turnItems[0]?.status).toBe("running");
+            } else {
+              expect(Option.isNone(disk)).toBe(true);
+            }
+          }
+        }
+      }),
+  );
+
+  it.effect(
+    "preserves a genuine live reopening with a new runId even when a backward clock correction makes startedAt earlier",
+    () =>
+      Effect.gen(function* () {
+        const oldStartedAt = DateTime.makeUnsafe("2026-06-20T12:05:00.000Z");
+        const clockCorrectedStartedAt = DateTime.makeUnsafe("2026-06-20T12:00:00.000Z");
+        const cmdId = TurnItemId.make("clock-corrected-live-reopen-cmd");
+        const oldRunId = RunId.make("run-old-before-clock-step");
+        const newRunId = RunId.make("run-new-after-clock-step");
+        const oldRunning: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "running", oldStartedAt),
+          runId: oldRunId,
+          providerTurnId: null,
+        };
+        const oldCompleted: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+          ...makeStopCommand(cmdId, 1, "completed", oldStartedAt),
+          runId: oldRunId,
+          providerTurnId: null,
+        };
+        const newRunningAfterClockStep: Extract<
+          OrchestrationV2TurnItem,
+          { type: "command_execution" }
+        > = {
+          ...makeStopCommand(cmdId, 1, "running", clockCorrectedStartedAt),
+          runId: newRunId,
+          providerTurnId: null,
+        };
+
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeStopCommandProjection([oldRunning]),
+        };
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          getTurnItem: () => Effect.succeed({ item: oldCompleted }),
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.some(disk));
+              if (Option.isSome(next)) disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+
+        // Stop settles the first execution to completed.
+        yield* harness.reconcilePendingWork;
+        yield* TestClock.adjust("1 second");
+        expect(disk.projection.turnItems[0]?.status).toBe("completed");
+
+        // A genuinely new execution (different runId) reopens with an earlier startedAt after a backward clock correction.
+        yield* Queue.offer(harness.inputs, {
+          kind: "event",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+          event: {
+            id: EventId.make("live-reopen-after-clock-step"),
+            type: "turn-item.updated",
+            threadId: THREAD_ID,
+            occurredAt: clockCorrectedStartedAt,
+            payload: newRunningAfterClockStep,
+          },
+        });
+        yield* awaitThreadState(
+          harness.observed,
+          (value) => value.sequence === CACHED_SNAPSHOT_SEQUENCE + 1,
+        );
+
+        const live = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
+        expect(live.turnItems[0]?.runId).toBe(newRunId);
+        expect(live.turnItems[0]?.status).toBe("running");
+        expect(live.visibleTurnItems[0]?.item.runId).toBe(newRunId);
+        expect(live.visibleTurnItems[0]?.item.status).toBe("running");
+
+        yield* Scope.close(scope, Exit.void);
+
+        expect(disk.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
+        expect(disk.projection.turnItems[0]?.runId).toBe(newRunId);
+        expect(disk.projection.turnItems[0]?.status).toBe("running");
+        expect(disk.projection.visibleTurnItems[0]?.item.runId).toBe(newRunId);
+        expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("running");
+      }),
+  );
 });
