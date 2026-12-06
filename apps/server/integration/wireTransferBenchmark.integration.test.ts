@@ -118,6 +118,7 @@ import * as ServerHttp from "../src/http.ts";
 import * as IssueService from "../src/issue/IssueService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
 import * as Keybindings from "../src/keybindings.ts";
+import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
@@ -287,6 +288,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
+  modelCapabilityProfiles: true,
 } satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
 
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
@@ -1338,6 +1340,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
         Layer.mock(IssueService.IssueService)({}),
+        Layer.mock(AgentMcpServers.AgentMcpServers)({}),
         Layer.mock(ThreadIssueService.ThreadIssueService)({}),
         Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
         Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
@@ -1439,6 +1442,10 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
           resolveTargets: () =>
+            Deferred.await(lateRemoteTargetsGate).pipe(
+              Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
+            ),
+          resolveSettledTargets: () =>
             Deferred.await(lateRemoteTargetsGate).pipe(
               Effect.as([{ kind: "mdns" as const, host: "bench.local" }]),
             ),
@@ -1688,10 +1695,15 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Scope.provide(wsConfig.scope),
         Effect.forkIn(wsConfig.scope),
       );
+      const isConfigSnapshotEvent = (
+        event: ServerConfigStreamEvent,
+      ): event is Extract<ServerConfigStreamEvent, { type: "snapshot" | "compactSnapshot" }> =>
+        event.type === "snapshot" || event.type === "compactSnapshot";
+
       let sawConfigSnapshot = false;
       let sawUsageSources = false;
       yield* collectUntil(configQueue, (event) => {
-        if (event.type === "snapshot") sawConfigSnapshot = true;
+        if (isConfigSnapshotEvent(event)) sawConfigSnapshot = true;
         if (event.type === "usageLimitSourcesUpdated") sawUsageSources = true;
         return sawConfigSnapshot && sawUsageSources;
       });
@@ -1710,17 +1722,18 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       yield* Deferred.succeed(lateEditorsGate, undefined);
       yield* collectUntil(
         configQueue,
-        (event) => event.type === "snapshot" && event.config.availableEditors.includes("cursor"),
+        (event) => isConfigSnapshotEvent(event) && event.config.availableEditors.includes("cursor"),
       );
       yield* Deferred.succeed(lateRemoteTargetsGate, undefined);
       yield* collectUntil(
         configQueue,
-        (event) => event.type === "snapshot" && (event.config.remoteOpenTargets?.length ?? 0) > 0,
+        (event) =>
+          isConfigSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0,
       );
       yield* Deferred.succeed(lateDirectEndpointsGate, undefined);
       yield* collectUntil(
         configQueue,
-        (event) => event.type === "snapshot" && (event.config.directEndpoints?.length ?? 0) >= 2,
+        (event) => isConfigSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2,
       );
       yield* wsConfig.recorder.awaitFlushed;
       const afterLateDiscovery = wsConfig.recorder.totals();

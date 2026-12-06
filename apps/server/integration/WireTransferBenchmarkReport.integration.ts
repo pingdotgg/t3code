@@ -137,9 +137,9 @@ const SCENARIO_CEILINGS: Readonly<
   Record<WireTransportMode, Readonly<Record<WireScenarioId, WireMetricCeiling>>>
 > = {
   remote: {
-    "config-cold-open": { totalWireBytes: 6_400, totalDecodedBytes: 69_500 },
-    "config-late-discovery": { totalWireBytes: 16_000, totalDecodedBytes: 207_000 },
-    "config-provider-refresh": { totalWireBytes: 400, totalDecodedBytes: 1_600 },
+    "config-cold-open": { totalWireBytes: 6_050, totalDecodedBytes: 41_200 },
+    "config-late-discovery": { totalWireBytes: 15_200, totalDecodedBytes: 122_000 },
+    "config-provider-refresh": { totalWireBytes: 300, totalDecodedBytes: 1_600 },
     "settings-single-field-edit": { totalWireBytes: 350, totalDecodedBytes: 7_900 },
     "server-lifecycle-subscribe": { totalWireBytes: 650, totalDecodedBytes: 1_100 },
     "shell-snapshot-cold": { totalWireBytes: 2_900, totalDecodedBytes: 50_500 },
@@ -163,11 +163,11 @@ const SCENARIO_CEILINGS: Readonly<
     "projects-list-entries": { totalWireBytes: 650, totalDecodedBytes: 6_700 },
     "pr-diff-http": { totalWireBytes: 1_650, totalDecodedBytes: 27_000 },
     "sse-event-stream": { totalWireBytes: 22_000, totalDecodedBytes: 20_000 },
-    "telemetry-history-poll": { totalWireBytes: 3_100, totalDecodedBytes: 45_000 },
+    "telemetry-history-poll": { totalWireBytes: 2_950, totalDecodedBytes: 43_800 },
   },
   uncompressed: {
-    "config-cold-open": { totalWireBytes: 69_500, totalDecodedBytes: 69_500 },
-    "config-late-discovery": { totalWireBytes: 207_000, totalDecodedBytes: 207_000 },
+    "config-cold-open": { totalWireBytes: 41_200, totalDecodedBytes: 41_200 },
+    "config-late-discovery": { totalWireBytes: 122_000, totalDecodedBytes: 122_000 },
     "config-provider-refresh": { totalWireBytes: 1_600, totalDecodedBytes: 1_600 },
     "settings-single-field-edit": { totalWireBytes: 7_900, totalDecodedBytes: 7_900 },
     "server-lifecycle-subscribe": { totalWireBytes: 1_150, totalDecodedBytes: 1_100 },
@@ -192,13 +192,13 @@ const SCENARIO_CEILINGS: Readonly<
     "projects-list-entries": { totalWireBytes: 6_700, totalDecodedBytes: 6_700 },
     "pr-diff-http": { totalWireBytes: 27_500, totalDecodedBytes: 27_000 },
     "sse-event-stream": { totalWireBytes: 20_500, totalDecodedBytes: 20_000 },
-    "telemetry-history-poll": { totalWireBytes: 45_000, totalDecodedBytes: 45_000 },
+    "telemetry-history-poll": { totalWireBytes: 43_800, totalDecodedBytes: 43_800 },
   },
 };
 
 const COMPOSITE_CEILINGS: Readonly<Record<WireTransportMode, WireMetricCeiling>> = {
-  remote: { totalWireBytes: 490_000, totalDecodedBytes: 8_435_000 },
-  uncompressed: { totalWireBytes: 8_452_000, totalDecodedBytes: 8_435_000 },
+  remote: { totalWireBytes: 488_500, totalDecodedBytes: 8_330_000 },
+  uncompressed: { totalWireBytes: 8_350_000, totalDecodedBytes: 8_330_000 },
 };
 
 export function httpScenarioInput(input: {
