@@ -14,14 +14,19 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { CliError } from "effect/cli";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
-import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
+import {
+  cliArchiveFileName,
+  cliArchivePlatformKey,
+  cliReleaseAssetUrl,
+} from "@l3tools/shared/cliRelease";
+import { PINNED_RUNTIME_PROVENANCE_FILE, pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
@@ -53,6 +58,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
+const HARNESS_ARCHIVE_SHA256 = "a".repeat(64);
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
 
 const windowsTaskOptions = {
@@ -204,6 +210,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   const baseDir = path.join(home, ".l3");
   const statePath = path.join(baseDir, "runtime", "service-state.json");
   const runtime = pinnedRuntimePaths(path, baseDir, "1.2.3", platform);
+  // Release archives exist for darwin-arm64, not darwin-x64.
+  const harnessArch = platform === "darwin" ? "arm64" : "x64";
+  const harnessArchive = (version: string) =>
+    cliArchiveFileName(version, cliArchivePlatformKey(platform, harnessArch) ?? "linux-x64");
   yield* fs.makeDirectory(path.dirname(runtime.entryPath), { recursive: true });
   yield* fs.writeFileString(runtime.entryPath, "#!/bin/sh\n");
   yield* fs.writeFileString(runtime.sentinelPath, "1.2.3\n");
@@ -391,6 +401,14 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       yield* fs.makeDirectory(path.dirname(paths.entryPath), { recursive: true });
       yield* fs.writeFileString(paths.entryPath, "#!/bin/sh\n");
       yield* fs.writeFileString(paths.sentinelPath, `${cliVersion}\n`);
+      // Staged from the published archive, so the install reuses it without a download.
+      yield* fs.writeFileString(
+        path.join(paths.versionDir, PINNED_RUNTIME_PROVENANCE_FILE),
+        JSON.stringify({
+          url: cliReleaseAssetUrl(cliVersion, harnessArchive(cliVersion)),
+          sha256: HARNESS_ARCHIVE_SHA256,
+        }),
+      );
       return yield* BootService.make({
         baseDir: serviceBaseDir,
         logsDir: path.join(serviceBaseDir, "userdata", "logs"),
@@ -402,11 +420,22 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Architecture, harnessArch),
           Layer.succeed(HostProcess.UserId, underSudo ? 0 : 501),
           Layer.succeed(HostProcess.ExecutablePath, hostExecPath),
           Layer.succeed(
             HttpClient.HttpClient,
-            HttpClient.make(() => Effect.die("no release download expected")),
+            HttpClient.make((request) => {
+              const version = /\/v([^/]+)\/SHA256SUMS$/.exec(new URL(request.url).pathname)?.[1];
+              return version === undefined
+                ? Effect.die("no release download expected")
+                : Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      new Response(`${HARNESS_ARCHIVE_SHA256}  ${harnessArchive(version)}\n`),
+                    ),
+                  );
+            }),
           ),
           ConfigProvider.layer(
             ConfigProvider.fromEnv({
@@ -661,11 +690,14 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           Effect.provideService(Clock.Clock, {
             ...clock,
             sleep: (duration) =>
-              Effect.sync(() => {
-                if (waited.push(Duration.toMillis(duration)) === upAfterPauses) {
-                  control.managerReachable = true;
-                }
-              }),
+              // The release fetch's one-minute stall bound stays on the test clock and never fires.
+              Duration.toMillis(duration) >= 60_000
+                ? clock.sleep(duration)
+                : Effect.sync(() => {
+                    if (waited.push(Duration.toMillis(duration)) === upAfterPauses) {
+                      control.managerReachable = true;
+                    }
+                  }),
           }),
           Effect.result,
         );

@@ -258,6 +258,9 @@ else
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
   rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
   "${staging}/l3" --version >/dev/null || fail "the downloaded executable does not run"
+  # The verified archive, in the record l3 update checks before it reuses this runtime.
+  json_url="$(printf '%s' "${base_url}/v${version}/${archive}" | sed 's/[\\"]/\\&/g')"
+  printf '{"url":"%s","sha256":"%s"}\n' "$json_url" "$expected" > "${staging}/.provenance"
   printf '%s\n' "$version" > "${staging}/.install-complete"
 
   rm -rf "$target_dir"

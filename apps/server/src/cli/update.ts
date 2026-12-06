@@ -259,8 +259,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     httpClient,
     platform,
     arch,
-    // The running executable is already trusted; another version must prove its download.
-    requireProvenance: !executableCurrent,
+    // The running executable is already trusted; any other runtime must prove its download.
+    runningExecutable: (yield* HostProcess.IsExecutable)
+      ? yield* HostProcess.ExecutablePath
+      : undefined,
     validate: (staged) =>
       runStagedServicePreflight({
         runner,

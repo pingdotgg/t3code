@@ -108,7 +108,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
           };
         }
         if (input.command === "tar") {
-          const listing = input.args[0] === "-tf";
+          const listing = input.args[0] === "-tf" || input.args[0] === "-tvf";
           if (!listing) {
             order.push("extract");
             const stagingDir = input.args[input.args.indexOf("-C") + 1];
@@ -118,7 +118,11 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
             yield* fs.chmod(entry, 0o755).pipe(Effect.orDie);
           }
           return {
-            stdout: listing ? "l3-1.1.0-linux-x64/\nl3-1.1.0-linux-x64/l3\n" : "",
+            stdout: !listing
+              ? ""
+              : input.args[0] === "-tf"
+                ? "l3-1.1.0-linux-x64/\nl3-1.1.0-linux-x64/l3\n"
+                : "drwxr-xr-x  0 l3 l3  0 Jan  1 00:00 l3-1.1.0-linux-x64/\n-rwxr-xr-x  0 l3 l3  9 Jan  1 00:00 l3-1.1.0-linux-x64/l3\n",
             stderr: "",
             code: ChildProcessSpawner.ExitCode(0),
             timedOut: false,

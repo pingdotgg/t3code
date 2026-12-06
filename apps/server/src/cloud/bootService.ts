@@ -1321,6 +1321,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       httpClient,
       platform,
       arch,
+      runningExecutable: hostExecPath,
       validate: (runtime) =>
         runner
           .run({

@@ -312,7 +312,6 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         httpClient,
         platform,
         arch,
-        requireProvenance: true,
         validate: (runtime) =>
           runStagedServicePreflight({
             runner,

@@ -60,6 +60,8 @@ const extractingRunner = (
   commands: string[] = [],
   archive: {
     readonly members?: ReadonlyArray<string>;
+    /** `tar -tvf` lines; by default each member as a directory or a regular file. */
+    readonly verbose?: ReadonlyArray<string>;
     readonly extract?: (stagingDir: string) => Effect.Effect<void, PlatformError.PlatformError>;
   } = {},
 ) =>
@@ -67,7 +69,7 @@ const extractingRunner = (
     run: (input) =>
       Effect.gen(function* () {
         commands.push(`${input.command} ${input.args[0]}`);
-        const listing = input.args[0] === "-tf";
+        const listing = input.args[0] === "-tf" || input.args[0] === "-tvf";
         const stagingDir = input.args[input.args.indexOf("-C") + 1];
         if (input.command !== "tar" || (!listing && stagingDir === undefined)) {
           return yield* Effect.die(`unexpected command ${input.command}`);
@@ -81,12 +83,20 @@ const extractingRunner = (
                 .pipe(Effect.andThen(fs.chmod(path.join(dir, "l3"), 0o755))))
           )(stagingDir).pipe(Effect.orDie);
         }
+        const members = archive.members ?? [
+          `l3-${version}-linux-x64/`,
+          `l3-${version}-linux-x64/l3`,
+        ];
+        const lines =
+          input.args[0] === "-tvf"
+            ? (archive.verbose ??
+              members.map(
+                (member) =>
+                  `${member.endsWith("/") ? "drwxr-xr-x" : "-rwxr-xr-x"}  0 l3 l3  0 Jan  1 00:00 ${member}`,
+              ))
+            : members;
         return {
-          stdout: listing
-            ? (archive.members ?? [`l3-${version}-linux-x64/`, `l3-${version}-linux-x64/l3`])
-                .map((member) => `${member}\n`)
-                .join("")
-            : "",
+          stdout: listing ? lines.map((line) => `${line}\n`).join("") : "",
           stderr: "",
           code: ChildProcessSpawner.ExitCode(0),
           timedOut: false,
@@ -124,7 +134,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.equal(paths.entryPath, path.join(paths.versionDir, "l3"));
       assert.deepEqual(pinnedRuntimeCommand(paths), { command: paths.entryPath, args: [] });
       assert.deepEqual(requests, [releaseUrl("SHA256SUMS"), releaseUrl(archiveName)]);
-      assert.deepEqual(commands, ["tar -tf", "tar -xf"]);
+      assert.deepEqual(commands, ["tar -tf", "tar -tvf", "tar -xf"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
       assert.deepEqual(
         JSON.parse(
@@ -552,6 +562,87 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
+  // regression: a runtime the install script wrote has no provenance and may be the one in use
+  it.effect.each([
+    { name: "its replacement fails verification", checksum: "0".repeat(64) },
+    { name: "its replacement fails validation", failValidation: true },
+  ])("keeps a runtime without provenance in place when $name", (row) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-runtime-keep-" });
+      const cached = pinnedRuntimePaths(path, baseDir, version, "linux");
+      yield* fs.makeDirectory(cached.versionDir, { recursive: true });
+      yield* fs.writeFileString(cached.entryPath, "in use\n");
+      yield* fs.writeFileString(cached.sentinelPath, `${version}\n`);
+
+      yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(
+          row.checksum === undefined ? yield* validChecksums : `${row.checksum}  ${archiveName}\n`,
+        ),
+        runner: extractingRunner(fs, path),
+        validate: () =>
+          row.failValidation === true
+            ? Effect.fail(new PinnedRuntimeInstallError({ step: "validating the staged runtime" }))
+            : Effect.void,
+      }).pipe(Effect.flip);
+
+      assert.equal(yield* fs.readFileString(cached.entryPath), "in use\n");
+      assert.equal(yield* fs.readFileString(cached.sentinelPath), `${version}\n`);
+      assert.deepEqual(yield* fs.readDirectory(path.dirname(cached.versionDir)), [version]);
+    }),
+  );
+
+  // regression: an installer that loses the publish race must not adopt an unverified winner
+  it.effect("replaces a concurrently published runtime that does not record this archive", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-runtime-race-" });
+      const finalPaths = pinnedRuntimePaths(path, baseDir, version, "linux");
+      const validated: string[] = [];
+
+      const installed = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(yield* validChecksums),
+        runner: extractingRunner(fs, path),
+        validate: (staging) =>
+          Effect.gen(function* () {
+            validated.push(staging.versionDir);
+            // Another process publishes a runtime with only a version sentinel meanwhile.
+            yield* fs.makeDirectory(finalPaths.versionDir, { recursive: true });
+            yield* fs.writeFileString(finalPaths.entryPath, "unverified\n");
+            yield* fs.writeFileString(finalPaths.sentinelPath, `${version}\n`);
+          }).pipe(Effect.orDie),
+      });
+
+      assert.deepEqual(installed, finalPaths);
+      assert.equal(validated.length, 1);
+      assert.notEqual(validated[0], finalPaths.versionDir);
+      assert.equal(yield* fs.readFileString(finalPaths.entryPath), "#!/bin/sh\n");
+      assert.deepEqual(
+        JSON.parse(
+          yield* fs.readFileString(
+            path.join(finalPaths.versionDir, PINNED_RUNTIME_PROVENANCE_FILE),
+          ),
+        ),
+        { url: releaseUrl(archiveName), sha256: yield* archiveHex(archiveBytes) },
+      );
+      assert.deepEqual(yield* fs.readDirectory(path.dirname(finalPaths.versionDir)), [version]);
+    }),
+  );
+
   // regression: a runtime staged from an old mirror setting must not be reused by an update
   it.effect("reuses a cached runtime only when it records the published archive", () =>
     Effect.gen(function* () {
@@ -568,7 +659,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           yield* fs.writeFileString(provenancePath, JSON.stringify(provenance));
         }
       });
-      const install = (requests: string[]) =>
+      const install = (requests: string[], runningExecutable?: string) =>
         Effect.gen(function* () {
           return yield* ensurePinnedRuntimeInstalled({
             baseDir,
@@ -578,21 +669,25 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
             platform: "linux",
             arch: "x64",
             httpClient: releaseHttpClient(yield* validChecksums, requests),
-            requireProvenance: true,
+            ...(runningExecutable === undefined ? {} : { runningExecutable }),
             runner: extractingRunner(fs, path),
             validate: () => Effect.void,
           });
         });
       const sha256 = yield* archiveHex(archiveBytes);
 
-      for (const provenance of [
-        undefined,
-        { url: `https://mirror.example.com/v${version}/${archiveName}`, sha256 },
-        { url: releaseUrl(archiveName), sha256: "0".repeat(64) },
-      ]) {
+      // Another executable that merely runs the same version proves nothing about this copy.
+      const elsewhere = path.join(baseDir, "elsewhere-l3");
+      yield* fs.writeFileString(elsewhere, "cached\n");
+      for (const [provenance, runningExecutable] of [
+        [undefined, undefined],
+        [undefined, elsewhere],
+        [{ url: `https://mirror.example.com/v${version}/${archiveName}`, sha256 }, undefined],
+        [{ url: releaseUrl(archiveName), sha256: "0".repeat(64) }, undefined],
+      ] as const) {
         yield* seed(provenance);
         const requests: string[] = [];
-        yield* install(requests);
+        yield* install(requests, runningExecutable);
         assert.deepEqual(requests, [
           releaseUrl("SHA256SUMS"),
           releaseUrl("SHA256SUMS"),
@@ -606,6 +701,16 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const requests: string[] = [];
       assert.equal((yield* install(requests)).entryPath, cached.entryPath);
       assert.deepEqual(requests, [releaseUrl("SHA256SUMS")]);
+      assert.equal(yield* fs.readFileString(cached.entryPath), "cached\n");
+
+      // The executable this process runs, reached through a launcher link, is already trusted.
+      yield* fs.remove(cached.versionDir, { recursive: true });
+      yield* seed(undefined);
+      const launcher = path.join(baseDir, "l3-link");
+      yield* fs.symlink(cached.entryPath, launcher);
+      const offline: string[] = [];
+      assert.equal((yield* install(offline, launcher)).entryPath, cached.entryPath);
+      assert.deepEqual(offline, []);
       assert.equal(yield* fs.readFileString(cached.entryPath), "cached\n");
     }),
   );
@@ -690,6 +795,44 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       link: "/etc/passwd",
       step: "escape links outside it",
     },
+    {
+      name: "a hardlink member",
+      members: [
+        `l3-${version}-linux-x64/`,
+        `l3-${version}-linux-x64/l3`,
+        `l3-${version}-linux-x64/h`,
+      ],
+      verbose: [
+        `drwxr-xr-x  0 l3 l3  0 Jan  1 00:00 l3-${version}-linux-x64/`,
+        `-rwxr-xr-x  0 l3 l3  9 Jan  1 00:00 l3-${version}-linux-x64/l3`,
+        `hrwxr-xr-x  0 l3 l3  0 Jan  1 00:00 l3-${version}-linux-x64/h link to l3-${version}-linux-x64/l3`,
+      ],
+      step: "/h is not a file, directory, or symlink",
+    },
+    {
+      name: "a fifo member",
+      members: [`l3-${version}-linux-x64/l3`, `l3-${version}-linux-x64/fifo`],
+      verbose: [
+        `-rwxr-xr-x  0 l3 l3  9 Jan  1 00:00 l3-${version}-linux-x64/l3`,
+        `prw-r--r--  0 l3 l3  0 Jan  1 00:00 l3-${version}-linux-x64/fifo`,
+      ],
+      step: "/fifo is not a file, directory, or symlink",
+    },
+    {
+      name: "a symlink member whose target climbs out",
+      members: [`l3-${version}-linux-x64/l3`, `l3-${version}-linux-x64/lib/a link`],
+      verbose: [
+        `-rwxr-xr-x  0 l3 l3  9 Jan  1 00:00 l3-${version}-linux-x64/l3`,
+        `lrwxr-xr-x  0 l3 l3  0 Jan  1 00:00 l3-${version}-linux-x64/lib/a link -> ../../etc`,
+      ],
+      step: "/lib/a link links outside it",
+    },
+    {
+      name: "a symlink that escapes only through another symlink",
+      chainedLink: true,
+      step: "lib/sub/out links outside it",
+    },
+    { name: "an extracted hardlink", hardlink: true, step: "is not a file, directory, or symlink" },
     { name: "a symlinked entrypoint", entryLink: true, step: "not an executable file" },
     { name: "a non-executable entrypoint", mode: 0o644, step: "not an executable file" },
   ])("refuses an archive with $name before running it", (row) =>
@@ -708,6 +851,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         httpClient: releaseHttpClient(yield* validChecksums),
         runner: extractingRunner(fs, path, [], {
           ...(row.members === undefined ? {} : { members: row.members }),
+          ...(row.verbose === undefined ? {} : { verbose: row.verbose }),
           extract: (dir) =>
             Effect.gen(function* () {
               const entry = path.join(dir, "l3");
@@ -723,6 +867,13 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
                 yield* fs.makeDirectory(path.join(dir, "lib"));
                 yield* fs.symlink(row.link, path.join(dir, "lib", "escape"));
               }
+              if (row.chainedLink === true) {
+                // Read as text, lib/sub/up/../.. is lib; through `up`, it is the staging parent.
+                yield* fs.makeDirectory(path.join(dir, "lib", "sub"), { recursive: true });
+                yield* fs.symlink("..", path.join(dir, "lib", "sub", "up"));
+                yield* fs.symlink("up/../..", path.join(dir, "lib", "sub", "out"));
+              }
+              if (row.hardlink === true) yield* fs.link(entry, path.join(dir, "again"));
             }),
         }),
         validate: () => Effect.sync(() => void (validated = true)),
@@ -742,6 +893,10 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       yield* fs.makeDirectory(path.dirname(finalPaths.entryPath), { recursive: true });
       yield* fs.writeFileString(finalPaths.entryPath, "broken\n");
       yield* fs.writeFileString(finalPaths.sentinelPath, `${version}\n`);
+      yield* fs.writeFileString(
+        path.join(finalPaths.versionDir, PINNED_RUNTIME_PROVENANCE_FILE),
+        JSON.stringify({ url: releaseUrl(archiveName), sha256: yield* archiveHex(archiveBytes) }),
+      );
 
       let validations = 0;
       const requests: string[] = [];
@@ -765,7 +920,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       }).pipe(Effect.flip);
 
       assert.equal(validations, 1);
-      assert.deepEqual(requests, []);
+      assert.deepEqual(requests, [releaseUrl("SHA256SUMS")]);
       assert.equal(yield* fs.readFileString(finalPaths.entryPath), "broken\n");
     }),
   );

@@ -537,6 +537,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
               await NodeFSP.readFile(NodePath.join(versions, version, ".install-complete"), "utf8"),
             ).toBe("1.2.3\n");
             expect(
+              JSON.parse(
+                await NodeFSP.readFile(NodePath.join(versions, version, ".provenance"), "utf8"),
+              ),
+            ).toEqual({
+              url: `http://127.0.0.1:${address.port}/v${version}/${archiveName}`,
+              sha256: digest,
+            });
+            expect(
               NodeChildProcess.execFileSync(NodePath.join(root, "bin/l3"), ["--version"], {
                 encoding: "utf8",
               }).trim(),

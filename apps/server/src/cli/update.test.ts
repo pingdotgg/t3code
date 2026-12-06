@@ -499,6 +499,7 @@ it.layer(NodeServices.layer)("l3 update with a background service", (it) => {
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
+      yield* recordCachedProvenance(runtime.versionDir, version);
       const unitPath = path.join(baseDir, "l3code.service");
       const logPath = path.join(baseDir, "boot-service.log");
       // An earlier `l3 update` pointed the service at this version without restarting it.
