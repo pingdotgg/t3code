@@ -216,6 +216,9 @@ describe("thread links", () => {
     expect(relabelThreadLinks("[# Plan](t3-thread://v2/there/t1)", local, title)).toBe(
       "[# Plan](t3-thread://v2/there/t1)",
     );
+    expect(relabelThreadLinks("[![Logo](logo.png)](t3-thread://v2/there/t1)", local, title)).toBe(
+      "[Logo](t3-thread://v2/there/t1)",
+    );
   });
 
   it("writes a titleless autolink that opens that exact thread", () => {
