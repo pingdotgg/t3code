@@ -27,7 +27,7 @@ import { formatInlineContextReference } from "../../lib/composerContextReference
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
-import { liveAnswerTargetsDisconnectedBinding } from "./composerSubmission";
+import { liveAnswerTargetsDisconnectedBinding } from "@t3tools/client-runtime/state/thread-requests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 

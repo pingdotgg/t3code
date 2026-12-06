@@ -78,6 +78,8 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
+import { liveAnswerTargetsDisconnectedBinding } from "@t3tools/client-runtime/state/thread-requests";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import {
   composerSettingsAtom,
@@ -1462,6 +1464,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       key={userInput.requestId}
                       threadRef={threadRef}
                       request={userInput}
+                      answerDisconnected={liveAnswerTargetsDisconnectedBinding(
+                        projection,
+                        userInput.requestId,
+                        isProviderSessionDisconnected(shell?.runtime ?? null),
+                      )}
                       canOperate={canOperate}
                       onStop={runControls.interruptibleRunId === null ? null : stop}
                     />

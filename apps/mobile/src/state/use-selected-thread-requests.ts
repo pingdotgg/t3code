@@ -36,6 +36,7 @@ import {
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
+  liveAnswerTargetsDisconnectedBinding,
   pruneResolvedUserInputDrafts,
   resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
@@ -52,7 +53,8 @@ import {
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
-import { useSelectedThreadPendingRequests } from "./use-thread-detail";
+import { useQuietThreadStructure, useSelectedThreadPendingRequests } from "./use-thread-detail";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
 import { readEnvironmentScope } from "./session";
@@ -211,7 +213,7 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
+  const { selectedThread: selectedThreadShell, selectedThreadDetailRef } = useThreadSelection();
   const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
@@ -222,6 +224,15 @@ export function useSelectedThreadRequests() {
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const disconnected = isProviderSessionDisconnected(selectedThreadShell?.runtime ?? null);
+  const structure = useQuietThreadStructure(
+    disconnected && activePendingUserInput ? selectedThreadDetailRef : null,
+  );
+  const answerDisconnected = liveAnswerTargetsDisconnectedBinding(
+    structure?.projection ?? null,
+    activePendingUserInput?.requestId,
+    disconnected,
+  );
   const questionServerConfigs = useServerConfigs();
   const attachmentDrafts = useAtomValue(
     questionAttachmentDraftsAtom(
@@ -384,6 +395,7 @@ export function useSelectedThreadRequests() {
       !selectedThreadShell ||
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
+      answerDisconnected ||
       !activePendingUserInputAnswers ||
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
     ) {
@@ -494,6 +506,7 @@ export function useSelectedThreadRequests() {
 
   return {
     activePendingApproval,
+    answerDisconnected,
     activePendingApprovals,
     activePendingUserInput,
     activePendingUserInputDrafts,

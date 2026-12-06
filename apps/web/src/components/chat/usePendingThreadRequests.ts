@@ -1,5 +1,4 @@
 import { msg } from "gt-react";
-import { liveAnswerTargetsDisconnectedBinding } from "./composerSubmission";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -14,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   derivePendingThreadRequests,
+  liveAnswerTargetsDisconnectedBinding,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";

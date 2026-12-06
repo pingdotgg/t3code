@@ -44,6 +44,7 @@ export interface PendingUserInputCardProps {
   readonly workspaceRoot: string | null;
   readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
+  readonly answerDisconnected: boolean;
   readonly maxHeight: DerivedValue<number>;
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
@@ -383,7 +384,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         label={gt`Submit answers`}
         fullWidth
         tone={props.answers ? "primary" : "secondary"}
-        disabled={!props.canOperateThread || responseDisabled || props.answers === null}
+        disabled={
+          !props.canOperateThread ||
+          props.answerDisconnected ||
+          responseDisabled ||
+          props.answers === null
+        }
         onPress={() => void props.onSubmit()}
       />
       {props.pendingUserInput.dismissible ? (

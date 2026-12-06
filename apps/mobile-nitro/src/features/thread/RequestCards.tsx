@@ -273,6 +273,7 @@ export function PendingApprovalCard(props: {
 export function PendingUserInputCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
+  readonly answerDisconnected: boolean;
   readonly canOperate: boolean;
   /** Present while a run can be stopped; the card's Stop stands in for the composer's. */
   readonly onStop: (() => void) | null;
@@ -450,7 +451,7 @@ export function PendingUserInputCard(props: {
         label={m(msg("Submit answers"))}
         fullWidth
         tone={answers ? "primary" : "secondary"}
-        disabled={!props.canOperate || disabled || answers === null}
+        disabled={!props.canOperate || props.answerDisconnected || disabled || answers === null}
         onPress={() => void submitUserInput(props.threadRef, request)}
       />
       {request.dismissible ? (
