@@ -1,4 +1,4 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE, type ManagedPolicyDocument } from "@t3tools/contracts";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -16,6 +16,7 @@ import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
@@ -286,6 +287,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     hostExecPath = "/usr/bin/t3",
     underSudo = false,
     serviceInstallBinDir: string | null | undefined = installBinDir,
+    release: {
+      readonly httpClient?: HttpClient.HttpClient;
+      readonly policy?: ManagedPolicyDocument;
+    } = {},
   ) =>
     Effect.gen(function* () {
       const paths = pinnedRuntimePaths(path, serviceBaseDir, cliVersion, platform);
@@ -307,8 +312,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
           Layer.succeed(HostProcess.ExecutablePath, hostExecPath),
           Layer.succeed(
             HttpClient.HttpClient,
-            HttpClient.make(() => Effect.die("no release download expected")),
+            release.httpClient ?? HttpClient.make(() => Effect.die("no release download expected")),
           ),
+          ManagedPolicy.layerTest(release.policy),
           ConfigProvider.layer(
             ConfigProvider.fromEnv({
               env: {
@@ -1241,6 +1247,60 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.readFileString(plan.unitPath)).toContain(
         `    <key>PATH</key>\n    <string>/opt/homebrew/bin:${root}/tools:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>`,
       );
+    }),
+  );
+
+  const installWithPolicy = (policy: ManagedPolicyDocument) =>
+    Effect.gen(function* () {
+      const { makeService, fs, runtime } = yield* makeHarness();
+      const requested: Array<string> = [];
+      const service = yield* makeService(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          policy,
+          httpClient: HttpClient.make((request) => {
+            requested.push(request.url);
+            return Effect.die("release download stopped by the test");
+          }),
+        },
+      );
+      // The pinned runtime is not cached yet, so install has to fetch it.
+      yield* fs.remove(runtime.sentinelPath);
+      const exit = yield* Effect.exit(service.install());
+      return { exit, requested };
+    });
+
+  it.effect("downloads the pinned runtime from the policy's update mirror", () =>
+    Effect.gen(function* () {
+      const { requested } = yield* installWithPolicy({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/t3code/" } },
+      });
+
+      expect(requested.length).toBeGreaterThan(0);
+      for (const url of requested) {
+        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t3code\//);
+      }
+    }),
+  );
+
+  it.effect("does not download a runtime when the policy turns updates off", () =>
+    Effect.gen(function* () {
+      const { exit, requested } = yield* installWithPolicy({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { updates: { mode: "off" } },
+      });
+
+      expect(requested).toEqual([]);
+      expect(exit._tag).toBe("Failure");
     }),
   );
 
