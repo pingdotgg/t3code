@@ -28,8 +28,13 @@ import {
   BoxIcon,
   FilmIcon,
   ImageIcon,
+  PauseIcon,
+  PlayIcon,
   RefreshCwIcon,
+  RepeatIcon,
+  RotateCwIcon,
   SendIcon,
+  TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
@@ -37,7 +42,6 @@ import { createPortal } from "react-dom";
 
 import { useAssetUrlCreator, useAssetUrlState } from "~/assets/assetUrls";
 import type { AttachPreviewFile } from "~/components/media/mediaContent";
-import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Toggle } from "~/components/ui/toggle";
@@ -420,10 +424,10 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
   const statsLabel = sceneStatsLabel(sceneFacts, summary, gt, locale);
 
   const hasAnimation = sceneFacts?.animation !== undefined || animationRenders.length > 0;
+  const latestAnimationSequence = animationRenders[0]?.sequence ?? -1;
+  const latestStillSequence = stillRenders[0]?.sequence ?? -1;
   const defaultRenderKind: BlenderRenderOutput =
-    (animationRenders[0]?.sequence ?? -1) > (stillRenders[0]?.sequence ?? -1)
-      ? "animation"
-      : "render";
+    hasAnimation && latestAnimationSequence >= latestStillSequence ? "animation" : "render";
   const renderKind: BlenderRenderOutput = hasAnimation
     ? (selectedRenderKind ?? defaultRenderKind)
     : "render";
@@ -440,6 +444,18 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
             ? gt`Previewing .blend files needs permission to run Blender on this environment.`
             : null;
   const retryExport = canRun ? () => void open(true) : undefined;
+
+  const tooManyAnimationFrames =
+    sceneFacts?.animation !== undefined &&
+    sceneFacts.animation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
+
+  const canAutoRender = (output: BlenderRenderOutput) => {
+    if (!canRun || !stream.isSuccess) return false;
+    const existing = output === "animation" ? animationRenders[0] : stillRenders[0];
+    if (existing !== undefined) return false;
+    if (output === "animation" && tooManyAnimationFrames) return false;
+    return true;
+  };
 
   const startRender = async (output: BlenderRenderOutput) => {
     setMode("render");
@@ -503,7 +519,11 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
           <Toggle
             size="dock"
             pressed={mode === "render"}
-            onPressedChange={(pressed) => pressed && setMode("render")}
+            onPressedChange={(pressed) => {
+              if (!pressed) return;
+              setMode("render");
+              if (canAutoRender(renderKind)) void startRender(renderKind);
+            }}
             aria-label={cameraRenderLabel}
           >
             <ApertureIcon />
@@ -530,6 +550,7 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
       onSelectRenderKind={(next) => {
         setSelectedRenderKind(next);
         setRenderError(null);
+        if (canAutoRender(next)) void startRender(next);
       }}
       onRender={() => void startRender(renderKind)}
       onCancel={cancel}
@@ -750,57 +771,60 @@ function CameraRenderView(props: {
         : gt`Render the scene's frame range through the scene camera.`
     : gt`Render the scene's active camera with its own render engine.`;
 
+  const animationMeta = job?.result?.animation;
+
   return (
-    <div className="relative flex min-h-0 flex-1 items-center justify-center p-6 pb-24">
-      <div className="flex aspect-video max-h-full w-full max-w-[560px] items-center justify-center overflow-hidden border bg-muted/20">
-        {asset._tag === "Success" && !running ? (
-          isAnimation ? (
-            <MediaVideoPlayer
-              src={asset.url}
-              label={gt`Camera animation of ${{ name: props.name }}`}
-              preload="metadata"
-              className="size-full"
-              videoClassName="size-full object-contain"
-            />
-          ) : (
+    <div className="relative flex min-h-0 flex-1 items-center justify-center p-6 pb-20">
+      {done && asset._tag === "Success" && !running ? (
+        isAnimation ? (
+          <CameraAnimationPlayer
+            key={job.id}
+            src={asset.url}
+            label={gt`Camera animation of ${{ name: props.name }}`}
+            frames={animationMeta?.frames ?? sceneAnimation?.frameCount ?? 0}
+            fps={animationMeta?.fps ?? sceneAnimation?.fps ?? 0}
+            compact={compact}
+          />
+        ) : (
+          <div className="flex max-h-full max-w-full overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
             <img
               src={asset.url}
               alt={gt`Camera render of ${{ name: props.name }}`}
-              className="size-full object-contain"
+              className="block max-h-full max-w-full object-contain"
             />
-          )
-        ) : running ? (
-          <div className="flex max-w-xs flex-col items-center gap-3 px-4 text-center">
-            <p role="status" className="text-xs text-muted-foreground">
-              {isAnimation
-                ? gt`Rendering animation through the scene camera…`
-                : gt`Rendering through the scene camera…`}
-            </p>
-            <div className="flex items-center gap-2.5">
-              <div
-                role="progressbar"
-                aria-label={gt`Render progress`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={percent}
-                className="h-1.5 w-32 overflow-hidden rounded-full bg-input"
-              >
-                <div className="h-full bg-primary" style={{ width: `${percent}%` }} />
-              </div>
-              <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                {elapsed === null ? `${percent}%` : `${percent}% · ${elapsed}`}
-              </span>
-            </div>
           </div>
-        ) : (
-          <p
-            role={failure ? "alert" : "status"}
-            className="max-w-xs px-4 text-center text-xs text-muted-foreground"
-          >
-            {failure ?? idleHint}
+        )
+      ) : running ? (
+        <div className="flex max-w-xs flex-col items-center gap-3 px-4 text-center">
+          <p role="status" className="text-xs text-muted-foreground">
+            {isAnimation
+              ? gt`Rendering animation through the scene camera…`
+              : gt`Rendering through the scene camera…`}
           </p>
-        )}
-      </div>
+          <div className="flex items-center gap-2.5">
+            <div
+              role="progressbar"
+              aria-label={gt`Render progress`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+              className="h-1.5 w-32 overflow-hidden rounded-full bg-input"
+            >
+              <div className="h-full bg-primary" style={{ width: `${percent}%` }} />
+            </div>
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {elapsed === null ? `${percent}%` : `${percent}% · ${elapsed}`}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <p
+          role={failure ? "alert" : "status"}
+          className="max-w-xs px-4 text-center text-xs text-muted-foreground"
+        >
+          {failure ?? idleHint}
+        </p>
+      )}
       <ViewerDockBar
         compact={compact}
         label={gt`Camera render controls`}
@@ -899,6 +923,183 @@ function CameraRenderView(props: {
           </>
         }
       />
+    </div>
+  );
+}
+
+function CameraAnimationPlayer(props: {
+  readonly src: string;
+  readonly label: string;
+  readonly frames: number;
+  readonly fps: number;
+  readonly compact: boolean;
+}) {
+  const gt = useGT();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [stableSrc, setStableSrc] = useState(props.src);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [looping, setLooping] = useState(true);
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+
+  const attachVideo = (video: HTMLVideoElement) => {
+    videoRef.current = video;
+    const pauseWhenHidden = () => {
+      if (document.hidden) video.pause();
+    };
+    document.addEventListener("visibilitychange", pauseWhenHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", pauseWhenHidden);
+      video.pause();
+      if (videoRef.current === video) videoRef.current = null;
+      setPlaying(false);
+    };
+  };
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused || video.ended) {
+      if (video.ended) video.currentTime = 0;
+      void video.play()?.catch(() => {});
+    } else {
+      video.pause();
+    }
+  };
+
+  const progressRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+  const progressPercent = progressRatio * 100;
+  const currentFrame =
+    props.frames > 0
+      ? duration > 0
+        ? Math.min(props.frames, Math.max(1, Math.floor(progressRatio * props.frames) + 1))
+        : 1
+      : null;
+  const frameReadout =
+    currentFrame !== null
+      ? props.fps > 0 && !props.compact
+        ? `${currentFrame} / ${props.frames} · ${props.fps} fps`
+        : `${currentFrame} / ${props.frames}`
+      : duration > 0
+        ? `${currentTime.toFixed(1)}s / ${duration.toFixed(1)}s`
+        : null;
+
+  if (failed) {
+    return (
+      <div
+        role="alert"
+        className="flex flex-col items-center gap-3 rounded-xl border border-border/70 bg-card px-6 py-5 text-center text-xs text-muted-foreground shadow-sm"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+          {gt`Video unavailable`}
+        </span>
+        <Button
+          size="xs"
+          variant="secondary"
+          onClick={() => {
+            setStableSrc(props.src);
+            setFailed(false);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          <RotateCwIcon />
+          {gt`Retry video`}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex max-h-full max-w-full flex-col overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
+      <video
+        key={attempt}
+        ref={attachVideo}
+        src={stableSrc}
+        aria-label={props.label}
+        autoPlay={!reducedMotion}
+        loop={looping}
+        muted
+        playsInline
+        preload="auto"
+        onClick={togglePlay}
+        onLoadedMetadata={(event) => {
+          const video = event.currentTarget;
+          if (Number.isFinite(video.duration)) setDuration(video.duration);
+          if (!reducedMotion) void video.play()?.catch(() => {});
+        }}
+        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onError={() => {
+          setPlaying(false);
+          setFailed(true);
+        }}
+        className="block min-h-0 max-h-full max-w-full flex-1 cursor-pointer object-contain"
+      />
+      <div className="flex items-center gap-2 border-t border-border/60 bg-popover/94 px-2 py-1.5">
+        <SharedTooltipTrigger
+          label={playing ? gt`Pause` : gt`Play`}
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={playing ? gt`Pause` : gt`Play`}
+              onClick={togglePlay}
+            >
+              {playing ? <PauseIcon /> : <PlayIcon />}
+            </Button>
+          }
+        />
+        <div className="relative flex h-6 min-w-24 flex-1 items-center rounded-full has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring">
+          <div className="h-1 w-full overflow-hidden rounded-full bg-input">
+            <div className="h-full bg-primary" style={{ width: `${progressPercent}%` }} />
+          </div>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-background bg-primary shadow-xs"
+            style={{ left: `${progressPercent}%` }}
+          />
+          <input
+            type="range"
+            min={0}
+            max={duration > 0 ? duration : 1}
+            step={props.fps > 0 ? 1 / props.fps : 0.01}
+            value={Math.min(currentTime, duration > 0 ? duration : 1)}
+            aria-label={gt`Animation timeline`}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              setCurrentTime(next);
+              if (videoRef.current) videoRef.current.currentTime = next;
+            }}
+            className="absolute inset-0 size-full cursor-pointer opacity-0"
+          />
+        </div>
+        {frameReadout ? (
+          <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+            {frameReadout}
+          </span>
+        ) : null}
+        <SharedTooltipTrigger
+          label={looping ? gt`Looping on` : gt`Looping off`}
+          render={
+            <Toggle
+              size="xs"
+              pressed={looping}
+              onPressedChange={setLooping}
+              aria-label={gt`Loop animation`}
+            >
+              <RepeatIcon />
+            </Toggle>
+          }
+        />
+      </div>
     </div>
   );
 }

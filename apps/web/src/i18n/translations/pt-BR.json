@@ -23215,5 +23215,11 @@
     " minutos e foi interrompida."
   ],
   "0c2ae23d170c25cb": ["Sombreamento: ", ["shading"]],
-  "048158620768c174": ["Predefinição de câmera: ", ["preset"]]
+  "048158620768c174": ["Predefinição de câmera: ", ["preset"]],
+  "434e56cd74e98446": "Pausar",
+  "c8f628c10dd40f1c": "Reproduzir",
+  "115ddbb0a17d06ec": "Linha do tempo da animação",
+  "7a2775b8db33c67d": "Repetição ativada",
+  "bb163500e3fdaf99": "Repetição desativada",
+  "470af0a85856ed82": "Repetir animação"
 }

@@ -23310,5 +23310,11 @@
     " minutes et a été arrêté."
   ],
   "0c2ae23d170c25cb": ["Ombrage : ", ["shading"]],
-  "048158620768c174": ["Préréglage caméra : ", ["preset"]]
+  "048158620768c174": ["Préréglage caméra : ", ["preset"]],
+  "434e56cd74e98446": "Mettre en pause",
+  "c8f628c10dd40f1c": "Lire",
+  "115ddbb0a17d06ec": "Chronologie de l’animation",
+  "7a2775b8db33c67d": "Lecture en boucle activée",
+  "bb163500e3fdaf99": "Lecture en boucle désactivée",
+  "470af0a85856ed82": "Lire l’animation en boucle"
 }

@@ -166,7 +166,7 @@ describe("BlenderFilePreview", () => {
       .toBeDisabled();
   });
 
-  it("exports on open but renders the camera only when asked", async () => {
+  it("exports on open and auto-renders when switching to Camera Render", async () => {
     state.enabled = true;
     state.jobs = [];
     state.calls = [];
@@ -175,11 +175,6 @@ describe("BlenderFilePreview", () => {
     await expect.element(page.getByText("Exporting from Blender…")).toBeVisible();
     await vi.waitFor(() => expect(state.calls.map((call) => call.command)).toEqual(["open"]));
     await userEvent.click(page.getByRole("button", { name: "Camera Render" }));
-    await expect
-      .element(page.getByText("Render the scene's active camera with its own render engine."))
-      .toBeVisible();
-    expect(state.calls.map((call) => call.command)).toEqual(["open"]);
-    await userEvent.click(page.getByRole("button", { name: "Render", exact: true }));
     expect(state.calls.at(-1)).toEqual({
       command: "render",
       value: {
@@ -222,15 +217,13 @@ describe("BlenderFilePreview", () => {
       await using screen = await render(preview(onAttachFile));
       const modeButton = page.getByRole("button", { name: "Camera Render" });
       await userEvent.click(modeButton);
-      const modeLeftInRender = modeButton.element().getBoundingClientRect().left;
-      await userEvent.click(page.getByRole("button", { name: "Animation" }));
+      // Animated scenes automatically enter Animation mode and start rendering.
+      await expect
+        .element(page.getByRole("button", { name: "Animation" }))
+        .toHaveAttribute("aria-pressed", "true");
       await expect
         .element(page.getByText("Render a 48-frame animation (24 fps) through the scene camera."))
         .toBeVisible();
-      // Switching Still <-> Animation keeps the Viewport/Camera Render switch stationary.
-      expect(modeButton.element().getBoundingClientRect().left).toBe(modeLeftInRender);
-
-      await userEvent.click(page.getByRole("button", { name: "Render", exact: true }));
       expect(state.calls.at(-1)).toEqual({
         command: "render",
         value: {
@@ -238,6 +231,18 @@ describe("BlenderFilePreview", () => {
           input: { threadId, path: "scenes/shelf_unit.blend", output: "animation" },
         },
       });
+      const modeLeftInRender = modeButton.element().getBoundingClientRect().left;
+      await userEvent.click(page.getByRole("button", { name: "Still" }));
+      expect(state.calls.at(-1)).toEqual({
+        command: "render",
+        value: {
+          environmentId,
+          input: { threadId, path: "scenes/shelf_unit.blend", output: "render" },
+        },
+      });
+      // Switching Still <-> Animation keeps the Viewport/Camera Render switch stationary.
+      expect(modeButton.element().getBoundingClientRect().left).toBe(modeLeftInRender);
+      await userEvent.click(page.getByRole("button", { name: "Animation" }));
 
       state.jobs = [
         job({
@@ -257,6 +262,10 @@ describe("BlenderFilePreview", () => {
         ...state.jobs,
       ];
       await screen.rerender(preview(onAttachFile));
+      await expect.element(page.getByRole("slider", { name: "Animation timeline" })).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Loop animation" }))
+        .toHaveAttribute("aria-pressed", "true");
       const sendAnimation = page.getByRole("button", { name: "Send animation to chat" });
       await expect.element(sendAnimation).toBeEnabled();
       await userEvent.click(sendAnimation);
@@ -265,7 +274,7 @@ describe("BlenderFilePreview", () => {
       expect(attached[0]?.file.name).toBe("camera-animation-shelf_unit.mp4");
       expect(attached[0]?.file.type).toBe("video/mp4");
 
-      // Scenes over 1000 frames explain the cap and disable Render.
+      // Scenes over 1000 frames explain the cap, disable Render, and do not auto-render.
       state.jobs = [
         job({
           id: BlenderJobId.make("job-preview-big"),
@@ -283,6 +292,18 @@ describe("BlenderFilePreview", () => {
         }),
       ];
       await screen.rerender(preview(onAttachFile));
+      const callsBeforeCapSwitch = state.calls.length;
+      await userEvent.click(page.getByRole("button", { name: "Still" }));
+      await userEvent.click(page.getByRole("button", { name: "Animation" }));
+      expect(
+        state.calls
+          .slice(callsBeforeCapSwitch)
+          .filter(
+            (call) =>
+              call.command === "render" &&
+              (call.value as { input?: { output?: string } }).input?.output === "animation",
+          ),
+      ).toEqual([]);
       await expect
         .element(
           page.getByText(

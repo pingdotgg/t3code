@@ -23048,5 +23048,11 @@
     " minuter och stoppades."
   ],
   "0c2ae23d170c25cb": ["Skuggning: ", ["shading"]],
-  "048158620768c174": ["Kameraförval: ", ["preset"]]
+  "048158620768c174": ["Kameraförval: ", ["preset"]],
+  "434e56cd74e98446": "Pausa",
+  "c8f628c10dd40f1c": "Spela",
+  "115ddbb0a17d06ec": "Tidslinje för animering",
+  "7a2775b8db33c67d": "Loopning på",
+  "bb163500e3fdaf99": "Loopning av",
+  "470af0a85856ed82": "Loopa animering"
 }

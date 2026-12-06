@@ -445,7 +445,7 @@ function BlenderScene(props: ReadyProps) {
   const latestAnimationSequence = animationRenders[0]?.sequence ?? -1;
   const latestStillSequence = stillRenders[0]?.sequence ?? -1;
   const defaultRenderKind: BlenderRenderOutput =
-    latestAnimationSequence > latestStillSequence ? "animation" : "render";
+    hasAnimation && latestAnimationSequence >= latestStillSequence ? "animation" : "render";
   const renderKind: BlenderRenderOutput = hasAnimation
     ? (selectedRenderKind ?? defaultRenderKind)
     : "render";
@@ -459,6 +459,18 @@ function BlenderScene(props: ReadyProps) {
         : !canRun && stream.isSuccess && currentPreview === undefined
           ? gt`Previewing .blend files needs permission to run Blender on this environment.`
           : null;
+
+  const tooManyAnimationFrames =
+    sceneFacts?.animation !== undefined &&
+    sceneFacts.animation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
+
+  const canAutoRender = (output: BlenderRenderOutput) => {
+    if (!canRun || !stream.isSuccess) return false;
+    const existing = output === "animation" ? animationRenders[0] : stillRenders[0];
+    if (existing !== undefined) return false;
+    if (output === "animation" && tooManyAnimationFrames) return false;
+    return true;
+  };
 
   const startRender = async (output: BlenderRenderOutput) => {
     setMode("render");
@@ -501,7 +513,15 @@ function BlenderScene(props: ReadyProps) {
       .finally(() => setSending(false));
   };
 
-  const switcher = <Switcher mode={mode} onMode={setMode} />;
+  const switcher = (
+    <Switcher
+      mode={mode}
+      onMode={(next) => {
+        setMode(next);
+        if (next === "render" && canAutoRender(renderKind)) void startRender(renderKind);
+      }}
+    />
+  );
   const overlay: ReactNode =
     mode === "render" ? (
       <View className="absolute inset-0 bg-model-canvas">
@@ -519,6 +539,7 @@ function BlenderScene(props: ReadyProps) {
           onSelectRenderKind={(next) => {
             setSelectedRenderKind(next);
             setRenderError(null);
+            if (canAutoRender(next)) void startRender(next);
           }}
           onRender={() => void startRender(renderKind)}
           onCancel={(job) => void cancelJob({ environmentId, input: { threadId, jobId: job.id } })}
@@ -641,51 +662,55 @@ function CameraRenderView(props: {
 
   return (
     <View className="flex-1 items-center justify-center px-3 pb-24">
-      <View className="aspect-video w-full items-center justify-center overflow-hidden border border-border bg-card">
-        {done && props.assetUrl && !running ? (
-          isAnimation ? (
-            <MediaVideoPlayer
-              uri={props.assetUrl}
-              name={`camera-animation-${props.name}.mp4`}
-              thumbnailKey={`blender-animation:${job.id}`}
-              hideMoreActions
-            />
-          ) : (
+      {done && props.assetUrl && !running ? (
+        isAnimation ? (
+          <MediaVideoPlayer
+            uri={props.assetUrl}
+            name={`camera-animation-${props.name}.mp4`}
+            thumbnailKey={`blender-animation:${job.id}`}
+            autoPlay
+            loop
+            fitToVideo
+            borderRadius={12}
+            hideMoreActions
+          />
+        ) : (
+          <View className="aspect-video w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-card">
             <Image
               source={{ uri: props.assetUrl }}
               accessibilityLabel={gt`Camera render of ${{ name: props.name }}`}
               contentFit="contain"
               style={{ width: "100%", height: "100%" }}
             />
-          )
-        ) : running ? (
-          <View className="max-w-xs items-center gap-3 px-4">
-            <Text className="text-center text-xs text-foreground-muted">
-              {isAnimation
-                ? gt`Rendering animation through the scene camera…`
-                : gt`Rendering through the scene camera…`}
-            </Text>
-            <View className="flex-row items-center gap-2.5">
-              <View
-                accessibilityRole="progressbar"
-                accessibilityLabel={gt`Render progress`}
-                accessibilityValue={{ min: 0, max: 100, now: percent }}
-                className="h-1.5 w-32 overflow-hidden rounded-full bg-grouped-card"
-              >
-                <View className="h-full bg-primary" style={{ width: `${percent}%` }} />
-              </View>
-              <Text className="font-mono text-xs text-foreground-muted">{`${percent}%`}</Text>
-            </View>
           </View>
-        ) : (
-          <Text
-            accessibilityRole={failure ? "alert" : undefined}
-            className="max-w-xs px-4 text-center text-xs text-foreground-muted"
-          >
-            {failure ?? idleHint}
+        )
+      ) : running ? (
+        <View className="max-w-xs items-center gap-3 px-4">
+          <Text className="text-center text-xs text-foreground-muted">
+            {isAnimation
+              ? gt`Rendering animation through the scene camera…`
+              : gt`Rendering through the scene camera…`}
           </Text>
-        )}
-      </View>
+          <View className="flex-row items-center gap-2.5">
+            <View
+              accessibilityRole="progressbar"
+              accessibilityLabel={gt`Render progress`}
+              accessibilityValue={{ min: 0, max: 100, now: percent }}
+              className="h-1.5 w-32 overflow-hidden rounded-full bg-grouped-card"
+            >
+              <View className="h-full bg-primary" style={{ width: `${percent}%` }} />
+            </View>
+            <Text className="font-mono text-xs text-foreground-muted">{`${percent}%`}</Text>
+          </View>
+        </View>
+      ) : (
+        <Text
+          accessibilityRole={failure ? "alert" : undefined}
+          className="max-w-xs px-4 text-center text-xs text-foreground-muted"
+        >
+          {failure ?? idleHint}
+        </Text>
+      )}
       <View
         pointerEvents="box-none"
         className="absolute inset-x-0 bottom-3 flex-row items-center justify-between gap-2 px-3"

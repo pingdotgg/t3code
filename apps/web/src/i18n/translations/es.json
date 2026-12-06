@@ -23199,5 +23199,11 @@
     " minutos y se detuvo."
   ],
   "0c2ae23d170c25cb": ["Sombreado: ", ["shading"]],
-  "048158620768c174": ["Preajuste de cámara: ", ["preset"]]
+  "048158620768c174": ["Preajuste de cámara: ", ["preset"]],
+  "434e56cd74e98446": "Pausar",
+  "c8f628c10dd40f1c": "Reproducir",
+  "115ddbb0a17d06ec": "Línea de tiempo de la animación",
+  "7a2775b8db33c67d": "Bucle activado",
+  "bb163500e3fdaf99": "Bucle desactivado",
+  "470af0a85856ed82": "Repetir animación"
 }

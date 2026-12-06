@@ -22909,5 +22909,11 @@
     " minutes and was stopped."
   ],
   "0c2ae23d170c25cb": ["Shading: ", ["shading"]],
-  "048158620768c174": ["Camera preset: ", ["preset"]]
+  "048158620768c174": ["Camera preset: ", ["preset"]],
+  "434e56cd74e98446": "Pause",
+  "c8f628c10dd40f1c": "Play",
+  "115ddbb0a17d06ec": "Animation timeline",
+  "7a2775b8db33c67d": "Looping on",
+  "bb163500e3fdaf99": "Looping off",
+  "470af0a85856ed82": "Loop animation"
 }

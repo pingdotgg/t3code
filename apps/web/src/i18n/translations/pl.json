@@ -24846,5 +24846,11 @@
     " min i zostało zatrzymane."
   ],
   "0c2ae23d170c25cb": ["Cieniowanie: ", ["shading"]],
-  "048158620768c174": ["Widok kamery: ", ["preset"]]
+  "048158620768c174": ["Widok kamery: ", ["preset"]],
+  "434e56cd74e98446": "Wstrzymaj",
+  "c8f628c10dd40f1c": "Odtwórz",
+  "115ddbb0a17d06ec": "Oś czasu animacji",
+  "7a2775b8db33c67d": "Zapętlenie włączone",
+  "bb163500e3fdaf99": "Zapętlenie wyłączone",
+  "470af0a85856ed82": "Zapętl animację"
 }
