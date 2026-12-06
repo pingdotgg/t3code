@@ -20,7 +20,11 @@ The base is the newest upstream release tag (stable or nightly) that our sync jo
 first saw at least 3 days ago. The wait counts from our first sight, never from the
 tag's date, so a tag that appears with an old date still waits.
 
-The daily sync (`fork/sync.ts`, run by a timer the host configuration declares):
+The daily sync is `node fork/sync.ts` (`--dry-run` reports without changing anything),
+run by a timer the host configuration declares. It reads `FORK_REPO_DIR` (a clone with
+remote `upstream`), `FORK_STATE_DIR` (first-seen times, reported overlaps),
+`FORK_OWNER_THREAD` (the T3 thread its reports go to with `t3 thread send`) and
+`FORK_WAIT_DAYS` (default 3). Each run:
 
 1. Fetches upstream and records each new release tag with the time it was first seen.
 2. Runs the overlap watch below.

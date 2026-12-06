@@ -1,20 +1,9 @@
-// Daily upstream sync for the fork; fork/README.md describes the policy.
-//
-//   node fork/sync.ts            sync, rebase when due, push, report
-//   node fork/sync.ts --dry-run  report what it would do, change nothing
-//
-// Environment:
-//   FORK_REPO_DIR      a clone of tieo/t3code with remote `upstream` (required)
-//   FORK_STATE_DIR     where first-seen times and reported overlaps are kept (required)
-//   FORK_OWNER_THREAD  T3 thread id that receives reports via `t3 thread send` (required)
-//   FORK_WAIT_DAYS     days a tag waits after first sight (default 3)
-//
-// Exits 1 when the rebase conflicts or any step fails, so the timer's failure
-// alert fires; reports that need no action exit 0.
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+// Daily upstream sync; fork/README.md has the policy, usage and environment.
+// Exits 1 when the rebase stops or any step fails, so the timer's failure alert fires.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 const RELEASE_TAG = /^v\d+\.\d+\.\d+(-nightly\.\d+\.\d+)?$/;
 const UPSTREAM_REPO = "pingdotgg/t3code";
@@ -73,7 +62,7 @@ function env(name: string): string {
 
 function readJson<T>(path: string, fallback: T): T {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as T;
+    return JSON.parse(NodeFS.readFileSync(path, "utf8")) as T;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback;
     throw error;
@@ -81,8 +70,8 @@ function readJson<T>(path: string, fallback: T): T {
 }
 
 function writeJson(path: string, value: unknown): void {
-  writeFileSync(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(`${path}.tmp`, path);
+  NodeFS.writeFileSync(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
+  NodeFS.renameSync(`${path}.tmp`, path);
 }
 
 function main(): void {
@@ -91,11 +80,11 @@ function main(): void {
   const stateDir = env("FORK_STATE_DIR");
   const owner = env("FORK_OWNER_THREAD");
   const waitDays = Number(process.env.FORK_WAIT_DAYS ?? "3");
-  mkdirSync(stateDir, { recursive: true });
+  NodeFS.mkdirSync(stateDir, { recursive: true });
   const now = new Date();
 
   const git = (...args: string[]) =>
-    execFileSync("git", args, {
+    NodeChildProcess.execFileSync("git", args, {
       cwd: repo,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -126,7 +115,7 @@ function main(): void {
       return { tag: tag!, sha, commitTime: Number(git("show", "-s", "--format=%ct", sha)) * 1000 };
     });
 
-  const seenPath = join(stateDir, "upstream-seen.json");
+  const seenPath = NodePath.join(stateDir, "upstream-seen.json");
   const seen = recordSeen(readJson<SeenTags>(seenPath, {}), tags, now);
   if (!dryRun) writeJson(seenPath, seen);
 
@@ -192,17 +181,17 @@ function main(): void {
 
   // Overlap watch: new upstream PRs and issues matching a change's words.
   const changes = readJson<{ changes: { id: string; terms: string[] }[] }>(
-    join(repo, "fork/changes.json"),
+    NodePath.join(repo, "fork/changes.json"),
     { changes: [] },
   ).changes;
-  const overlapPath = join(stateDir, "overlap-reported.json");
+  const overlapPath = NodePath.join(stateDir, "overlap-reported.json");
   const reported = readJson<Record<string, string[]>>(overlapPath, {});
   for (const change of changes) {
     const known = new Set(reported[change.id] ?? []);
     const found: string[] = [];
     for (const term of change.terms) {
       for (const kind of ["prs", "issues"]) {
-        const out = execFileSync(
+        const out = NodeChildProcess.execFileSync(
           "gh",
           ["search", kind, "--repo", UPSTREAM_REPO, term, "--json", "url,title", "--limit", "20"],
           { encoding: "utf8" },
@@ -223,11 +212,14 @@ function main(): void {
   if (report.length > 0) {
     const message = `fork sync: ${report.join("\n")}`;
     if (dryRun) console.log(message);
-    else execFileSync("t3", ["thread", "send", owner, "-"], { input: message });
+    else NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], { input: message });
   }
   if (failed) process.exitCode = 1;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] !== undefined &&
+  NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url)
+) {
   main();
 }
