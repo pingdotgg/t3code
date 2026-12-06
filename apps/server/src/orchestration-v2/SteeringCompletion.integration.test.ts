@@ -3195,7 +3195,23 @@ const goalHarness = Effect.fn("goalHarness")(function* (
         ),
       };
     });
-  return { ...harness, send, read };
+  // The run that follows a stopped turn starts from a forked reaction that drain() does not await.
+  const watchRunStarting = (runId: string) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      return yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status === "starting",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+    });
+  return { ...harness, send, read, watchRunStarting };
 });
 
 it.effect.each([undefined, false, true])(
@@ -3348,7 +3364,7 @@ it.effect("replays an accepted steer after its target turn completes", () =>
 
 it.effect("promoting a queued /context moves it first and stops the running turn", () =>
   Effect.gen(function* () {
-    const { started, steered, layer, startFirstTurn, send, read } =
+    const { started, steered, layer, startFirstTurn, send, read, watchRunStarting } =
       yield* goalHarness("slash-promote");
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3359,6 +3375,7 @@ it.effect("promoting a queued /context moves it first and stops the running turn
       const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.userMessageId === MessageId.make("message:context"),
       )!;
+      const promotedStarting = yield* watchRunStarting(queuedRun.id);
       yield* orchestrator.dispatch({
         type: "queued-message.promote-to-steer",
         commandId: CommandId.make("promote"),
@@ -3366,6 +3383,8 @@ it.effect("promoting a queued /context moves it first and stops the running turn
         queuedRunId: queuedRun.id,
         targetRunId: started[0]!.runId,
       });
+      yield* worker.drain();
+      yield* Fiber.join(promotedStarting);
       yield* worker.drain();
 
       assert.deepEqual(steered, []);
@@ -3389,9 +3408,8 @@ it.effect("promoting a queued /context moves it first and stops the running turn
 
 it.effect("promoting a position-1 queued command stops the running turn and runs it next", () =>
   Effect.gen(function* () {
-    const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
-      "slash-promote-already-first",
-    );
+    const { started, steered, layer, startFirstTurn, send, read, watchRunStarting } =
+      yield* goalHarness("slash-promote-already-first");
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -3407,6 +3425,7 @@ it.effect("promoting a position-1 queued command stops the running turn and runs
       const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.userMessageId === MessageId.make("message:plan"),
       )!;
+      const promotedStarting = yield* watchRunStarting(queuedRun.id);
       yield* orchestrator.dispatch({
         type: "queued-message.promote-to-steer",
         commandId: CommandId.make("promote"),
@@ -3414,6 +3433,8 @@ it.effect("promoting a position-1 queued command stops the running turn and runs
         queuedRunId: queuedRun.id,
         targetRunId: started[0]!.runId,
       });
+      yield* worker.drain();
+      yield* Fiber.join(promotedStarting);
       yield* worker.drain();
 
       assert.deepEqual(steered, []);
@@ -3440,11 +3461,10 @@ it.effect(
   "promoting a message that needs its own turn stops the running turn and runs it next",
   () =>
     Effect.gen(function* () {
-      const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
-        "own-turn-promote",
-        undefined,
-        ({ text }) => Effect.succeed(text.includes("$aso")),
-      );
+      const { started, steered, layer, startFirstTurn, send, read, watchRunStarting } =
+        yield* goalHarness("own-turn-promote", undefined, ({ text }) =>
+          Effect.succeed(text.includes("$aso")),
+        );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -3454,6 +3474,7 @@ it.effect(
         const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.userMessageId === MessageId.make("message:skill"),
         )!;
+        const promotedStarting = yield* watchRunStarting(queuedRun.id);
         yield* orchestrator.dispatch({
           type: "queued-message.promote-to-steer",
           commandId: CommandId.make("promote"),
@@ -3461,6 +3482,8 @@ it.effect(
           queuedRunId: queuedRun.id,
           targetRunId: started[0]!.runId,
         });
+        yield* worker.drain();
+        yield* Fiber.join(promotedStarting);
         yield* worker.drain();
 
         assert.deepEqual(steered, []);
@@ -3670,9 +3693,8 @@ it.effect.each(["/compact", "/logout"] as const)(
   "promoting a queued %s stops the running turn and runs it next",
   (commandText) =>
     Effect.gen(function* () {
-      const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
-        `promote-maintenance-${commandText.slice(1)}`,
-      );
+      const { started, steered, layer, startFirstTurn, send, read, watchRunStarting } =
+        yield* goalHarness(`promote-maintenance-${commandText.slice(1)}`);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -3681,6 +3703,7 @@ it.effect.each(["/compact", "/logout"] as const)(
         const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.userMessageId === MessageId.make("message:maint"),
         )!;
+        const promotedStarting = yield* watchRunStarting(queuedRun.id);
         yield* orchestrator.dispatch({
           type: "queued-message.promote-to-steer",
           commandId: CommandId.make("promote"),
@@ -3688,6 +3711,8 @@ it.effect.each(["/compact", "/logout"] as const)(
           queuedRunId: queuedRun.id,
           targetRunId: started[0]!.runId,
         });
+        yield* worker.drain();
+        yield* Fiber.join(promotedStarting);
         yield* worker.drain();
 
         assert.deepEqual(steered, []);
