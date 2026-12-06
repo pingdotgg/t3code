@@ -49,7 +49,7 @@ interface UnsentReply {
   readonly edit?: { readonly id: string; readonly text: string } | null;
 }
 const NO_REPLY: UnsentReply = { text: "", open: false };
-// The diff viewer remounts a file's conversations when a push re-keys it, so replies live outside.
+// The diff viewer remounts a file's conversations when a push re-keys it, so drafts live outside.
 // A send that finishes after such a remount clears the reply the new card shows.
 const unsentReplies = new Map<string, UnsentReply>();
 const unsentReplyListeners = new Set<() => void>();
@@ -305,7 +305,9 @@ export function ReviewThreadCard({
             }
           : previous,
       );
-      setEdit(null);
+      // A remounted card may hold a newer draft than the one this save sent.
+      const current = unsentReplies.get(replyKey)?.edit;
+      if (current?.id === commentId && current.text === body) setEdit(null);
     }
   };
 
