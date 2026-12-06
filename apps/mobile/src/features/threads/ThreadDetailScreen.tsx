@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { useThreadBot } from "./useThreadBot";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -448,6 +449,7 @@ function ThreadDetailBody(
 ) {
   const gt = useGT();
   const messages = useMessages();
+  const bot = useThreadBot(props.selectedThread);
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs();
@@ -1986,7 +1988,9 @@ function ThreadDetailBody(
                             ? props.activePendingApproval.supportsFeedback
                               ? gt`Send feedback to decline this request`
                               : gt`Send a message to decline and redirect the agent`
-                            : gt`Ask anything`
+                            : bot !== null
+                              ? gt`Message ${{ name: bot.name }}`
+                              : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}

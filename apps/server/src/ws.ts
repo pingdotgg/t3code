@@ -1,5 +1,6 @@
 import {
   AgentToolsListError,
+  BotNotesError,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -133,6 +134,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
+import * as BotMemory from "./orchestration-v2/BotMemory.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
@@ -1619,6 +1621,7 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const botMemory = yield* BotMemory.BotMemoryService;
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
@@ -2332,6 +2335,7 @@ export const layerWsRpc = (
                         modelSelection: input.modelSelection,
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
+                        ...(input.botId === undefined ? {} : { botId: input.botId }),
                         workspaceStrategy,
                         ...(input.initialMessage === undefined
                           ? {}
@@ -3013,6 +3017,16 @@ export const layerWsRpc = (
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
             return ServerSettings.redactServerSettingsForClient(settings, settingsClient);
           }),
+        [WS_METHODS.serverGetBotNotes]: ({ botId }) =>
+          botMemory.read(botId).pipe(
+            Effect.map((notes) => ({ notes })),
+            Effect.mapError((error) => new BotNotesError({ message: error.message })),
+          ),
+        [WS_METHODS.serverSetBotNotes]: ({ botId, notes }) =>
+          botMemory.save(botId, notes).pipe(
+            Effect.as({}),
+            Effect.mapError((error) => new BotNotesError({ message: error.message })),
+          ),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
@@ -4008,6 +4022,7 @@ export const layer = Layer.unwrap(
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
+    const botMemory = yield* BotMemory.BotMemoryService;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -4107,6 +4122,7 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(Layer.succeed(BotMemory.BotMemoryService, botMemory)),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),

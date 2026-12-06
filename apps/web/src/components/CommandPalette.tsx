@@ -1774,7 +1774,7 @@ function OpenCommandPaletteDialog(props: {
       "url",
       "environment",
     ],
-    title: gt`Add project`,
+    title: gt`Add assignment`,
     icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     run: async () => {

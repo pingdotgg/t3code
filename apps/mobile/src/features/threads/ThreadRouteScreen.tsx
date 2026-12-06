@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
+import { useThreadBot } from "./useThreadBot";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
@@ -106,7 +107,10 @@ import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
@@ -590,17 +594,26 @@ function ThreadRouteHeader(
     readonly statusLabel: string | null;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
+    readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "botId">;
   },
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
+  const { project, statusLabel, environmentLabel, originLabel, thread, ...headerProps } = props;
+  const bot = useThreadBot(thread);
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
+  const botSubtitle = bot?.subtitle ?? "";
+  // A bot chat reads as a conversation with the bot, so its role or members stand in for the project.
   const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
-  return <ThreadHeader {...headerProps} subtitle={subtitle} />;
+    statusLabel ??
+    (botSubtitle !== ""
+      ? botSubtitle
+      : [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · "));
+  return (
+    <ThreadHeader {...headerProps} title={bot?.name ?? headerProps.title} subtitle={subtitle} />
+  );
 }
 
 function ThreadRouteContent(
@@ -1238,6 +1251,7 @@ function ThreadRouteContent(
         worktreePath: null,
         startFromOrigin: false,
         worktreeBranchName: "",
+        ...(selectedThread.botId === null ? {} : { botId: selectedThread.botId }),
       }),
     });
     localResendBusy.current = false;
@@ -1355,6 +1369,7 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
+              thread={selectedThread}
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}

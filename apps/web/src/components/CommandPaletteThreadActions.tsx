@@ -6,6 +6,7 @@ import {
   CopyIcon,
   FolderIcon,
   FolderPlusIcon,
+  FolderTreeIcon,
   GitBranchIcon,
   HashIcon,
   type LucideIcon,
@@ -36,6 +37,7 @@ const ICONS: Record<string, LucideIcon> = {
   copy: CopyIcon,
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,
+  "folder-tree": FolderTreeIcon,
   "git-branch": GitBranchIcon,
   hash: HashIcon,
   "mail-open": MailOpenIcon,
@@ -53,14 +55,12 @@ const ICONS: Record<string, LucideIcon> = {
 const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["rename", "project-settings"]);
 
 const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
-  settle: "thread.settle",
-  unsettle: "thread.settle",
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",
 };
 
-/** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
+/** The open thread's menu actions (pin, move to section, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;

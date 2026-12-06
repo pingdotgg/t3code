@@ -560,6 +560,7 @@ export type ActiveThreadListEntry = Pick<
   | "settledAt"
   | "snoozedUntil"
   | "updatedAt"
+  | "botId"
 >;
 
 export interface OlderSettledThreadsQuery {
@@ -1122,6 +1123,7 @@ export function applyToProjection(
     // Reordering and PR refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
     case "thread.tags-updated":
+    case "thread.bot-updated":
     case "thread.tool-overrides-updated":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
@@ -2100,6 +2102,7 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.botId == null ? {} : { botId: projection.thread.botId }),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -2409,6 +2412,7 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.botId == null ? {} : { botId: input.state.thread.botId }),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
@@ -2620,6 +2624,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.pin-reordered":
             case "thread.active-reordered":
             case "thread.tags-updated":
+            case "thread.bot-updated":
             case "thread.tool-overrides-updated":
             case "thread.visited":
             case "thread.marked-unread":
@@ -3515,6 +3520,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.pin-reordered" &&
             event.type !== "thread.active-reordered" &&
             event.type !== "thread.tags-updated" &&
+            event.type !== "thread.bot-updated" &&
             event.type !== "thread.tool-overrides-updated" &&
             event.type !== "thread.visited" &&
             event.type !== "thread.visit-recorded" &&
@@ -10426,6 +10432,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly settled_override: string | null;
         readonly settled_at: string | null;
         readonly snoozed_until: string | null;
+        readonly bot_id: unknown;
       }>`
         SELECT
           t.thread_id,
@@ -10442,7 +10449,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_extract(t.payload_json, '$.delegatedFrom.title') AS delegated_from_title,
           json_extract(t.payload_json, '$.settledOverride') AS settled_override,
           json_extract(t.payload_json, '$.settledAt') AS settled_at,
-          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+          json_extract(t.payload_json, '$.botId') AS bot_id
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL${projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`}
@@ -10471,6 +10479,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
+        botId: typeof row.bot_id === "string" ? row.bot_id : null,
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

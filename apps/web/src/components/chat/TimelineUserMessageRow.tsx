@@ -16,6 +16,8 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
+import { findThreadBot } from "@t3tools/client-runtime/state/bots";
+import { useEnvironmentBots } from "../../state/bots";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
@@ -548,7 +550,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
-  const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
+  const senderBot = findThreadBot(useEnvironmentBots(), {
+    environmentId: senderRef?.environmentId ?? ctx.activeThreadEnvironmentId,
+    botId: senderShell?.botId ?? null,
+  });
+  const senderTitle =
+    (senderBot && gt`Message from ${{ bot: senderBot.bot.name }}`) ||
+    senderShell?.title.trim() ||
+    row.message.linkedSender?.title.trim();
   const senderLabel =
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   // Only an environment this client is connected to can open the sender's thread there.

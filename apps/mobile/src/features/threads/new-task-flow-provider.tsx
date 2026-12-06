@@ -172,6 +172,8 @@ type NewTaskFlowContextValue = {
   readonly startFromOrigin: boolean;
   readonly pullRequestReference: string | undefined;
   readonly draftKey: string | null;
+  /** The bot whose chat this draft starts; null for an ordinary thread. */
+  readonly botId: string | null;
   readonly prompt: string;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly submitting: boolean;
@@ -858,6 +860,7 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(draft.botId === undefined ? {} : { botId: draft.botId }),
       },
       createdAt: metadata.createdAt,
     };
@@ -965,6 +968,7 @@ export function NewTaskFlowProvider(
     resolveWorkspaceSelection,
     startFromOrigin,
     draftKey: selectedProjectDraftKey,
+    botId: selectedProjectDraft.botId ?? null,
     pullRequestReference: selectedProjectDraft.workspaceSelection?.pullRequestReference,
     prompt,
     attachments,

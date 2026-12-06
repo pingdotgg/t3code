@@ -16,6 +16,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
 import { ThreadHeader } from "./ThreadHeader";
+import { useThreadBot } from "./useThreadBot";
 
 export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
@@ -25,6 +26,7 @@ export function DraftThreadHeader(props: {
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
+  const bot = useThreadBot(props.thread);
   const environmentId = props.thread.environmentId;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -50,8 +52,8 @@ export function DraftThreadHeader(props: {
   return (
     <ThreadHeader
       draft
-      title={gt`New thread`}
-      subtitle=""
+      title={bot?.name ?? gt`New thread`}
+      subtitle={bot?.subtitle ?? ""}
       hasThreadCwd={props.cwd !== null}
       cwd={props.cwd}
       inspectorMode={null}

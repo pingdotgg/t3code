@@ -28,6 +28,7 @@ import {
   type RuntimeRequestId,
   type ThreadId,
   type ThreadToolOverrides,
+  type BotId,
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
@@ -175,6 +176,10 @@ export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
 
+export interface SetThreadBotInput extends ThreadCommandInput {
+  readonly botId: BotId | null;
+}
+
 interface StartThreadBootstrap {
   readonly createThread?: {
     readonly projectId: ProjectId;
@@ -185,6 +190,8 @@ interface StartThreadBootstrap {
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly createdAt: string;
+    /** The bot whose chat the new thread is. */
+    readonly botId?: BotId;
   };
   readonly prepareWorktree?: {
     readonly requireWorktree?: boolean;
@@ -810,6 +817,17 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
   },
 );
 
+export const setThreadBot = Effect.fn("EnvironmentCommands.setThreadBot")(function* (
+  input: SetThreadBotInput,
+) {
+  return yield* dispatch({
+    type: "thread.bot.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    botId: input.botId,
+  });
+});
+
 export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadToolOverrides")(
   function* (input: SetThreadToolOverridesInput) {
     return yield* dispatch({
@@ -882,6 +900,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       modelSelection: input.modelSelection ?? thread.modelSelection,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
+      ...(bootstrap?.botId === undefined ? {} : { botId: bootstrap.botId }),
       workspaceStrategy,
       initialMessage: {
         messageId: input.message.messageId,

@@ -103,6 +103,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     buildOutgoingMessageContext,
     isCurrentSend,
     draftChangedDuringPreparation,
+    botId,
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
@@ -120,6 +121,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
+    readonly botId: string | undefined;
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
@@ -199,6 +201,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       branch,
                       worktreePath: null,
                       createdAt: createdAt,
+                      ...(botId === undefined ? {} : { botId }),
                     },
                     prepareWorktree: {
                       projectCwd: project.workspaceRoot,

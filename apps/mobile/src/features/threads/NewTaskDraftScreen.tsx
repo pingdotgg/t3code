@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
+import { useThreadBot } from "./useThreadBot";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
@@ -180,6 +181,9 @@ export function NewTaskDraftScreen(props: {
   const flowKey = newTaskFlowKey(currentRoute);
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
   const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
+  const bot = useThreadBot(
+    selectedProject && { environmentId: selectedProject.environmentId, botId: flow.botId },
+  );
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   useRememberThreadProject(
     selectedProject &&
@@ -752,8 +756,10 @@ export function NewTaskDraftScreen(props: {
             ? gt`Choose a base branch before creating a worktree.`
             : null
       : gt`Wait for shared content to finish importing.`;
+  // A filed bot's chats run in its folder's project.
+  const isProjectLocked = isComposerInteractionLocked || bot?.projectId != null;
   const chooseProject = () => {
-    if (isComposerInteractionLocked) {
+    if (isProjectLocked) {
       return;
     }
     promptInputRef.current?.blur();
@@ -803,7 +809,7 @@ export function NewTaskDraftScreen(props: {
           accessibilityHint={gt`Opens the project picker`}
           accessibilityLabel={gt`No project`}
           chevronDirection="right"
-          disabled={isComposerInteractionLocked}
+          disabled={isProjectLocked}
           icon="folder"
           label={gt`No project`}
           onPress={chooseProject}
@@ -826,7 +832,7 @@ export function NewTaskDraftScreen(props: {
             accessibilityHint={gt`Opens the project picker`}
             accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
             accessibilityRole="button"
-            disabled={isComposerInteractionLocked}
+            disabled={isProjectLocked}
             onPress={chooseProject}
             className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
           >
@@ -894,7 +900,7 @@ export function NewTaskDraftScreen(props: {
           accessibilityHint={gt`Opens the project picker`}
           accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
           chevronDirection="right"
-          disabled={isComposerInteractionLocked}
+          disabled={isProjectLocked}
           icon="folder"
           label={contextProjectLabel}
           maxWidth="100%"
@@ -1054,7 +1060,7 @@ export function NewTaskDraftScreen(props: {
               draftKey={flow.draftKey}
               value={flow.prompt}
               onChangeText={flow.setPrompt}
-              placeholder={gt`Ask anything`}
+              placeholder={bot !== null ? gt`Message ${{ name: bot.name }}` : gt`Ask anything`}
               multiline
               style={{ minHeight: 64 }}
             />
@@ -1074,6 +1080,7 @@ export function NewTaskDraftScreen(props: {
       branch: flow.selectedBranchName,
       worktreePath: flow.selectedWorktreePath,
       createdAt: creationMetadata.createdAt,
+      botId: flow.botId,
     },
     m,
   );

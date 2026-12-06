@@ -778,16 +778,11 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 thread={sample.thread}
                 variant="card"
                 layout={layout}
-                variantAction="settle"
-                settlementSupported
-                snoozeSupported
                 pinningSupported
                 multiplePullRequestsSupported={multiplePullRequestsSupported}
                 isPinned={sample.pinned}
                 dropVerb={null}
                 dragOverPinned={false}
-                sweepAction={null}
-                snoozeWakeLabelText={null}
                 wokeAt={sample.wokeAt}
                 isActive={sample.thread.id === selectedId}
                 isRouteThread={false}
@@ -816,11 +811,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 isRenaming={false}
                 renamingTitle=""
                 onContextMenu={noop}
-                onSettle={noop}
-                onActionSweepStart={noop}
-                onUnsettle={noop}
-                onSnooze={noop}
-                onUnsnooze={noop}
                 onUnpin={noop}
                 onAcknowledgeWoke={noop}
               />

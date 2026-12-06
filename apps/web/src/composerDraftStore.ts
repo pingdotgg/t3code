@@ -422,6 +422,7 @@ const PersistedDraftThreadState = Schema.Struct({
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
   worktreeRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
+  botId: Schema.optionalKey(Schema.String),
   promotedTo: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -527,6 +528,8 @@ export interface DraftSessionState {
    * until the user chooses, which leaves the choice to the server's default.
    */
   worktreeRepositories?: ReadonlyArray<string>;
+  /** The bot on this draft's environment whose chat the thread starts as. */
+  botId?: string;
   promotedTo?: ScopedThreadRef | null;
 }
 
@@ -601,6 +604,7 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      botId?: string | null;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -619,6 +623,7 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      botId?: string | null;
     },
   ) => void;
   setDraftThreadContext: (
@@ -637,6 +642,7 @@ interface ComposerDraftStoreState {
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       worktreeRepositories?: ReadonlyArray<string> | null;
+      botId?: string | null;
     },
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
@@ -1743,6 +1749,7 @@ function createDraftThreadState(
     environmentSelection?: "auto" | "manual";
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
+    botId?: string | null;
   },
 ): DraftThreadState {
   const projectChanged =
@@ -1803,6 +1810,7 @@ function createDraftThreadState(
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
+    ...withDraftBotId(resolveDraftBotId(existingThread, options?.botId, projectRef.environmentId)),
     promotedTo: null,
   };
 }
@@ -1814,6 +1822,20 @@ function worktreeRepositoriesEqual(
   if (left === right) return true;
   if (left === undefined || right === undefined || left.length !== right.length) return false;
   return left.every((path, index) => path === right[index]);
+}
+
+/** Bots belong to an environment, so a draft moving machine leaves its bot behind. */
+function resolveDraftBotId(
+  existing: DraftThreadState | undefined,
+  explicit: string | null | undefined,
+  environmentId: EnvironmentId,
+): string | undefined {
+  if (explicit !== undefined) return explicit ?? undefined;
+  return existing?.environmentId === environmentId ? existing.botId : undefined;
+}
+
+function withDraftBotId(botId: string | undefined): { botId?: string } {
+  return botId === undefined ? {} : { botId };
 }
 
 /** An explicit value wins; otherwise a checkout's pull request stays with its project. */
@@ -1866,6 +1888,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.workspaceExplicit === right.workspaceExplicit &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
+    left.botId === right.botId &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -2040,6 +2063,9 @@ function normalizePersistedDraftThreads(
             ? { loadBalancedEnvironmentId: null }
             : {}),
         ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
+        ...(typeof candidateDraftThread.botId === "string" && candidateDraftThread.botId.length > 0
+          ? { botId: candidateDraftThread.botId }
+          : {}),
         ...(Array.isArray(candidateDraftThread.worktreeRepositories)
           ? {
               worktreeRepositories: candidateDraftThread.worktreeRepositories.filter(
@@ -2831,6 +2857,7 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.checkoutPullRequest
       ? { checkoutPullRequest: persistedDraftThread.checkoutPullRequest }
       : {}),
+    ...(persistedDraftThread.botId ? { botId: persistedDraftThread.botId } : {}),
     ...(persistedDraftThread.worktreeRepositories
       ? { worktreeRepositories: persistedDraftThread.worktreeRepositories }
       : {}),
@@ -3132,6 +3159,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
+              ...withDraftBotId(
+                resolveDraftBotId(existing, options.botId, nextProjectRef.environmentId),
+              ),
               promotedTo: existing.promotedTo ?? null,
             };
             const isUnchanged =
@@ -3156,6 +3186,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextDraftThread.worktreeRepositories,
                 existing.worktreeRepositories,
               ) &&
+              nextDraftThread.botId === existing.botId &&
               scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
             if (isUnchanged) {
               return state;

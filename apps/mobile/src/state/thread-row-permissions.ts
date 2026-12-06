@@ -1,5 +1,4 @@
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import {
   AuthOrchestrationOperateScope,
   type AuthSessionState,
@@ -13,14 +12,12 @@ import { canShareWithGuest } from "../features/threads/guestShareAvailability";
 
 export interface ThreadRowPermissions {
   readonly canOperateThread: boolean;
-  readonly triageOnly: boolean;
   readonly canShareWithGuest: boolean;
   readonly canMoveThreads: boolean;
 }
 
 export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
   canOperateThread: false,
-  triageOnly: true,
   canShareWithGuest: false,
   canMoveThreads: false,
 };
@@ -28,7 +25,6 @@ export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
 function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions): boolean {
   return (
     left.canOperateThread === right.canOperateThread &&
-    left.triageOnly === right.triageOnly &&
     left.canShareWithGuest === right.canShareWithGuest &&
     left.canMoveThreads === right.canMoveThreads
   );
@@ -61,12 +57,8 @@ export function createThreadRowPermissionsAtom(input: {
       const session = get(input.sessionStateAtom(environmentId));
       const config = configs.get(environmentId);
       const canOperateThread = sessionHasOperateScope(session);
-      // Until the host answers, only settle, snooze and their undo are offered: they can queue.
-      const triageOnly =
-        !sessionDeniesScope(session, AuthOrchestrationOperateScope) && !canOperateThread;
       const computed: ThreadRowPermissions = {
         canOperateThread,
-        triageOnly,
         canShareWithGuest: canShareWithGuest(
           get(input.guestSharePermissionAtom(environmentId)),
           config,

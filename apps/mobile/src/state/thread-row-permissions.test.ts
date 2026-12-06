@@ -42,7 +42,7 @@ function serverConfig(options: {
 }
 
 describe("createThreadRowPermissionsAtom", () => {
-  it("derives operate, triage, guest-share, and move permissions with structural stability", () => {
+  it("derives operate, guest-share, and move permissions with structural stability", () => {
     const registry = AtomRegistry.make();
     const environmentIds = Atom.make<ReadonlyArray<EnvironmentId>>([ENV_A, ENV_B]);
     const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(new Map());
@@ -89,18 +89,16 @@ describe("createThreadRowPermissionsAtom", () => {
     expect(granted).not.toBe(initial);
     expect(granted.get(ENV_A)).toEqual({
       canOperateThread: true,
-      triageOnly: false,
       canShareWithGuest: true,
       canMoveThreads: true,
     });
     expect(granted.get(ENV_B)).toBe(previousB);
 
-    // Denying operate on ENV_B clears triageOnly (host answered without the scope).
+    // Denying operate on ENV_B keeps every permission off.
     registry.set(sessionB, AsyncResult.success(sessionState([])));
     const deniedB = registry.get(permissionsAtom);
     expect(deniedB.get(ENV_B)).toEqual({
       canOperateThread: false,
-      triageOnly: false,
       canShareWithGuest: false,
       canMoveThreads: false,
     });

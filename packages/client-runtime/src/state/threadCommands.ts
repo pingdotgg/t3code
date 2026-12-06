@@ -55,6 +55,7 @@ import {
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadToolOverrides,
+  setThreadBot,
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
@@ -431,6 +432,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    setBot: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-bot",
+      execute: withShellReceipt(setThreadBot),
+      scheduler,
+      concurrency,
+    }),
     startTurn: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:start-turn",
       execute: startThreadTurn,
@@ -712,6 +719,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderActive: optimistic.wrap(commands.reorderActive, (thread, input) => ({
       ...thread,
       activeOrderKey: input.orderKey,
+    })),
+    setBot: optimistic.wrap(commands.setBot, (thread, input) => ({
+      ...thread,
+      botId: input.botId,
     })),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({

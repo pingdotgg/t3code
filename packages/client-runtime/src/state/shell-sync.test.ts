@@ -920,10 +920,9 @@ describe("environment shell synchronization", () => {
       expect(yield* Queue.take(subscribeInputs)).toMatchObject({
         afterSequence: 1,
         omitIdleSubagents: true,
-        omitOlderSettled: true,
       });
       expect(yield* Ref.get(loadOptions)).toEqual([
-        { omitIdleSubagents: true, omitOlderSettled: true },
+        { omitIdleSubagents: true, omitOlderSettled: false },
       ]);
       const loaded = Option.getOrThrow(yield* stateWhere((state) => state.generation > 0));
       expect(loaded.removedAt.size).toBe(0);
@@ -959,7 +958,6 @@ describe("environment shell synchronization", () => {
       expect(yield* Queue.take(subscribeInputs)).toMatchObject({
         afterSequence: 5,
         omitIdleSubagents: true,
-        omitOlderSettled: true,
       });
       expect(yield* Ref.get(loadOptions)).toHaveLength(1);
 
@@ -1202,7 +1200,8 @@ describe("environment shell cold start", () => {
     shellOlderSettled: true,
     environment: { serverVersion: "1.0.0" },
   };
-  const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true };
+  // Older settled threads stay in the shell: sections list them, and nothing pages them in.
+  const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: false };
 
   const makeColdStart = Effect.fn("test.makeColdStartShell")(function* (
     origin: Persistence.ShellCacheOrigin | undefined,
@@ -1673,7 +1672,7 @@ describe("environment shell cold start", () => {
       yield* Deferred.await(claimed);
       yield* TestClock.adjust("30 millis");
       const first = yield* Queue.take(h.subscriptions);
-      expect(first.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
+      expect(first.input).toEqual({ omitIdleSubagents: true, requestCompletionMarker: true });
       yield* Queue.offerAll(first.events, [
         { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + 1 } },
         { kind: "synchronized" },
@@ -1939,7 +1938,7 @@ describe("environment shell cold start", () => {
         const wrongConfig = yield* Deferred.make<never>();
         const wrong = yield* makeOpeningHarness(Deferred.await(wrongConfig) as never);
         const wrongSub = yield* Queue.take(wrong.subscriptions);
-        expect(wrongSub.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
+        expect(wrongSub.input).toEqual({ omitIdleSubagents: true, requestCompletionMarker: true });
         yield* Queue.offerAll(wrongSub.events, [
           { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 99 } },
           { kind: "synchronized" },
@@ -1994,7 +1993,7 @@ describe("environment shell cold start", () => {
         const lateMismatchConfig = yield* Deferred.make<never>();
         const lateMismatch = yield* makeOpeningHarness(Deferred.await(lateMismatchConfig) as never);
         const firstSub = yield* Queue.take(lateMismatch.subscriptions);
-        expect(firstSub.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
+        expect(firstSub.input).toEqual({ omitIdleSubagents: true, requestCompletionMarker: true });
         yield* Queue.offerAll(firstSub.events, [
           { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 55 } },
           { kind: "synchronized" },

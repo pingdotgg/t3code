@@ -57,6 +57,8 @@ interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  /** Set in a bot's chat: its role, shown after the bot's name. */
+  activeBotSubtitle?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
@@ -82,6 +84,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  activeBotSubtitle,
   isServerThread,
   activeProject,
   parentThreadLink,
@@ -383,6 +386,11 @@ export const ChatHeader = memo(function ChatHeader({
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
+              {activeBotSubtitle ? (
+                <span className="min-w-0 truncate text-sm text-muted-foreground">
+                  · {activeBotSubtitle}
+                </span>
+              ) : null}
               <ChevronDownIcon
                 aria-hidden
                 data-thread-title-chevron
@@ -394,13 +402,18 @@ export const ChatHeader = memo(function ChatHeader({
               render={
                 <h2
                   aria-label={activeThreadTitle}
-                  className="min-w-0 flex-1"
+                  className="flex min-w-0 flex-1 items-center gap-1"
                   dir={textDirection(activeThreadTitle)}
                 />
               }
               label={activeThreadTitle}
             >
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+              {activeBotSubtitle ? (
+                <span className="min-w-0 truncate text-sm text-muted-foreground">
+                  · {activeBotSubtitle}
+                </span>
+              ) : null}
             </SharedTooltipTrigger>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (

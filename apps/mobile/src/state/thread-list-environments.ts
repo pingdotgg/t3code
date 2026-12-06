@@ -1,4 +1,9 @@
 import {
+  collectEnvironmentBots,
+  type EnvironmentBot,
+  type EnvironmentBotFolder,
+} from "@t3tools/client-runtime/state/bots";
+import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -11,8 +16,6 @@ export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
 >;
-
-const capabilityKeys = ["threadAutoSettleOptOut"] as const;
 
 function selectEnvironment(config: ServerConfig, isConnected: boolean) {
   return {
@@ -28,8 +31,8 @@ function selectEnvironment(config: ServerConfig, isConnected: boolean) {
       }),
     ),
     machineKind: resolveEnvironmentMachineKind(config),
-    capabilities: config.environment.capabilities,
-    snoozePresets: config.settings.snoozePresets,
+    bots: config.settings.bots,
+    botFolders: config.settings.botFolders,
   };
 }
 
@@ -55,36 +58,67 @@ function sameProviders(
   );
 }
 
-function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnvironment>) {
+// Rows and chat headers select the bot list, so it keeps its identity while no bot changed.
+function sameBots(left: readonly EnvironmentBot[], right: readonly EnvironmentBot[]) {
+  return (
+    left.length === right.length &&
+    left.every((entry, index) => {
+      const other = right[index]!;
+      return (
+        entry.key === other.key && entry.bot === other.bot && entry.projectId === other.projectId
+      );
+    })
+  );
+}
+
+function sameBotFolders(
+  left: readonly EnvironmentBotFolder[],
+  right: readonly EnvironmentBotFolder[],
+) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (entry, index) => entry.key === right[index]!.key && entry.folder === right[index]!.folder,
+    )
+  );
+}
+
+function collectEnvironments(
+  environments: ReadonlyMap<EnvironmentId, ListEnvironment>,
+  previous: {
+    readonly bots: readonly EnvironmentBot[];
+    readonly botFolders: readonly EnvironmentBotFolder[];
+  },
+) {
   const providersByEnvironmentId = new Map<EnvironmentId, ReadonlyArray<ThreadListProvider>>();
   const machineByEnvironmentId = new Map<EnvironmentId, EnvironmentMachineKind>();
   // Every protocol-2 server supports these thread actions; they only wait for its config.
   const loadedEnvironmentIds = new Set<EnvironmentId>();
-  const autoSettleOptOutEnvironmentIds = new Set<EnvironmentId>();
   const reorderableEnvironmentIds = new Set<EnvironmentId>();
-  const snoozePresetsByEnvironmentId = new Map<EnvironmentId, ListEnvironment["snoozePresets"]>();
-  for (const [
-    id,
-    { providers, machineKind, capabilities, isConnected, snoozePresets },
-  ] of environments) {
-    providersByEnvironmentId.set(id, providers);
-    snoozePresetsByEnvironmentId.set(id, snoozePresets);
-    machineByEnvironmentId.set(id, machineKind);
+  const bots: EnvironmentBot[] = [];
+  const botFolders: EnvironmentBotFolder[] = [];
+  for (const [id, environment] of environments) {
+    providersByEnvironmentId.set(id, environment.providers);
+    machineByEnvironmentId.set(id, environment.machineKind);
+    const collected = collectEnvironmentBots(id, {
+      bots: environment.bots,
+      botFolders: environment.botFolders,
+    });
+    bots.push(...collected.bots);
+    botFolders.push(...collected.folders);
     loadedEnvironmentIds.add(id);
-    if (capabilities.threadAutoSettleOptOut === true) autoSettleOptOutEnvironmentIds.add(id);
-    if (isConnected) reorderableEnvironmentIds.add(id);
+    if (environment.isConnected) reorderableEnvironmentIds.add(id);
   }
   return {
     providersByEnvironmentId,
     machineByEnvironmentId,
-    settlementEnvironmentIds: loadedEnvironmentIds,
-    snoozeEnvironmentIds: loadedEnvironmentIds,
     pinningEnvironmentIds: loadedEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
     pinReorderEnvironmentIds: reorderableEnvironmentIds,
-    activeReorderEnvironmentIds: reorderableEnvironmentIds,
     titleRegenerationEnvironmentIds: loadedEnvironmentIds,
-    snoozePresetsByEnvironmentId,
+    /** Every environment's bots: environments in config order, each in settings order. */
+    bots: sameBots(previous.bots, bots) ? previous.bots : bots,
+    /** Every environment's bot folders, ordered like `bots`. */
+    botFolders: sameBotFolders(previous.botFolders, botFolders) ? previous.botFolders : botFolders,
   };
 }
 
@@ -93,7 +127,7 @@ export function createThreadListEnvironmentsAtom(
   connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>,
 ) {
   let previous = new Map<EnvironmentId, ListEnvironment>();
-  let result = collectEnvironments(previous);
+  let result = collectEnvironments(previous, { bots: [], botFolders: [] });
   return Atom.make((get) => {
     const configs = get(configsAtom);
     const connectedEnvironmentIds = new Set(get(connectedEnvironmentIdsAtom));
@@ -105,24 +139,25 @@ export function createThreadListEnvironmentsAtom(
       if (prior && sameProviders(prior.providers, selected.providers)) {
         selected.providers = prior.providers;
       }
-      if (prior && JSON.stringify(prior.snoozePresets) === JSON.stringify(selected.snoozePresets)) {
-        selected.snoozePresets = prior.snoozePresets;
+      if (prior && JSON.stringify(prior.bots) === JSON.stringify(selected.bots)) {
+        selected.bots = prior.bots;
+      }
+      if (prior && JSON.stringify(prior.botFolders) === JSON.stringify(selected.botFolders)) {
+        selected.botFolders = prior.botFolders;
       }
       const unchanged =
         prior &&
         prior.providers === selected.providers &&
         prior.machineKind === selected.machineKind &&
         prior.isConnected === selected.isConnected &&
-        prior.snoozePresets === selected.snoozePresets &&
-        capabilityKeys.every(
-          (key) => (prior.capabilities[key] === true) === (selected.capabilities[key] === true),
-        );
+        prior.bots === selected.bots &&
+        prior.botFolders === selected.botFolders;
       next.set(id, unchanged ? prior : selected);
       if (!unchanged) changed = true;
     }
     if (changed) {
       previous = next;
-      result = collectEnvironments(next);
+      result = collectEnvironments(next, result);
     }
     return result;
   }).pipe(Atom.withLabel("thread-list-environments"));

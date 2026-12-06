@@ -31,6 +31,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
+  type Bots,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -107,7 +108,10 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   Layer.mergeAll(
     Path.layer,
     NodeCrypto.layer,
@@ -115,7 +119,7 @@ const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
       worktreesDir,
       stateDir: "/tmp/provider-turn-start-state",
     } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest(settings),
   );
 
 function startWithMissingWorktree(
@@ -707,6 +711,8 @@ function makeLocalCommandHarness(input: {
   readonly worktreePath?: string;
   readonly worktreesDir?: string;
   readonly workspaceRoot?: string;
+  readonly bots?: Bots;
+  readonly botId?: string;
   readonly gitWorkflow?: GitWorkflow.GitWorkflowService["Service"];
   readonly fileSystem?: FileSystem.FileSystem;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
@@ -829,6 +835,7 @@ function makeLocalCommandHarness(input: {
       branch: input.worktreePath === undefined ? null : "feature/restore",
       worktreePath: input.worktreePath ?? null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      ...(input.botId === undefined ? {} : { botId: input.botId }),
     } as OrchestrationV2ThreadProjection["thread"],
     runs: [
       ...(input.previousNativeSession
@@ -1618,7 +1625,10 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(
+          input.worktreesDir,
+          input.bots === undefined ? {} : { bots: input.bots },
+        ),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -2930,6 +2940,36 @@ effectIt.effect.each([
       },
     );
     expect(source).toBe(input.source);
+  }),
+);
+
+const rex = { id: "rex", name: "Rex", role: "backend engineer", section: "Backend" };
+
+effectIt.effect("introduces the chat's bot before the user's message", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Add a health endpoint",
+      bots: [rex],
+      botId: "rex",
+      sideChat: { contextRun: "delivered" },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      "You are Rex, the user's backend engineer. This is your ongoing chat with them. When another bot messages you, reply in its thread with `t3_thread_send` once you finish. Read your notes from earlier chats with `t3_bot_notes` when this work may build on them, and save what a later chat should know.\n\nUser message:\nAdd a health endpoint",
+    );
+  }),
+);
+
+effectIt.effect("sends no bot introduction when the thread's bot was deleted", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Add a health endpoint",
+      bots: [rex],
+      botId: "removed",
+      sideChat: { contextRun: "delivered" },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("Add a health endpoint");
   }),
 );
 

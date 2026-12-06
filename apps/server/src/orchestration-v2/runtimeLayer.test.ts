@@ -4153,6 +4153,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         DateTime.toEpochMillis(untaggedShell.updatedAt),
       );
 
+      for (const [step, botId] of [
+        ["join", "email"],
+        ["move", "backend"],
+        ["unsorted", null],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.bot.set",
+          commandId: CommandId.make(`runtime-layer-lifecycle-bot-${step}`),
+          threadId,
+          botId,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.botId ?? null,
+          botId,
+          step,
+        );
+        assert.equal(shellOf(yield* orchestrator.getShellSnapshot()).botId ?? null, botId);
+      }
+      // Like tags, a bot handoff keeps the thread's place in thread lists.
+      assert.equal(
+        DateTime.toEpochMillis(shellOf(yield* orchestrator.getShellSnapshot()).updatedAt),
+        DateTime.toEpochMillis(untaggedShell.updatedAt),
+      );
+
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
         .dispatch({

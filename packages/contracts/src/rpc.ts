@@ -501,6 +501,7 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
+import { BotId, BotNotes, BotNotesError } from "./bots.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
@@ -635,6 +636,8 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
+  serverGetBotNotes: "server.getBotNotes",
+  serverSetBotNotes: "server.setBotNotes",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1129,6 +1132,19 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   }),
   success: ServerSettings,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetBotNotesRpc = Rpc.make(WS_METHODS.serverGetBotNotes, {
+  payload: Schema.Struct({ botId: BotId }),
+  success: Schema.Struct({ notes: BotNotes }),
+  error: Schema.Union([BotNotesError, EnvironmentAuthorizationError]),
+});
+
+/** Empty notes clear them. */
+const WsServerSetBotNotesRpc = Rpc.make(WS_METHODS.serverSetBotNotes, {
+  payload: Schema.Struct({ botId: BotId, notes: BotNotes }),
+  success: Schema.Struct({}),
+  error: Schema.Union([BotNotesError, EnvironmentAuthorizationError]),
 });
 
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
@@ -2652,6 +2668,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsServerGetBotNotesRpc,
+  WsServerSetBotNotesRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

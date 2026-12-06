@@ -23,6 +23,7 @@ export function draftThreadShell(
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly createdAt: string;
+    readonly botId?: string | null;
   },
   resolve: MessageResolver = m,
 ) {
@@ -66,5 +67,6 @@ export function draftThreadShell(
     pinOrderKey: null,
     activeOrderKey: null,
     deletedAt: null,
+    botId: input.botId ?? null,
   });
 }

@@ -36,6 +36,7 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { BotFolders, Bots } from "./bots.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1693,6 +1694,10 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** The bots and group chats the user talks to, in sidebar order. */
+  bots: Bots.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Folders that hold bots inside projects, in sidebar order. */
+  botFolders: BotFolders.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2093,6 +2098,10 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  /** Replaces the whole list. */
+  bots: Schema.optionalKey(Bots),
+  /** Replaces the whole list. */
+  botFolders: Schema.optionalKey(BotFolders),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

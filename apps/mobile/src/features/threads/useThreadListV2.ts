@@ -1,18 +1,19 @@
-import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
+import {
+  resolveBotChats,
+  type EnvironmentBot,
+  type EnvironmentBotFolder,
+} from "@t3tools/client-runtime/state/bots";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { useLocale, useMessages } from "gt-react-native";
-import { useMemo, useSyncExternalStore } from "react";
+import { useMessages } from "gt-react-native";
+import { useMemo } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
-import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
-  resolveThreadListV2SnoozePresetsByEnvironment,
-  threadListInboxReturns,
+  listThreadListV2Bots,
   threadListV2LayoutTime,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
@@ -29,40 +30,11 @@ function useKeySet(newlineSeparatedKeys: string): ReadonlySet<string> {
   );
 }
 
-export function useThreadListV2SnoozePresets(
-  settings: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
-  now: string,
-) {
-  const resolve = useMessages();
-  const locale = useLocale();
-  const minute = threadListMinute(now);
-  const presetsByEnvironment = useMemo(
-    () => resolveThreadListV2SnoozePresetsByEnvironment(settings, minute, resolve, locale),
-    [settings, minute, resolve, locale],
-  );
-  return { locale, presetsByEnvironment };
-}
-
-function threadListMinute(now: string) {
-  return `${now.slice(0, 16)}:00.000Z`;
-}
-
 type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
 
 /**
- * The React Compiler drops unread dependencies, so pass the expired-grace version through
- * this call to keep inbox updates tied to its subscription.
- */
-function observeInbox(
-  threads: Parameters<typeof threadListInboxReturns.observe>[0],
-  _expiredGraceVersion: number,
-) {
-  return threadListInboxReturns.observe(threads);
-}
-
-/**
- * Shelf callbacks prevent compiler caching across the whole derivation, so each stage keeps
- * its own memo boundary to preserve the list's identity during unrelated navigation renders.
+ * Each stage keeps its own memo boundary to preserve the list's identity during unrelated
+ * navigation renders.
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
@@ -72,121 +44,49 @@ export function useThreadListV2(input: {
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
   readonly searchMatches: ReadonlyMap<string, unknown>;
-  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly bots: readonly EnvironmentBot[];
+  readonly botFolders: readonly EnvironmentBotFolder[];
+  /** Assignment headings over bot folders, by scoped project key. */
+  readonly projectTitles: ReadonlyMap<string, string>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
-  readonly settledLimit: number;
   readonly now: string;
   readonly pendingOrder: LayoutInput["pendingOrder"];
-  readonly shelfPreferencesLoaded: boolean;
-  readonly workingShelfEnabled: boolean;
-  readonly workingShelfExpanded: boolean;
-  readonly snoozedShelfExpanded: boolean;
-  readonly settledShelfExpanded: boolean;
-  readonly selectedThreadKey: string | null;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
-  const { threads, workingShelfEnabled } = input;
+  const { threads } = input;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
   );
-  // A thread can stop working when the threads change, or when its exit grace expires.
-  const inboxVersion = useSyncExternalStore(
-    threadListInboxReturns.subscribe,
-    threadListInboxReturns.getSnapshot,
-  );
-  const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, inboxVersion],
-  );
-  // Compute move availability per section; per-row planning is quadratic.
-  const moveAvailability = useMemo(() => {
-    const sectionAvailability = (section: "pinned" | "active") =>
+  // Only pinned threads reorder; per-row planning is quadratic, so plan the section once.
+  const moveAvailability = useMemo(
+    () =>
       computeThreadMoveAvailability({
         allThreads: threads,
-        section,
+        section: "pinned",
         pendingOrder: input.pendingOrder,
-        reorderableEnvironmentIds:
-          section === "pinned" ? input.pinReorderEnvironmentIds : input.activeReorderEnvironmentIds,
+        reorderableEnvironmentIds: input.pinReorderEnvironmentIds,
         ordered: getThreadListV2OrderedSection({
           threads,
-          section,
+          section: "pinned",
           pendingOrder: input.pendingOrder,
-          now: layoutTime,
-          settlementEnvironmentIds: input.settlementEnvironmentIds,
-          snoozeEnvironmentIds: input.snoozeEnvironmentIds,
-          queuedThreadKeys: input.queuedThreadKeys,
         }),
-      });
-    return new Map([
-      ...sectionAvailability("pinned"),
-      ...(workingShelfEnabled ? [] : sectionAvailability("active")),
-    ]);
-  }, [
-    threads,
-    input.pendingOrder,
-    input.pinReorderEnvironmentIds,
-    input.activeReorderEnvironmentIds,
-    layoutTime,
-    input.settlementEnvironmentIds,
-    input.snoozeEnvironmentIds,
-    input.queuedThreadKeys,
-    workingShelfEnabled,
-  ]);
-  // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
-  const scopes = useMemo(
-    () =>
-      olderSettledScopes({
-        environmentId: input.environmentId,
-        projectRefs: input.projectRefs,
-        settlementEnvironmentIds: input.settlementEnvironmentIds,
       }),
-    [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
+    [threads, input.pendingOrder, input.pinReorderEnvironmentIds],
   );
-  const olderSettledShelf = useOlderSettledShelf({
-    scopes,
-    expanded: input.settledShelfExpanded,
-    // A search lists only matches, so the shelf would page forever; loaded pages stay.
-    visibleCount: input.searchQuery.trim().length === 0 ? input.settledLimit : 0,
-  });
-  const { isListed, unloadedCount } = olderSettledShelf;
   const layout = useMemo(
     () =>
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
+        threads,
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
-        settlementEnvironmentIds: input.settlementEnvironmentIds,
-        snoozeEnvironmentIds: input.snoozeEnvironmentIds,
-        queuedThreadKeys: input.queuedThreadKeys,
-        settledLimit: input.settledLimit,
+        bots: input.bots,
         now: layoutTime,
-        workingShelfEnabled,
-        workingShelfExpanded: input.workingShelfExpanded,
-        inboxReturnAt: inbox.returnedAt,
-        isWorking: inbox.isWorking,
-        snoozedShelfExpanded: input.snoozedShelfExpanded,
-        settledShelfExpanded: input.settledShelfExpanded,
-        selectedThreadKey: input.selectedThreadKey,
-        isListedSettled: isListed,
-        unloadedSettledCount: unloadedCount(
-          threads.filter(
-            (thread) =>
-              thread.archivedAt === null &&
-              scopes.some(
-                (scope) =>
-                  scope.environmentId === thread.environmentId &&
-                  (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
-              ),
-          ),
-        ),
       }),
     [
       input.pendingOrder,
@@ -195,24 +95,10 @@ export function useThreadListV2(input: {
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
-      input.settlementEnvironmentIds,
-      input.snoozeEnvironmentIds,
-      input.queuedThreadKeys,
-      input.settledLimit,
+      input.bots,
       layoutTime,
-      workingShelfEnabled,
-      input.workingShelfExpanded,
-      inbox.returnedAt,
-      inbox.isWorking,
-      input.snoozedShelfExpanded,
-      input.settledShelfExpanded,
-      input.selectedThreadKey,
-      isListed,
-      unloadedCount,
-      scopes,
     ],
   );
-  useOlderSettledShelfGrowth(olderSettledShelf, layout.listedSettledThreads);
   const contentOnlyThreadKeys = useKeySet([...layout.contentOnlyThreadKeys].sort().join("\n"));
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
@@ -232,57 +118,49 @@ export function useThreadListV2(input: {
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
   }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
+  const bots = useMemo(
+    () =>
+      listThreadListV2Bots({
+        bots: input.bots,
+        folders: input.botFolders,
+        environmentId: input.environmentId,
+        projectRefs: input.projectRefs,
+        projectTitles: input.projectTitles,
+        searchQuery: input.searchQuery,
+      }),
+    [
+      input.bots,
+      input.botFolders,
+      input.environmentId,
+      input.projectRefs,
+      input.projectTitles,
+      input.searchQuery,
+    ],
+  );
+  const botChats = useMemo(() => resolveBotChats(threads), [threads]);
   const items = useMemo(
     () =>
       buildThreadListV2ListItems({
         items: layout.items,
+        groups: layout.groups,
+        bots,
+        botChats,
         pendingTasks,
-        workingCount: layout.workingCount,
-        workingShelfExpanded: input.workingShelfExpanded,
-        workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
-        snoozedCount: layout.snoozedCount,
-        snoozedShelfExpanded: input.snoozedShelfExpanded,
-        snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
-        settledCount: layout.settledCount,
-        settledShelfExpanded: input.settledShelfExpanded,
-        settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
-        snoozeLabelNow: threadListMinute(input.now),
-        snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
         moveAvailability,
-        shelfPreferencesLoading: !input.shelfPreferencesLoaded,
+        now: input.now,
         resolve: messages,
       }),
     [
       layout,
+      bots,
+      botChats,
       pendingTasks,
-      input.workingShelfExpanded,
-      input.snoozedShelfExpanded,
-      input.settledShelfExpanded,
-      input.now,
-      input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
       moveAvailability,
-      input.shelfPreferencesLoaded,
+      input.now,
       messages,
     ],
   );
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
-}
-
-/** The list's scope per environment: its projects there, or every project. */
-function olderSettledScopes(input: {
-  readonly environmentId: EnvironmentId | null;
-  readonly projectRefs: LayoutInput["projectRefs"];
-  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-}): ReadonlyArray<OlderSettledScope> {
-  const environmentIds =
-    input.environmentId === null ? [...input.settlementEnvironmentIds] : [input.environmentId];
-  return environmentIds.flatMap((environmentId): ReadonlyArray<OlderSettledScope> => {
-    if (input.projectRefs == null) return [{ environmentId, projectIds: null }];
-    const projectIds = input.projectRefs.flatMap((ref) =>
-      ref.environmentId === environmentId ? [ref.projectId] : [],
-    );
-    return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
-  });
+  return { layout, items, contentOnlyThreadKeys };
 }

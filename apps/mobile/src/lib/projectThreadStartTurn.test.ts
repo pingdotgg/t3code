@@ -71,6 +71,33 @@ describe("project thread title", () => {
     expect(relaunched.message.attachments).toEqual(uploadedAttachments);
   });
 
+  it("starts a bot's chat only when the spec names a bot", () => {
+    const spec = {
+      projectId: ProjectId.make("project"),
+      projectCwd: "/workspace",
+      threadId: "thread",
+      commandId: "command",
+      messageId: "message",
+      createdAt: "2026-09-04T00:00:00Z",
+      text: "hello",
+      uploadedAttachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceMode: "local",
+      branch: null,
+      worktreePath: null,
+      startFromOrigin: false,
+      worktreeBranchName: "unused",
+    } satisfies ProjectThreadStartTurnSpec;
+    expect(buildProjectThreadStartTurnInput(spec).bootstrap.createThread).not.toHaveProperty(
+      "botId",
+    );
+    expect(
+      buildProjectThreadStartTurnInput({ ...spec, botId: "reviewer" }).bootstrap.createThread,
+    ).toMatchObject({ botId: "reviewer" });
+  });
+
   it("starts a worktree of a plain project folder from each repository's default branch", () => {
     const input = buildProjectThreadStartTurnInput({
       projectId: ProjectId.make("project"),

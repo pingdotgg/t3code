@@ -2288,6 +2288,22 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
   });
 
+  it("keeps a new-task draft's bot within its environment only", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const key = createNewTaskDraft({ environmentId, projectId: ProjectId.make("project-1") });
+    setComposerDraftText(key, "hello");
+    updateComposerDraftSettings(key, { botId: "reviewer" });
+
+    retargetNewTaskDraft(key, { environmentId, projectId: ProjectId.make("project-2") });
+    expect(getComposerDraftSnapshot(key).botId).toBe("reviewer");
+
+    retargetNewTaskDraft(key, {
+      environmentId: EnvironmentId.make("environment-2"),
+      projectId: ProjectId.make("project-3"),
+    });
+    expect(getComposerDraftSnapshot(key).botId).toBeUndefined();
+  });
+
   it("retargets a saved new-task draft only after drafts load", async () => {
     const from = {
       environmentId: EnvironmentId.make("environment-1"),

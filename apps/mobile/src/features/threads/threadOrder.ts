@@ -5,18 +5,14 @@ import {
   pinOrderKeyBetween,
   planPinnedReorder,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
-
-import { m, type MessageResolver } from "../../i18n/messages";
 
 export type ThreadMoveDestination =
   | "up"
   | "down"
   | {
       readonly targetId: string | null;
-      readonly section?: "pinned" | "active" | "settled";
+      readonly section?: "pinned" | "active";
       readonly placement: "before" | "after";
     };
 
@@ -25,7 +21,6 @@ export function threadOrderAfterMove(
   movedId: string,
   destination: ThreadMoveDestination,
 ): string[] | null {
-  if (typeof destination === "object" && destination.section === "settled") return null;
   const from = orderedIds.indexOf(movedId);
   if (from < 0 && (typeof destination === "string" || destination.section === undefined))
     return null;
@@ -279,35 +274,4 @@ export function applyPendingThreadOrder<T extends OrderRow>(
   return [...rows].sort(
     (left, right) => (rank.get(rowId(left)) ?? Infinity) - (rank.get(rowId(right)) ?? Infinity),
   );
-}
-
-export function threadDropLifecycle(
-  thread: EnvironmentThreadShell,
-  section: "pinned" | "active",
-  now: string,
-) {
-  if (section === "pinned") return { pin: true, unpin: false, unsettle: false, unsnooze: false };
-  return {
-    pin: false,
-    unpin: thread.pinnedAt != null,
-    unsettle: thread.settledOverride === "settled",
-    unsnooze: effectiveSnoozed(thread, { now }),
-  };
-}
-
-export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";
-
-export function threadDragAction(
-  source: ThreadDragSection,
-  destination: ThreadDragSection,
-  resolve: MessageResolver = m,
-) {
-  if (destination === "snoozed") return null;
-  if (destination === "settled")
-    return source === "settled" ? null : resolve(msg({ context: "verb, thread action" })`Settle`);
-  if (source === destination) return resolve(msg({ context: "verb, thread action" })`Reorder`);
-  if (destination === "pinned") return resolve(msg({ context: "verb, thread action" })`Pin`);
-  if (source === "pinned") return resolve(msg({ context: "verb, thread action" })`Unpin`);
-  if (source === "settled") return resolve(msg({ context: "verb, thread action" })`Unsettle`);
-  return resolve(msg({ context: "verb, thread action" })`Unsnooze`);
 }

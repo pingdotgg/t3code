@@ -1699,6 +1699,18 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetProviderRuntimeModeLimits,
       staleTimeMs: 5_000,
     }),
+    botNotes: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:bot-notes",
+      tag: WS_METHODS.serverGetBotNotes,
+    }),
+    setBotNotes: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-bot-notes",
+      tag: WS_METHODS.serverSetBotNotes,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.botId]),
+      },
+    }),
     traceDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,

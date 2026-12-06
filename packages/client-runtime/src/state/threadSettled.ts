@@ -38,7 +38,7 @@ interface QueuedThreadShell {
  * Failed starts and stale shells from older servers can leave user messages unadopted.
  * Bound the pending window so those threads can eventually settle.
  */
-export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
+const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
 
 export function hasQueuedTurnStart(
   shell: QueuedThreadShell,
@@ -466,11 +466,11 @@ export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string
     : null;
 }
 
-export function localSnoozeDate(date: Date): string {
+function localSnoozeDate(date: Date): string {
   return `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export function localSnoozeTime(date: Date): string {
+function localSnoozeTime(date: Date): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 

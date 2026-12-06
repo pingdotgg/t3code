@@ -34,6 +34,7 @@ import {
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
+import { useBotChatActions } from "./useBotChatActions";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -98,17 +99,16 @@ export function HomeRouteScreen() {
   const {
     archiveThread,
     confirmDeleteThread,
-    settleThread,
-    snoozeThread,
-    unsnoozeThread,
     pinThread,
     unpinThread,
-    setThreadAutoSettle,
     moveThread,
     renameThread,
     regenerateThreadTitle,
-    unsettleThread,
   } = useThreadListActions();
+  const { openBotChat, newBotChat } = useBotChatActions({
+    onOpenChat: handleSelectThread,
+    onStartChat: selectThreadRoute,
+  });
   const pendingTasks = usePendingNewTasks();
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
@@ -197,13 +197,10 @@ export function HomeRouteScreen() {
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
-          onSettleThread={settleThread}
-          onSnoozeThread={snoozeThread}
-          onUnsnoozeThread={unsnoozeThread}
-          onUnsettleThread={unsettleThread}
           onPinThread={pinThread}
           onUnpinThread={unpinThread}
-          onSetThreadAutoSettle={setThreadAutoSettle}
+          onOpenBotChat={openBotChat}
+          onNewBotChat={newBotChat}
           onMoveThread={moveThread}
           onRenameThread={renameThread}
           onRegenerateThreadTitle={regenerateThreadTitle}
