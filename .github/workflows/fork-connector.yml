@@ -52,5 +52,11 @@ jobs:
           tag="connector-$(git rev-parse --short=7 HEAD)"
           cd fork/relay/dist
           sha256sum t3-relay-connector.mjs > SHA256SUMS
+          # A rebase gives the same bundle a new commit; hosts keep the release they pinned.
+          latest="$(gh release list --limit 50 --json tagName -q '[.[] | select(.tagName | startswith("connector-"))][0].tagName')"
+          if [ -n "$latest" ] && gh release download "$latest" --pattern SHA256SUMS --output - | cmp -s - SHA256SUMS; then
+            echo "Bundle unchanged from $latest, nothing to publish"
+            exit 0
+          fi
           gh release create "$tag" t3-relay-connector.mjs SHA256SUMS \
             --target "$GITHUB_SHA" --title "$tag" --notes "" --latest=false
