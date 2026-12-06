@@ -150,6 +150,12 @@ const isPendingInteractiveCard = (item: OrchestrationV2TurnItem): item is Intera
   }
 };
 
+const maxDateTime = (left: DateTime.Utc | null, right: DateTime.Utc): DateTime.Utc =>
+  left === null || DateTime.isGreaterThan(right, left) ? right : left;
+
+const linkCardStillAsks = (item: InteractiveCardItem, movedOnAt: DateTime.Utc | null) =>
+  movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
+
 const messageRole = (
   message: OrchestrationV2ConversationMessage,
 ): "user" | "assistant" | "system" => {
@@ -186,6 +192,11 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
       const events: Array<ThreadWatchEvent> = [];
       const activeRunIds = new Set<RunId>();
 
+      const failedCompactionRunIds = new Set<RunId>();
+      const idleCompactionMessageIds = new Set<MessageId>();
+      let latestUserAuthoredMessageAt: DateTime.Utc | null = null;
+      let latestCompletedRunRequestedAt: DateTime.Utc | null = null;
+
       for (const node of projection.nodes) {
         if (node.runId !== null) nodeRunIds.set(node.id, node.runId);
       }
@@ -196,14 +207,44 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
           turnItem.runId !== null
         ) {
           runErrors.set(turnItem.runId, turnItem.failure.message);
+        } else if (
+          turnItem.type === "compaction" &&
+          turnItem.status === "failed" &&
+          turnItem.runId !== null
+        ) {
+          failedCompactionRunIds.add(turnItem.runId);
         }
       }
       for (const message of projection.messages) {
         if (!message.streaming) emittedMessages.add(message.id);
+        if (idleCompactionOf(message) !== undefined) {
+          idleCompactionMessageIds.add(message.id);
+          continue;
+        }
+        if (
+          message.role === "user" &&
+          message.createdBy === "user" &&
+          message.scheduledTaskId === undefined
+        ) {
+          latestUserAuthoredMessageAt = maxDateTime(latestUserAuthoredMessageAt, message.updatedAt);
+        }
       }
 
       const runs = projection.runs.toSorted((left, right) => left.ordinal - right.ordinal);
       for (const run of runs) {
+        if (
+          run.status === "completed" &&
+          !(
+            run.userMessageId !== null &&
+            idleCompactionMessageIds.has(run.userMessageId) &&
+            !failedCompactionRunIds.has(run.id)
+          )
+        ) {
+          latestCompletedRunRequestedAt = maxDateTime(
+            latestCompletedRunRequestedAt,
+            run.requestedAt,
+          );
+        }
         if (run.output !== undefined) {
           runOutputs.set(run.id, run.output.value);
         }
@@ -264,12 +305,13 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         .filter(isInteractiveCardType)
         .toSorted((left, right) => left.ordinal - right.ordinal);
       for (const card of cards) {
-        if (
+        const cardWaitsOnUser =
           isPendingInteractiveCard(card) &&
-          card.runId !== null &&
-          activeRunIds.has(card.runId) &&
-          !emittedWaitIds.has(card.id)
-        ) {
+          (card.type === "link_request"
+            ? linkCardStillAsks(card, latestUserAuthoredMessageAt) &&
+              linkCardStillAsks(card, latestCompletedRunRequestedAt)
+            : card.runId !== null && activeRunIds.has(card.runId));
+        if (cardWaitsOnUser && !emittedWaitIds.has(card.id)) {
           emittedWaitIds.add(card.id);
           events.push({
             type: "waiting_for_input",
