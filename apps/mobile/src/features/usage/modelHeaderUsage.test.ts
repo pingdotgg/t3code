@@ -117,8 +117,26 @@ describe("selectModelHeaderUsageWindow", () => {
     });
   });
 
-  it("reports 0% once the window reset time has passed", () => {
-    const provider = makeProvider({
+  it("skips an expired session reading, falls back to current weekly, and returns null when none are current", () => {
+    const withCurrentWeekly = makeProvider({
+      windows: [
+        {
+          id: "session",
+          kind: "session",
+          label: "5-hour",
+          usedPercent: 100,
+          windowDurationMins: 300,
+          resetsAt: PAST,
+        },
+        { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 92, resetsAt: FUTURE },
+      ],
+    });
+    expect(selectModelHeaderUsageWindow([withCurrentWeekly], claudeSelection, NOW)).toEqual({
+      percent: 92,
+      windowLabel: "Weekly",
+    });
+
+    const expiredOnly = makeProvider({
       windows: [
         {
           id: "session",
@@ -130,11 +148,7 @@ describe("selectModelHeaderUsageWindow", () => {
         },
       ],
     });
-
-    expect(selectModelHeaderUsageWindow([provider], claudeSelection, NOW)).toEqual({
-      percent: 0,
-      windowLabel: "5-hour",
-    });
+    expect(selectModelHeaderUsageWindow([expiredOnly], claudeSelection, NOW)).toBeNull();
   });
 
   it("ignores non-matching providers and missing usage limits", () => {

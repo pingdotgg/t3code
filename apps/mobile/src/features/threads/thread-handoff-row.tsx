@@ -172,12 +172,16 @@ function HandoffEndpoint(props: {
   const gt = useGT();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
+  const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
+  const providerDisplayName = provider
+    ? resolveProviderInstanceDisplayName(provider, { disambiguate: showBadge })
+    : undefined;
   const label =
     (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
     model?.name ??
     props.model ??
-    (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
-  const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
+    providerDisplayName ??
+    props.instanceId;
   return (
     <Pressable
       accessibilityRole="button"
@@ -185,19 +189,14 @@ function HandoffEndpoint(props: {
       accessibilityHint={gt("Show provider account")}
       className="min-h-6 max-w-full flex-row items-center justify-center gap-1.5"
       hitSlop={{ top: 8, bottom: 8 }}
-      onPress={() =>
-        Dialog.alert(
-          label,
-          provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId,
-        )
-      }
+      onPress={() => Dialog.alert(label, providerDisplayName ?? props.instanceId)}
     >
       {showBadge && provider !== undefined ? (
         <ProviderInstanceIcon
           provider={provider.driver}
           iconUrl={provider.iconUrl}
           size={14}
-          displayName={resolveProviderInstanceDisplayName(provider)}
+          displayName={providerDisplayName!}
           accentColor={provider.accentColor}
           showBadge
           surfaceColor={props.surfaceColor}

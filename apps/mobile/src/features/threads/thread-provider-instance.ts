@@ -25,17 +25,16 @@ export function resolveThreadProviderInstance(
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const snapshot = providers.find((provider) => provider.instanceId === instanceId);
   if (!snapshot) return null;
-  const entry = {
-    driverKind: snapshot.driver,
-    displayName: resolveProviderInstanceDisplayName(snapshot),
-    accentColor: normalizeProviderAccentColor(snapshot.accentColor),
-  };
+  const accentColor = normalizeProviderAccentColor(snapshot.accentColor);
+  const showBadge = shouldShowInstanceBadge(
+    { driverKind: snapshot.driver, accentColor, enabled: snapshot.enabled },
+    providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
+  );
   return {
-    ...entry,
-    showBadge: shouldShowInstanceBadge(
-      { ...entry, enabled: snapshot.enabled },
-      providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
-    ),
+    driverKind: snapshot.driver,
+    displayName: resolveProviderInstanceDisplayName(snapshot, { disambiguate: showBadge }),
+    accentColor,
+    showBadge,
   };
 }
 

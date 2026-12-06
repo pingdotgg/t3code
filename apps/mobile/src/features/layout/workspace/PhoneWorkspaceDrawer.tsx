@@ -9,7 +9,13 @@ import { AsyncResult } from "effect/reactivity";
 import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  Pressable,
+  StyleSheet,
+  type TextInputInstance,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -78,6 +84,7 @@ export function PhoneWorkspaceDrawer(props: {
   const [visible, setVisible] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
+  const searchInputRef = useRef<TextInputInstance>(null);
   const [expandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const toggleProject = (key: string) => {
     setExpandedProjects((current) => {
@@ -128,6 +135,7 @@ export function PhoneWorkspaceDrawer(props: {
     setVisible(true);
   };
   const close = () => {
+    searchInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
     setSearchFocused(false);
     setVisible(false);
@@ -188,9 +196,12 @@ export function PhoneWorkspaceDrawer(props: {
     progress.set(withSpring(target, { ...DRAWER_SPRING_CONFIG, velocity }));
   };
   // An overlay can cancel a swipe-open before `visible` commits, so the target also reads overlay and enabled.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the native animation in sync with drawer visibility
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the native animation and search focus in sync with drawer visibility
   useEffect(() => {
     const target = visible && props.enabled && !hasOverlay ? 1 : 0;
+    if (target === 0) {
+      searchInputRef.current?.blur();
+    }
     if (targetProgress.get() === target) return;
     targetProgress.set(target);
     progress.set(reducedMotion ? target : withSpring(target, DRAWER_SPRING_CONFIG));
@@ -478,6 +489,7 @@ export function PhoneWorkspaceDrawer(props: {
                     </View>
                   </View>
                   <AppTextInput
+                    ref={searchInputRef}
                     accessibilityLabel={gt("Search threads")}
                     placeholder={gt("Search", { $context: "search field placeholder" })}
                     value={primarySidebarSearchQuery}

@@ -108,6 +108,8 @@ type OriginalSidebarListItem =
       readonly state?: "loading" | "failed";
     };
 
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
+
 type SidebarListItem = OriginalSidebarListItem | DrawerProjectItem;
 
 interface ThreadNavigationSidebarProps {
@@ -250,8 +252,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, options);
   const threadSearch = useThreadSearch(
-    searchEnvironmentIds,
-    props.searchQuery,
+    props.visible ? searchEnvironmentIds : EMPTY_ENVIRONMENT_IDS,
+    props.visible ? props.searchQuery : "",
     selectedProjectScope === null
       ? {}
       : { projectIds: selectedProjectScope.projectRefs.map((ref) => ref.projectId) },

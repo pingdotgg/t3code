@@ -274,7 +274,7 @@ describe("Settings links", () => {
       { phoneDrawer: true },
     );
     expect(names(linked!)).toEqual(["Home", "SettingsUsage"]);
-    expect(linked?.routes[1]?.params).toEqual({ tab: "limits", returnToDrawer: true });
+    expect(linked?.routes[1]?.params).toMatchObject({ tab: "limits", returnToDrawer: true });
 
     const screens = {
       Home: "",
@@ -306,7 +306,7 @@ describe("Settings links", () => {
       options,
     )!;
     expect(names(overThread)).toEqual(["Home", "Thread", "SettingsUsage"]);
-    expect(overThread.routes[2]!.params).toEqual({ tab: "limits", returnToDrawer: true });
+    expect(overThread.routes[2]!.params).toMatchObject({ tab: "limits", returnToDrawer: true });
 
     const fromSettings = router.getRehydratedState(
       { index: 2, routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAbout" }] },
@@ -318,6 +318,17 @@ describe("Settings links", () => {
       options,
     )!;
     expect(names(overHome)).toEqual(["Home", "SettingsUsage"]);
-    expect(overHome.routes[1]!.params).toEqual({ tab: "limits", returnToDrawer: true });
+    expect(overHome.routes[1]!.params).toMatchObject({ tab: "limits", returnToDrawer: true });
+
+    // Reopening Usage via the widget while Usage is already open stamps a fresh tabRequestId.
+    const reopened = router.getStateForAction(
+      overHome,
+      settingsLinkAction(usageLink, overHome, { phoneDrawer: true })!,
+      options,
+    )!;
+    expect(reopened.routes[1]!.key).toBe(overHome.routes[1]!.key);
+    expect((reopened.routes[1]!.params as { tabRequestId?: number }).tabRequestId).not.toBe(
+      (overHome.routes[1]!.params as { tabRequestId?: number }).tabRequestId,
+    );
   });
 });

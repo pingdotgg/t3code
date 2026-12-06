@@ -82,8 +82,8 @@ export function ThreadHeaderUsageRing(props: {
 
 const styles = StyleSheet.create({
   button: {
-    width: 34,
-    height: 34,
+    width: 40,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
   },

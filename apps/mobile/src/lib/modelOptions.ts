@@ -370,22 +370,26 @@ export function buildModelOptions(
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
+    const showBadge = shouldShowInstanceBadge(
+      {
+        driverKind: driver,
+        accentColor,
+        acpRegistryAgentId: registryAgentId(instanceId),
+        enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+      },
+      badgeEntries,
+    );
     return {
-      displayName: resolveProviderInstanceDisplayName({
-        instanceId,
-        driver,
-        displayName: snapshot?.displayName ?? instance?.displayName,
-      }),
-      ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge(
+      displayName: resolveProviderInstanceDisplayName(
         {
-          driverKind: driver,
-          accentColor,
-          acpRegistryAgentId: registryAgentId(instanceId),
-          enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+          instanceId,
+          driver,
+          displayName: snapshot?.displayName ?? instance?.displayName,
         },
-        badgeEntries,
+        { disambiguate: showBadge },
       ),
+      ...(accentColor ? { accentColor } : {}),
+      showBadge,
     };
   };
 

@@ -1457,7 +1457,10 @@ export function appendComposerDraftAttachments(
   let duplicates: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    const retained = options?.appendReference
+    const hasInlineReferenceIncoming =
+      options?.appendReference === true &&
+      incoming.some((attachment) => attachment.type !== "image");
+    const retained = hasInlineReferenceIncoming
       ? draftWithoutInsertionSelection(draftKey, existing, options.insertion)
       : existing;
     const seen = [...retained.attachments];
@@ -1478,18 +1481,33 @@ export function appendComposerDraftAttachments(
             options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
           ) - retained.attachments.length,
         );
-    const contextCapacity =
+    const contextSlots =
       options?.appendReference && !options.restore
         ? Math.max(0, COMPOSER_CONTEXT_MAX_RECORDS - (retained.context?.records.length ?? 0))
-        : attachments.length;
-    const accepted = attachments.slice(0, Math.min(remaining, contextCapacity));
-    rejected = attachments.slice(accepted.length);
+        : Infinity;
+    const accepted: DraftComposerAttachment[] = [];
+    const rejectedList: DraftComposerAttachment[] = [];
+    let usedContextSlots = 0;
+    for (const attachment of attachments) {
+      const needsContextSlot =
+        options?.appendReference === true && !options.restore && attachment.type !== "image";
+      if (accepted.length >= remaining || (needsContextSlot && usedContextSlots >= contextSlots)) {
+        rejectedList.push(attachment);
+        continue;
+      }
+      if (needsContextSlot) usedContextSlots += 1;
+      accepted.push(attachment);
+    }
+    rejected = rejectedList;
     if (accepted.length === 0) {
       return current;
     }
     let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
-    if (options?.appendReference) {
-      const records = accepted.map((attachment) => attachmentContextRecord(attachment));
+    const referenceAttachments = options?.appendReference
+      ? accepted.filter((attachment) => attachment.type !== "image")
+      : [];
+    if (referenceAttachments.length > 0) {
+      const records = referenceAttachments.map((attachment) => attachmentContextRecord(attachment));
       const inserted = draftWithInsertedContext(
         draftKey,
         draft,
@@ -1497,8 +1515,8 @@ export function appendComposerDraftAttachments(
           text: records.map(formatComposerContextReference).join(" "),
           context: { version: 1, records },
         },
-        options.insertion,
-        options.restore ? Infinity : COMPOSER_CONTEXT_MAX_RECORDS,
+        options?.insertion,
+        options?.restore ? Infinity : COMPOSER_CONTEXT_MAX_RECORDS,
       );
       if (!inserted) {
         rejected = attachments;

@@ -88,15 +88,21 @@ export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): b
 export function deriveProviderInstanceEntries(
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return providers.map((snapshot) => {
+  const badgeEntries = providers.map((snapshot) => ({
+    driverKind: snapshot.driver,
+    accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+    enabled: snapshot.enabled,
+  }));
+  return providers.map((snapshot, index) => {
     const instanceId = snapshot.instanceId;
     const driverKind = snapshot.driver;
     const defaultId = defaultInstanceIdForDriver(driverKind);
     const isDefault = instanceId === defaultId;
+    const disambiguate = shouldShowInstanceBadge(badgeEntries[index]!, badgeEntries);
     return {
       instanceId,
       driverKind,
-      displayName: resolveProviderInstanceDisplayName(snapshot),
+      displayName: resolveProviderInstanceDisplayName(snapshot, { disambiguate }),
       accentColor: normalizeProviderAccentColor(snapshot.accentColor),
       ...(driverKind === "acpRegistry" && snapshot.iconUrl
         ? { acpRegistryIconUrl: snapshot.iconUrl }

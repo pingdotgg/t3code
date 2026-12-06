@@ -37,6 +37,8 @@ export function settingsOpenIn(workspaceRoutes: readonly { readonly name: string
   );
 }
 
+let nextUsageTabRequestId = 0;
+
 export interface SettingsLinkOptions {
   /** Phone slide-over drawer owns Usage links instead of the Settings tab list. */
   readonly phoneDrawer?: boolean;
@@ -58,10 +60,11 @@ export function restoreSettingsLinkState(
   if (first < 0) return state;
   const top = routes.at(-1);
   if (options?.phoneDrawer && list < 0 && top?.name === "SettingsUsage") {
+    const tabRequestId = ++nextUsageTabRequestId;
     const params =
       top.params && typeof top.params === "object"
-        ? { ...top.params, returnToDrawer: true }
-        : { returnToDrawer: true };
+        ? { ...top.params, returnToDrawer: true, tabRequestId }
+        : { returnToDrawer: true, tabRequestId };
     const nextRoutes = routes.slice(0, -1);
     if (!nextRoutes.some((route) => route.name === "Home")) {
       nextRoutes.unshift({ name: "Home" });
@@ -133,10 +136,11 @@ export function settingsLinkAction(
       baseCandidates[1]?.name === "Thread"
         ? baseCandidates
         : [home];
+    const tabRequestId = ++nextUsageTabRequestId;
     const params =
       top.params && typeof top.params === "object"
-        ? { ...top.params, returnToDrawer: true }
-        : { returnToDrawer: true };
+        ? { ...top.params, returnToDrawer: true, tabRequestId }
+        : { returnToDrawer: true, tabRequestId };
     const usageRoute = existingUsage
       ? { key: existingUsage.key, name: "SettingsUsage", params }
       : { name: "SettingsUsage", params };

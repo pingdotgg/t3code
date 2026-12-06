@@ -93,23 +93,31 @@ const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
 export type SettingsUsageRouteParams = {
   readonly tab?: string;
+  readonly tabRequestId?: number;
   readonly returnToDrawer?: boolean;
 };
 
 export function SettingsUsageRouteScreen({
   route,
 }: StaticScreenProps<SettingsUsageRouteParams | undefined>) {
-  return <UsageScreen tabParam={route.params?.tab} />;
+  return <UsageScreen tabParam={route.params?.tab} tabRequestId={route.params?.tabRequestId} />;
 }
 
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
   const route = useRoute<RouteProp<{ Usage: SettingsUsageRouteParams | undefined }, "Usage">>();
-  return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
+  return (
+    <UsageScreen
+      workspace={props.workspace}
+      tabParam={route.params?.tab}
+      tabRequestId={route.params?.tabRequestId}
+    />
+  );
 }
 
 function UsageScreen(props: {
   readonly workspace?: boolean;
   readonly tabParam: string | undefined;
+  readonly tabRequestId?: number | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -121,18 +129,19 @@ function UsageScreen(props: {
   }));
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const tabKey = `${props.tabParam ?? ""}:${props.tabRequestId ?? ""}`;
   const [selection, setSelection] = useState(() => ({
-    params: props.tabParam,
+    key: tabKey,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
   }));
-  if (selection.params !== props.tabParam) {
+  if (selection.key !== tabKey) {
     setSelection({
-      params: props.tabParam,
+      key: tabKey,
       view: props.tabParam === "usage" ? "cost" : "limits",
     });
   }
   const { view } = selection;
-  const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
+  const setView = (view: UsageView) => setSelection({ key: tabKey, view });
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;

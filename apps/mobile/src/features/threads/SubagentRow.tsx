@@ -193,6 +193,9 @@ function SubagentMetadata(props: {
     (candidate) => candidate.instanceId === subagent.providerInstanceId,
   );
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, providers);
+  const providerDisplayName = provider
+    ? resolveProviderInstanceDisplayName(provider, { disambiguate: showBadge })
+    : undefined;
   // A remote task's own driver is only a "remote" label.
   const driver =
     provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined);
@@ -226,7 +229,7 @@ function SubagentMetadata(props: {
           provider={provider.driver}
           iconUrl={provider.iconUrl}
           size={12}
-          displayName={resolveProviderInstanceDisplayName(provider)}
+          displayName={providerDisplayName!}
           accentColor={provider.accentColor}
           showBadge
         />
@@ -237,11 +240,11 @@ function SubagentMetadata(props: {
       )}
       {props.providerOnly ? (
         <Text className="min-w-0 shrink text-sm text-foreground-muted" numberOfLines={1}>
-          {provider ? resolveProviderInstanceDisplayName(provider) : modelLabel}
+          {providerDisplayName ?? modelLabel}
         </Text>
       ) : (
         <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-          {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
+          {providerDisplayName ? `${providerDisplayName} · ` : ""}
           {modelLabel}
           {effort ? ` · ${effort}` : ""}
         </Text>

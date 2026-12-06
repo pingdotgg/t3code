@@ -783,6 +783,7 @@ describe("mobile composer drafts", () => {
         previewUri: "file:///image.png",
       };
       appendComposerDraftAttachments(key, [file, image], { appendReference: true });
+      expect(getComposerDraftSnapshot(key).text).not.toContain("image.png");
       const fileLink = formatComposerContextReference(
         getComposerDraftSnapshot(key).context!.records[0]!,
       );

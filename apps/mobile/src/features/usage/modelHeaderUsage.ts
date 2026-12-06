@@ -59,19 +59,16 @@ function pickPreferred(
   return matches.find(isModelOrProviderSpecific) ?? matches[0];
 }
 
-function effectiveUsedPercent(window: ServerProviderUsageWindow, now: number): number {
-  if (window.resetsAt !== undefined) {
-    const resetsAtMs = Date.parse(window.resetsAt);
-    if (Number.isFinite(resetsAtMs) && resetsAtMs <= now) {
-      return 0;
-    }
-  }
-  return Math.round(Math.max(0, Math.min(100, window.usedPercent)));
+function isExpiredWindow(window: ServerProviderUsageWindow, now: number): boolean {
+  if (window.resetsAt === undefined) return false;
+  const resetsAtMs = Date.parse(window.resetsAt);
+  return Number.isFinite(resetsAtMs) && resetsAtMs <= now;
 }
 
 /**
  * Picks the single usage ring percentage to show in the chat header for the active model:
- * prefers a 5-hour/session window when present, otherwise falls back to a weekly window.
+ * prefers a current 5-hour/session window when present, otherwise falls back to a current
+ * weekly window, and hides the ring when no current reading is available.
  */
 export function selectModelHeaderUsageWindow(
   providers: readonly ServerProvider[] | undefined,
@@ -83,8 +80,10 @@ export function selectModelHeaderUsageWindow(
   const windows = provider?.usageLimits?.windows;
   if (!provider || !windows || windows.length === 0) return null;
 
-  const applicable = windows.filter((window) =>
-    isWindowApplicable(provider, windows, window, modelSelection.model),
+  const applicable = windows.filter(
+    (window) =>
+      !isExpiredWindow(window, now) &&
+      isWindowApplicable(provider, windows, window, modelSelection.model),
   );
   if (applicable.length === 0) return null;
 
@@ -93,7 +92,7 @@ export function selectModelHeaderUsageWindow(
   if (!selected) return null;
 
   return {
-    percent: effectiveUsedPercent(selected, now),
+    percent: Math.round(Math.max(0, Math.min(100, selected.usedPercent))),
     windowLabel: selected.label,
   };
 }
