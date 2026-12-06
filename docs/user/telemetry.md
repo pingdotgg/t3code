@@ -27,7 +27,7 @@ Optional tool for agents to report T3 Code bugs or missing capabilities. Configu
 
 Approval cards show exact payloads (expected/actual/workaround, turn outline with no text, and optional **Include the conversation** up to 16 KB). File paths, usernames, hostnames, git remotes, and secret-like strings are scrubbed before saving, and reports use one-off random IDs. Inspect local reports with `t3 feedback list [--json]`.
 
-Agent feedback is delivered as a telemetry event, so it cannot be sent while telemetry is off on the host. Approval cards say so and only offer **Don't send**; automatic reports stay on your machine.
+Approval cards still send when you explicitly choose **Send** even if you turned off telemetry (`T3CODE_TELEMETRY_ENABLED=false`, `DO_NOT_TRACK=1`, or CI default); automatic reports still stay on your machine when telemetry is off. When a [managed policy](./managed-policy.md#other-capabilities) sets `"telemetry": false`, no feedback reports can be sent—approval cards say so and only offer **Don't send**.
 
 ## Agent activity for mobile notifications
 

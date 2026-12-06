@@ -10,7 +10,6 @@ import {
   feedbackTelemetryDisabledNotice,
   feedbackTraceLines,
   feedbackTraceSummary,
-  isServerTelemetryDisabled,
 } from "@t3tools/client-runtime/feedback-request";
 import {
   isAtomCommandInterrupted,
@@ -89,7 +88,8 @@ function PendingFeedbackRequest(props: {
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
   const serverConfig = useServerConfigs().get(props.environmentId);
-  const telemetryDisabled = isServerTelemetryDisabled(serverConfig);
+  const telemetryDisabledNotice = feedbackTelemetryDisabledNotice(serverConfig, m);
+  const telemetryDisabled = telemetryDisabledNotice !== undefined;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
@@ -139,9 +139,7 @@ function PendingFeedbackRequest(props: {
           )}
         </h3>
         <p className="text-xs text-muted-foreground">
-          {telemetryDisabled ? (
-            feedbackTelemetryDisabledNotice(m)
-          ) : (
+          {telemetryDisabledNotice ?? (
             <T>
               This is everything that leaves your machine. Nothing is sent unless you press Send.
             </T>

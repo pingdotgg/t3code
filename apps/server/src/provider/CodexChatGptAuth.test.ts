@@ -231,6 +231,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
   }[] = [];
   const analytics = AnalyticsService.AnalyticsService.of({
     isEnabled: Effect.succeed(true),
+    isManagedTelemetryDenied: Effect.succeed(false),
     record: (event, properties) =>
       failAnalytics
         ? Effect.die("analytics unavailable")

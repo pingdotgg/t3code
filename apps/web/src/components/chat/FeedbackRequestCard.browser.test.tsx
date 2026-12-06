@@ -18,7 +18,10 @@ import "../../index.css";
 const environmentId = EnvironmentId.make("feedback-env");
 const decodeServerConfig = Schema.decodeSync(ServerConfig);
 
-function makeServerConfig(telemetryEnabled: boolean): ServerConfig {
+function makeServerConfig(options: {
+  readonly telemetryEnabled?: boolean;
+  readonly managedPolicy?: ServerConfig["managedPolicy"];
+}): ServerConfig {
   return decodeServerConfig({
     environment: {
       environmentId,
@@ -45,9 +48,10 @@ function makeServerConfig(telemetryEnabled: boolean): ServerConfig {
       localTracingEnabled: false,
       otlpTracesEnabled: false,
       otlpMetricsEnabled: false,
-      telemetryEnabled,
+      telemetryEnabled: options.telemetryEnabled ?? true,
     },
     settings: {},
+    ...(options.managedPolicy === undefined ? {} : { managedPolicy: options.managedPolicy }),
   });
 }
 
@@ -117,11 +121,25 @@ const pendingItem: FeedbackRequestItem = {
 };
 
 describe("FeedbackRequestCard", () => {
-  it("explains that telemetry is off, disables Send, and still allows Don't send", async () => {
+  it("explains managed policy denial, disables Send, and still allows Don't send", async () => {
+    state.answer.mockReset();
     state.answer.mockResolvedValue(AsyncResult.success(undefined));
-    state.configs = new Map([[environmentId, makeServerConfig(false)]]);
+    state.configs = new Map([
+      [
+        environmentId,
+        makeServerConfig({
+          telemetryEnabled: false,
+          managedPolicy: {
+            organization: "Example Corp",
+            lockedSettings: [],
+            limits: { telemetry: false },
+          },
+        }),
+      ],
+    ]);
     await using screen = await render(
       <FeedbackRequestCard environmentId={environmentId} item={pendingItem} visibility="local" />,
+      // Renders a standalone feedback card without route links.
       { router: false },
     );
 
@@ -129,7 +147,7 @@ describe("FeedbackRequestCard", () => {
     await expect
       .element(
         screen.getByText(
-          "Telemetry is off on this machine, so this report cannot be sent to the T3 team.",
+          "Example Corp turned off telemetry on this machine, so this report cannot be sent to the T3 team.",
         ),
       )
       .toBeVisible();
@@ -145,6 +163,36 @@ describe("FeedbackRequestCard", () => {
         threadId: pendingItem.threadId,
         turnItemId: pendingItem.id,
         answer: "decline",
+        includeConversation: false,
+      },
+    });
+  });
+
+  it("keeps Send enabled under user-level telemetry opt-out", async () => {
+    state.answer.mockReset();
+    state.answer.mockResolvedValue(AsyncResult.success(undefined));
+    state.configs = new Map([[environmentId, makeServerConfig({ telemetryEnabled: false })]]);
+    await using screen = await render(
+      <FeedbackRequestCard environmentId={environmentId} item={pendingItem} visibility="local" />,
+      // Renders a standalone feedback card without route links.
+      { router: false },
+    );
+
+    await expect.element(screen.getByText("Send this report to the T3 team?")).toBeVisible();
+    await expect
+      .element(screen.getByText("Feedback report cannot be sent"))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("switch")).toBeEnabled();
+    const send = screen.getByRole("button", { name: "Send", exact: true });
+    await expect.element(send).toBeEnabled();
+
+    await send.click();
+    expect(state.answer).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        threadId: pendingItem.threadId,
+        turnItemId: pendingItem.id,
+        answer: "send",
         includeConversation: false,
       },
     });

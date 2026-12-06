@@ -265,6 +265,91 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       }),
   );
 
+  it.effect(
+    "delivers ignoreUserOptOut events under user opt-out, while still refusing under managed policy",
+    () =>
+      Effect.gen(function* () {
+        const userOptOutBatches = yield* sendFor(
+          0,
+          respondWithStatus(204),
+          Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            assert.equal(yield* analytics.isEnabled, false);
+            assert.equal(yield* analytics.isManagedTelemetryDenied, false);
+            assert.equal(yield* analytics.record("test.regular"), false);
+            assert.equal(yield* analytics.record("agent.feedback", {}, { anonymous: true }), false);
+            assert.equal(
+              yield* analytics.record(
+                "agent.feedback",
+                {},
+                { anonymous: true, ignoreUserOptOut: true },
+              ),
+              true,
+            );
+            yield* analytics.flush;
+          }),
+          undefined,
+          { T3CODE_TELEMETRY_ENABLED: false },
+        ).pipe(Effect.provideService(HostProcess.Environment, { DO_NOT_TRACK: "1" }));
+        assert.equal(userOptOutBatches.length, 1);
+        const [delivered] = userOptOutBatches[0] ?? [];
+        assert.equal(delivered?.event, "agent.feedback");
+        assert.equal(delivered?.distinct_id, delivered?.uuid);
+        assert.isUndefined(delivered?.properties.installId);
+        assert.isUndefined(delivered?.properties.serverOs);
+
+        const ciBatches = yield* sendFor(
+          0,
+          respondWithStatus(204),
+          Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            assert.equal(yield* analytics.isEnabled, false);
+            assert.equal(yield* analytics.isManagedTelemetryDenied, false);
+            assert.equal(
+              yield* analytics.record(
+                "agent.feedback",
+                {},
+                { anonymous: true, ignoreUserOptOut: true },
+              ),
+              true,
+            );
+            yield* analytics.flush;
+          }),
+          undefined,
+          {},
+        ).pipe(Effect.provideService(HostProcess.Environment, { CI: "true" }));
+        assert.deepEqual(
+          ciBatches.flat().map((event) => event.event),
+          ["agent.feedback"],
+        );
+
+        const managedBatches = yield* sendFor(
+          0,
+          respondWithStatus(204),
+          Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            assert.equal(yield* analytics.isEnabled, false);
+            assert.equal(yield* analytics.isManagedTelemetryDenied, true);
+            assert.equal(
+              yield* analytics.record(
+                "agent.feedback",
+                {},
+                { anonymous: true, ignoreUserOptOut: true },
+              ),
+              false,
+            );
+            yield* analytics.flush;
+          }),
+          {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { telemetry: false },
+          },
+        );
+        assert.deepEqual(managedBatches, []);
+      }),
+  );
+
   it.effect("shutdown stops waiting for a telemetry endpoint that never answers", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import { isManagedTelemetryDisabled } from "@t3tools/client-runtime/feedback-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type AgentFeedbackMode,
@@ -197,6 +198,19 @@ function AgentFeedbackSection(props: {
   const policy = environment.config.managedPolicy;
   const managed = isManagedSettingPath(policy, "agentFeedback");
   const mode = environment.config.settings.agentFeedback.mode;
+  const telemetryDisabled = isManagedTelemetryDisabled(environment.config);
+  const footer =
+    managed && telemetryDisabled && mode !== "off"
+      ? m(
+          msg`Managed by ${{ organization: policy?.organization }}. Telemetry is turned off by policy on this machine, so reports stay local and cannot be sent to the T3 team.`,
+        )
+      : managed
+        ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
+        : telemetryDisabled && mode !== "off"
+          ? m(
+              msg`${{ organization: policy?.organization }} turned off telemetry on this machine, so reports stay local and cannot be sent to the T3 team.`,
+            )
+          : undefined;
   return (
     <GroupedSection
       title={
@@ -204,9 +218,7 @@ function AgentFeedbackSection(props: {
           ? m(msg("Beta: Agent feedback"))
           : m(msg`Beta: Agent feedback · ${{ label: environment.label }}`)
       }
-      {...(managed
-        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
-        : {})}
+      {...(footer !== undefined ? { footer } : {})}
     >
       {AGENT_FEEDBACK_CHOICES.map((choice) => (
         <ChoiceRow

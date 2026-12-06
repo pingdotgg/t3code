@@ -16,7 +16,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
-import { isServerTelemetryDisabled } from "@t3tools/client-runtime/feedback-request";
+import { isManagedTelemetryDisabled } from "@t3tools/client-runtime/feedback-request";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
@@ -318,14 +318,14 @@ function AgentFeedbackSection() {
         const policy = environment.serverConfig?.managedPolicy;
         const managed = isManagedSettingPath(policy, "agentFeedback");
         const mode = environment.serverConfig?.settings.agentFeedback.mode;
-        const telemetryDisabled = isServerTelemetryDisabled(environment.serverConfig);
+        const telemetryDisabled = isManagedTelemetryDisabled(environment.serverConfig);
         const footer =
           managed && telemetryDisabled && mode !== "off"
-            ? gt`Managed by ${{ organization: policy?.organization }}. Telemetry is off on this machine, so reports stay local and cannot be sent to the T3 team.`
+            ? gt`Managed by ${{ organization: policy?.organization }}. Telemetry is turned off by policy on this machine, so reports stay local and cannot be sent to the T3 team.`
             : managed
               ? gt`Managed by ${{ organization: policy?.organization }}.`
               : telemetryDisabled && mode !== "off"
-                ? gt`Telemetry is off on this machine, so reports stay local and cannot be sent to the T3 team.`
+                ? gt`${{ organization: policy?.organization }} turned off telemetry on this machine, so reports stay local and cannot be sent to the T3 team.`
                 : undefined;
         return (
           <SettingsSection

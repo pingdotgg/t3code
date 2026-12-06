@@ -136,6 +136,7 @@ const harness = Effect.gen(function* () {
   );
   const items = yield* Ref.make(turnItems);
   const telemetry = yield* Ref.make(true);
+  const managedTelemetryDenied = yield* Ref.make(false);
   // Telemetry is on but the event is not delivered, as when the send fails or races an opt-out.
   const dropDelivery = yield* Ref.make(false);
   const runId = yield* Ref.make(RunId.make("run:1"));
@@ -269,11 +270,18 @@ const harness = Effect.gen(function* () {
             ),
         }),
         Layer.mock(Analytics.AnalyticsService)({
-          isEnabled: Ref.get(telemetry),
-          record: (event, properties) =>
-            Effect.all([Ref.get(telemetry), Ref.get(dropDelivery)]).pipe(
-              Effect.flatMap(([on, drop]) =>
-                on && !drop
+          isEnabled: Effect.all([Ref.get(telemetry), Ref.get(managedTelemetryDenied)]).pipe(
+            Effect.map(([on, denied]) => on && !denied),
+          ),
+          isManagedTelemetryDenied: Ref.get(managedTelemetryDenied),
+          record: (event, properties, options) =>
+            Effect.all([
+              Ref.get(telemetry),
+              Ref.get(managedTelemetryDenied),
+              Ref.get(dropDelivery),
+            ]).pipe(
+              Effect.flatMap(([on, denied, drop]) =>
+                !denied && (options?.ignoreUserOptOut === true || on) && !drop
                   ? Ref.update(events, (rows) => [...rows, [event, properties] as const]).pipe(
                       Effect.as(true),
                     )
@@ -318,6 +326,7 @@ const harness = Effect.gen(function* () {
     reading,
     items,
     telemetry,
+    managedTelemetryDenied,
     dropDelivery,
     runId,
     events,
@@ -860,27 +869,59 @@ it.effect("Send refuses while Off and closes the card; When I ask and Automatic 
   }),
 );
 
-it.effect("refuses Send with telemetry_off and keeps the card open while telemetry is off", () =>
-  Effect.gen(function* () {
-    const { telemetry, events, cards, shown, layer } = yield* harness;
-    yield* Effect.gen(function* () {
-      yield* Ref.set(telemetry, false);
-      const card = yield* show(cards, requested);
-      expect(yield* Effect.result(answer(card, "send", true))).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "AgentFeedbackRequestError", reason: "telemetry_off" },
-      });
-      expect((yield* Ref.get(shown)).get(card.turnItemId)?.feedbackStatus).toBe("pending");
-      expect(yield* Queue.size(cards)).toBe(0);
-      expect(yield* listFeedbackReports).toEqual([]);
-      expect(yield* Ref.get(events)).toEqual([]);
+it.effect(
+  "refuses Send with telemetry_off and keeps the card open when managed policy disables telemetry",
+  () =>
+    Effect.gen(function* () {
+      const { managedTelemetryDenied, events, cards, shown, layer } = yield* harness;
+      yield* Effect.gen(function* () {
+        yield* Ref.set(managedTelemetryDenied, true);
+        const card = yield* show(cards, requested);
+        expect(yield* Effect.result(answer(card, "send", true))).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "AgentFeedbackRequestError", reason: "telemetry_off" },
+        });
+        expect((yield* Ref.get(shown)).get(card.turnItemId)?.feedbackStatus).toBe("pending");
+        expect(yield* Queue.size(cards)).toBe(0);
+        expect(yield* listFeedbackReports).toEqual([]);
+        expect(yield* Ref.get(events)).toEqual([]);
 
-      // The card can still be declined cleanly while telemetry is off.
-      yield* answer(card, "decline");
-      const declined = yield* Queue.take(cards);
-      expect(declined).toMatchObject({ feedbackStatus: "declined", preview: card.preview });
-      expect(declined.conversationTrace).toBeUndefined();
-    }).pipe(Effect.provide(layer));
-  }),
+        // The card can still be declined cleanly while managed policy blocks telemetry.
+        yield* answer(card, "decline");
+        const declined = yield* Queue.take(cards);
+        expect(declined).toMatchObject({ feedbackStatus: "declined", preview: card.preview });
+        expect(declined.conversationTrace).toBeUndefined();
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
+it.effect(
+  "sends approved feedback cards under user-level telemetry opt-out while keeping unprompted feedback local",
+  () =>
+    Effect.gen(function* () {
+      const { telemetry, events, cards, layer } = yield* harness;
+      yield* Effect.gen(function* () {
+        const feedback = yield* Feedback.FeedbackService;
+        yield* Ref.set(telemetry, false);
+
+        // Background/unprompted feedback still respects user-level telemetry opt-out.
+        const unprompted = yield* feedback.submit(input, fromThread);
+        expect("sent" in unprompted && unprompted.sent).toBe(false);
+        expect(yield* Ref.get(events)).toEqual([]);
+
+        // Explicit Send on a feedback card still stores and sends the report.
+        const { card, closed, stored } = yield* approved(cards, requested, true);
+        expect(closed).toMatchObject({
+          feedbackStatus: "sent",
+          preview: { ...card.preview, trace: card.conversationTrace },
+        });
+        expect(stored).toMatchObject({
+          userRequested: true,
+          sent: true,
+          trace: card.conversationTrace,
+        });
+        expect(yield* Ref.get(events)).toHaveLength(1);
+        expect((yield* Ref.get(events))[0]?.[0]).toBe("agent.feedback");
+      }).pipe(Effect.provide(layer));
+    }),
+);

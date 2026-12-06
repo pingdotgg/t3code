@@ -2,8 +2,8 @@ import { mFallback, msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type {
   AgentFeedbackPreview,
+  ManagedPolicySummary,
   OrchestrationV2TurnItem,
-  ServerConfig,
 } from "@t3tools/contracts";
 
 export type FeedbackRequestItem = Extract<
@@ -155,18 +155,24 @@ export function feedbackConversationHint(trace: Trace, resolve: M = mFallback): 
   );
 }
 
-/** True only when the server explicitly reports that telemetry is disabled. */
-export function isServerTelemetryDisabled(
-  config: Pick<ServerConfig, "observability"> | null | undefined,
+/** True when a managed policy disables telemetry on this machine. */
+export function isManagedTelemetryDisabled(
+  config: { readonly managedPolicy?: ManagedPolicySummary | undefined } | null | undefined,
 ): boolean {
-  return config?.observability.telemetryEnabled === false;
+  return config?.managedPolicy?.limits?.telemetry === false;
 }
 
-/** Notice shown on a pending feedback card when telemetry is off on the machine. */
-export function feedbackTelemetryDisabledNotice(resolve: M = mFallback): string {
-  return resolve(
-    msg("Telemetry is off on this machine, so this report cannot be sent to the T3 team."),
-  );
+/** Notice shown on a pending feedback card when a managed policy turns telemetry off. */
+export function feedbackTelemetryDisabledNotice(
+  config: { readonly managedPolicy?: ManagedPolicySummary | undefined } | null | undefined,
+  resolve: M = mFallback,
+): string | undefined {
+  const policy = config?.managedPolicy;
+  return policy?.limits?.telemetry === false
+    ? resolve(
+        msg`${{ organization: policy.organization }} turned off telemetry on this machine, so this report cannot be sent to the T3 team.`,
+      )
+    : undefined;
 }
 
 /** The server's own message for a failed answer, else a generic one. */

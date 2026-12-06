@@ -242,7 +242,7 @@ const make = Effect.gen(function* () {
         source,
         ...dimensions,
       },
-      { anonymous: true },
+      { anonymous: true, ...(userRequested ? { ignoreUserOptOut: true } : {}) },
     );
     if (!sent) {
       // A failed clear leaves the report reading as sent, on purpose: uncertain reads as sent.
@@ -353,7 +353,7 @@ const make = Effect.gen(function* () {
             return yield* settle("sent", yield* decodeTrace(stored.trace));
           }
           if (input.answer === "decline") return yield* settle("declined");
-          if (!(yield* analytics.isEnabled)) return yield* fail("telemetry_off");
+          if (yield* analytics.isManagedTelemetryDenied) return yield* fail("telemetry_off");
 
           const trace =
             input.includeConversation === true && item.conversationTrace !== undefined
@@ -380,7 +380,7 @@ const make = Effect.gen(function* () {
             report,
             run === undefined ? {} : providerDimensions(providerList, run.modelSelection),
           );
-          // Telemetry off keeps the report on this machine, so the card says not sent.
+          // A refused delivery keeps the report on this machine, so the card says not sent.
           yield* sent ? settle("sent", trace) : settle("cancelled");
         }),
       )
