@@ -69,6 +69,7 @@ import {
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
+import { ExplicitProviderRefresh } from "@t3tools/provider-core/server/managedProvider";
 import type {
   AnyProviderDriver,
   ProviderInstance,
@@ -510,6 +511,7 @@ const makeUpdateState = (status: ServerProviderUpdateState["status"]) =>
 // One Codex instance whose probe returns whatever `snapshot` currently holds.
 const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(function* (
   snapshot: Ref.Ref<ServerProvider>,
+  refresh = Ref.get(snapshot),
 ) {
   const driver = ProviderDriverKind.make("codex");
   const instance = {
@@ -524,7 +526,7 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
           makeManualOnlyProviderMaintenanceCapabilities({ provider: driver, packageName: null }),
         ),
       getSnapshot: Ref.get(snapshot),
-      refresh: Ref.get(snapshot),
+      refresh,
       streamChanges: Stream.empty,
       applyUsageLimits: () => Effect.void,
     },
@@ -543,7 +545,11 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
   yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
   return yield* Layer.build(
     ProviderRegistry.layer.pipe(
-      Layer.provide(layerUnusedMutator),
+      Layer.provide(
+        Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({
+          reloadSecrets: () => Effect.void,
+        }),
+      ),
       Layer.provideMerge(layerInstanceRegistry),
       Layer.provideMerge(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-update-state-" }),
@@ -2931,6 +2937,35 @@ it.layer(
             withBundledCompatibility(cachedProvider),
           ]);
         }).pipe(Effect.provide(runtimeServices));
+      }),
+    );
+
+    it.effect("discovers models on a combined secret and model refresh", () =>
+      Effect.gen(function* () {
+        const initial = codexUpdateSnapshot("current");
+        const snapshot = yield* Ref.make<ServerProvider>(initial);
+        const model = {
+          slug: "discovered",
+          name: "Discovered",
+          isCustom: false,
+          capabilities: null,
+        };
+        const services = yield* buildRegistryOverSnapshot(
+          snapshot,
+          Effect.flatMap(ExplicitProviderRefresh, (intent) =>
+            Ref.updateAndGet(snapshot, (current) => ({
+              ...current,
+              models: intent === true ? [model] : [],
+            })),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          const [passive] = yield* registry.reloadSecretsAndRefresh(initial.instanceId);
+          expect(passive?.models).toEqual([]);
+          const [explicit] = yield* registry.reloadSecretsAndRefresh(initial.instanceId, true);
+          expect(explicit?.models).toContainEqual(model);
+        }).pipe(Effect.provide(services));
       }),
     );
 

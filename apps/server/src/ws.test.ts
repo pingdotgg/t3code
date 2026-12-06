@@ -1458,7 +1458,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       ],
     };
     let scansCwd = true;
-    let modelsRequestedWithSecrets: boolean | undefined;
     let registryProviders: ReadonlyArray<ServerProvider> = [provider];
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
     const pulled = yield* Queue.unbounded<void>();
@@ -1477,12 +1476,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           Stream.tap(() => Queue.offer(pulled, undefined)),
         ),
         refresh: () => Effect.sync(() => registryProviders),
-        invalidateModelCaches: () => Effect.void,
-        reloadSecretsAndRefresh: (_instanceId, refreshModels) =>
-          Effect.sync(() => {
-            modelsRequestedWithSecrets = refreshModels;
-            return registryProviders;
-          }),
         refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
       }),
       Layer.mock(ProjectService.ProjectService)({
@@ -1765,16 +1758,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       headers: Headers.empty,
     });
     assert.deepEqual(yield* Queue.take(responses), { providers: [] });
-
-    yield* server.write(0, {
-      _tag: "Request",
-      id: RpcMessage.RequestId("refresh-models-and-secrets"),
-      tag: WS_METHODS.serverRefreshProviders,
-      payload: { instanceId, refreshModels: true, reloadSecrets: true, omitProviders: true },
-      headers: Headers.empty,
-    });
-    assert.deepEqual(yield* Queue.take(responses), { providers: [] });
-    assert.equal(modelsRequestedWithSecrets, true);
 
     // The cwd snapshot brings the lists the digest stands for, under the same digest.
     yield* server.write(0, {
