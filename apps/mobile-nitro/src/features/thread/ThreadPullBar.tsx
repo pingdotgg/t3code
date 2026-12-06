@@ -244,21 +244,27 @@ export function ThreadPullBar(props: {
               height: BAR_HEIGHT,
             }}
           />
-          <LiquidGlassView
+          <View
             ref={attachAccent}
-            interactive={false}
-            isUserInteractionEnabled={false}
-            effect={view.selected < 0 ? "none" : lensTint === undefined ? "clear" : "regular"}
-            tintColor={lensTint}
-            style={{ cornerRadius: LENS_HEIGHT / 2 }}
             layout={{
               position: "absolute",
-              left: (BAR_WIDTH - LENS_WIDTH) / 2,
-              top: (STACK_HEIGHT - LENS_HEIGHT) / 2,
-              width: LENS_WIDTH,
-              height: LENS_HEIGHT,
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              alignItems: "center",
+              justifyContent: "center",
             }}
-          />
+          >
+            <LiquidGlassView
+              interactive={false}
+              isUserInteractionEnabled={false}
+              effect={view.selected < 0 ? "none" : lensTint === undefined ? "clear" : "regular"}
+              tintColor={lensTint}
+              style={{ cornerRadius: LENS_HEIGHT / 2 }}
+              layout={{ width: LENS_WIDTH, height: LENS_HEIGHT }}
+            />
+          </View>
           <View layout={{ flexDirection: "row" }}>
             {THREAD_PULL_ACTIONS.map((action, index) => (
               <GlassItem key={action.id} view={view} action={action} index={index} />
