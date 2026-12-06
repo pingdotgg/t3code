@@ -3,9 +3,9 @@ import { installComposerAttachmentUploads } from "./state/composer-attachment-up
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
-import { requireNativeModule } from "expo";
+import { requireNativeModule, requireOptionalNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -16,8 +16,9 @@ import {
   createStaticNavigation,
   getActionFromState,
   getStateFromPath,
+  NavigationIndependentTree,
   type NavigationAction,
-  type NavigationState,
+  type NavigationContainerRef,
 } from "@react-navigation/native";
 import { pipe } from "effect/Function";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
@@ -103,11 +104,26 @@ import {
 } from "./features/layout/workspace/workspace-selection-store";
 import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
+import { NativeWindowObserver } from "./native/NativeWindowObserver";
+import {
+  activateAppWindow,
+  allocateAppWindowId,
+  AppWindowContext,
+  closeAppWindow,
+  subscribeAppWindows,
+  useAppWindowId,
+  type AppWindowId,
+} from "./lib/appWindows";
 import {
   attachRootNavigation,
+  deliverWarmUrl,
   flushRootNavigationQueue,
   linkToRootPath,
+  registerWindowUrlListener,
+  rootNavigationForWindow,
   rootNavigationRef,
+  rootNavigationRoutes,
+  rootNavigationWindowId,
 } from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
@@ -129,16 +145,54 @@ const linkingConfig = {
   screens: createPathConfigForStaticNavigation(RootStack, { initialRouteName: "Home" }) ?? {},
 } as const;
 
-function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
+function getAppStateFromPath(
+  path: string,
+  options: Parameters<typeof getStateFromPath>[1],
+  windowId = rootNavigationWindowId(),
+) {
   return pipe(
     getStateFromPath(path, options),
     (state) => restoreDraftLinkState(state, path),
-    (state) => restoreSettingsLinkState(state, settingsLinkPage()),
-    takeThreadPromptLink,
-    takeNewTaskPromptLink,
+    (state) => restoreSettingsLinkState(state, settingsLinkPage(windowId)),
+    (state) => takeThreadPromptLink(state, windowId),
+    (state) => takeNewTaskPromptLink(state, windowId),
     withoutPairingTarget,
     startDevAutoConnect,
     takeScheduledTaskNewLink,
+  );
+}
+
+function getAppActionFromState(
+  state: Parameters<typeof getActionFromState>[0],
+  options: Parameters<typeof getActionFromState>[1],
+  windowId = rootNavigationWindowId(),
+): ReturnType<typeof getActionFromState> {
+  const nav =
+    windowId === null
+      ? rootNavigationRef
+      : (rootNavigationForWindow(windowId) ?? rootNavigationRef);
+  const current = nav.isReady() ? nav.getRootState() : undefined;
+  const selection = workspaceDetailLinkAction(state);
+  // A link to a chat is a choice of that chat, also when the app had reopened that same chat.
+  if (selection?.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined, windowId);
+  return (
+    // Our router handles the selection; React Navigation's type only lists its own actions.
+    (selection as ReturnType<typeof getActionFromState>) ??
+    pairingFormLinkAction(state, current) ??
+    settingsLinkAction(state, current) ??
+    getActionFromState(state, options)
+  );
+}
+
+// A link that launched the app opens in its first window. A window opened later starts where the
+// app remembers; Android's replacement activity still reads the link that started it.
+let launchLinkTaken = false;
+
+async function initialWindowURL(windowId: AppWindowId) {
+  const readsLaunchLink = !launchLinkTaken || Platform.OS !== "ios";
+  launchLinkTaken = true;
+  return (
+    (readsLaunchLink ? await Linking.getInitialURL() : null) ?? (await launchWorkspaceURL(windowId))
   );
 }
 
@@ -152,56 +206,103 @@ const appLinking = {
   ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () => (await Linking.getInitialURL()) ?? (await launchWorkspaceURL()),
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
-  ): ReturnType<typeof getActionFromState> => {
-    const current = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
-    const selection = workspaceDetailLinkAction(state);
-    // A link to a chat is a choice of that chat, also when the app had reopened that same chat.
-    if (selection?.payload.detail.name === "Thread") markWorkspaceThreadReopened(undefined);
-    return (
-      // Our router handles the selection; React Navigation's type only lists its own actions.
-      (selection as ReturnType<typeof getActionFromState>) ??
-      pairingFormLinkAction(state, current) ??
-      settingsLinkAction(state, current) ??
-      getActionFromState(state, options)
-    );
-  },
+  ): ReturnType<typeof getActionFromState> => getAppActionFromState(state, options),
   getStateFromPath: getAppStateFromPath,
 };
 
 function appLinkAction(href: string): NavigationAction {
-  const state = getAppStateFromPath(href, linkingConfig);
+  const windowId = rootNavigationWindowId();
+  const state = getAppStateFromPath(href, linkingConfig, windowId);
   if (!state) throw new Error(`Failed to parse the href to a navigation state (${href}).`);
-  return appLinking.getActionFromState(state, linkingConfig) ?? CommonActions.reset(state);
+  return getAppActionFromState(state, linkingConfig, windowId) ?? CommonActions.reset(state);
 }
 
 function linkToAppPath(href: string): void {
   linkToRootPath(href, appLinkAction);
 }
 
+/** One app-level URL listener queues warm links until the active window's container is ready. */
+function installWarmUrlLinking(): () => void {
+  const subscription = Linking.addEventListener("url", ({ url }) => {
+    deliverWarmUrl(url);
+  });
+  return () => subscription.remove();
+}
+
+/** Every window's container hears an opened link; it belongs to the window in use. */
+function windowLinking(windowId: AppWindowId) {
+  return {
+    ...appLinking,
+    getInitialURL: () => initialWindowURL(windowId),
+    getStateFromPath: (path: string, options: Parameters<typeof getStateFromPath>[1]) =>
+      getAppStateFromPath(path, options, windowId),
+    getActionFromState: (
+      state: Parameters<typeof getActionFromState>[0],
+      options: Parameters<typeof getActionFromState>[1],
+    ) => getAppActionFromState(state, options, windowId),
+    subscribe: (listener: (url: string) => void) => registerWindowUrlListener(windowId, listener),
+  };
+}
+
 const Navigation = createStaticNavigation(RootStack);
 
-function handleNavigationStateChange(state: NavigationState | undefined): void {
-  recordWorkspaceSelections(state);
-  presentPendingIncomingShare();
-  resolvePendingNewTaskPromptLink(state);
-  resolvePendingThreadPromptLink(state);
+/**
+ * Runs when any window navigates and when another window comes into use. Per-window state records
+ * against the window that changed; app-wide services follow the window in use.
+ */
+function handleNavigationStateChange(changedWindowId?: AppWindowId): void {
+  if (changedWindowId !== undefined) {
+    const changedNav = rootNavigationForWindow(changedWindowId);
+    if (changedNav?.isReady()) {
+      recordWorkspaceSelections(changedNav.getRootState(), changedWindowId);
+    }
+  }
+  // A draft is live while any open window still has its route; run even when a closing window
+  // left no active container ready.
+  const routes = rootNavigationRoutes();
+  pruneNewTaskFlowStates(routes);
+  pruneNewTaskBranchCheckouts(routes);
+  pruneIncomingShareImports(routes);
+
+  const activeWindowId = rootNavigationWindowId();
+  const state = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
+  resolvePendingNewTaskPromptLink(state, activeWindowId);
+  resolvePendingThreadPromptLink(state, activeWindowId);
+  // A window that is still mounting reports once its container is ready.
   if (!state) return;
+  if (changedWindowId === undefined) recordWorkspaceSelections(state, activeWindowId);
+  presentPendingIncomingShare();
   // A launch that opens another route has no Home rows for the splash to wait for.
   if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
-  pruneNewTaskFlowStates(state);
-  pruneNewTaskBranchCheckouts(state);
-  pruneIncomingShareImports(state);
 }
 
-function handleNavigationReady(): void {
-  handleNavigationStateChange(rootNavigationRef.getRootState());
+function handleNavigationReady(windowId: AppWindowId): void {
+  handleNavigationStateChange(windowId);
   flushRootNavigationQueue();
+}
+
+const nativeControls = requireOptionalNativeModule<{
+  readonly revealWindow?: (windowId: AppWindowId) => Promise<boolean>;
+}>("T3NativeControls");
+
+function hideSplashScreen(windowId: AppWindowId): void {
+  if (Platform.OS === "ios" && nativeControls?.revealWindow) {
+    void nativeControls
+      .revealWindow(windowId)
+      .then((handled) => {
+        if (!handled) void SplashScreen.hide();
+      })
+      .catch(() => {
+        void SplashScreen.hide();
+      });
+    return;
+  }
+  void SplashScreen.hide();
 }
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
@@ -242,6 +343,8 @@ const appServiceDisposers = [
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
+  installWarmUrlLinking(),
+  subscribeAppWindows(() => handleNavigationStateChange()),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
@@ -252,6 +355,7 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
 const SPLASH_WAIT_MS = 1_500;
 
 function SplashScreenCoordinator() {
+  const windowId = useAppWindowId();
   const { isReady } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
@@ -277,8 +381,8 @@ function SplashScreenCoordinator() {
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
-    void SplashScreen.hide();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
+    hideSplashScreen(windowId);
+  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, windowId]);
 
   return null;
 }
@@ -296,23 +400,40 @@ function QuickActionsLanguage() {
   return null;
 }
 
+// iOS mounts this once per window, on one JS runtime: see lib/appWindows.
 export default function App() {
+  const [windowId] = useState(allocateAppWindowId);
   return (
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <CloudAuthProvider>
-        <AppearancePreferencesProvider>
-          <I18nProvider>
-            <AppContent />
-          </I18nProvider>
-        </AppearancePreferencesProvider>
-      </CloudAuthProvider>
-    </RegistryContext.Provider>
+    <AppWindowContext value={windowId}>
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <CloudAuthProvider>
+          <AppearancePreferencesProvider>
+            <I18nProvider>
+              <AppContent />
+            </I18nProvider>
+          </AppearancePreferencesProvider>
+        </CloudAuthProvider>
+      </RegistryContext.Provider>
+    </AppWindowContext>
   );
 }
 
 function AppContent() {
+  const windowId = useAppWindowId();
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const linking = useMemo(() => windowLinking(windowId), [windowId]);
+  const attachNavigation = useCallback(
+    (navigation: NavigationContainerRef<ReactNavigation.RootParamList> | null) =>
+      attachRootNavigation(windowId, navigation),
+    [windowId],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this root's window with the store the app's services read outside React; a new window opens in use
+  useEffect(() => {
+    activateAppWindow(windowId);
+    return () => closeAppWindow(windowId);
+  }, [windowId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -325,6 +446,12 @@ function AppContent() {
   return (
     <>
       <SplashScreenCoordinator />
+      <NativeWindowObserver
+        windowId={windowId}
+        onChange={(state) =>
+          state === "active" ? activateAppWindow(windowId) : closeAppWindow(windowId)
+        }
+      />
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
@@ -340,13 +467,16 @@ function AppContent() {
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
               <NativeLayoutMetricsProvider>
-                <Navigation
-                  ref={attachRootNavigation}
-                  linking={appLinking}
-                  onReady={handleNavigationReady}
-                  theme={navigationTheme}
-                  onStateChange={handleNavigationStateChange}
-                />
+                {/* Each window's root has a container; they are not nested, and each handles links. */}
+                <NavigationIndependentTree>
+                  <Navigation
+                    ref={attachNavigation}
+                    linking={linking}
+                    onReady={() => handleNavigationReady(windowId)}
+                    theme={navigationTheme}
+                    onStateChange={() => handleNavigationStateChange(windowId)}
+                  />
+                </NavigationIndependentTree>
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <ProjectChipIconRasterizer />

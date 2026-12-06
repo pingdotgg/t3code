@@ -120,6 +120,7 @@ import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { AndroidHingeObserver } from "../../native/AndroidHingeObserver";
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import { useAndroidWorkspaceRoot } from "./workspace/AndroidWorkspaceTabsProvider";
+import { useAppWindowId } from "../../lib/appWindows";
 import { dispatchRootStackReset, rootStackState } from "../../lib/root-stack-reset";
 import {
   currentWorkspaceSelections,
@@ -282,6 +283,7 @@ function AdaptiveWorkspaceLayoutContent(
   },
 ) {
   const gt = useGT();
+  const windowId = useAppWindowId();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const projectGroupingMode = props.projectGroupingMode;
   const nativeWorkspace = use(NativeWorkspaceModeContext);
@@ -568,20 +570,16 @@ function AdaptiveWorkspaceLayoutContent(
     const state = rootStackState(navigation);
     if (!state) return;
     const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
-    const next = workspaceTabNavigationState(
-      { ...state, routes: workspace },
-      tab,
-      currentWorkspaceSelections(),
-      {
-        columns: workspaceTabColumns(Platform.OS, tab, options?.columns ?? layout.usesSplitView),
-        check: workspaceSelectionCheck,
-        overlays,
-        seedPullRequest: withKnownPullRequestSummary,
-      },
-    );
+    const selections = currentWorkspaceSelections(windowId);
+    const next = workspaceTabNavigationState({ ...state, routes: workspace }, tab, selections, {
+      columns: workspaceTabColumns(Platform.OS, tab, options?.columns ?? layout.usesSplitView),
+      check: workspaceSelectionCheck,
+      overlays,
+      seedPullRequest: withKnownPullRequestSummary,
+    });
     if (tab === "threads") {
-      const reopened = threadReopenedByTab(workspace, next.routes, currentWorkspaceSelections());
-      if (reopened !== "unchanged") markWorkspaceThreadReopened(reopened);
+      const reopened = threadReopenedByTab(workspace, next.routes, selections);
+      if (reopened !== "unchanged") markWorkspaceThreadReopened(reopened, windowId);
     }
     if (layout.variant === "medium") {
       const opened = next.routes.at(-1 - overlays.length)?.key ?? null;
@@ -600,7 +598,7 @@ function AdaptiveWorkspaceLayoutContent(
       if (layout.variant === "medium") setPrimarySidebarVisible(false);
       workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
       // A chat the user selects is theirs, also when the app had reopened that same chat.
-      if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
+      if (detail.name === "Thread") markWorkspaceThreadReopened(undefined, windowId);
       startOpeningDetail(detail);
       navigation.dispatch(selectWorkspaceDetail(detail, sheet));
     });

@@ -19,6 +19,7 @@ import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { useAppWindowId } from "../../lib/appWindows";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -53,6 +54,7 @@ export function WorkspaceSettingsList() {
 }
 
 function useSettingsListPlacement() {
+  const windowId = useAppWindowId();
   const sidebar = usePaneRole() === "sidebar";
   // The page open beside the list: the route right above the Settings tab's route. While
   // another tab is open this list stays mounted, hidden, and must keep showing the page Settings
@@ -60,7 +62,7 @@ function useSettingsListPlacement() {
   const selected = useNavigationState((state) => {
     const list = state.routes.findIndex((route) => route.name === "Settings");
     return list < 0
-      ? rememberedSettingsPage(currentWorkspaceSelections())
+      ? rememberedSettingsPage(currentWorkspaceSelections(windowId))
       : (state.routes[list + 1]?.name ?? null);
   });
   return { sidebar, selected };

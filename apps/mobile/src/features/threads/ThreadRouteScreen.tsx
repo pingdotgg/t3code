@@ -147,6 +147,7 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useAppWindowId } from "../../lib/appWindows";
 import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
@@ -451,6 +452,7 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
 
 function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const gt = useGT();
+  const windowId = useAppWindowId();
   useAndroidWorkspaceBack();
   const connectionsReady = useConnectionsReady();
   const { connectedEnvironments, connectionState } = useRemoteConnectionStatus();
@@ -492,7 +494,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     !props.inspectorPresentation &&
     environmentId !== null &&
     threadIdRaw !== null
-      ? workspaceThreadReopening(environmentId, ThreadId.make(threadIdRaw))
+      ? workspaceThreadReopening(environmentId, ThreadId.make(threadIdRaw), windowId)
       : null;
   // A row of the synced shell proves a reopened chat exists; a cached row can predate its removal.
   // Until that proof arrives, its detail can still close it.

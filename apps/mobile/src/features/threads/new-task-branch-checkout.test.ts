@@ -9,6 +9,7 @@ import {
 
 function request(flowKey: string, branch: string): BranchCheckoutRequest {
   return {
+    windowId: 1,
     flowKey,
     routeKey: flowKey,
     environmentId: null,

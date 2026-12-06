@@ -94,3 +94,31 @@ export function createApprovalPromptQueue<P extends { readonly pairingLinkId: st
     },
   };
 }
+
+/**
+ * Reference-counts watched hosts across mounted windows so closing one window does not unregister
+ * an environment or drop queued prompts that another open window is still watching.
+ */
+export function createWatchedKeyRegistry<K>() {
+  const counts = new Map<K, number>();
+  return {
+    has(key: K): boolean {
+      return (counts.get(key) ?? 0) > 0;
+    },
+    watch(key: K, onLastUnwatch: () => void): () => void {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        const remaining = (counts.get(key) ?? 0) - 1;
+        if (remaining > 0) {
+          counts.set(key, remaining);
+          return;
+        }
+        counts.delete(key);
+        onLastUnwatch();
+      };
+    },
+  };
+}
