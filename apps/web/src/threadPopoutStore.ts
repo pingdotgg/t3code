@@ -54,6 +54,17 @@ export function isThreadPopoutFocused(threadRef: ScopedThreadRef): boolean {
 }
 
 /**
+ * The clipboard of the window the user is working in. A document can write to the clipboard only
+ * while it has focus, and a click in a pop-out leaves this page's document without it.
+ */
+export function focusedClipboard(): Clipboard {
+  const focused = useThreadPopoutStore
+    .getState()
+    .popouts.find((popout) => popout.window.document.hasFocus());
+  return (focused?.window.navigator ?? navigator).clipboard;
+}
+
+/**
  * Raises the thread's window, and says whether it has one. A page cannot raise an Electron window
  * by itself.
  */
