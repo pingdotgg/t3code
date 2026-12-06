@@ -3964,7 +3964,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         }),
       ({ copyPath }) =>
-        Effect.tryPromise(() => NodeFS.promises.rm(copyPath, { force: true })).pipe(Effect.ignore),
+        Effect.tryPromise({
+          try: () => NodeFS.promises.rm(copyPath, { force: true }),
+          catch: saveFailed,
+        }).pipe(Effect.ignore),
     ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
