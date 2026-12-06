@@ -133,6 +133,9 @@ export class ProviderRegistry extends Context.Service<
     /** Refresh usage limits without login-shell PATH, maintenance, or full health probes. */
     readonly refreshUsageLimits: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
 
+    /** Invalidate cached latest versions and probe providers without session model discovery. */
+    readonly refreshUpdates: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+
     readonly getProviderMaintenanceCapabilitiesForInstance: (
       instanceId: ProviderInstanceId,
       provider: ProviderDriverKind,
@@ -1560,6 +1563,13 @@ export const layer = Layer.effect(
       yield* refreshOneUsage(instance);
     });
 
+    const refreshUpdates = Effect.fn("ProviderRegistry.refreshUpdates")(function* (
+      instanceId?: ProviderInstanceId,
+    ) {
+      yield* invalidateModelCaches({ instanceId });
+      yield* instanceId !== undefined ? refreshInstance(instanceId) : refreshAll();
+    });
+
     return {
       getProviders: Ref.get(providersRef),
       refresh: (provider?: ProviderDriverKind) =>
@@ -1587,6 +1597,8 @@ export const layer = Layer.effect(
           Effect.catchCause(recoverRefreshFailure),
           Effect.asVoid,
         ),
+      refreshUpdates: (instanceId?: ProviderInstanceId) =>
+        refreshUpdates(instanceId).pipe(Effect.catchCause(recoverRefreshFailure), Effect.asVoid),
       getProviderMaintenanceCapabilitiesForInstance,
       setProviderMaintenanceActionState,
       get streamChanges() {

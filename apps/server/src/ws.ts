@@ -3193,14 +3193,7 @@ export const layerWsRpc = (
               return { providers: [] };
             }
             if (input.updatesOnly === true) {
-              yield* providerRegistry.invalidateModelCaches({
-                instanceId: input.instanceId,
-                cwd: input.cwd,
-                fresh: input.fresh,
-              });
-              yield* input.instanceId !== undefined
-                ? providerRegistry.refreshInstance(input.instanceId)
-                : providerRegistry.refresh();
+              yield* providerRegistry.refreshUpdates(input.instanceId);
               return { providers: [] };
             }
             if (input.refreshModels) {
@@ -3248,10 +3241,16 @@ export const layerWsRpc = (
                   const refreshed = yield* instance.refreshModels().pipe(
                     Effect.as(true),
                     Effect.catch((error) =>
-                      Effect.logWarning("provider model refresh failed during full refresh", {
-                        instanceId: instance.instanceId,
-                        detail: error.detail,
-                      }).pipe(Effect.as(false)),
+                      Effect.logWarning(
+                        "provider model refresh failed during full refresh",
+                        error,
+                      ).pipe(
+                        Effect.annotateLogs({
+                          instanceId: instance.instanceId,
+                          driver: instance.driverKind,
+                        }),
+                        Effect.as(false),
+                      ),
                     ),
                   );
                   if (refreshed) {

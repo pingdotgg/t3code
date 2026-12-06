@@ -3172,6 +3172,7 @@ it.effect(
       ];
       let invalidations = 0;
       let fullRefreshes = 0;
+      let updateRefreshes = 0;
       let usageRefreshes = 0;
       const refreshedInstances: Array<ProviderInstanceId> = [];
       const modelRefreshes: Array<ProviderInstanceId> = [];
@@ -3221,6 +3222,10 @@ it.effect(
               fullRefreshes += 1;
               return registryProviders;
             }),
+          refreshUpdates: () =>
+            Effect.sync(() => {
+              updateRefreshes += 1;
+            }),
           refreshInstance: (instanceId) =>
             Effect.sync(() => {
               refreshedInstances.push(instanceId);
@@ -3231,6 +3236,7 @@ it.effect(
           listInstances: Effect.succeed([
             {
               instanceId: failedId,
+              driverKind: ProviderDriverKind.make("antigravity"),
               refreshModels: () =>
                 Effect.sync(() => {
                   modelRefreshes.push(failedId);
@@ -3248,6 +3254,7 @@ it.effect(
             } as never,
             {
               instanceId: okId,
+              driverKind: ProviderDriverKind.make("antigravity"),
               refreshModels: () =>
                 Effect.sync(() => {
                   modelRefreshes.push(okId);
@@ -3309,8 +3316,9 @@ it.effect(
         return yield* Effect.die("Expected updatesOnly refresh to succeed");
       }
       assert.deepEqual(updatesOnlyExit.value, { providers: [] });
-      assert.equal(invalidations, 1);
-      assert.equal(fullRefreshes, 1);
+      assert.equal(updateRefreshes, 1);
+      assert.equal(invalidations, 0);
+      assert.equal(fullRefreshes, 0);
       assert.equal(usageRefreshes, 0);
       assert.deepEqual(modelRefreshes, []);
 
@@ -3323,8 +3331,8 @@ it.effect(
       });
       const fullExit = yield* Queue.take(exits);
       assert.isTrue(Exit.isSuccess(fullExit));
-      assert.equal(invalidations, 2);
-      assert.equal(fullRefreshes, 2);
+      assert.equal(invalidations, 1);
+      assert.equal(fullRefreshes, 1);
       assert.equal(usageRefreshes, 1);
       assert.deepEqual(modelRefreshes, [failedId, okId]);
       assert.deepEqual(refreshedInstances, [okId]);

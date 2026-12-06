@@ -495,21 +495,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* Effect.all(
         [
           (options.refreshAdvisory ?? Effect.void).pipe(
-            Effect.onExit((exit) =>
-              Exit.hasInterrupts(exit)
-                ? Effect.void
-                : Effect.suspend(() => {
-                    advisoryReady = true;
-                    return publishCurrent().pipe(Effect.andThen(signalEnriched));
-                  }),
-            ),
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.interrupt
-                : Effect.logWarning("Antigravity update check failed during enrichment", {
-                    cause: Cause.pretty(cause),
-                  }),
+                : Effect.logWarning("Antigravity update check failed during enrichment", cause),
             ),
+            Effect.andThen(
+              Effect.suspend(() => {
+                advisoryReady = true;
+                return publishCurrent();
+              }),
+            ),
+            Effect.onExit((exit) => (Exit.hasInterrupts(exit) ? Effect.void : signalEnriched)),
           ),
           Stream.merge(
             SubscriptionRef.changes(metadata).pipe(
