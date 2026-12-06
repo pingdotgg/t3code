@@ -73,6 +73,55 @@ const stableUpdateInfo = (
 };
 
 describe("DesktopUpdates", () => {
+  it.effect.each([
+    ["missing feed", undefined, false, false],
+    ["foreign owner", "provider: github\nowner: pingdotgg\nrepo: l3code", false, false],
+    ["foreign repository", "provider: github\nowner: luinbytes\nrepo: t3code", false, false],
+    [
+      "foreign GitHub host",
+      "provider: github\nowner: luinbytes\nrepo: l3code\nhost: example.com",
+      false,
+      false,
+    ],
+    ["external generic feed", "provider: generic\nurl: https://example.com", false, false],
+    [
+      "lookalike localhost feed",
+      "provider: generic\nurl: http://localhost:4141@example.com",
+      false,
+      false,
+    ],
+    ["fork feed", 'provider: github\nowner: "luinbytes"\nrepo: l3code', false, true],
+    ["packaged mock feed", "provider: generic\nurl: http://localhost:4141", false, true],
+    ["mock override", undefined, true, true],
+  ] as const)(
+    "checks for updates only with an allowed feed (%s)",
+    ([, appUpdateYml, mock, enabled]) => {
+      const harness = makeHarness({
+        ...(appUpdateYml === undefined ? {} : { appUpdateYml }),
+        env: { L3CODE_DESKTOP_MOCK_UPDATES: String(mock) },
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          const state = yield* updates.getState;
+          assert.equal(state.enabled, enabled);
+          assert.equal(state.status, enabled ? "idle" : "disabled");
+          assert.equal(
+            state.message,
+            enabled
+              ? null
+              : "Automatic updates are not available because no update feed is configured.",
+          );
+          assert.equal((yield* updates.check("menu")).checked, enabled);
+          assert.equal(harness.checkCount(), enabled ? 1 : 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>

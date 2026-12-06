@@ -6,7 +6,9 @@ import {
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
 } from "@l3tools/contracts";
+import { CLI_RELEASE_REPOSITORY } from "@l3tools/shared/cliRelease";
 import { errorTag } from "@l3tools/shared/observability";
+import { fromYaml } from "@l3tools/shared/schemaYaml";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -67,8 +69,21 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
   readonly failed: boolean;
 }
 
-const AppUpdateYmlConfig = Schema.Record(Schema.String, Schema.String);
-type AppUpdateYmlConfig = typeof AppUpdateYmlConfig.Type;
+const AppUpdateYmlConfig = fromYaml(
+  Schema.Union([
+    Schema.Struct({
+      provider: Schema.Literal("github"),
+      owner: Schema.String,
+      repo: Schema.String,
+      host: Schema.optional(Schema.Literal("github.com")),
+      protocol: Schema.optional(Schema.Literal("https")),
+    }),
+    Schema.Struct({
+      provider: Schema.Literal("generic"),
+      url: Schema.String,
+    }),
+  ]),
+);
 
 const UpdateInfo = Schema.Struct({
   version: Schema.String,
@@ -232,21 +247,6 @@ export function describeUpdateErrorCause(cause: unknown): string {
   }
 }
 
-function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYmlConfig>> {
-  const entries: Record<string, string> = {};
-  for (const line of raw.split("\n")) {
-    const match = line.match(/^(\w+):\s*(.+)$/);
-    if (match?.[1] && match[2]) {
-      entries[match[1]] = match[2].trim();
-    }
-  }
-
-  return decodeAppUpdateYmlConfig(entries).pipe(
-    Effect.map((config) => (config.provider ? Option.some(config) : Option.none())),
-    Effect.orElseSucceed(() => Option.none<AppUpdateYmlConfig>()),
-  );
-}
-
 function createBaseUpdateState(
   disabledReason: Option.Option<string>,
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
@@ -333,7 +333,7 @@ export const make = Effect.gen(function* () {
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
-  const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
+  const hasUpdateFeedConfigRef = yield* Ref.make(mockUpdates);
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -373,15 +373,19 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
-    Effect.option,
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
-        onSome: parseAppUpdateYml,
-      }),
-    ),
-  );
+  const readUpdateFeed = fileSystem
+    .readFileString(environment.appUpdateYmlPath, "utf-8")
+    .pipe(
+      Effect.flatMap(decodeAppUpdateYmlConfig),
+      Effect.option,
+      Effect.map(
+        Option.filter((feed) =>
+          feed.provider === "github"
+            ? `${feed.owner}/${feed.repo}` === CLI_RELEASE_REPOSITORY
+            : /^http:\/\/localhost:[1-9]\d{0,4}\/?$/.test(feed.url) && URL.canParse(feed.url),
+        ),
+      ),
+    );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
   const isDebPackage =
@@ -394,12 +398,8 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
-    Effect.map((appUpdateYmlConfig) => Option.isSome(appUpdateYmlConfig) || mockUpdates),
-  );
-
   const resolveDisabledReason = Effect.gen(function* () {
-    const hasFeedConfig = yield* hasUpdateFeedConfig;
+    const hasFeedConfig = yield* Ref.get(hasUpdateFeedConfigRef);
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,
@@ -1155,8 +1155,13 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
-      const appUpdateYmlConfig = yield* readAppUpdateYml;
-      yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
+      const feed = mockUpdates
+        ? Option.some({
+            provider: "generic" as const,
+            url: `http://localhost:${config.mockUpdateServerPort}`,
+          })
+        : yield* readUpdateFeed;
+      yield* Ref.set(hasUpdateFeedConfigRef, Option.isSome(feed));
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;
       yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
@@ -1167,19 +1172,13 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      if (mockUpdates) {
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: `http://localhost:${config.mockUpdateServerPort}`,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      }
-
       const disabledReason = yield* resolveDisabledReason;
       yield* setState(yield* baseUpdateState(disabledReason));
-      if (Option.isSome(disabledReason)) {
+      if (Option.isSome(disabledReason) || Option.isNone(feed)) {
         return;
       }
-      yield* Ref.set(updaterConfiguredRef, true);
+      // Use the validated provider directly so electron-updater cannot select one from a later read.
+      yield* electronUpdater.setFeedURL(feed.value);
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
@@ -1219,6 +1218,7 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateDownloaded(info));
       });
 
+      yield* Ref.set(updaterConfiguredRef, true);
       yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     check: Effect.fn("desktop.updates.check")(function* (reason: string) {
