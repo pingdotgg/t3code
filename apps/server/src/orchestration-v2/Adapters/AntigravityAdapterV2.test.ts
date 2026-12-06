@@ -449,6 +449,7 @@ describe("AntigravityAdapterV2 client file system", () => {
       // effect-acp keeps the last handler registered per method; so does this.
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
+      let gitfileOpens = 0;
       const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
       const requestLog = path.join(logs, "requests.ndjson");
       const crypto = yield* SecureRandom.SecureRandom;
@@ -482,13 +483,36 @@ describe("AntigravityAdapterV2 client file system", () => {
           ),
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
-      });
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          open: (target, options) => {
+            if (path.basename(target) === ".git") gitfileOpens += 1;
+            return fileSystem.open(target, options);
+          },
+        }),
+      );
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-workspace-",
       });
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-outside-",
       });
+      const sharedGitDir = path.join(outside, "repo", ".git");
+      const gitDir = path.join(sharedGitDir, "worktrees", "linked");
+      yield* fileSystem.makeDirectory(gitDir, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(sharedGitDir, "config"), "[core]\n");
+      yield* fileSystem.writeFileString(path.join(gitDir, "commondir"), "../..\n");
+      yield* fileSystem.writeFileString(
+        path.join(workspace, ".git"),
+        `gitdir: ${path.relative(workspace, gitDir)}\n`,
+      );
+      yield* fileSystem.writeFileString(
+        path.join(gitDir, "gitdir"),
+        `${path.relative(gitDir, path.join(workspace, ".git"))}\n`,
+      );
+      const head = path.join(gitDir, "HEAD");
+      yield* fileSystem.writeFileString(head, "ref: refs/heads/linked\n");
       const outsideFile = path.join(outside, "secret.txt");
       yield* fileSystem.writeFileString(outsideFile, "secret");
       const attachment = path.join(host.paths.attachmentsDir, "pasted.txt");
@@ -538,7 +562,18 @@ describe("AntigravityAdapterV2 client file system", () => {
         return yield* Effect.die("Antigravity sessions must serve client file reads");
       }
       const context = (method: string) => ({ requestId: `test-${method}`, method });
+      const linkedHead = yield* readTextFile(
+        { sessionId: "mock-session-1", path: head },
+        context("fs/read_text_file"),
+      );
+      assert.equal(linkedHead.content, "ref: refs/heads/linked\n");
+      const sharedConfig = yield* readTextFile(
+        { sessionId: "mock-session-1", path: path.join(sharedGitDir, "config") },
+        context("fs/read_text_file"),
+      ).pipe(Effect.flip);
+      assert.match(sharedConfig.message, /outside the session workspace/);
 
+      const gitfileOpensBeforeOrdinaryReads = gitfileOpens;
       const insidePath = path.join(workspace, "src", "inside.ts");
       yield* fileSystem.makeDirectory(path.dirname(insidePath), { recursive: true });
       yield* fileSystem.writeFileString(insidePath, "inside");
@@ -553,6 +588,7 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       );
       assert.equal(sliced.content, "é中🙂");
+      assert.equal(gitfileOpens, gitfileOpensBeforeOrdinaryReads);
       yield* fileSystem.writeFileString(insidePath, "inside");
       for (const [name, bytes] of [
         ["image.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
@@ -634,8 +670,9 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+        makeRuntime: (input) => {
+          assert.isUndefined(input.additionalDirectories);
+          return makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -670,7 +707,8 @@ describe("AntigravityAdapterV2 workspace changes", () => {
                   readTextFile = handler;
                 }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
             })),
-          ),
+          );
+        },
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
