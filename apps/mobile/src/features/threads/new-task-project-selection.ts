@@ -227,6 +227,20 @@ export function newTaskFilteredProject(
   return project && { environmentId: project.environmentId, projectId: project.id };
 }
 
+/** The thread list's environment filter as the list reads it: a removed or disabled host's reads as all. */
+export function newTaskListEnvironmentId(
+  environmentId: EnvironmentId | null | undefined,
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly isEnabled: boolean;
+  }>,
+) {
+  return (
+    environments.find((env) => env.environmentId === environmentId && env.isEnabled)
+      ?.environmentId ?? null
+  );
+}
+
 export function newTaskDestination(options: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
