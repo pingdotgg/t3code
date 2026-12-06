@@ -37,6 +37,7 @@ import {
   updateBearerConnection,
 } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -295,16 +296,23 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
   const environmentId = presentation.entry.target.environmentId;
   const m = useMessages();
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(environmentId)));
+  const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const phase = presentation.connection.phase;
   const unsupported = phase === "unsupported";
   const enabled = presentation.entry.enabled && !unsupported;
+  const updatingServer = presentation.entry.enabled && updateState.status === "running";
   return {
     state,
     unsupported,
     enabled,
-    diagnosis: connectionDiagnosis(presentation, state, m),
+    updatingServer,
+    diagnosis: updatingServer ? null : connectionDiagnosis(presentation, state, m),
     canRetry: hasSavedBearerRoute(presentation.entry),
-    dotPhase: enabled || unsupported ? phase : ("available" as const),
+    dotPhase: updatingServer
+      ? ("connecting" as const)
+      : enabled || unsupported
+        ? phase
+        : ("available" as const),
   };
 }
 
@@ -331,15 +339,17 @@ export function ConnectionEnvironmentRow(props: {
   const [urlInput, setUrlInput] = useState(displayUrl);
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
-  const statusLabel =
-    !entry.enabled && !status.unsupported
+  const statusLabel = status.updatingServer
+    ? m(msg("Updating server"))
+    : !entry.enabled && !status.unsupported
       ? m(msg({ context: "environment is switched off" })`Off`)
       : environmentStatusText(connection, m);
-  const traceId = status.enabled ? connection.traceId : null;
-  const failed = status.enabled && connection.error !== null;
-  const freeze = status.enabled
-    ? hostFreezeNotice(label, presentation.serverConfig?.lastEventLoopStall, m)
-    : null;
+  const traceId = status.enabled && !status.updatingServer ? connection.traceId : null;
+  const failed = status.enabled && !status.updatingServer && connection.error !== null;
+  const freeze =
+    status.enabled && !status.updatingServer
+      ? hostFreezeNotice(label, presentation.serverConfig?.lastEventLoopStall, m)
+      : null;
   const machine = resolveEnvironmentMachineKind(presentation.serverConfig);
 
   const save = async () => {
@@ -407,7 +417,9 @@ export function ConnectionEnvironmentRow(props: {
             <Text
               fontSize={12}
               color={failed ? theme.danger : theme.secondary}
-              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
+              {...(props.expanded && !status.updatingServer
+                ? { numberOfLines: 0 }
+                : { numberOfLines: 1 })}
             >
               {traceId === null ? statusLabel : `${statusLabel} ${m(msg("Trace ID:"))} ${traceId}`}
             </Text>
@@ -526,6 +538,7 @@ function CloudRowShell(props: {
   readonly machine: EnvironmentMachineKind;
   readonly phase: EnvironmentConnectionPhase;
   readonly statusText: string;
+  readonly singleLineStatus?: boolean;
   readonly failed: boolean;
   readonly traceId: string | null;
   readonly value: boolean;
@@ -573,7 +586,7 @@ function CloudRowShell(props: {
         <Text
           fontSize={12}
           color={props.failed ? theme.danger : theme.secondary}
-          {...(expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
+          {...(expanded && !props.singleLineStatus ? { numberOfLines: 0 } : { numberOfLines: 1 })}
         >
           {props.traceId === null
             ? props.statusText
@@ -617,29 +630,37 @@ function ConnectedCloudRow(props: {
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const live = status.enabled || status.unsupported;
-  const awaitingApproval = status.enabled && connection.awaitingApproval === true;
-  const statusText = !live
-    ? m(msg({ context: "environment is switched off" })`Off`)
-    : status.diagnosis !== null
-      ? status.diagnosis.headline
-      : environmentStatusText(
-          {
-            ...connection,
-            ...(awaitingApproval ? { awaitingApproval: true as const } : {}),
-          },
-          m,
-        );
+  const awaitingApproval =
+    status.enabled && !status.updatingServer && connection.awaitingApproval === true;
+  const statusText = status.updatingServer
+    ? m(msg("Updating server"))
+    : !live
+      ? m(msg({ context: "environment is switched off" })`Off`)
+      : status.diagnosis !== null
+        ? status.diagnosis.headline
+        : environmentStatusText(
+            {
+              ...connection,
+              ...(awaitingApproval ? { awaitingApproval: true as const } : {}),
+            },
+            m,
+          );
   const open = props.onOpen;
   return (
     <CloudRowShell
       label={presentation.entry.target.label}
       machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
-      phase={live ? connection.phase : "available"}
+      phase={status.updatingServer ? "connecting" : live ? connection.phase : "available"}
       statusText={statusText}
+      singleLineStatus={status.updatingServer}
       failed={
-        live && connection.error !== null && connection.phase !== "unsupported" && !awaitingApproval
+        !status.updatingServer &&
+        live &&
+        connection.error !== null &&
+        connection.phase !== "unsupported" &&
+        !awaitingApproval
       }
-      traceId={status.enabled ? connection.traceId : null}
+      traceId={status.enabled && !status.updatingServer ? connection.traceId : null}
       value={status.enabled}
       disabled={status.unsupported && !status.canRetry}
       onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}

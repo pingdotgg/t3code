@@ -70,12 +70,17 @@ function EnvironmentPickerRow(props: {
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
-  const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
+  const { diagnosis, state, updatingServer } = useConnectionDiagnosis(
+    props.environmentId,
+    presentation,
+  );
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
-  const status =
-    diagnosis?.headline ??
-    (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
+  const status = updatingServer
+    ? gt`Updating server`
+    : (diagnosis?.headline ??
+      (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`));
+  const isExpanded = expanded && !updatingServer;
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
@@ -97,8 +102,15 @@ function EnvironmentPickerRow(props: {
               {props.title}
             </Text>
             <View className="flex-row items-center gap-1.5">
-              <ConnectionStatusDot state={connection?.phase ?? "offline"} pulse={false} size={6} />
-              <Text className="shrink text-xs text-foreground-muted" numberOfLines={2}>
+              <ConnectionStatusDot
+                state={updatingServer ? "connecting" : (connection?.phase ?? "offline")}
+                pulse={false}
+                size={6}
+              />
+              <Text
+                className="shrink text-xs text-foreground-muted"
+                numberOfLines={updatingServer ? 1 : 2}
+              >
                 {status}
               </Text>
             </View>
@@ -126,22 +138,23 @@ function EnvironmentPickerRow(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
-            expanded
+            isExpanded
               ? gt`Hide connection details for ${{ title: props.title }}`
               : gt`Show connection details for ${{ title: props.title }}`
           }
-          accessibilityState={{ expanded }}
+          accessibilityState={{ disabled: updatingServer, expanded: isExpanded }}
+          disabled={updatingServer}
           onPress={() => setExpanded(!expanded)}
-          className="min-h-11 min-w-11 items-center justify-center active:opacity-65"
+          className="min-h-11 min-w-11 items-center justify-center active:opacity-65 disabled:opacity-40"
         >
           <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
+            name={isExpanded ? "chevron.up" : "chevron.down"}
             size={13}
             tintColorClassName="accent-icon-muted"
           />
         </Pressable>
       </View>
-      {expanded ? (
+      {isExpanded ? (
         <View className="gap-3 px-4 pb-4">
           {diagnosis ? (
             <ConnectionDiagnosisDetails hostLabel={props.title} diagnosis={diagnosis} />
