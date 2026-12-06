@@ -343,6 +343,7 @@ function returnUnsentAnswersToThreadDraft(
       to: target,
       clearSources: true,
       commitOnStorageFailure: true,
+      reservedAttachments: countPreparingComposerImages(composerTargetKey(target)),
     });
     if (transfer.unmovedAttachments.length > 0) {
       releaseDraftAttachments(transfer.unmovedAttachments);

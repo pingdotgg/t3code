@@ -1004,3 +1004,66 @@ it("surfaces a conflict error toast instead of a storage quota toast when anothe
     }),
   );
 });
+
+function RejectedEditUndoGroupingProbe({
+  draftKey,
+  rejectChar,
+}: {
+  readonly draftKey: string;
+  readonly rejectChar?: string;
+}) {
+  const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const [value, setValue] = useState("");
+  const [cursor, setCursor] = useState(0);
+  return (
+    <ComposerPromptEditorTiptap
+      draftKey={draftKey}
+      editorRef={editorRef}
+      value={value}
+      cursor={cursor}
+      contextRecords={new Map()}
+      skills={[]}
+      disabled={false}
+      placeholder=""
+      onBeforeChange={(nextPrompt) => rejectChar === undefined || !nextPrompt.includes(rejectChar)}
+      onChange={(nextPrompt, nextCursor) => {
+        setValue(nextPrompt);
+        setCursor(nextCursor);
+      }}
+      onPaste={() => {}}
+    />
+  );
+}
+
+it.each(["control", "with-rejected-edit"] as const)(
+  "keeps Tiptap undo grouping intact after rejected edits (%s)",
+  async (mode) => {
+    await using screen = await render(
+      <RejectedEditUndoGroupingProbe
+        draftKey={`tiptap-rejected-undo-grouping-${mode}`}
+        {...(mode === "with-rejected-edit" ? { rejectChar: "x" } : {})}
+      />,
+    );
+    const textbox = screen.getByRole("textbox");
+    await userEvent.click(textbox);
+    await userEvent.type(textbox, "abc");
+    await expect.element(textbox).toHaveTextContent("abc");
+
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(textbox).toHaveTextContent("ab");
+
+    if (mode === "with-rejected-edit") {
+      await userEvent.type(textbox, "x");
+      await expect.element(textbox).toHaveTextContent("ab");
+    }
+
+    await userEvent.type(textbox, "y");
+    await expect.element(textbox).toHaveTextContent("aby");
+
+    const undoShortcut = isMacPlatform(navigator.platform)
+      ? "{Meta>}z{/Meta}"
+      : "{Control>}z{/Control}";
+    await userEvent.keyboard(undoShortcut);
+    await expect.element(textbox).toHaveTextContent("ab");
+  },
+);

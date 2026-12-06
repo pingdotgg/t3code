@@ -576,9 +576,6 @@ export function usePendingThreadRequests(input: {
     // goes back to the thread draft instead of vanishing, with what was attached to it.
     const displacedAnswer =
       readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
-    const currentPrompt =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
     const questionTarget = activeThreadId
       ? questionAttachmentDraftId(
           environmentId,
@@ -604,6 +601,9 @@ export function usePendingThreadRequests(input: {
       });
       return false;
     }
+    const currentPrompt =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
     if (nextPrompt !== currentPrompt) {
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
       let displacedThreadContextIds: string[] = [];
@@ -701,6 +701,7 @@ export function usePendingThreadRequests(input: {
     const removedThreadContextIds = new Set(
       displaced.threadContextIds.filter((contextId) => !nextPromptReferencedIds.has(contextId)),
     );
+    let promptAppliedInTransfer = false;
     if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
       const questionTarget = questionAttachmentDraftId(
         environmentId,
@@ -755,11 +756,14 @@ export function usePendingThreadRequests(input: {
         });
         return false;
       }
+      const applyPromptInTransfer =
+        liveReturningIds.size > 0 &&
+        (nextPrompt !== currentPrompt || removedThreadContextIds.size > 0);
       const moved = moveDraftAttachments(sources, questionTarget, ids, {
         maxDestinationAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
         capacityScopeTargets: requestQuestionKeys,
         reservedAttachments: requestPreparingCount + returningPreparingCount,
-        ...(nextPrompt !== currentPrompt || removedThreadContextIds.size > 0
+        ...(applyPromptInTransfer
           ? {
               promptByTarget: [
                 {
@@ -783,6 +787,7 @@ export function usePendingThreadRequests(input: {
         });
         return false;
       }
+      promptAppliedInTransfer = applyPromptInTransfer;
       for (const id of moved) ids.delete(id);
       // Images set aside while preparing finish, or are still preparing, in the thread draft.
       if (ids.size > 0) {
@@ -791,24 +796,26 @@ export function usePendingThreadRequests(input: {
       }
     }
     displacedAnswers.current = entries.filter((entry) => entry !== displaced);
-    const latestPrompt =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const withdrawnPrompt =
-      latestPrompt === nextPrompt
-        ? latestPrompt
-        : withdrawDisplacedCustomAnswerFromPrompt(latestPrompt, displaced.text, later);
-    if (withdrawnPrompt !== latestPrompt) {
-      setComposerDraftPrompt(composerDraftTarget, withdrawnPrompt);
-    }
-    if (displaced.threadContextIds.length > 0) {
-      const remainingReferencedIds = new Set(collectInlineContextIds(withdrawnPrompt));
-      const staleIds = displaced.threadContextIds.filter(
-        (contextId) => !remainingReferencedIds.has(contextId),
-      );
-      if (staleIds.length > 0) {
-        useComposerDraftStore
-          .getState()
-          .removeThreadContexts(composerDraftTarget, new Set(staleIds));
+    if (!promptAppliedInTransfer) {
+      const latestPrompt =
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+      const withdrawnPrompt =
+        latestPrompt === nextPrompt
+          ? latestPrompt
+          : withdrawDisplacedCustomAnswerFromPrompt(latestPrompt, displaced.text, later);
+      if (withdrawnPrompt !== latestPrompt) {
+        setComposerDraftPrompt(composerDraftTarget, withdrawnPrompt);
+      }
+      if (displaced.threadContextIds.length > 0) {
+        const remainingReferencedIds = new Set(collectInlineContextIds(withdrawnPrompt));
+        const staleIds = displaced.threadContextIds.filter(
+          (contextId) => !remainingReferencedIds.has(contextId),
+        );
+        if (staleIds.length > 0) {
+          useComposerDraftStore
+            .getState()
+            .removeThreadContexts(composerDraftTarget, new Set(staleIds));
+        }
       }
     }
     return true;

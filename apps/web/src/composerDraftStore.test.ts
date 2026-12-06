@@ -2436,6 +2436,313 @@ describe("composerDraftStore addImages", () => {
       vi.resetModules();
     }
   });
+
+  it("rejects transfer prompt overrides with conflict when another tab changed the source prompt or thread contexts", async () => {
+    for (const mode of ["prompt", "thread-contexts"] as const) {
+      const sharedStorage = createMemoryStorage();
+      vi.stubGlobal("localStorage", sharedStorage);
+      vi.stubGlobal("window", new EventTarget());
+      vi.useFakeTimers();
+      vi.resetModules();
+      try {
+        const targetRef = scopeThreadRef(
+          TEST_ENVIRONMENT_ID,
+          ThreadId.make(`undo-conflict-${mode}`),
+        );
+        const targetKey = scopedThreadKey(targetRef);
+        const mentioned = threadContextRecord(
+          scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make(`ctx-${mode}`)),
+          "Mentioned thread",
+        );
+        const otherContext = threadContextRecord(
+          scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make(`ctx-other-${mode}`)),
+          "Other thread",
+        );
+        const savedPhoto = {
+          id: `undo-conflict-photo-${mode}`,
+          name: "photo.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+          dataUrl: "data:image/png;base64,AQEBAQ==",
+        };
+        const tabA = await import("./composerDraftStore");
+        const { moveDraftAttachments: moveA, questionAttachmentDraftId: qIdA } =
+          await import("./questionAttachments");
+        const qKey = qIdA(targetRef.environmentId, targetRef.threadId, `req-${mode}`, "q1");
+        const [photoA] = tabA.hydrateImagesFromPersisted([savedPhoto]);
+        const storeA = tabA.useComposerDraftStore.getState();
+        storeA.setPrompt(targetRef, "displaced answer");
+        storeA.addThreadContexts(targetRef, [mentioned], { appendReference: false });
+        storeA.addImages(targetRef, [photoA!]);
+        await storeA.syncPersistedAttachments(targetRef, [savedPhoto]);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        vi.resetModules();
+        const tabB = await import("./composerDraftStore");
+        const storeB = tabB.useComposerDraftStore.getState();
+        if (mode === "prompt") {
+          storeB.setPrompt(targetRef, "Tab B newer prompt");
+        } else {
+          storeB.addThreadContexts(targetRef, [otherContext], { appendReference: false });
+        }
+        await vi.advanceTimersByTimeAsync(1000);
+
+        // Tab A's stale undo must abort with "conflict" and leave Tab B's stored draft intact.
+        expect(
+          moveA([targetRef], qKey, new Set([savedPhoto.id]), {
+            promptByTarget: [
+              {
+                target: targetRef,
+                prompt: mode === "prompt" ? "" : "displaced answer",
+                ...(mode === "thread-contexts"
+                  ? { removeThreadContextIds: new Set([mentioned.contextId]) }
+                  : {}),
+              },
+            ],
+          }),
+        ).toBe("conflict");
+
+        expect(storeA.getComposerDraft(qKey)).toBeNull();
+        expect(storeA.getComposerDraft(targetRef)?.prompt).toBe("displaced answer");
+        expect(storeA.getComposerDraft(targetRef)?.persistedAttachments).toEqual([savedPhoto]);
+        const stored = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+        expect(stored.state?.draftsByThreadKey?.[qKey]).toBeUndefined();
+        expect(stored.state?.draftsByThreadKey?.[targetKey]?.attachments).toEqual([savedPhoto]);
+        if (mode === "prompt") {
+          expect(stored.state?.draftsByThreadKey?.[targetKey]?.prompt).toBe("Tab B newer prompt");
+        } else {
+          expect(stored.state?.draftsByThreadKey?.[targetKey]?.threadContexts).toEqual([
+            mentioned,
+            otherContext,
+          ]);
+        }
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    }
+  });
+
+  it("persists file-only capacity-constrained transfers directly and rejects read errors or merged overflows", async () => {
+    const sharedStorage = createMemoryStorage();
+    let failReads = false;
+    const flakyStorage = {
+      getItem: (key: string) => {
+        if (failReads && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          throw new DOMException("Read denied", "SecurityError");
+        }
+        return sharedStorage.getItem(key);
+      },
+      setItem: (key: string, value: string) => sharedStorage.setItem(key, value),
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const targetRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("file-only-limit"));
+      const seedModule = await import("./composerDraftStore");
+      const { questionAttachmentDraftId: seedQId } = await import("./questionAttachments");
+      const q0 = seedQId(targetRef.environmentId, targetRef.threadId, "req-file-limit", "q0");
+      const q1 = seedQId(targetRef.environmentId, targetRef.threadId, "req-file-limit", "q1");
+      const seedSaved = Array.from(
+        { length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 },
+        (_, index) => ({
+          id: `file-lim-${index}`,
+          name: `file-lim-${index}.png`,
+          mimeType: "image/png",
+          sizeBytes: 4,
+          dataUrl: `data:image/png;base64,${btoa(`f${index.toString().padStart(3, "0")}`)}`,
+        }),
+      );
+      const seedImages = seedModule.hydrateImagesFromPersisted(seedSaved);
+      seedModule.useComposerDraftStore.getState().addImages(q0, seedImages);
+      await seedModule.useComposerDraftStore.getState().syncPersistedAttachments(q0, seedSaved);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // 1. File-only transfer writes synchronously before any debounce timer fires, so a concurrent
+      // Tab B save cannot race a deferred write into 101 attachments on disk.
+      vi.resetModules();
+      const tabA = await import("./composerDraftStore");
+      const { moveDraftAttachments: moveA } = await import("./questionAttachments");
+      const storeA = tabA.useComposerDraftStore.getState();
+      const file1 = makeFile("moved-file-100", "spec.pdf");
+      storeA.addFiles(targetRef, [file1], { appendReference: true });
+
+      expect(
+        moveA([targetRef], q0, new Set([file1.id]), {
+          maxDestinationAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          capacityScopeTargets: [q0, q1],
+        }),
+      ).toEqual([file1.id]);
+
+      // Persisted immediately without advancing timers; source cleared on disk.
+      const storedImmediately = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedImmediately.state?.draftsByThreadKey?.[q0]?.files).toEqual([
+        expect.objectContaining({ id: file1.id }),
+      ]);
+      expect(
+        storedImmediately.state?.draftsByThreadKey?.[scopedThreadKey(targetRef)],
+      ).toBeUndefined();
+
+      // 2. When Tab B fills slot 100 before Tab A's file-only transfer, Tab A rejects with "limit".
+      vi.resetModules();
+      const tabB = await import("./composerDraftStore");
+      const { moveDraftAttachments: moveB } = await import("./questionAttachments");
+      const storeB = tabB.useComposerDraftStore.getState();
+      const fileOverflow = makeFile("file-101", "extra.pdf");
+      storeB.addFiles(targetRef, [fileOverflow], { appendReference: true });
+      expect(
+        moveB([targetRef], q1, new Set([fileOverflow.id]), {
+          maxDestinationAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          capacityScopeTargets: [q0, q1],
+        }),
+      ).toBe("limit");
+      expect(storeB.getComposerDraft(targetRef)?.files.map((file) => file.id)).toEqual([
+        fileOverflow.id,
+      ]);
+      expect(storeB.getComposerDraft(q1)).toBeNull();
+
+      // 3. Storage read errors during a file-only transfer reject cleanly with "storage".
+      failReads = true;
+      expect(
+        moveB([targetRef], q1, new Set([fileOverflow.id]), {
+          maxDestinationAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          capacityScopeTargets: [q0, q1],
+        }),
+      ).toBe("storage");
+      expect(storeB.getComposerDraft(targetRef)?.files.map((file) => file.id)).toEqual([
+        fileOverflow.id,
+      ]);
+      expect(storeB.getComposerDraft(q1)).toBeNull();
+    } finally {
+      failReads = false;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("enforces merged storage and preparing-image limits on cancellation while retaining overflow on question drafts", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { RuntimeRequestId } = await import("@t3tools/contracts");
+      const targetRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("cancel-merged-limit"));
+      const targetKey = scopedThreadKey(targetRef);
+      const req = RuntimeRequestId.make("req-cancel-merged-limit");
+
+      const seedModule = await import("./composerDraftStore");
+      const { questionAttachmentDraftId: seedQId } = await import("./questionAttachments");
+      const qKey = seedQId(targetRef.environmentId, targetRef.threadId, req, "q1");
+      const threadSaved = Array.from(
+        { length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 },
+        (_, index) => ({
+          id: `thr-${index}`,
+          name: `thr-${index}.png`,
+          mimeType: "image/png",
+          sizeBytes: 4,
+          dataUrl: `data:image/png;base64,${btoa(`t${index.toString().padStart(3, "0")}`)}`,
+        }),
+      );
+      const qSaved = {
+        id: "q-saved-1",
+        name: "question.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,cV8x",
+      };
+      const seedStore = seedModule.useComposerDraftStore.getState();
+      seedStore.addImages(targetRef, seedModule.hydrateImagesFromPersisted(threadSaved));
+      await seedStore.syncPersistedAttachments(targetRef, threadSaved);
+      seedStore.addImages(qKey, seedModule.hydrateImagesFromPersisted([qSaved]));
+      await seedStore.syncPersistedAttachments(qKey, [qSaved]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Load Tab A (stale: sees 99 thread photos + 1 saved question photo) and Tab B.
+      vi.resetModules();
+      const tabA = await import("./composerDraftStore");
+      await import("./questionAttachments");
+      const { addPreparingComposerImages: addPrepA, removePreparingComposerImages: removePrepA } =
+        await import("./components/chat/preparingComposerImages");
+      const { makeThreadRequestsResolvedAnnouncer: announceA } =
+        await import("@t3tools/client-runtime/state/thread-requests");
+
+      vi.resetModules();
+      const tabB = await import("./composerDraftStore");
+      const tabBPhoto = {
+        id: "tab-b-slot-100",
+        name: "slot100.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,YjEwMA==",
+      };
+      const storeB = tabB.useComposerDraftStore.getState();
+      storeB.addImages(targetRef, tabB.hydrateImagesFromPersisted([tabBPhoto]));
+      await storeB.syncPersistedAttachments(targetRef, [...threadSaved, tabBPhoto]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Tab A processes cancellation: disk already has 100 photos on thread, so q-saved-1 must stay
+      // on qKey as overflow (never writing 101 to disk and never dropping qKey).
+      announceA(targetRef.environmentId, targetRef.threadId)([{ id: req, status: "cancelled" }]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const storeA = tabA.useComposerDraftStore.getState();
+      expect(storeA.getComposerDraft(targetRef)?.images).toHaveLength(
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+      );
+      expect(storeA.getComposerDraft(qKey)?.images.map((item) => item.id)).toEqual([qSaved.id]);
+      expect(storeA.getComposerDraft(qKey)?.persistedAttachments).toEqual([qSaved]);
+      const stored = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(stored.state?.draftsByThreadKey?.[targetKey]?.attachments).toHaveLength(
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      );
+      expect(stored.state?.draftsByThreadKey?.[qKey]?.attachments).toEqual([qSaved]);
+
+      // Also verify preparing images on the thread reserve slots on cancellation.
+      const prepRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("cancel-prep-limit"));
+      const prepKey = scopedThreadKey(prepRef);
+      const prepReq = RuntimeRequestId.make("req-cancel-prep");
+      const prepQKey = seedQId(prepRef.environmentId, prepRef.threadId, prepReq, "q1");
+      storeA.addImages(prepRef, tabA.hydrateImagesFromPersisted(threadSaved));
+      const prepQSaved = { ...qSaved, id: "q-prep-overflow" };
+      storeA.addImages(prepQKey, tabA.hydrateImagesFromPersisted([prepQSaved]));
+      await storeA.syncPersistedAttachments(prepQKey, [prepQSaved]);
+      addPrepA(prepKey, [
+        {
+          id: "prep-slot-100",
+          name: "prep.png",
+          file: new File([new Uint8Array(4).fill(5)], "prep.png", { type: "image/png" }),
+          hidden: false,
+        },
+      ]);
+      try {
+        announceA(prepRef.environmentId, prepRef.threadId)([{ id: prepReq, status: "cancelled" }]);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(storeA.getComposerDraft(prepRef)?.images).toHaveLength(
+          PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+        );
+        expect(storeA.getComposerDraft(prepQKey)?.images.map((item) => item.id)).toEqual([
+          prepQSaved.id,
+        ]);
+        expect(storeA.getComposerDraft(prepQKey)?.persistedAttachments).toEqual([prepQSaved]);
+      } finally {
+        removePrepA(prepKey, new Set(["prep-slot-100"]));
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });
 
 describe("composerDraftStore file attachments", () => {
@@ -2575,6 +2882,144 @@ describe("composerDraftStore file attachments", () => {
     expect(files?.map((file) => file.id)).toEqual(["file-repicked"]);
     expect(files?.[0]?.file).not.toBeNull();
     expect(files?.some(composerFileNeedsReattach)).toBe(false);
+  });
+
+  it("preserves distinct same-size files on add and transfer unless actual identity matches", () => {
+    const store = useComposerDraftStore.getState();
+    const versionA: ComposerFileAttachment = {
+      type: "file",
+      id: "settings-a",
+      name: "settings.json",
+      mimeType: "application/json",
+      sizeBytes: 14,
+      file: new File(['{"env":"prod"}'], "settings.json", { type: "application/json" }),
+    };
+    const versionB: ComposerFileAttachment = {
+      type: "file",
+      id: "settings-b",
+      name: "settings.json",
+      mimeType: "application/json",
+      sizeBytes: 14,
+      file: new File(['{"env":"dev!"}'], "settings.json", { type: "application/json" }),
+    };
+    const sameIdVersionC: ComposerFileAttachment = {
+      type: "file",
+      id: "settings-a",
+      name: "settings.json",
+      mimeType: "application/json",
+      sizeBytes: 14,
+      file: new File(['{"env":"test"}'], "settings.json", { type: "application/json" }),
+    };
+    const uploadA: ComposerFileAttachment = {
+      type: "file",
+      id: "upload-a",
+      name: "settings.json",
+      mimeType: "application/json",
+      sizeBytes: 14,
+      file: null,
+      uploadedAttachmentId: "att-1",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    };
+    const uploadB: ComposerFileAttachment = {
+      type: "file",
+      id: "upload-b",
+      name: "settings.json",
+      mimeType: "application/json",
+      sizeBytes: 14,
+      file: null,
+      uploadedAttachmentId: "att-2",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    };
+    const sourceDraft = DraftId.make("same-size-source");
+
+    store.addFiles(threadRef, [versionA, uploadA]);
+    store.addFiles(sourceDraft, [versionB, sameIdVersionC, uploadB]);
+
+    const transfer = store.transferAttachments({ from: [sourceDraft], to: threadRef });
+    expect(transfer.ok).toBe(true);
+    expect(transfer.unmovedAttachments).toEqual([]);
+    const movedFiles = store.getComposerDraft(threadRef)?.files ?? [];
+    expect(movedFiles).toHaveLength(5);
+    expect(movedFiles.map((file) => file.file)).toContain(versionA.file);
+    expect(movedFiles.map((file) => file.file)).toContain(versionB.file);
+    expect(movedFiles.map((file) => file.file)).toContain(sameIdVersionC.file);
+    expect(movedFiles.map((file) => file.uploadedAttachmentId)).toEqual(
+      expect.arrayContaining(["att-1", "att-2"]),
+    );
+    expect(new Set(movedFiles.map((file) => file.id)).size).toBe(5);
+
+    // Repeating the exact same File instance or exact same server upload deduplicates without
+    // releasing a surviving server upload.
+    const dupSource = DraftId.make("same-identity-source");
+    store.addFiles(dupSource, [
+      { ...versionA, id: "dup-same-file-ref" },
+      { ...uploadA, id: "dup-same-upload" },
+    ]);
+    const dupTransfer = store.transferAttachments({ from: [dupSource], to: threadRef });
+    expect(dupTransfer.ok).toBe(true);
+    expect(store.getComposerDraft(threadRef)?.files).toHaveLength(5);
+    expect(dupTransfer.unmovedAttachments.map((item) => item.id)).toEqual(["dup-same-file-ref"]);
+  });
+
+  it("adds inline context references for files returned from cancelled questions so prompt edits keep them", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { RuntimeRequestId } = await import("@t3tools/contracts");
+      const draftModule = await import("./composerDraftStore");
+      const { questionAttachmentDraftId } = await import("./questionAttachments");
+      const { makeThreadRequestsResolvedAnnouncer } =
+        await import("@t3tools/client-runtime/state/thread-requests");
+      const { collectInlineContextIds, formatInlineContextReference } =
+        await import("./lib/composerContextReferences");
+      const { fileContextReference } = await import("./lib/composerContextRecords");
+      const { reconcileAttachmentContextReferences } =
+        await import("./components/chat/composerContextUndo");
+
+      const targetRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("cancel-file-ref"));
+      const req = RuntimeRequestId.make("req-cancel-file-ref");
+      const qKey = questionAttachmentDraftId(
+        targetRef.environmentId,
+        targetRef.threadId,
+        req,
+        "q1",
+      );
+      const file = makeFile("returned-file", "notes.txt");
+      const store = draftModule.useComposerDraftStore.getState();
+      store.addFiles(qKey, [file]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      makeThreadRequestsResolvedAnnouncer(
+        targetRef.environmentId,
+        targetRef.threadId,
+      )([{ id: req, status: "cancelled" }]);
+
+      const draft = store.getComposerDraft(targetRef);
+      expect(draft?.files.map((entry) => entry.id)).toEqual([file.id]);
+      const expectedRef = formatInlineContextReference(fileContextReference(file));
+      expect(draft?.prompt).toContain(expectedRef);
+
+      const editedPrompt = `${draft?.prompt ?? ""} follow up`;
+      const reconciled = reconcileAttachmentContextReferences({
+        referencedContextIds: new Set(collectInlineContextIds(editedPrompt)),
+        files: draft?.files ?? [],
+        images: draft?.images ?? [],
+        previewAnnotations: draft?.previewAnnotations ?? [],
+        retained: {
+          files: new Map(),
+          previewAnnotations: new Map(),
+          restoredQueuedImageIds: new Set(),
+        },
+      });
+      expect(reconciled.filesToRemove).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
 

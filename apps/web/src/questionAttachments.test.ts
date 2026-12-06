@@ -7,7 +7,7 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { useComposerDraftStore } from "./composerDraftStore";
 import { formatInlineContextReference } from "./lib/composerContextReferences";
-import { threadContextReference } from "./lib/composerContextRecords";
+import { fileContextReference, threadContextReference } from "./lib/composerContextRecords";
 import {
   questionAttachmentDraftId,
   changeQuestionAttachmentPreparation,
@@ -128,16 +128,15 @@ it.each(["cancelled"] as const)(
     store.setPrompt({ environmentId, threadId }, "Earlier draft");
     const questionDraft = questionAttachmentDraftId(environmentId, threadId, request, "first");
     store.setThreadContexts(questionDraft, [reference]);
-    store.addFiles(questionDraft, [
-      {
-        type: "file",
-        id: "notes",
-        name: "notes.txt",
-        mimeType: "text/plain",
-        sizeBytes: 5,
-        file: new File(["notes"], "notes.txt", { type: "text/plain" }),
-      },
-    ]);
+    const notesFile = {
+      type: "file" as const,
+      id: "notes",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+    };
+    store.addFiles(questionDraft, [notesFile]);
     const photo = {
       type: "image" as const,
       id: "photo",
@@ -167,7 +166,7 @@ it.each(["cancelled"] as const)(
     makeThreadRequestsResolvedAnnouncer(environmentId, threadId)([{ id: request, status }]);
 
     expect(store.getComposerDraft({ environmentId, threadId })).toMatchObject({
-      prompt: `Earlier draft\n\n${answer}\n\nAlso this`,
+      prompt: `Earlier draft ${formatInlineContextReference(fileContextReference(notesFile))}\n\n${answer}\n\nAlso this`,
       threadContexts: [reference],
       files: [expect.objectContaining({ name: "notes.txt" })],
       images: [expect.objectContaining({ id: "photo" })],

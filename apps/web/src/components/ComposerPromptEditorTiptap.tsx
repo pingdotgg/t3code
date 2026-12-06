@@ -923,6 +923,8 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
 /** Intercept rejected edits before ProseMirror updates state or advances undo history. */
 const ComposerBeforeChangeExtension = Extension.create({
   name: "composer-before-change",
+  // Tiptap reverses equal-priority extensions for dispatchTransaction, so stay above default 100.
+  priority: 101,
   dispatchTransaction({ transaction, next }) {
     const guard = beforeChangeGuards.get(this.editor);
     if (guard && !guard(transaction)) {
