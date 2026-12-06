@@ -48,6 +48,7 @@ describe("appendTerminalOutput", () => {
 
   it("advances tabs to the next stop so an absolute-column redraw replaces the status", () => {
     expect(feed(["build\tFAILED", "\r\u001b[9GOK\u001b[K"]).text).toBe("build   OK");
+    expect(feed(["a\tb\tc"]).text).toBe("a       b       c");
   });
 
   it("treats CRLF as one newline even when the pair is split across chunks", () => {

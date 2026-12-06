@@ -538,8 +538,17 @@ class Terminal {
 
   write(text: string): void {
     let line = this.lines[this.row]!;
-    const length = lineWidth(line);
+    let length = lineWidth(line);
     const width = textWidth(text);
+    if (this.col > length && this.owned.has(line)) {
+      // Pad in place so text after a tab stays on the append path instead of rebuilding the line.
+      const units = lineLength(line);
+      const padding = this.col - length;
+      pushRun(line as Array<Run>, { pen: "", text: " ".repeat(padding) });
+      lineWidths.set(line, this.col);
+      lineLengths.set(line, units + padding);
+      length = this.col;
+    }
     if (this.col === length && this.owned.has(line)) {
       const units = lineLength(line);
       pushRun(line as Array<Run>, { pen: this.pen, text });
