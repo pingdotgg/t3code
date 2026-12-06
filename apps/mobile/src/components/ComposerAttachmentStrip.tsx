@@ -7,7 +7,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Paths } from "expo-file-system";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { Image, Pressable, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -31,6 +31,7 @@ import {
   retryComposerAttachmentUpload,
   useComposerAttachmentUploadState,
 } from "../state/composer-attachment-uploads";
+import { HorizontalScrollView } from "./HorizontalScrollView";
 
 export interface ComposerAttachmentStripProps {
   readonly environmentId?: EnvironmentId;
@@ -311,8 +312,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
 
   return (
     <FilePreviewGallery value={gallery}>
-      <ScrollView
-        horizontal
+      <HorizontalScrollView
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
         className="grow-0"
@@ -373,7 +373,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
             </View>
           ))}
         </View>
-      </ScrollView>
+      </HorizontalScrollView>
     </FilePreviewGallery>
   );
 }

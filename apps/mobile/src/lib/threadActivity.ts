@@ -2186,6 +2186,7 @@ function liveRunFoldRow(
   const id = `run-fold:${runId}:live`;
   if (
     cachedLiveRunFoldRow?.id !== id ||
+    cachedLiveRunFoldRow.runId !== foldId ||
     cachedLiveRunFoldRow.workingSince !== startedAt ||
     cachedLiveRunFoldRow.label !== label ||
     cachedLiveRunFoldRow.currentOperation !== currentOperation ||

@@ -27,6 +27,7 @@ import { dispatchRootStackReset, rootStackState } from "../../../lib/root-stack-
 import { settingsOpenIn } from "../../settings/settings-navigation";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
+import { phoneDrawerTouchBlock } from "./phone-drawer-touch-block";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
@@ -124,9 +125,10 @@ export function PhoneWorkspaceDrawer(props: {
       }),
     );
   };
+  // An overlay can cancel a swipe-open before `visible` commits, so the target also reads overlay and enabled.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the native animation in sync with drawer visibility
   useEffect(() => {
-    const target = visible ? 1 : 0;
+    const target = visible && props.enabled && !hasOverlay ? 1 : 0;
     if (targetProgress.get() === target) return;
     targetProgress.set(target);
     progress.set(
@@ -134,7 +136,7 @@ export function PhoneWorkspaceDrawer(props: {
         if (finished && targetProgress.get() === 0) runOnJS(setMounted)(false);
       }),
     );
-  }, [visible, progress, targetProgress, reducedMotion]);
+  }, [visible, hasOverlay, props.enabled, progress, targetProgress, reducedMotion]);
   const drawerStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: (progress.get() - 1) * drawerWidth }],
   }));
@@ -149,7 +151,12 @@ export function PhoneWorkspaceDrawer(props: {
     .failOffsetY([-15, 15])
     .onTouchesDown((event, stateManager) => {
       const touch = event.allTouches[0];
+      // A new touch clears a block a missed touch-end left behind; a scroller sets it again in JS.
+      phoneDrawerTouchBlock.set(false);
       if (!touch || touch.absoluteY < edgeTop) stateManager.fail();
+    })
+    .onTouchesMove((_event, stateManager) => {
+      if (phoneDrawerTouchBlock.get()) stateManager.fail();
     })
     .onStart(() => {
       openDragging.set(true);
@@ -172,7 +179,7 @@ export function PhoneWorkspaceDrawer(props: {
         0,
         Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
       );
-      if (next > 0.33 || event.velocityX > 500) {
+      if (event.velocityX > 500 || (next > 0.33 && event.velocityX > -500)) {
         settleDrawer(true);
         runOnJS(open)();
       } else {
@@ -212,7 +219,7 @@ export function PhoneWorkspaceDrawer(props: {
         0,
         Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
       );
-      if (1 - next > 0.33 || event.velocityX < -500) {
+      if (event.velocityX < -500 || (1 - next > 0.33 && event.velocityX < 500)) {
         settleDrawer(false);
         runOnJS(close)();
       } else {

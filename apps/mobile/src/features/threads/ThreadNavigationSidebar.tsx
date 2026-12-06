@@ -13,9 +13,10 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { LiveActivityVisibleContext } from "./live-activity-dots";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -136,11 +137,14 @@ interface ThreadNavigationSidebarProps {
 }
 
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
+  const hostVisible = use(LiveActivityVisibleContext);
   return (
     <ThreadPrDemandProvider visible={props.visible}>
-      <WorkspaceSidebarColumn width={props.width} compact={props.showProjectGroups}>
-        <ThreadNavigationSidebarPane {...props} />
-      </WorkspaceSidebarColumn>
+      <LiveActivityVisibleContext value={hostVisible && props.visible}>
+        <WorkspaceSidebarColumn width={props.width} compact={props.showProjectGroups}>
+          <ThreadNavigationSidebarPane {...props} />
+        </WorkspaceSidebarColumn>
+      </LiveActivityVisibleContext>
     </ThreadPrDemandProvider>
   );
 }

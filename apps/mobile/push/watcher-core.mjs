@@ -25,7 +25,7 @@ const requestAlertKind = (req) =>
   req?.kind === "user_input" ? "input" : APPROVALS.has(req?.kind) ? "approval" : null;
 export const TITLE_LIMIT = 80;
 export const PREVIEW_LIMIT = 160;
-const DESCRIBE_TIMEOUT_MS = 3000;
+export const DESCRIBE_TIMEOUT_MS = 3000;
 const PLACEHOLDER_TITLE = "New thread";
 
 /** Markdown to one plain line, cut at a word near `limit` characters. */
@@ -46,7 +46,7 @@ export function notificationText(text, limit) {
   if (chars.length <= limit) return plain;
   const cut = chars.slice(0, limit - 1).join("");
   const word = cut.lastIndexOf(" ");
-  return `${(word > limit * 0.6 ? cut.slice(0, word) : cut).trimEnd()}…`;
+  return `${(word > cut.length * 0.6 ? cut.slice(0, word) : cut).trimEnd()}…`;
 }
 
 export class WatcherError extends Error {
@@ -95,7 +95,7 @@ export class WatchState {
   threadTitle(thread) {
     const title = typeof thread.title === "string" ? thread.title.trim() : "";
     if (title && title !== PLACEHOLDER_TITLE) return notificationText(title, TITLE_LIMIT);
-    return notificationText(this.projectTitles.get(thread.projectId) ?? title, TITLE_LIMIT);
+    return notificationText(this.projectTitles.get(thread.projectId), TITLE_LIMIT);
   }
   begin() {
     if (!this.initialized) {
@@ -274,11 +274,11 @@ export function wireEvent(event, previews) {
   return { ...wire, ...(title ? { title } : {}), ...(preview ? { preview } : {}) };
 }
 
-async function withTimeout(promise, ms) {
+async function withTimeout(start, ms) {
   let timer;
   try {
     return await Promise.race([
-      promise,
+      start(),
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(null), ms);
       }),
@@ -370,7 +370,7 @@ export class Publisher {
     const { event } = entry;
     const id = event.eventId;
     if (this.previews && event.reply && !event.preview && entry.reply === undefined) {
-      const text = await withTimeout(this.describe(event.reply), DESCRIBE_TIMEOUT_MS);
+      const text = await withTimeout(() => this.describe(event.reply), DESCRIBE_TIMEOUT_MS);
       entry.reply = notificationText(text, PREVIEW_LIMIT);
       if (this.queue.get(id) !== entry) return;
     }

@@ -1990,6 +1990,23 @@ describe("subagent continued by a later turn", () => {
     ]);
   });
 
+  it("points the reused live row at the run's current activity block", () => {
+    const live = (count: number) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items.slice(0, count).map((entry, index) => projected(entry, index))),
+        { runId: run2, status: "running", startedAt: at(30), completedAt: null },
+        new Set(),
+        new Set(),
+        at(30),
+      ).find((entry) => entry.id === `run-fold:${run2}:live`);
+
+    expect(live(items.length - 3)).toMatchObject({ currentOperation: "Thinking", runId: run2 });
+    expect(live(items.length - 2)).toMatchObject({
+      currentOperation: "Thinking",
+      runId: `${run2}:after:answer-2`,
+    });
+  });
+
   it("puts the live fold after a plan the settled fold leaves in view", () => {
     const planned = buildThreadFeed(
       [

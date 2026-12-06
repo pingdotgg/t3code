@@ -16,6 +16,7 @@ import {
   Publisher,
   WatchState,
   WatcherError,
+  DESCRIBE_TIMEOUT_MS,
   validateConfig,
   acceptShellItem,
   hasReadOnlyScope,
@@ -131,14 +132,17 @@ export function finalReplyText(projection, runId) {
   return null;
 }
 
-/** Reads one bounded thread snapshot and closes the subscription. */
-export function readFinalReply(client, { threadId, runId }) {
+/** Reads one bounded thread snapshot and closes the subscription, at the latest when the lookup times out. */
+export function readFinalReply(client, { threadId, runId }, timeoutMs = DESCRIBE_TIMEOUT_MS) {
   return Effect.runPromise(
     client["orchestration.subscribeThread"]({ threadId, acceptBoundedSnapshot: true }).pipe(
       Stream.filter((item) => item.kind === "snapshot"),
       Stream.runHead,
+      Effect.timeoutOption(timeoutMs),
       Effect.map((item) =>
-        Option.isSome(item) ? finalReplyText(item.value.projection, runId) : null,
+        Option.isSome(item) && Option.isSome(item.value)
+          ? finalReplyText(item.value.value.projection, runId)
+          : null,
       ),
     ),
   );

@@ -546,6 +546,74 @@ it("prefers project override over mobile default, and mobile default or sticky o
   expect(screen.current.selectedModel).toEqual(projectOverride);
 });
 
+it("falls back from a mobile default whose provider is out of quota, like a project default", async () => {
+  using screen = setup();
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const codex = ProviderInstanceId.make("codex");
+  const mobileDefault: ModelSelection = { instanceId: claude, model: "sonnet" };
+  const fallback: ModelSelection = { instanceId: codex, model: "gpt-6.1-sol" };
+  const provider = (instanceId: typeof claude, driver: string, slug: string) => ({
+    instanceId,
+    driver: ProviderDriverKind.make(driver),
+    displayName: driver,
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    models: [{ slug, name: slug, isCustom: false, capabilities: null }],
+  });
+  mocks.serverConfig.mockReturnValue({
+    providers: [
+      {
+        ...provider(claude, "claudeAgent", "sonnet"),
+        usageLimits: {
+          checkedAt: "2026-09-03T11:00:00.000Z",
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent: 100,
+              windowDurationMins: 300,
+              resetsAt: "2999-01-01T00:00:00.000Z",
+            },
+          ],
+        },
+      },
+      provider(codex, "codex", "gpt-6.1-sol"),
+    ],
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+        [codex]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+      fallbackModelSelection: fallback,
+    },
+  });
+  mocks.stickyModel.mockReturnValue(null);
+  const preferencesAtom = mobilePreferencesAtom as unknown as Atom.Writable<
+    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>,
+    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>
+  >;
+  mocks.registry().set(
+    preferencesAtom,
+    AsyncResult.success({
+      modelPresets: [
+        {
+          id: "preset-default",
+          environmentId: EnvironmentId.make("one"),
+          selection: mobileDefault,
+          isDefault: true,
+        },
+      ],
+    }),
+  );
+
+  await screen.render(true);
+  expect(screen.current.selectedModel).toEqual(fallback);
+});
+
 it("skips a mobile default preset whose provider does not support the project runtime mode", async () => {
   using screen = setup();
   const claude = ProviderInstanceId.make("claudeAgent");

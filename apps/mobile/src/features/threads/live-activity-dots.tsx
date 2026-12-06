@@ -1,5 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
-import { createContext, useContext, useEffect } from "react";
+import { createContext, use, useContext, useEffect } from "react";
 import { Animated as NativeAnimated, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -16,6 +16,9 @@ import { readableModelAccent } from "./model-preset-switcher";
 
 /** The working model's color; live indicators fall back to the app accent without one. */
 export const LiveAccentColorContext = createContext<string | undefined>(undefined);
+
+/** False under a hidden sidebar, so its dots stop the shared ticker while nobody can see them. */
+export const LiveActivityVisibleContext = createContext(true);
 
 const LIVE_DOT_SIZE = 3;
 const LIVE_DOT_PITCH = 3.5;
@@ -47,11 +50,13 @@ export function LiveActivityDots(props: { readonly animate?: boolean; readonly c
   const appIsActive = useAppActive();
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
+  const visible = use(LiveActivityVisibleContext);
   const contextColor = useContext(LiveAccentColorContext);
   const theme = useUniwindTheme();
   const modelColor = props.color ?? contextColor;
   const color = modelColor === undefined ? undefined : readableModelAccent(modelColor, theme, 3);
-  const animate = props.animate !== false && !reducedMotion && appIsActive && screenIsFocused;
+  const animate =
+    props.animate !== false && visible && !reducedMotion && appIsActive && screenIsFocused;
 
   // Discrete hops on one shared native value: one coarse timer for every indicator, idle when hidden.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the shared dot ticker only while this indicator is visible and animating

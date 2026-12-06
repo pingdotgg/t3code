@@ -730,6 +730,7 @@ test("notification text turns markdown into one short plain line", () => {
   const long = notificationText("word ".repeat(60), 40);
   NodeAssert.ok(Array.from(long).length <= 40);
   NodeAssert.ok(long.endsWith("…"));
+  NodeAssert.equal(notificationText("😀😀😀😀 abcdefghijklmnop", 12), "😀😀😀😀 abcdef…");
 });
 test("alerts carry the thread title, a failure's error, and where to read a completion's reply", () => {
   const { state, events } = setup();
@@ -762,6 +763,18 @@ test("alerts carry the thread title, a failure's error, and where to read a comp
       5,
     ),
   );
+  state.item(
+    updated(
+      row("orphan", {
+        title: "New thread",
+        projectId: "unknown",
+        latestRunId: "run-orphan",
+        latestRunCompletedAt: now,
+        status: "completed",
+      }),
+      6,
+    ),
+  );
   NodeAssert.deepEqual(
     events.map(({ eventId, title, preview, reply }) => ({ eventId, title, preview, reply })),
     [
@@ -776,6 +789,12 @@ test("alerts carry the thread title, a failure's error, and where to read a comp
         title: "Halo app",
         preview: "Usage limit reached. Try again at 5pm.",
         reply: undefined,
+      },
+      {
+        eventId: "completed:run-orphan",
+        title: undefined,
+        preview: undefined,
+        reply: { threadId: "orphan", runId: "run-orphan" },
       },
     ],
   );

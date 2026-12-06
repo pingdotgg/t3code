@@ -98,6 +98,7 @@ import {
   resolveHomeProjectFilterScope,
   type HomeProjectScope,
 } from "../home/homeThreadList";
+import { LiveActivityVisibleContext } from "../threads/live-activity-dots";
 import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
@@ -1078,7 +1079,9 @@ function AdaptiveWorkspaceLayoutContent(
                 )}
               >
                 {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
-                {sidebar ?? <WorkspaceThreadSidebar />}
+                <LiveActivityVisibleContext value={!workspacePage && panes.primarySidebarVisible}>
+                  {sidebar ?? <WorkspaceThreadSidebar />}
+                </LiveActivityVisibleContext>
               </RenderErrorBoundary>
             </PaneContext>
             {/* Keep the pill under the content throughout the sidebar's clipping animation. */}

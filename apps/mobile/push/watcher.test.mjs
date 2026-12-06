@@ -3,10 +3,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, beforeEach, test, vi } from "vitest";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { WatchState, WatcherError } from "./watcher-core.mjs";
 import {
   createCheckpointStore,
   finalReplyText,
+  readFinalReply,
   handleShellItem,
   loadCheckpoint,
   loadWatcherConfig,
@@ -328,4 +331,14 @@ test("finalReplyText takes the run's last non-empty assistant message", () => {
   NodeAssert.equal(finalReplyText({ messages }, "r2"), "All done.");
   NodeAssert.equal(finalReplyText({ messages }, "missing"), null);
   NodeAssert.equal(finalReplyText(undefined, "r2"), null);
+});
+
+test("readFinalReply gives up on a stalled lookup and closes its subscription", async () => {
+  let closed = false;
+  const client = {
+    "orchestration.subscribeThread": () =>
+      Stream.never.pipe(Stream.ensuring(Effect.sync(() => (closed = true)))),
+  };
+  NodeAssert.equal(await readFinalReply(client, { threadId: "t", runId: "r" }, 10), null);
+  NodeAssert.equal(closed, true);
 });

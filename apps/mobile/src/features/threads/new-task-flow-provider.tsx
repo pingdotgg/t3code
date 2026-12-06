@@ -523,7 +523,7 @@ export function NewTaskFlowProvider(
     defaultSelection: selectedDefaultModel,
     explicitSelection:
       draftModelSelection ??
-      (projectDefaultModelSelection ? null : (mobileDefaultModelSelection ?? stickyModelSelection)),
+      (projectDefaultModelSelection || mobileDefaultModelSelection ? null : stickyModelSelection),
     fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig

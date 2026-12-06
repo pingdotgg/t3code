@@ -126,6 +126,7 @@ export function readableModelAccent(
       theme["--color-card-alt"],
       theme["--color-grouped-card"],
       theme["--color-thread-selected"],
+      theme["--color-drawer"],
     ],
     minimum,
   );
