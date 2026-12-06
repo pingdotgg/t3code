@@ -1339,9 +1339,9 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 export function wordsHast(text: string, options: WordsHastOptions): Root {
   const { extensions } = options;
   const renderOptions: RenderOptions = {
-    math: options.math,
+    math: options.math && !extensions.userMessage,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
-    texDelimiters: options.math,
+    texDelimiters: options.math && !extensions.userMessage,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
