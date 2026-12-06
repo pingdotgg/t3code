@@ -1148,7 +1148,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 const latest = yield* SubscriptionRef.get(state);
                 if (!isCurrent(latest)) return staleResult(latest);
                 if (latest.status === "deleted") return { _tag: "noop" } as const;
-                const previousSequence = yield* SubscriptionRef.get(lastSequence);
+                attempt = undefined;
+                catchUp = [];
+                yield* Ref.set(awaitingCompletion, true);
                 yield* SubscriptionRef.set(lastSequence, reloadResult.snapshot.snapshotSequence);
                 const history: ThreadHistoryMeta =
                   reloadResult.history !== undefined
@@ -1159,12 +1161,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     : EMPTY_THREAD_HISTORY_META;
                 yield* setThread(reloadResult.snapshot.projection, { history });
                 yield* remember;
-                if (reloadResult.snapshot.snapshotSequence < previousSequence) {
-                  yield* Queue.offer(resubscribes, undefined);
-                }
+                yield* Queue.offer(resubscribes, undefined);
                 return { _tag: "loaded" } as const;
               }),
             );
+            if (applied._tag !== "loaded") return applied;
             const reloaded = yield* SubscriptionRef.get(state);
             const reloadedDeferred = workDeferredOf(reloaded, workAnchorId);
             if (reloadedDeferred !== undefined) {
@@ -1471,7 +1472,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* setStreamError(THREAD_SYNC_ERROR);
           yield* Effect.sleep(deltaRetryDelay);
         }
-        let current = yield* SubscriptionRef.get(state);
+        const current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
@@ -1533,7 +1534,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   yield* remember;
                 }),
               );
-              current = yield* SubscriptionRef.get(state);
               break;
             }
             case "missing": {
@@ -1554,33 +1554,38 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         }
 
-        const sequence = yield* SubscriptionRef.get(lastSequence);
-        const canResume = Option.isSome(current.data) && !(yield* Ref.get(forceSnapshot));
-        yield* Ref.set(resuming, canResume);
-        const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
-        const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
-        const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
+        return yield* applyLock.withPermits(1)(
+          Effect.gen(function* () {
+            const latest = yield* SubscriptionRef.get(state);
+            const sequence = yield* SubscriptionRef.get(lastSequence);
+            const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+            yield* Ref.set(resuming, canResume);
+            const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
+            const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
+            const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
 
-        const input = {
-          threadId,
-          ...(canResume ? { afterSequence: sequence } : {}),
-          requestCompletionMarker: true as const,
-          ...(acceptBoundedSnapshot
-            ? {
-                acceptBoundedSnapshot: true as const,
-                acceptDeferredWork: true as const,
-                ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
-                acceptCompactTurnItems: true as const,
-                acceptCompactIds: true as const,
-                acceptPrunedOffWindowMessages: true as const,
-              }
-            : {}),
-          acceptDedupedBodies: true as const,
-          ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
-          acceptCompactItemBodies: true as const,
-        };
-        attempt = input;
-        return input;
+            const input = {
+              threadId,
+              ...(canResume ? { afterSequence: sequence } : {}),
+              requestCompletionMarker: true as const,
+              ...(acceptBoundedSnapshot
+                ? {
+                    acceptBoundedSnapshot: true as const,
+                    acceptDeferredWork: true as const,
+                    ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
+                    acceptCompactTurnItems: true as const,
+                    acceptCompactIds: true as const,
+                    acceptPrunedOffWindowMessages: true as const,
+                  }
+                : {}),
+              acceptDedupedBodies: true as const,
+              ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
+              acceptCompactItemBodies: true as const,
+            };
+            attempt = input;
+            return input;
+          }),
+        );
       }),
       {
         // A socket-only open that fails retries over HTTP, which tells a

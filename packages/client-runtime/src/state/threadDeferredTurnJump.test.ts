@@ -1165,4 +1165,309 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
       }),
     ),
   );
+
+  it.effect(
+    "invalidates the prior stream attempt when downgrade recovery rewinds lastSequence so a queued live batch cannot skip updates",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = RunId.make("run-dg-rewind-1");
+          const dtAnchor = makeCommandItem("item-dgr-anchor", run1, 1, {
+            cursor: "cursor-dgr-dt",
+            itemCount: 3,
+            lastOrdinal: 3,
+            deferredTurn: true,
+          });
+          const anchorExpanded = makeCommandItem("item-dgr-anchor", run1, 1);
+          const midItem = makeAssistantItem(
+            "item-dgr-mid",
+            "msg-dgr-mid",
+            run1,
+            2,
+            "Mid-turn reply restored without deferTurns.",
+          );
+          const midMessage = makeMessage(
+            "msg-dgr-mid",
+            run1,
+            "Mid-turn reply restored without deferTurns.",
+          );
+          const finalItem = makeAssistantItem("item-dgr-final", "msg-dgr-final", run1, 4, "Done.");
+          const finalMessage = makeMessage("msg-dgr-final", run1, "Done.");
+          const bgRunning1: OrchestrationV2TurnItem = {
+            ...makeCommandItem("item-dgr-bg-1", run1, 5),
+            status: "running",
+            completedAt: null,
+          };
+          const bgCompleted1: OrchestrationV2TurnItem = {
+            ...bgRunning1,
+            status: "completed",
+            completedAt: v2Now,
+          };
+          const bgRunning2: OrchestrationV2TurnItem = {
+            ...makeCommandItem("item-dgr-bg-2", run1, 6),
+            status: "running",
+            completedAt: null,
+          };
+
+          const activeRuns: OrchestrationV2ThreadProjection["runs"] = [
+            ...v2Projection.runs,
+            {
+              ...v2Projection.runs[0]!,
+              id: RunId.make("run-dg-rewind-active"),
+              ordinal: 99,
+              status: "running",
+              completedAt: null,
+            },
+          ];
+
+          const initialProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            runs: activeRuns,
+            messages: [finalMessage],
+            turnItems: [dtAnchor, finalItem, bgRunning1, bgRunning2],
+            visibleTurnItems: projectRows([dtAnchor, finalItem, bgRunning1, bgRunning2]),
+          };
+          const reloadedProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            runs: activeRuns,
+            messages: [midMessage, finalMessage],
+            turnItems: [anchorExpanded, midItem, finalItem, bgRunning1, bgRunning2],
+            visibleTurnItems: projectRows([
+              anchorExpanded,
+              midItem,
+              finalItem,
+              bgRunning1,
+              bgRunning2,
+            ]),
+          };
+
+          const liveItemEvent = (
+            sequence: number,
+            itemId: string,
+            ordinal: number,
+          ): OrchestrationV2ThreadStreamItem => ({
+            kind: "event",
+            sequence,
+            event: {
+              id: `event:dgr:${sequence}` as never,
+              type: "turn-item.updated",
+              threadId: v2ThreadId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt: v2Now,
+              payload: makeCommandItem(itemId, run1, ordinal),
+            },
+          });
+          const event11 = liveItemEvent(11, "item-dgr-live-11", 7);
+          const event12 = liveItemEvent(12, "item-dgr-live-12", 8);
+          const event13 = liveItemEvent(13, "item-dgr-live-13", 9);
+          const event14 = liveItemEvent(14, "item-dgr-live-14", 10);
+          const replayableEvents = [event11, event12, event13] as const;
+
+          const fetchFn = (() =>
+            Promise.resolve(
+              Response.json(
+                encodeHistoryPageJson({
+                  snapshotSequence: 10,
+                  items: projectRows([anchorExpanded]),
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            )) satisfies typeof fetch;
+
+          const liveItems1 = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+          const liveItems2 = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+          const event13Pulled = yield* Deferred.make<void>();
+          const resubscribed = yield* Deferred.make<void>();
+          const subscribeInputs: Array<{
+            readonly afterSequence?: number;
+            readonly acceptDeferredTurns?: boolean;
+          }> = [];
+
+          const rpcSession = {
+            client: {
+              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
+                readonly afterSequence?: number;
+                readonly acceptDeferredTurns?: boolean;
+              }) => {
+                subscribeInputs.push(input);
+                if (subscribeInputs.length === 1) {
+                  return Stream.concat(
+                    Stream.make({ kind: "synchronized" as const }),
+                    Stream.fromQueue(liveItems1).pipe(
+                      Stream.tap((item) =>
+                        item.kind === "event" && item.sequence === 13
+                          ? Deferred.succeed(event13Pulled, undefined)
+                          : Effect.void,
+                      ),
+                    ),
+                  );
+                }
+                const afterSequence = input.afterSequence ?? 0;
+                const replayed = replayableEvents.filter(
+                  (item) => item.kind === "event" && item.sequence > afterSequence,
+                );
+                return Stream.fromEffect(Deferred.succeed(resubscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(
+                    Stream.fromIterable([
+                      ...replayed,
+                      { kind: "synchronized" as const },
+                    ] satisfies ReadonlyArray<OrchestrationV2ThreadStreamItem>),
+                  ),
+                  Stream.concat(Stream.fromQueue(liveItems2)),
+                );
+              },
+              [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: ({
+                itemId,
+              }: {
+                readonly itemId: TurnItemId;
+              }) =>
+                Effect.succeed({
+                  item: itemId === bgRunning1.id ? bgCompleted1 : bgRunning2,
+                }),
+            },
+            initialConfig: Effect.succeed({}),
+            ready: Effect.void,
+            probe: Effect.void,
+            inboundFrames: Effect.succeed(0),
+            awaitingReply: Effect.succeed(false),
+            closed: Effect.never,
+          } as unknown as RpcSession.RpcSession;
+
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make(CONNECTED_STATE),
+            session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+            prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+              Option.some(PREPARED),
+            ),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+
+          const lockHeld = yield* Deferred.make<void>();
+          const releaseLock = yield* Deferred.make<void>();
+          let loadThreadCalls = 0;
+          const cacheStore = Persistence.EnvironmentCacheStore.of({
+            ...cacheStoreStub,
+            loadThread: () => {
+              loadThreadCalls += 1;
+              if (loadThreadCalls === 1) return Effect.succeedNone;
+              return Deferred.succeed(lockHeld, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseLock)),
+                Effect.as(Option.none()),
+              );
+            },
+          });
+
+          const reloadResolved = yield* Deferred.make<void>();
+          const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+            load: (_prepared, _threadId, options) =>
+              options?.deferTurns === false
+                ? Deferred.succeed(reloadResolved, undefined).pipe(
+                    Effect.as({
+                      _tag: "present" as const,
+                      snapshot: { snapshotSequence: 10, projection: reloadedProjection },
+                      history: {
+                        historyCursor: null,
+                        hasMoreHistory: false,
+                        latestLocalTurnOrdinal: 6,
+                      },
+                    }),
+                  )
+                : Effect.succeed({
+                    _tag: "present" as const,
+                    snapshot: { snapshotSequence: 10, projection: initialProjection },
+                    history: {
+                      historyCursor: null,
+                      hasMoreHistory: false,
+                      latestLocalTurnOrdinal: 6,
+                    },
+                  }),
+          });
+
+          const layer = Layer.mergeAll(
+            Layer.succeed(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cacheStore),
+            Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+            ThreadHistoryController.layer,
+            RpcHttp.layerRemoteHttpClient(fetchFn),
+          );
+
+          return yield* Effect.gen(function* () {
+            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const controller = yield* ThreadHistoryController.ThreadHistoryController;
+
+            yield* Stream.runHead(
+              Stream.filter(
+                SubscriptionRef.changes(stateRef),
+                (next) => next.status === "live" && next.sequence === 10,
+              ),
+            );
+
+            // Advance the live projection from N = 10 to M = 12.
+            yield* Queue.offer(liveItems1, event11);
+            yield* Queue.offer(liveItems1, event12);
+            yield* Stream.runHead(
+              Stream.filter(SubscriptionRef.changes(stateRef), (next) => next.sequence === 12),
+            );
+
+            // Hold applyLock so downgrade recovery and a live batch from the prior attempt queue behind it.
+            const reconcile = yield* controller
+              .reconcilePendingWork(TARGET.environmentId, v2ThreadId)
+              .pipe(Effect.forkScoped);
+            yield* Deferred.await(lockHeld);
+
+            const expand = yield* controller
+              .loadEarlier(TARGET.environmentId, v2ThreadId, undefined, "item-dgr-anchor")
+              .pipe(Effect.forkScoped);
+            yield* Deferred.await(reloadResolved);
+
+            yield* Queue.offer(liveItems1, event13);
+            yield* Deferred.await(event13Pulled);
+
+            yield* Deferred.succeed(releaseLock, undefined);
+            yield* Fiber.join(reconcile);
+            expect(yield* Fiber.join(expand)).toEqual({ _tag: "loaded" });
+
+            yield* Deferred.await(resubscribed);
+            yield* Stream.runHead(
+              Stream.filter(
+                SubscriptionRef.changes(stateRef),
+                (next) => next.status === "live" && next.sequence >= 13,
+              ),
+            );
+
+            expect(subscribeInputs).toHaveLength(2);
+            expect(subscribeInputs[1]?.afterSequence).toBe(10);
+            expect(subscribeInputs[1]?.acceptDeferredTurns).toBeUndefined();
+
+            const afterReplay = Option.getOrThrow((yield* SubscriptionRef.get(stateRef)).data);
+            const replayedIds = new Set(
+              afterReplay.visibleTurnItems.map((row) => String(row.sourceItemId)),
+            );
+            expect(replayedIds.has("item-dgr-mid")).toBe(true);
+            expect(replayedIds.has("item-dgr-live-11")).toBe(true);
+            expect(replayedIds.has("item-dgr-live-12")).toBe(true);
+            expect(replayedIds.has("item-dgr-live-13")).toBe(true);
+
+            // Subsequent live updates on the new attempt continue applying cleanly.
+            yield* Queue.offer(liveItems2, event14);
+            yield* Stream.runHead(
+              Stream.filter(SubscriptionRef.changes(stateRef), (next) => next.sequence === 14),
+            );
+            const afterLive = yield* SubscriptionRef.get(stateRef);
+            expect(afterLive.status).toBe("live");
+            expect(
+              Option.getOrThrow(afterLive.data).visibleTurnItems.some(
+                (row) => String(row.sourceItemId) === "item-dgr-live-14",
+              ),
+            ).toBe(true);
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
 });
