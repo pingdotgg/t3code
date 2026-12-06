@@ -5066,8 +5066,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const active = yield* client.session
             .active()
             .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+          // Its outcome is unknown, so fail it visibly; a trailing execution end is swallowed and the next turn rechecks.
+          const settleUnchecked = (message: string) =>
+            Effect.logWarning(message).pipe(
+              Effect.andThen(
+                lock.withPermit(
+                  Effect.suspend(() => {
+                    // A held end means an execution ran during the check and owns the turn.
+                    if (!idle() || turn.heldEnd !== undefined) return Effect.void;
+                    markUnsettled(state);
+                    return finishTurn(
+                      state,
+                      turn.interrupted
+                        ? { status: "interrupted" }
+                        : {
+                            status: "failed",
+                            failure: makeProviderFailure({
+                              message: "T3 Code couldn't confirm how the OpenCode command ended.",
+                              class: "provider_error",
+                            }),
+                          },
+                    );
+                  }),
+                ),
+              ),
+            );
           if (active._tag === "None") {
-            return yield* Effect.logWarning("Could not check whether an OpenCode command started.");
+            return yield* settleUnchecked("Could not check whether an OpenCode command started.");
           }
           if (sessionId in active.value) return;
           // An execution that already ended left history behind; its events may still trail this reply.
@@ -5085,7 +5110,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.option,
           );
           if (ran._tag === "None") {
-            return yield* Effect.logWarning("Could not check whether an OpenCode command ran.");
+            return yield* settleUnchecked("Could not check whether an OpenCode command ran.");
           }
           if (ran.value._tag === "Some") return;
           return yield* lock.withPermit(
