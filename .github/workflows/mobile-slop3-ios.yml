@@ -1,0 +1,83 @@
+name: Mobile slop3 iOS
+
+# This fork's own iOS build: the `slop3` profile in apps/mobile/eas.json, built on
+# EAS and uploaded to TestFlight. EAS holds the signing credentials; this job
+# only starts the build, so it needs no macOS runner.
+on:
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Upload the finished build to TestFlight
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: slop3 iOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: mobile-slop3-ios
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # No sparse-checkout: see mobile-eas-production.yml.
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: package.json
+
+      - name: Enable corepack
+        run: |
+          npm install --global corepack@latest
+          corepack enable
+
+      # EAS loads app.config.ts, whose plugins must resolve.
+      - name: Install mobile dependencies
+        run: pnpm install --frozen-lockfile --filter=@t3tools/mobile...
+
+      - name: Setup EAS
+        uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8.2.1
+        with:
+          eas-version: latest
+          token: ${{ secrets.SLOP3_EXPO_TOKEN }}
+          packager: npm
+
+      # Kept out of eas.json: the key is a secret and its IDs belong to one Apple account.
+      - name: Add the App Store Connect key
+        if: inputs.submit
+        working-directory: apps/mobile
+        env:
+          ASC_KEY: ${{ secrets.SLOP3_ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.SLOP3_ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.SLOP3_ASC_API_ISSUER_ID }}
+        run: |
+          printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/asc-api-key.p8"
+          jq --arg path "$RUNNER_TEMP/asc-api-key.p8" --arg id "$ASC_KEY_ID" --arg issuer "$ASC_ISSUER_ID" \
+            '.submit.slop3.ios += {ascApiKeyPath: $path, ascApiKeyId: $id, ascApiKeyIssuerId: $issuer}' \
+            eas.json > "$RUNNER_TEMP/eas.json"
+          mv "$RUNNER_TEMP/eas.json" eas.json
+
+      - name: Build
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.SLOP3_EXPO_TOKEN }}
+          SUBMIT: ${{ inputs.submit }}
+          # The CLI reads app.config.ts before the profile's env applies.
+          T3CODE_MOBILE_APP_NAME: slop3
+          T3CODE_MOBILE_IOS_BUNDLE_ID: com.alexgodfrey.slop3
+          T3CODE_MOBILE_APPLE_TEAM_ID: 9F8XR7QHYM
+          T3CODE_MOBILE_EAS_OWNER: godfreyy
+          T3CODE_MOBILE_EAS_SLUG: slop3
+          T3CODE_MOBILE_EAS_PROJECT_ID: 31314546-737b-4c5f-b389-7530b4c02aaa
+        run: |
+          submit=()
+          if [ "$SUBMIT" = "true" ]; then submit=(--auto-submit); fi
+          eas build --platform ios --profile slop3 --non-interactive --no-wait "${submit[@]}"

@@ -62,6 +62,17 @@
         "T3CODE_MOBILE_VERSION": "3.0.0"
       }
     },
+    "slop3": {
+      "extends": "production",
+      "env": {
+        "T3CODE_MOBILE_APP_NAME": "slop3",
+        "T3CODE_MOBILE_IOS_BUNDLE_ID": "com.alexgodfrey.slop3",
+        "T3CODE_MOBILE_APPLE_TEAM_ID": "9F8XR7QHYM",
+        "T3CODE_MOBILE_EAS_OWNER": "godfreyy",
+        "T3CODE_MOBILE_EAS_SLUG": "slop3",
+        "T3CODE_MOBILE_EAS_PROJECT_ID": "31314546-737b-4c5f-b389-7530b4c02aaa"
+      }
+    },
     "production": {
       "corepack": true,
       "env": {
@@ -84,6 +95,12 @@
   "submit": {
     "testflight": {
       "extends": "production"
+    },
+    "slop3": {
+      "ios": {
+        "ascAppId": "6843806365",
+        "appleTeamId": "9F8XR7QHYM"
+      }
     },
     "production": {
       "ios": {

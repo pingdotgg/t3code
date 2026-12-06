@@ -5,8 +5,14 @@ import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-as
 import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
+// app.config.ts copies this into process.env, where an undefined value becomes the string "undefined".
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () =>
+    Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) => key === "APP_VARIANT" || key.startsWith("T3CODE_MOBILE_"),
+      ),
+    ),
 }));
 
 afterEach(() => {
@@ -44,4 +50,26 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("signs and ships a fork under its own Apple team and Expo project", async () => {
+  vi.stubEnv("T3CODE_MOBILE_IOS_BUNDLE_ID", "com.example.fork");
+  vi.stubEnv("T3CODE_MOBILE_APPLE_TEAM_ID", "TEAM123456");
+  vi.stubEnv("T3CODE_MOBILE_APP_NAME", "Fork");
+  vi.stubEnv("T3CODE_MOBILE_EAS_OWNER", "someone");
+  vi.stubEnv("T3CODE_MOBILE_EAS_SLUG", "fork");
+  vi.stubEnv("T3CODE_MOBILE_EAS_PROJECT_ID", "11111111-2222-3333-4444-555555555555");
+  const config = await loadConfig("production");
+  expect(config.name).toBe("Fork");
+  expect(config.owner).toBe("someone");
+  expect(config.slug).toBe("fork");
+  expect(config.ios?.bundleIdentifier).toBe("com.example.fork");
+  expect(config.ios?.appleTeamId).toBe("TEAM123456");
+  expect(config.updates?.url).toBe("https://u.expo.dev/11111111-2222-3333-4444-555555555555");
+  expect(config.extra?.eas?.projectId).toBe("11111111-2222-3333-4444-555555555555");
+});
+
+it("rejects a malformed fork bundle identifier", async () => {
+  vi.stubEnv("T3CODE_MOBILE_IOS_BUNDLE_ID", "not a bundle id");
+  await expect(loadConfig("production")).rejects.toThrow("T3CODE_MOBILE_IOS_BUNDLE_ID");
 });
