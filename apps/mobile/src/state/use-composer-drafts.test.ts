@@ -325,7 +325,7 @@ afterEach(() => {
   appAtomRegistry.set(stickyComposerModelSelectionAtom, null);
   appAtomRegistry.set(modelOptionMemoryAtom, {});
   appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
-  composerAttachmentCleanupMocks.remove.mockClear();
+  composerAttachmentCleanupMocks.remove.mockReset();
   composerAttachmentCleanupMocks.releaseUploads.mockReset();
   composerAttachmentCleanupMocks.releaseUploads.mockResolvedValue(undefined);
   incomingShareStorageMocks.load.mockReset();
@@ -784,7 +784,28 @@ describe("mobile composer drafts", () => {
         fileUri: "file:///image.png",
         previewUri: "file:///image.png",
       };
-      appendComposerDraftAttachments(key, [file, image], { appendReference: true });
+      if (mimeType === "video/mp4") {
+        // Older drafts could store an inline video reference.
+        const record = {
+          version: 1 as const,
+          contextId: ComposerContextId.make(file.id),
+          kind: "file" as const,
+          attachmentId: file.id,
+          label: file.name,
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.sizeBytes,
+        };
+        appAtomRegistry.set(composerDraftsAtom, {
+          [key]: {
+            text: formatComposerContextReference(record),
+            context: { version: 1, records: [record] },
+            attachments: [file, image],
+          },
+        });
+      } else {
+        appendComposerDraftAttachments(key, [file, image], { appendReference: true });
+      }
       expect(getComposerDraftSnapshot(key).text).not.toContain("image.png");
       const fileLink = formatComposerContextReference(
         getComposerDraftSnapshot(key).context!.records[0]!,
