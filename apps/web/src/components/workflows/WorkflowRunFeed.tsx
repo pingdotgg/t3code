@@ -10,32 +10,22 @@ import {
   ThreadId,
   type WorkflowQuestion,
   type WorkflowRun,
-  type WorkflowRunReference,
+  type WorkflowRunSubject,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
 import {
   ArrowLeftIcon,
-  ArrowUpRightIcon,
-  ExternalLinkIcon,
-  ChevronRightIcon,
   BotIcon,
   CheckIcon,
-  CircleAlertIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
   HourglassIcon,
   MoonIcon,
-  SquareIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
-import {
-  createContext,
-  useContext,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -48,17 +38,16 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTime, formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { Kbd } from "../ui/kbd";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
   workflowRunChildren,
-  readWorkflowQuestion,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
   workflowAnswer,
@@ -68,6 +57,7 @@ import {
   workflowResultLines,
   workflowRunNow,
   workflowRunState,
+  workflowReferenceLabel,
   workflowWithdrawal,
   workflowSaidStart,
   workflowStepReferences,
@@ -75,14 +65,13 @@ import {
   workflowOneLine,
   type WorkflowBeat,
   type WorkflowFeedRow,
-  type WorkflowQuestionChoice,
   type WorkflowQuickSteps,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowPaneTab } from "./workflowPane.logic";
-import { WorkflowReferenceChip } from "./WorkflowReferences";
+import { WorkflowReferenceChip, WorkflowReferenceMark } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
+import { isWorkflowRunHeld, type WorkflowInboxLinks } from "./workflowInbox.logic";
 
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
 export interface WorkflowThreadTarget {
@@ -92,11 +81,6 @@ export interface WorkflowThreadTarget {
 
 // An agent that wrote a page gets a few lines of it; the rest is a click away.
 const SAID_SHOWN = 320;
-
-// What waits on a person is what they came for, so it is in view when the run opens.
-const revealOnMount = (element: HTMLElement | null) => {
-  element?.scrollIntoView({ block: "nearest" });
-};
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -133,7 +117,7 @@ function useRunNowMs(live: boolean): number {
   return live ? second : minute;
 }
 
-export function RelativeLabel({ value }: { readonly value: string }) {
+function RelativeLabel({ value }: { readonly value: string }) {
   return formatRelativeTimeLabel(value, useNowMs());
 }
 
@@ -216,85 +200,38 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
         )}`,
       );
 
-// The loading view and the timeline each draw a question's card, so a reason typed while the
-// steps load is kept here rather than in the card that is about to be replaced.
-const AnswerDrafts = createContext<{
-  readonly get: (key: string) => string | null;
-  readonly set: (key: string, reason: string | null) => void;
-} | null>(null);
+export interface WorkflowRunFeedAsk {
+  readonly title: string;
+  readonly body: string | null;
+  readonly kindLabel: string;
+  readonly askedAt: string;
+}
 
-export function WorkflowRunFeed({
-  environmentId,
-  node,
-  parent,
-  shownTab,
-  onSelect,
-  onOpenThread,
-  onOpenReference,
-  onDecide,
-  embedded = false,
-  context,
-  referencesAfter,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly node: WorkflowRunNode;
-  readonly parent: WorkflowRun | null;
-  /** What shows beside the run, so the card or chip that opened it can say so. */
-  readonly shownTab: WorkflowPaneTab | null;
-  readonly onSelect: (runId: string | null) => void;
-  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
-  readonly onOpenReference: (reference: WorkflowRunReference, opener: HTMLButtonElement) => void;
-  /** Where its questions are decided instead of here: each shows as a way there. */
-  readonly onDecide?: (question: WorkflowQuestion) => void;
-  /**
-   * Shown inside a view that has its own way back, so the feed shows none; with `onDecide`, that
-   * view also holds the decision, so the feed leaves its questions out.
-   */
-  readonly embedded?: boolean;
-  /** The host's own line above the title: its way back and actions, and what it adds. */
-  readonly context?: ReactNode;
-  /** Beside the run's linked items, the host's actions for them. */
-  readonly referencesAfter?: ReactNode;
-}) {
-  const { run } = node;
+/** Resume and Stop for a run, shared by the panel's header and its action bar. */
+export function useWorkflowRunControls(environmentId: EnvironmentId, run: WorkflowRun | null) {
   const gt = useGT();
-  const m = useMessages();
-  const clockMs = useRunNowMs(node.run.endedAt === null);
-  // An ended run's last step can still read as running for a moment; it ran until the run ended.
-  const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
-  const panel = useRef<HTMLElement | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
-  // Steps already there when the run opens are simply shown; only later ones arrive with motion.
-  const [openedAtMs] = useState(() => Date.now());
-  const detail = useEnvironmentQuery(
-    serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
-  );
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
-  const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
-  const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
+  const resumeCommand = useAtomCommand(serverEnvironment.resumeWorkflowRun, {
+    label: "workflow resume",
+  });
+  const cancelCommand = useAtomCommand(serverEnvironment.cancelWorkflowRun, {
+    label: "workflow cancel",
+  });
   const [busy, setBusy] = useState(false);
-  const target = { environmentId, input: { runId: run.runId } };
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const answerDrafts = {
-    get: (key: string) => drafts.get(key) ?? null,
-    set: (key: string, reason: string | null) =>
-      setDrafts((current) => {
-        const next = new Map(current);
-        if (reason === null) next.delete(key);
-        else next.set(key, reason);
-        return next;
-      }),
-  };
-  const resumeRun = async () => {
-    if (busy) return;
+  /** True once the run resumed. */
+  const resume = async () => {
+    if (busy || run === null) return false;
+    const target = { environmentId, input: { runId: run.runId } };
     setBusy(true);
-    const result = await resume(target);
+    const result = await resumeCommand(target);
     setBusy(false);
     reportFailure(gt`Could not resume the run`, result);
+    return result._tag === "Success";
   };
-  const cancelRun = async () => {
-    if (busy) return;
+  const stop = async () => {
+    if (busy || run === null) return;
+    const target = { environmentId, input: { runId: run.runId } };
     // Busy while the dialog is up, so a second click does not open a second one.
     setBusy(true);
     const confirmed = await (requestConfirmDialog(
@@ -302,32 +239,68 @@ export function WorkflowRunFeed({
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (!confirmed) return setBusy(false);
-    const result = await cancel(target);
+    const result = await cancelCommand(target);
     setBusy(false);
     reportFailure(gt`Could not cancel the run`, result);
   };
+  return {
+    busy,
+    canResume: canResume && run?.retired !== true,
+    canCancel,
+    resume,
+    stop,
+  };
+}
+
+/** Reading column for one run: observed steps only, expanding in place. */
+export function WorkflowRunFeed({
+  environmentId,
+  node,
+  parent,
+  ask,
+  links,
+  isShown,
+  shownThread,
+  onSelect,
+  onOpenThread,
+  onOpenReference,
+  onBack,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly node: WorkflowRunNode;
+  readonly parent: WorkflowRun | null;
+  readonly ask: WorkflowRunFeedAsk | null;
+  readonly links: WorkflowInboxLinks;
+  /** Whether a sibling tab shows `reference` now. */
+  readonly isShown: (reference: WorkflowRunSubject) => boolean;
+  /** The agent thread a sibling tab shows now, if any. */
+  readonly shownThread: { readonly thread: string; readonly env?: string } | null;
+  readonly onSelect: (runId: string) => void;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+  readonly onOpenReference: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
+  /** On a narrow screen, the way back to the list. */
+  readonly onBack?: (() => void) | undefined;
+}) {
+  const { run } = node;
+  const gt = useGT();
+  const m = useMessages();
+  const clockMs = useRunNowMs(node.run.endedAt === null);
+  // An ended run's last step can still read as running for a moment; it ran until the run ended.
+  const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
+  const [picked, setPicked] = useState<string | null>(null);
+  // Steps already there when the run opens are simply shown; only later ones arrive with motion.
+  const [openedAtMs] = useState(() => Date.now());
+  const detail = useEnvironmentQuery(
+    serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
+  );
+  const controls = useWorkflowRunControls(environmentId, run);
   const ended = run.endedAt !== null;
+  const held = isWorkflowRunHeld(run);
   const ranMs = ended
     ? Date.parse(run.endedAt) - Date.parse(run.startedAt)
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
   const steps = detail.data?.steps;
   const references = detail.data?.references ?? [];
-  // An open transcript is one thread in one environment; `env` is absent for the run's own.
-  const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
-  const chip = (reference: WorkflowRunReference, small = false) => (
-    <WorkflowReferenceChip
-      key={`${reference.kind}:${reference.key}`}
-      reference={reference}
-      small={small}
-      open={
-        shownTab !== null &&
-        "kind" in shownTab &&
-        shownTab.kind === reference.kind &&
-        shownTab.key === reference.key
-      }
-      onOpen={(opener) => onOpenReference(reference, opener)}
-    />
-  );
   const feed =
     steps === undefined
       ? null
@@ -342,7 +315,6 @@ export function WorkflowRunFeed({
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
-  // A question is told where it was asked. One whose step is not in the list yet still shows.
   const questionOf = (beat: WorkflowBeat) =>
     beat.kind === "ask" && beat.status === "running"
       ? (node.questions.find((question) => question.name === beat.name) ?? null)
@@ -351,63 +323,24 @@ export function WorkflowRunFeed({
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
-  const pause = (name: string | null, attempts: number, reason: string | null) => (
-    <WorkflowPauseCard
-      run={run}
-      name={name}
-      attempts={attempts}
-      reason={reason}
-      nowMs={nowMs}
-      disabled={busy || !canResume || run.retired}
-      onResume={() => void resumeRun()}
-      kept={(steps ?? []).some((step) => step.status === "completed")}
-    />
-  );
-  const beatCard = (beat: WorkflowBeat) => {
-    if (beat === pausedAt) {
-      // The step's own card stays, so its transcript can be read before resuming.
-      return (
-        <div className="flex flex-col gap-3">
-          {pause(beat.name, beat.attempts, beat.detail ?? run.detail)}
-          {stepCard(beat)}
-        </div>
-      );
-    }
-    return stepCard(beat);
-  };
   const stepCard = (beat: WorkflowBeat) => (
     <WorkflowBeatCard
       environmentId={environmentId}
       beat={beat}
       child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
       nowMs={nowMs}
-      open={
-        beat.thread !== null &&
-        openThread !== null &&
-        beat.thread.threadId === openThread.thread &&
-        (beat.thread.environmentId ?? undefined) === openThread.env
-      }
       onSelect={onSelect}
-      onOpenThread={onOpenThread}
     />
   );
   // A list sends a large result cut short; the run itself has all of it.
-  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
+  const resultLines = workflowResultLines(detail.data?.run?.result ?? run.result);
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
     ...beats.map((beat) => `step:${beat.name}`),
-    ...loose.map((question) => `question:${question.name}`),
     ...(pausedApart ? ["pause"] : []),
     ...(ended ? ["end"] : []),
   ]);
-  // A run that finished opens on what it came to: its result when that says more than the last
-  // answer, else the last agent's reply. The header already says it is done.
-  const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
-  const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
-  const resultSaysMore =
-    resultLines.length > 0 &&
-    !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
   const latest = (found: ReadonlyArray<WorkflowBeat>) =>
     found.reduce<WorkflowBeat | undefined>(
       (best, beat) => (best === undefined || beat.endMs >= best.endMs ? beat : best),
@@ -416,52 +349,30 @@ export function WorkflowRunFeed({
   const lastAgent = latest(
     beats.filter((beat) => beat.kind === "agent" && beat.status === "completed"),
   );
-  const finishedFocus =
-    run.status !== "completed" || resultSaysMore || lastAgent === undefined
-      ? "end"
-      : `step:${lastAgent.name}`;
+  // A finished run opens on its last agent's reply; its result has a section of its own.
   const focus =
-    picked !== null && keys.has(picked)
-      ? picked
-      : feed === null
-        ? null
-        : ended
-          ? finishedFocus
-          : workflowFlowFocus({
-              rows: feed,
-              status: run.status,
-              ended,
-              questions: node.questions.map((question) => question.name),
-            });
-  const pick = (key: string) => {
-    const asks =
-      key.startsWith("question:") ||
-      beats.some((beat) => `step:${beat.name}` === key && questionOf(beat) !== null);
-    setPicked(asks ? null : key);
-    // Below the flow on a narrow page, so picking a step brings what it shows into view; a
-    // question is answered where it is, so the page stays put.
-    if (!asks) panel.current?.scrollIntoView({ block: "nearest" });
-  };
-  const endWord =
-    run.status === "completed"
-      ? gt({ context: "how a workflow run ended" })`Finished`
-      : run.status === "stopped"
-        ? gt({ context: "how a workflow run ended" })`Stopped`
-        : run.status === "skipped"
-          ? gt({ context: "how a workflow run ended" })`Skipped`
-          : gt({ context: "how a workflow run ended" })`Cancelled`;
-  // While a question waits, the panel shows what led up to it.
+    feed === null
+      ? null
+      : ended
+        ? lastAgent === undefined
+          ? null
+          : `step:${lastAgent.name}`
+        : workflowFlowFocus({
+            rows: feed,
+            status: run.status,
+            ended,
+            questions: node.questions.map((question) => question.name),
+          });
+  // While a question waits, the step opened is what led up to it: the latest agent's reply, or
+  // failing that the last step that left something behind. A sleep or a wait has nothing to say.
   const asking =
     focus !== null &&
     (focus.startsWith("question:") ||
       beats.some(
         (beat) =>
           `step:${beat.name}` === focus &&
-          // Answered, its question is gone a moment before the step itself says it is done.
           (questionOf(beat) !== null || (beat.kind === "ask" && beat.status === "running")),
       ));
-  // The latest agent's reply is what a person weighs before answering; failing that, the last
-  // step that left something behind. A sleep or a wait has nothing to say.
   const before = asking
     ? (latest(beats.filter((beat) => beat.kind === "agent" && beat.status !== "running")) ??
       beats.findLast(
@@ -474,219 +385,317 @@ export function WorkflowRunFeed({
       ) ??
       null)
     : null;
-  // Steps too quick to stand alone are still what led up to it when nothing else did.
-  const quickBefore =
-    asking && before === null ? (feed ?? []).findLast((row) => row.kind === "quick") : undefined;
-  const shown = asking
-    ? before !== null
-      ? `step:${before.name}`
-      : quickBefore?.kind === "quick"
-        ? `quick:${quickBefore.steps[0]?.name}`
-        : null
-    : focus;
-  const shownBeat = beats.find((beat) => `step:${beat.name}` === shown);
-  const shownQuick = (feed ?? []).find(
-    (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === shown,
-  );
-
-  const withoutSteps =
-    Boolean(detail.error) ||
-    feed === null ||
-    (feed.length === 0 && run.status === "paused" && loose.length === 0);
-
-  return (
-    <AnswerDrafts.Provider value={answerDrafts}>
-      <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
-        <header className="space-y-1">
-          {context}
-          <Button
-            size="sm"
-            variant="ghost"
-            className={cn("-ms-2.5 md:hidden", embedded && "hidden")}
-            onClick={() => onSelect(null)}
-            aria-label={gt`Back to the list of runs`}
-          >
-            <ArrowLeftIcon />
-            <T context="noun, the list of workflow runs">Runs</T>
-          </Button>
-          {parent === null ? null : (
-            <button
-              type="button"
-              className="block cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-              onClick={() => onSelect(parent.runId)}
-            >
-              <T>
-                Part of <Var>{parent.title}</Var>
-              </T>
-            </button>
-          )}
-          <div className="flex items-center gap-2">
-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
-            <WorkflowStateWord node={node} />
-            {ended ? null : (
-              <Button
-                size="xs"
-                variant="ghost-destructive"
-                disabled={busy || !canCancel}
-                title={gt`Cancel run`}
-                onClick={() => void cancelRun()}
-              >
-                <SquareIcon className="size-2.5 fill-current" />
-                {gt`Stop`}
-              </Button>
-            )}
-          </div>
-          <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-            <WorkflowChip name={run.workflow} />
-            <span>{run.workflow}</span>
-            <span aria-hidden>·</span>
-            <span>
-              <T>
-                started{" "}
-                <Var>
-                  <RelativeLabel value={run.startedAt} />
-                </Var>
-              </T>
-            </span>
-            {run.status === "paused" ? null : (
-              <>
-                <span aria-hidden>·</span>
-                <span>
-                  {ended
-                    ? gt`took ${{ duration: formatDuration(ranMs, m) }}`
-                    : gt`${{ duration: formatDuration(ranMs, m) }} so far`}
-                </span>
-              </>
-            )}
-            {run.retired ? (
-              <>
-                <span aria-hidden>·</span>
-                <span>
-                  <T>its version is no longer registered</T>
-                </span>
-              </>
-            ) : null}
-          </p>
-          {references.length === 0 && referencesAfter === undefined ? null : (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
-              {references.length === 0 ? null : (
-                <ul aria-label={gt`What the run touched`} className="flex flex-wrap gap-1.5">
-                  {references.map((reference) => (
-                    <li key={`${reference.kind}:${reference.key}`} className="min-w-0">
-                      {chip(
-                        reference,
-                        reference.title !== "" && run.title.includes(reference.title),
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {referencesAfter}
-            </div>
-          )}
-        </header>
-
-        {withoutSteps ? (
-          <>
-            {detail.error ? (
-              <p className="mt-4 text-xs text-destructive">{detail.error}</p>
-            ) : feed === null ? (
-              <p className="mt-4 text-xs text-muted-foreground" role="status">
-                <T>Loading steps…</T>
-              </p>
-            ) : null}
-            {/* A question the run already asks is answerable without its step history. */}
-            {run.status === "paused" ? (
-              <div className="mt-4 border-t border-border pt-4">
-                <div className="max-w-2xl">{pause(null, run.pauses, run.detail)}</div>
-              </div>
-            ) : null}
-          </>
-        ) : null}
-        {/* Above the steps, so a waiting question is read at full width without scrolling to it.
-            One element whether or not the steps are there: a card made again when they arrive
-            loses focus and forgets an answer it is still sending. */}
-        {(embedded && onDecide !== undefined ? [] : node.questions).map((question) => (
-          <div key={question.name} className="mt-4 max-w-3xl">
-            {onDecide === undefined ? (
-              <WorkflowQuestionCard
-                environmentId={environmentId}
-                question={question}
-                onOpenThread={onOpenThread}
+  const automatic = asking ? (before === null ? null : `step:${before.name}`) : focus;
+  const expanded = picked === null ? automatic : keys.has(picked) ? picked : null;
+  const toggle = (key: string) => setPicked(key === expanded ? COLLAPSED : key);
+  const endWord =
+    run.status === "completed"
+      ? gt({ context: "how a workflow run ended" })`Finished`
+      : run.status === "stopped"
+        ? gt({ context: "how a workflow run ended" })`Stopped`
+        : run.status === "skipped"
+          ? gt({ context: "how a workflow run ended" })`Skipped`
+          : gt({ context: "how a workflow run ended" })`Cancelled`;
+  const expansion = (key: string): ReactNode => {
+    if (key !== expanded) return null;
+    if (key === "end") {
+      return run.detail ? (
+        <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">
+          {run.detail}
+        </p>
+      ) : null;
+    }
+    if (key === "pause") return run.detail ? <PauseReason run={run} nowMs={nowMs} /> : null;
+    const quick = (feed ?? []).find(
+      (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === key,
+    );
+    if (quick?.kind === "quick") return <WorkflowQuickStepsCard row={quick} />;
+    const beat = beats.find((candidate) => `step:${candidate.name}` === key);
+    if (beat === undefined) return null;
+    // With one reference, the header already says it.
+    const touched = references.length > 1 ? workflowStepReferences(references, beat.name) : [];
+    return (
+      <div data-step={beat.name}>
+        {stepCard(beat)}
+        {touched.length === 0 ? null : (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {touched.map((reference) => (
+              <WorkflowReferenceChip
+                key={`${reference.kind}:${reference.key}`}
+                reference={reference}
+                small
+                open={isShown(reference)}
+                onOpen={(opener) => onOpenReference(reference, opener)}
               />
-            ) : (
-              <DecisionLink question={question} onDecide={onDecide} />
-            )}
-          </div>
-        ))}
-        {withoutSteps ? null : (
-          <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
-            <WorkflowTimeline
-              environmentId={environmentId}
-              rows={feed}
-              node={node}
-              nowMs={nowMs}
-              // Only a step someone picked is marked; what the panel follows on its own is not.
-              focus={picked !== null && keys.has(picked) ? picked : null}
-              current={shown}
-              onPick={pick}
-              loose={loose}
-              paused={pausedApart}
-              end={ended ? endWord : null}
-              openedAtMs={openedAtMs}
-            />
-            <section
-              ref={panel}
-              aria-label={gt`What happened`}
-              className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:sticky @2xl/feed:top-4 @2xl/feed:self-stretch @2xl/feed:border-t-0 @2xl/feed:border-s @2xl/feed:ps-6 @2xl/feed:pt-1"
-            >
-              {shownBeat !== undefined ? (
-                // Keyed by the step: a reason typed for one question must not follow to the next.
-                <div key={shownBeat.name} data-step={shownBeat.name}>
-                  {beatCard(shownBeat)}
-                  {(() => {
-                    // With one reference, the header already says it.
-                    const touched =
-                      references.length > 1
-                        ? workflowStepReferences(references, shownBeat.name)
-                        : [];
-                    return touched.length === 0 ? null : (
-                      <div className="mt-4 flex flex-wrap gap-1.5">
-                        {touched.map((reference) => chip(reference, true))}
-                      </div>
-                    );
-                  })()}
-                </div>
-              ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
-                <WorkflowQuickStepsCard row={shownQuick} />
-              ) : asking ? null : focus === "pause" ? (
-                pause(null, run.pauses, run.detail)
-              ) : focus === "end" ? (
-                <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
-                  <CardHead
-                    mark={
-                      run.status === "completed" ? (
-                        <CheckIcon className="size-3.5 text-success-foreground" />
-                      ) : null
-                    }
-                    name={endWord}
-                    sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
-                  />
-                  {run.status !== "completed" && run.detail ? (
-                    <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
-                  ) : null}
-                  <ResultLines lines={resultLines} />
-                </FeedCard>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  <T>Nothing yet.</T>
-                </p>
-              )}
-            </section>
+            ))}
           </div>
         )}
-      </article>
-    </AnswerDrafts.Provider>
+      </div>
+    );
+  };
+
+  const subject = links.inApp[0];
+  const failedHeadline =
+    pausedAt === null
+      ? gt`Paused until you resume it`
+      : pausedAt.attempts > 1
+        ? gt`${{ step: pausedAt.name }} failed after ${{ count: pausedAt.attempts }} attempts`
+        : gt`${{ step: pausedAt.name }} failed`;
+  const headline = ask !== null ? ask.title : held ? failedHeadline : run.title;
+  const status =
+    ask !== null ? (
+      <MetaStatus tone="input" word={ask.kindLabel}>
+        <T>
+          waiting{" "}
+          <Var>
+            <WorkflowAge value={ask.askedAt} />
+          </Var>
+        </T>
+      </MetaStatus>
+    ) : held ? (
+      <MetaStatus tone="failed" word={gt({ context: "a workflow run is paused" })`Paused`}>
+        <T>waiting for you</T>
+      </MetaStatus>
+    ) : (
+      <span className="flex items-center gap-1.5">
+        <WorkflowStateWord node={node} />
+        <span className="tabular-nums">
+          {run.status === "paused" ? workflowRunNow(node, m, nowMs) : formatDuration(ranMs, m)}
+        </span>
+      </span>
+    );
+  const withoutSteps = Boolean(detail.error) || feed === null;
+
+  return (
+    <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-7 pb-10">
+      <header>
+        {onBack === undefined ? null : (
+          <Button size="compact" variant="ghost" className="-ms-2.5 mb-2" onClick={onBack}>
+            <ArrowLeftIcon aria-hidden />
+            <T>Back to the list</T>
+          </Button>
+        )}
+        {parent === null ? null : (
+          <button
+            type="button"
+            className="mb-1 block cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            onClick={() => onSelect(parent.runId)}
+          >
+            <T>
+              Part of <Var>{parent.title}</Var>
+            </T>
+          </button>
+        )}
+        <div className="flex items-start gap-3">
+          <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold break-words">{headline}</h2>
+          {ended || held ? null : (
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={controls.busy || !controls.canCancel}
+              title={gt`Cancel run`}
+              onClick={() => void controls.stop()}
+            >
+              {gt`Stop`}
+            </Button>
+          )}
+        </div>
+        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+          {status}
+          <MetaDot />
+          <span>{run.workflow}</span>
+          <MetaDot />
+          <span>
+            <T>
+              started{" "}
+              <Var>
+                <RelativeLabel value={run.startedAt} />
+              </Var>
+            </T>
+          </span>
+          {run.retired ? (
+            <>
+              <MetaDot />
+              <span>
+                <T>its version is no longer registered</T>
+              </span>
+            </>
+          ) : null}
+          {subject === undefined ? null : (
+            <>
+              <MetaDot />
+              <span className="flex items-center gap-1">
+                <WorkflowReferenceLink
+                  reference={subject}
+                  open={isShown(subject)}
+                  onOpen={(opener) => onOpenReference(subject, opener)}
+                />
+                <Kbd>L</Kbd>
+              </span>
+            </>
+          )}
+        </p>
+      </header>
+      {ask?.body ? <ChatMarkdown text={ask.body} cwd={undefined} className="mt-4 text-sm" /> : null}
+      {held && ask === null ? (
+        <div className="mt-4 space-y-2 text-sm">
+          {/* A failed step's own log opens under it; only a pause with no such step says why here. */}
+          {run.detail && pausedAt === null ? (
+            <p className="break-words whitespace-pre-wrap">{run.detail}</p>
+          ) : null}
+          {pausedAt !== null && (steps ?? []).some((step) => step.status === "completed") ? (
+            <p className="text-muted-foreground">
+              <T>
+                Paused at a checkpoint. Resume runs <Var>{pausedAt.name}</Var> again from there; the
+                steps before it keep their results.
+              </T>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {links.external.length === 0 ? null : (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+          {links.external.map((link) => (
+            <a
+              key={link.url}
+              href={link.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-sm text-xs text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+            >
+              <ExternalLinkIcon aria-hidden className="size-3" />
+              {link.label}
+            </a>
+          ))}
+        </div>
+      )}
+      <div className="mt-5 border-t" />
+      {withoutSteps ? (
+        detail.error ? (
+          <p className="mt-4 text-xs text-destructive">{detail.error}</p>
+        ) : (
+          <p className="mt-4 text-xs text-muted-foreground" role="status">
+            <T>Loading steps…</T>
+          </p>
+        )
+      ) : (
+        <div className="mt-3">
+          <WorkflowTimeline
+            environmentId={environmentId}
+            rows={feed}
+            node={node}
+            nowMs={nowMs}
+            expanded={expanded}
+            expansion={expansion}
+            onToggle={toggle}
+            shownThread={shownThread}
+            onOpenThread={onOpenThread}
+            loose={loose}
+            paused={pausedApart}
+            end={ended ? endWord : null}
+            openedAtMs={openedAtMs}
+          />
+        </div>
+      )}
+      {ended && resultLines.length > 0 ? (
+        <section aria-label={gt`Result`} className="mt-5 border-t pt-4">
+          <h3 className="text-xs font-medium text-muted-foreground">
+            <T context="what a workflow run ended with">Result</T>
+          </h3>
+          <ResultLines lines={resultLines} />
+        </section>
+      ) : null}
+      {references.length === 0 ? null : (
+        <section aria-label={gt`What the run touched`} className="mt-5 border-t pt-4">
+          <h3 className="text-xs font-medium text-muted-foreground">
+            <T context="the issues, pull requests and threads a workflow run touched">Touched</T>
+          </h3>
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {references.map((reference) => (
+              <li key={`${reference.kind}:${reference.key}`} className="min-w-0">
+                <WorkflowReferenceChip
+                  reference={reference}
+                  open={isShown(reference)}
+                  onOpen={(opener) => onOpenReference(reference, opener)}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </article>
+  );
+}
+
+// A step the person closed, so the panel stops opening one on its own.
+const COLLAPSED = ":collapsed";
+
+function MetaDot() {
+  return <span aria-hidden>·</span>;
+}
+
+/** The meta line's state: a colored word for the status, then how long. */
+function MetaStatus({
+  tone,
+  word,
+  children,
+}: {
+  readonly tone: "input" | "failed";
+  readonly word: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className={cn("font-medium", WORKFLOW_TONE_CLASS[tone])}>{word}</span>
+      <span>{children}</span>
+    </span>
+  );
+}
+
+/** How long ago, in the compact form a row's age uses. */
+export function WorkflowAge({ value }: { readonly value: string }) {
+  return formatRelativeTime(value, useNowMs())?.value ?? null;
+}
+
+/** The run's subject in its meta line, as a link that opens it in a tab beside the run. */
+function WorkflowReferenceLink({
+  reference,
+  open,
+  onOpen,
+}: {
+  readonly reference: WorkflowRunSubject;
+  readonly open: boolean;
+  readonly onOpen: (opener: HTMLButtonElement) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={open}
+      className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+      onClick={(event) => onOpen(event.currentTarget)}
+    >
+      <WorkflowReferenceMark reference={reference} />
+      {workflowReferenceLabel(reference)}
+    </button>
+  );
+}
+
+/** Why an automatically retrying run paused, and when it tries again. */
+function PauseReason({ run, nowMs }: { readonly run: WorkflowRun; readonly nowMs: number }) {
+  const gt = useGT();
+  const m = useMessages();
+  const resumes = run.resumesAt === null ? Number.NaN : Date.parse(run.resumesAt);
+  return (
+    <div className="space-y-1 text-sm">
+      <p className="break-words whitespace-pre-wrap">{run.detail}</p>
+      {Number.isFinite(resumes) ? (
+        <p className="text-xs text-muted-foreground">
+          {resumes > nowMs
+            ? gt`tries again by itself in ${{ duration: formatDuration(resumes - nowMs, m) }}`
+            : gt`about to try again by itself`}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -805,8 +814,8 @@ function TimelineRow({
   aside,
   asideTone,
   duration,
-  selected,
-  current = false,
+  action,
+  expanded,
   onPick,
   sub = false,
 }: {
@@ -825,95 +834,99 @@ function TimelineRow({
   readonly aside?: string | null;
   readonly asideTone?: "failed";
   readonly duration?: string | null;
-  readonly selected: boolean;
-  /** The pane beside the timeline shows it. */
-  readonly current?: boolean;
+  /** A way out of the run from this step, such as its agent's thread; shown whether or not it is open. */
+  readonly action?: ReactNode;
+  /** What it did shows in place, under it. */
+  readonly expanded: boolean;
   readonly onPick: () => void;
   /** A step of a fork, hanging off the branch rather than the rail. */
   readonly sub?: boolean;
 }) {
   const live = tone === "working" || tone === "input";
   return (
-    <button
-      type="button"
-      aria-current={selected}
+    // The toggle's ::after covers the row, so a click anywhere but the action opens the step.
+    <div
       className={cn(
-        "group/row relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 pe-2 text-left",
+        "group/row relative isolate flex w-full min-w-0 items-center gap-2.5 pe-2",
         sub ? "py-1 ps-1" : "py-1.5",
         enters ? "motion-safe:animate-step-in" : null,
       )}
-      onClick={onPick}
     >
       {/* The highlight starts past the mark, so the rail and the branch stay whole. */}
       <span
         aria-hidden
-        className={cn(
-          "pointer-events-none absolute inset-y-0 end-0 rounded-lg",
-          "start-6",
-          selected ? "bg-accent" : "group-hover/row:bg-accent/60",
-        )}
+        className="pointer-events-none absolute inset-y-0 start-6 end-0 -z-10 rounded-lg group-hover/row:bg-accent/60"
       />
-      {sub ? (
-        <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
-          <span
-            className={cn(
-              "size-2.5 rounded-full border-2",
-              tone === "done"
-                ? "border-transparent bg-muted-foreground/45"
-                : tone === "failed"
-                  ? "border-destructive bg-destructive"
-                  : tone === "input"
-                    ? "border-warning bg-warning"
-                    : tone === "working"
-                      ? "border-info bg-info"
-                      : "border-muted-foreground/50 bg-background",
-            )}
-          />
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left after:absolute after:inset-0 after:content-['']"
+        onClick={onPick}
+      >
+        {sub ? (
+          <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
+            <span
+              className={cn(
+                "size-2.5 rounded-full border-2",
+                tone === "done"
+                  ? "border-transparent bg-muted-foreground/45"
+                  : tone === "failed"
+                    ? "border-destructive bg-destructive"
+                    : tone === "input"
+                      ? "border-warning bg-warning"
+                      : tone === "working"
+                        ? "border-info bg-info"
+                        : "border-muted-foreground/50 bg-background",
+              )}
+            />
+          </span>
+        ) : (
+          <StepMark tone={tone} pulse={enters} draw={draw} />
+        )}
+        {/* Read left to right: the step, then what came of it. The name keeps its room. */}
+        <span className="relative flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="flex max-w-[60%] min-w-0 shrink-0 items-baseline gap-1.5">
+            {lead === undefined ? null : <span className="self-center">{lead}</span>}
+            <span
+              className={cn(
+                "min-w-0 truncate text-sm",
+                live || expanded ? "font-medium text-foreground" : "text-foreground/75",
+              )}
+            >
+              {name}
+            </span>
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3 shrink-0 self-center text-muted-foreground transition-transform",
+                expanded && "rotate-90",
+              )}
+            />
+          </span>
+          {note || aside ? (
+            <span
+              className={cn(
+                "min-w-0 truncate text-xs",
+                asideTone === "failed" ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {aside ?? note}
+            </span>
+          ) : null}
         </span>
-      ) : (
-        <StepMark tone={tone} pulse={enters} draw={draw} />
+      </button>
+      {action === undefined || action === null ? null : (
+        <span className="relative z-10 flex shrink-0 items-center">{action}</span>
       )}
-      {/* Read left to right: the step, then what came of it. The name keeps its room. */}
-      <span className="relative flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="flex max-w-[60%] min-w-0 shrink-0 items-baseline gap-1.5">
-          {lead === undefined ? null : <span className="self-center">{lead}</span>}
-          <span
-            className={cn(
-              "min-w-0 truncate text-sm",
-              live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
-            )}
-          >
-            {name}
-          </span>
-        </span>
-        {note || aside ? (
-          <span
-            className={cn(
-              "min-w-0 truncate text-xs",
-              asideTone === "failed" ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {aside ?? note}
-          </span>
-        ) : null}
-      </span>
       {verb ? (
-        <span className={cn("relative max-w-[40%] shrink-0 truncate text-xs", VERB_TONE[verbTone])}>
+        <span className={cn("max-w-[40%] shrink-0 truncate text-xs", VERB_TONE[verbTone])}>
           {verb}
         </span>
       ) : null}
-      <span className="relative min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+      <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
         {duration ?? ""}
       </span>
-      {/* Points at the pane beside the timeline; no background moves on its own. */}
-      <span aria-hidden className="relative hidden w-3 shrink-0 place-items-center @2xl/feed:grid">
-        {selected || current ? (
-          <ChevronRightIcon
-            className={cn("size-3", selected ? "text-foreground" : "text-muted-foreground")}
-          />
-        ) : null}
-      </span>
-    </button>
+    </div>
   );
 }
 
@@ -984,49 +997,66 @@ function WorkflowTimeline({
   rows,
   node,
   nowMs,
-  focus,
-  onPick,
+  expanded,
+  expansion,
+  onToggle,
+  shownThread,
+  onOpenThread,
   loose,
   paused,
   end,
   openedAtMs,
-  current,
 }: {
   readonly environmentId: EnvironmentId;
   readonly rows: ReadonlyArray<WorkflowFeedRow>;
   readonly node: WorkflowRunNode;
   readonly nowMs: number;
-  readonly focus: string | null;
-  readonly onPick: (key: string) => void;
+  /** The step open in place. */
+  readonly expanded: string | null;
+  /** What an open step shows under its row. */
+  readonly expansion: (key: string) => ReactNode;
+  readonly onToggle: (key: string) => void;
+  readonly shownThread: { readonly thread: string; readonly env?: string } | null;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   /** Questions whose step is not in the list yet. */
   readonly loose: ReadonlyArray<WorkflowQuestion>;
   /** The run is paused, and not at a step that failed. */
   readonly paused: boolean;
   /** How the run ended, once it has. */
   readonly end: string | null;
-  /** What it ended with, in a few words. */
   /** When this run was opened here: only what changes after that arrives with motion. */
   readonly openedAtMs: number;
-  /** What the pane beside the timeline shows. */
-  readonly current: string | null;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
   const completed = node.run.status === "completed";
+  const opened = (key: string) => {
+    const content = expanded === key ? expansion(key) : null;
+    return content === null ? null : <div className="ms-7 pt-1 pb-3">{content}</div>;
+  };
   const beatRow = (beat: WorkflowBeat, sub = false) => (
-    <WorkflowBeatRow
-      environmentId={environmentId}
-      beat={beat}
-      child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
-      asks={node.questions.some((asked) => asked.name === beat.name)}
-      nowMs={nowMs}
-      selected={focus === `step:${beat.name}`}
-      current={current === `step:${beat.name}`}
-      onPick={() => onPick(`step:${beat.name}`)}
-      sub={sub}
-      openedAtMs={openedAtMs}
-    />
+    <>
+      <WorkflowBeatRow
+        environmentId={environmentId}
+        beat={beat}
+        child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
+        asks={node.questions.some((asked) => asked.name === beat.name)}
+        nowMs={nowMs}
+        expanded={expanded === `step:${beat.name}`}
+        onPick={() => onToggle(`step:${beat.name}`)}
+        threadShown={
+          beat.thread !== null &&
+          shownThread !== null &&
+          beat.thread.threadId === shownThread.thread &&
+          (beat.thread.environmentId ?? undefined) === shownThread.env
+        }
+        onOpenThread={onOpenThread}
+        sub={sub}
+        openedAtMs={openedAtMs}
+      />
+      {opened(`step:${beat.name}`)}
+    </>
   );
   const items: Array<{
     readonly key: string;
@@ -1043,21 +1073,23 @@ function WorkflowTimeline({
       items.push({
         key: itemKey,
         body: (
-          <TimelineRow
-            tone="done"
-            // A finished step's own row turns into this one, so it is already there.
-            enters={false}
-            draw={row.endMs > openedAtMs}
-            name={
-              names.length <= 2
-                ? names.join(" · ")
-                : gt`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`
-            }
-            duration={workflowStepTime(Math.max(0, row.endMs - row.startMs), m, locale)}
-            selected={focus === key}
-            current={current === key}
-            onPick={() => onPick(key)}
-          />
+          <>
+            <TimelineRow
+              tone="done"
+              // A finished step's own row turns into this one, so it is already there.
+              enters={false}
+              draw={row.endMs > openedAtMs}
+              name={
+                names.length <= 2
+                  ? names.join(" · ")
+                  : gt`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`
+              }
+              duration={workflowStepTime(Math.max(0, row.endMs - row.startMs), m, locale)}
+              expanded={expanded === key}
+              onPick={() => onToggle(key)}
+            />
+            {opened(key)}
+          </>
         ),
       });
       continue;
@@ -1120,7 +1152,6 @@ function WorkflowTimeline({
                   locale,
                 )}
               </span>
-              <span aria-hidden className="hidden w-3 shrink-0 @2xl/feed:block" />
             </div>
             <BranchOut />
             <ol className="relative ms-[9px] ps-4">
@@ -1163,9 +1194,8 @@ function WorkflowTimeline({
           name={asked.name}
           verb={gt({ context: "a workflow step waits on a person's answer" })`Asks you`}
           verbTone="input"
-          selected={focus === `question:${asked.name}`}
-          current={current === `question:${asked.name}`}
-          onPick={() => onPick(`question:${asked.name}`)}
+          expanded={false}
+          onPick={() => onToggle(`question:${asked.name}`)}
         />
       ),
     });
@@ -1174,16 +1204,18 @@ function WorkflowTimeline({
     items.push({
       key: "pause",
       body: (
-        <TimelineRow
-          tone="failed"
-          enters={false}
-          draw={false}
-          name={gt({ context: "a workflow run is paused" })`Paused`}
-          aside={null}
-          selected={focus === "pause"}
-          current={current === "pause"}
-          onPick={() => onPick("pause")}
-        />
+        <>
+          <TimelineRow
+            tone={isWorkflowRunHeld(node.run) ? "failed" : "quiet"}
+            enters={false}
+            draw={false}
+            name={gt({ context: "a workflow run is paused" })`Paused`}
+            aside={null}
+            expanded={expanded === "pause"}
+            onPick={() => onToggle("pause")}
+          />
+          {opened("pause")}
+        </>
       ),
     });
   }
@@ -1193,22 +1225,24 @@ function WorkflowTimeline({
     items.push({
       key: "end",
       body: (
-        <TimelineRow
-          tone="ended"
-          enters={endedMs > openedAtMs}
-          draw={false}
-          name={end}
-          aside={node.run.detail}
-          selected={focus === "end"}
-          current={current === "end"}
-          onPick={() => onPick("end")}
-        />
+        <>
+          <TimelineRow
+            tone="ended"
+            enters={endedMs > openedAtMs}
+            draw={false}
+            name={end}
+            aside={node.run.detail}
+            expanded={expanded === "end"}
+            onPick={() => onToggle("end")}
+          />
+          {opened("end")}
+        </>
       ),
     });
   }
   const live = end === null;
   return (
-    <nav aria-label={gt`Steps so far`} className="w-full shrink-0 @2xl/feed:w-[max(24rem,40%)]">
+    <nav aria-label={gt`Steps so far`} className="w-full">
       <ol>
         {items.map((item, index) => (
           <li key={item.key} className="relative">
@@ -1238,11 +1272,12 @@ function WorkflowBeatRow({
   child,
   asks,
   nowMs,
-  selected,
+  expanded,
   onPick,
+  threadShown,
+  onOpenThread,
   sub,
   openedAtMs,
-  current,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
@@ -1250,11 +1285,13 @@ function WorkflowBeatRow({
   /** A person's answer is what it waits for. */
   readonly asks: boolean;
   readonly nowMs: number;
-  readonly selected: boolean;
+  readonly expanded: boolean;
   readonly onPick: () => void;
+  /** A sibling tab shows this step's thread now. */
+  readonly threadShown: boolean;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   readonly sub: boolean;
   readonly openedAtMs: number;
-  readonly current: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1312,7 +1349,7 @@ function WorkflowBeatRow({
       case "queue":
         return queuedText(beat, m);
       case "run":
-        return child === null ? gt`running` : workflowRunNow(child, m);
+        return child === null ? gt`running` : workflowRunNow(child, m, nowMs);
       case "step":
         return gt`running`;
     }
@@ -1337,7 +1374,7 @@ function WorkflowBeatRow({
       case "queue":
         return null;
       case "run":
-        return child === null ? null : workflowRunNow(child, m);
+        return child === null ? null : workflowRunNow(child, m, nowMs);
       case "step": {
         const first = workflowResultLines(beat.result)[0];
         return first === undefined
@@ -1349,19 +1386,16 @@ function WorkflowBeatRow({
     }
   })();
 
+  // An invoked run that waits, such as on its own retry, reads as quietly as a wait here.
+  const waits =
+    beat.kind === "sleep" ||
+    beat.kind === "wait" ||
+    beat.kind === "queue" ||
+    (beat.kind === "run" && child !== null && workflowRunState(child, m).tone === "quiet");
+
   return (
     <TimelineRow
-      tone={
-        failed
-          ? "failed"
-          : needsYou
-            ? "input"
-            : under
-              ? beat.kind === "sleep" || beat.kind === "wait" || beat.kind === "queue"
-                ? "quiet"
-                : "working"
-              : "done"
-      }
+      tone={failed ? "failed" : needsYou ? "input" : under ? (waits ? "quiet" : "working") : "done"}
       enters={beat.startMs > openedAtMs}
       draw={!under && beat.endMs > openedAtMs}
       lead={
@@ -1379,80 +1413,56 @@ function WorkflowBeatRow({
       name={beat.childRun?.title ?? beat.name}
       note={beat.kind === "agent" && (under || said === null) ? model : null}
       verb={verb}
-      verbTone={
-        needsYou
-          ? "input"
-          : beat.kind === "sleep" || beat.kind === "wait" || beat.kind === "queue"
-            ? "quiet"
-            : "working"
-      }
+      verbTone={needsYou ? "input" : waits ? "quiet" : "working"}
       aside={aside}
       {...(failed ? { asideTone: "failed" as const } : {})}
       duration={workflowStepTime(elapsedOf(beat), m, locale)}
-      selected={selected}
-      current={current}
+      action={
+        beat.kind === "agent" && beat.thread !== null ? (
+          <WorkflowThreadAction
+            environmentId={environmentId}
+            thread={beat.thread}
+            live={under}
+            open={threadShown}
+            onOpenThread={onOpenThread}
+          />
+        ) : null
+      }
+      expanded={expanded}
       onPick={onPick}
       sub={sub}
     />
   );
 }
 
-// What happened reads as part of the page. A question, answered in the timeline, is the one box;
-// a pause says so in its heading and its button.
-const CARD_TONE = {
-  plain: "",
-  quiet: "",
-  ask: "rounded-xl border border-warning/30 bg-warning-surface px-3 py-2.5",
-  failed: "",
-  done: "",
-} as const;
-
-function FeedCard({
-  tone = "plain",
-  label,
-  reveal = false,
-  children,
-}: {
-  readonly tone?: keyof typeof CARD_TONE;
-  readonly label?: string;
-  /** Scroll it into view when it first shows. */
-  readonly reveal?: boolean;
-  readonly children: ReactNode;
-}) {
+function FeedCard({ label, children }: { readonly label?: string; readonly children: ReactNode }) {
   return (
-    <section
-      ref={reveal ? revealOnMount : undefined}
-      aria-label={label}
-      className={cn("min-w-0", CARD_TONE[tone])}
-    >
+    <section aria-label={label} className="min-w-0">
       {children}
     </section>
   );
 }
 
+/** What an open step adds under its row, which already names it: a mark, a line, its action. */
 function CardHead({
   mark,
-  name,
   sub,
   action,
 }: {
   readonly mark: ReactNode;
-  readonly name: ReactNode;
   readonly sub?: ReactNode;
   readonly action?: ReactNode;
 }) {
+  const hasSub = sub !== undefined && sub !== null && sub !== "";
+  const hasAction = action !== undefined && action !== null;
+  if (!hasSub && !hasAction) return null;
   return (
-    <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-2">
-        {mark === null || mark === undefined ? null : (
-          <span className="grid h-6 shrink-0 place-items-center">{mark}</span>
-        )}
-        <div className="min-w-0 flex-1 truncate text-base leading-6 font-semibold">{name}</div>
-        {action === undefined || action === null ? null : <div className="shrink-0">{action}</div>}
-      </div>
-      {sub === undefined || sub === null || sub === "" ? null : (
-        <div className="mt-0.5 text-xs break-words text-muted-foreground">{sub}</div>
+    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      {mark === null || mark === undefined ? null : (
+        <span className="grid shrink-0 place-items-center">{mark}</span>
       )}
+      <div className="min-w-0 flex-1 break-words">{hasSub ? sub : null}</div>
+      {hasAction ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
     </div>
   );
 }
@@ -1495,6 +1505,14 @@ function Facts({
   );
 }
 
+function FailureLog({ text }: { readonly text: string }) {
+  return (
+    <pre className="mt-2 rounded-md bg-muted/40 p-3 font-mono text-xs leading-5 wrap-anywhere whitespace-pre-wrap text-destructive-foreground">
+      {text}
+    </pre>
+  );
+}
+
 /** A step with nothing to show but that it happened, and what it left behind. */
 function Note({
   label,
@@ -1507,7 +1525,7 @@ function Note({
 }) {
   return (
     <FeedCard label={label}>
-      <CardHead mark={null} name={label} sub={children} />
+      <CardHead mark={null} sub={children} />
       {detail}
     </FeedCard>
   );
@@ -1534,17 +1552,13 @@ function WorkflowBeatCard({
   beat,
   child,
   nowMs,
-  open,
   onSelect,
-  onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
   readonly child: WorkflowRunNode | null;
   readonly nowMs: number;
-  readonly open: boolean;
-  readonly onSelect: (runId: string | null) => void;
-  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+  readonly onSelect: (runId: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1554,14 +1568,7 @@ function WorkflowBeatCard({
   const tries = beat.attempts > 1 ? ` · ${nthTry(beat.attempts, m)}` : "";
   switch (beat.kind) {
     case "agent":
-      return (
-        <WorkflowAgentCard
-          environmentId={environmentId}
-          beat={beat}
-          open={open}
-          onOpenThread={onOpenThread}
-        />
-      );
+      return <WorkflowAgentCard environmentId={environmentId} beat={beat} />;
     case "ask": {
       const answer = workflowAnswer(beat.result);
       const withdrawal = answer === null ? workflowWithdrawal(beat.result) : null;
@@ -1584,7 +1591,7 @@ function WorkflowBeatCard({
       const who = isOwnWorkflowAnswer(answer, sessionId) ? null : answer.answeredBy;
       return (
         <FeedCard label={beat.name}>
-          <CardHead mark={null} name={beat.name} sub={length} />
+          <CardHead mark={null} sub={length} />
           <p className="mt-3 text-sm">
             {who !== null && answer.reason === null ? (
               <T>
@@ -1637,10 +1644,9 @@ function WorkflowBeatCard({
       if (!under) return <Note label={beat.name}>{`${gt`slept`} · ${length}`}</Note>;
       const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
       return (
-        <FeedCard tone="quiet" label={beat.name}>
+        <FeedCard label={beat.name}>
           <CardHead
             mark={<MoonIcon className="size-3.5 text-muted-foreground" />}
-            name={beat.name}
             sub={
               Number.isFinite(wakes) && wakes > nowMs
                 ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
@@ -1653,10 +1659,9 @@ function WorkflowBeatCard({
     case "wait":
       if (!under) return <Note label={beat.name}>{`${gt`waited`} · ${length}`}</Note>;
       return (
-        <FeedCard tone="quiet" label={beat.name}>
+        <FeedCard label={beat.name}>
           <CardHead
             mark={<HourglassIcon className="size-3.5 text-muted-foreground" />}
-            name={beat.name}
             sub={gt`${{ duration: length }} so far`}
           />
         </FeedCard>
@@ -1664,10 +1669,9 @@ function WorkflowBeatCard({
     case "queue":
       if (!under) return <Note label={beat.name}>{`${gt`queued`} · ${length}`}</Note>;
       return (
-        <FeedCard tone="quiet" label={beat.name}>
+        <FeedCard label={beat.name}>
           <CardHead
             mark={<HourglassIcon className="size-3.5 text-muted-foreground" />}
-            name={beat.name}
             sub={`${queuedText(beat, m)} · ${length}`}
           />
         </FeedCard>
@@ -1678,11 +1682,10 @@ function WorkflowBeatCard({
         <FeedCard label={title}>
           <CardHead
             mark={<WorkflowChip name={beat.childRun?.workflow ?? beat.name} />}
-            name={title}
             sub={
               child === null
                 ? `${beat.childRun?.workflow ?? ""} · ${length}`
-                : `${child.run.workflow} · ${workflowRunNow(child, m)}`
+                : `${child.run.workflow} · ${workflowRunNow(child, m, nowMs)}`
             }
             action={
               <>
@@ -1690,7 +1693,8 @@ function WorkflowBeatCard({
                 <Button
                   size="compact"
                   variant="outline"
-                  onClick={() => onSelect(beat.childRun?.runId ?? null)}
+                  disabled={beat.childRun === null}
+                  onClick={() => beat.childRun !== null && onSelect(beat.childRun.runId)}
                 >
                   <T>Open run</T>
                 </Button>
@@ -1703,10 +1707,9 @@ function WorkflowBeatCard({
     case "step": {
       if (under) {
         return (
-          <FeedCard tone="quiet" label={beat.name}>
+          <FeedCard label={beat.name}>
             <CardHead
               mark={<span aria-hidden className="size-1.5 rounded-full bg-info" />}
-              name={beat.name}
               sub={`${gt`running for ${{ duration: length }}`}${tries}`}
             />
           </FeedCard>
@@ -1714,7 +1717,15 @@ function WorkflowBeatCard({
       }
       const lines = workflowResultLines(beat.result);
       return (
-        <Note label={beat.name} detail={<ResultLines lines={lines} />}>
+        <Note
+          label={beat.name}
+          detail={
+            <>
+              {beat.status === "failed" && beat.detail ? <FailureLog text={beat.detail} /> : null}
+              <ResultLines lines={lines} />
+            </>
+          }
+        >
           {beat.status === "failed" ? `${gt`failed`} · ${length}` : length}
           {tries}
         </Note>
@@ -1723,16 +1734,55 @@ function WorkflowBeatCard({
   }
 }
 
-function WorkflowAgentCard({
+/** An agent step's way to its thread, on the step's own row so it shows while the step is closed. */
+function WorkflowThreadAction({
   environmentId,
-  beat,
+  thread,
+  live,
   open,
   onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly beat: WorkflowBeat;
+  readonly thread: WorkflowThreadTarget;
+  readonly live: boolean;
   readonly open: boolean;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const threadEnvironmentId =
+    thread.environmentId == null ? environmentId : EnvironmentId.make(thread.environmentId);
+  const threadOpen = useWorkflowThreadOpen(environmentId, threadEnvironmentId);
+  if (threadOpen.open === "unavailable") {
+    return (
+      <span className="truncate text-xs text-muted-foreground">
+        <T>
+          Thread on <Var>{threadEnvironmentId}</Var>
+        </T>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      aria-pressed={open}
+      className={cn(
+        "inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs whitespace-nowrap text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+        open && "underline",
+      )}
+      onClick={() => onOpenThread(thread)}
+    >
+      <BotIcon aria-hidden className="size-3.5" />
+      {live ? gt`Open live thread` : gt`Open thread`}
+    </button>
+  );
+}
+
+function WorkflowAgentCard({
+  environmentId,
+  beat,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly beat: WorkflowBeat;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1748,9 +1798,6 @@ function WorkflowAgentCard({
       ? null
       : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
   );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === shell?.modelSelection.instanceId);
   const under = beat.status === "running";
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
@@ -1775,55 +1822,10 @@ function WorkflowAgentCard({
     .join(" · ");
   return (
     <FeedCard label={beat.name}>
-      <CardHead
-        mark={
-          provider === undefined ? (
-            <BotIcon
-              aria-hidden
-              className={cn("size-4", under ? "text-info-foreground" : "text-muted-foreground")}
-            />
-          ) : (
-            <ProviderInstanceIcon
-              driverKind={provider.driver}
-              displayName={provider.displayName ?? provider.instanceId}
-              accentColor={provider.accentColor}
-              size="compact"
-            />
-          )
-        }
-        name={beat.name}
-        sub={sub}
-        action={
-          beat.thread === null ? null : threadOpen.open === "unavailable" ? (
-            <span className="text-xs text-muted-foreground">
-              <T>
-                Thread on <Var>{threadEnvironmentId}</Var>
-              </T>
-            </span>
-          ) : (
-            <Button
-              size="compact"
-              variant={open ? "secondary" : "ghost-muted"}
-              aria-pressed={open}
-              onClick={() => beat.thread !== null && onOpenThread(beat.thread)}
-            >
-              {under
-                ? gt`Watch live`
-                : gt({ context: "button that opens an agent's thread" })`Transcript`}
-              <ArrowUpRightIcon />
-            </Button>
-          )
-        }
-      />
-      {beat.status === "failed" && beat.detail ? (
-        <p className="mt-3 flex gap-1.5 text-sm text-destructive">
-          <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          <span className="break-words whitespace-pre-wrap">{beat.detail}</span>
-        </p>
-      ) : null}
+      <CardHead mark={null} sub={sub} />
+      {beat.status === "failed" && beat.detail ? <FailureLog text={beat.detail} /> : null}
       {summary.said === null ? null : (
-        // Set off from the head, so headings in the reply read as the agent's, not the page's.
-        <div className="mt-3 border-t border-border/60 pt-3">
+        <div className="mt-2">
           <ChatMarkdown
             text={start !== null && !all ? start : summary.said}
             cwd={undefined}
@@ -1842,245 +1844,6 @@ function WorkflowAgentCard({
         </div>
       )}
       {summary.facts.length === 0 ? null : <Facts facts={summary.facts} />}
-    </FeedCard>
-  );
-}
-
-function WorkflowPauseCard({
-  run,
-  name,
-  attempts,
-  reason,
-  nowMs,
-  disabled,
-  onResume,
-  kept,
-}: {
-  readonly run: WorkflowRun;
-  /** The step it stopped at, when the steps say which. */
-  readonly name: string | null;
-  readonly attempts: number;
-  readonly reason: string | null;
-  readonly nowMs: number;
-  readonly disabled: boolean;
-  readonly onResume: () => void;
-  /** Steps before it finished, and resuming keeps them. */
-  readonly kept: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const resumes = run.resumesAt === null ? Number.NaN : Date.parse(run.resumesAt);
-  const next = run.retired
-    ? gt`cannot go on until its workflow version is registered again`
-    : !Number.isFinite(resumes)
-      ? gt`waits for you to resume it`
-      : resumes > nowMs
-        ? gt`tries again by itself in ${{ duration: formatDuration(resumes - nowMs, m) }}`
-        : gt`about to try again by itself`;
-  return (
-    <FeedCard tone="failed" label={gt`Why it paused`} reveal>
-      <CardHead
-        mark={<CircleAlertIcon className="size-3.5 text-destructive" />}
-        name={
-          name === null
-            ? gt({ context: "a workflow run is paused" })`Paused`
-            : gt`Paused at ${{ step: name }}`
-        }
-        sub={
-          <>
-            {attempts > 0 ? `${nthTry(attempts, m)} · ` : null}
-            <RelativeLabel value={run.updatedAt} /> · {next}
-          </>
-        }
-        action={
-          <Button size="compact" disabled={disabled} onClick={onResume}>
-            <T>Resume</T>
-          </Button>
-        }
-      />
-      {reason ? <p className="mt-3 text-sm break-words whitespace-pre-wrap">{reason}</p> : null}
-      {kept ? (
-        <p className="mt-2 text-xs text-muted-foreground">
-          <T>Only the failed step runs again; what finished before it is kept.</T>
-        </p>
-      ) : null}
-    </FeedCard>
-  );
-}
-
-/** A question decided elsewhere: what it asks, and the way to where it is answered. */
-function DecisionLink({
-  question,
-  onDecide,
-}: {
-  readonly question: WorkflowQuestion;
-  readonly onDecide: (question: WorkflowQuestion) => void;
-}) {
-  const view = readWorkflowQuestion(question);
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2">
-      <span className={cn("text-xs font-medium", WORKFLOW_TONE_CLASS.input)}>
-        <T context="the workflow run waits on a person">Needs you</T>
-      </span>
-      <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
-      <span className="text-xs text-muted-foreground">
-        <RelativeLabel value={question.askedAt} />
-      </span>
-      <Button size="xs" onClick={() => onDecide(question)}>
-        <T>Go to decision</T>
-      </Button>
-    </div>
-  );
-}
-
-function WorkflowQuestionCard({
-  environmentId,
-  question,
-  onOpenThread,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly question: WorkflowQuestion;
-  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
-}) {
-  const gt = useGT();
-  const view = readWorkflowQuestion(question);
-  const drafts = useContext(AnswerDrafts);
-  const [ownReason, setOwnReason] = useState<string | null>(null);
-  const draftKey = `${question.runId}:${question.name}:${question.askedAt}`;
-  const reason = drafts === null ? ownReason : drafts.get(draftKey);
-  const setReason = (next: string | null) =>
-    drafts === null ? setOwnReason(next) : drafts.set(draftKey, next);
-  const [busy, setBusy] = useState(false);
-  const canAnswer = useAtomValue(
-    serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
-  );
-  const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
-    label: "workflow answer",
-  });
-  const threadEnvironmentId =
-    question.thread?.environmentId == null
-      ? environmentId
-      : EnvironmentId.make(question.thread.environmentId);
-  const reachable =
-    useWorkflowThreadOpen(environmentId, threadEnvironmentId).open !== "unavailable";
-  const [reasonFor, setReasonFor] = useState<string | null>(null);
-  const choose = async (choice: WorkflowQuestionChoice) => {
-    if (busy) return;
-    const given = reason?.trim() ?? "";
-    // The server refuses it without a reason, so the field opens and says so instead.
-    if (choice.requireReason && given === "") {
-      setReasonFor(choice.value);
-      if (reason === null) setReason("");
-      return;
-    }
-    setBusy(true);
-    const result = await answer({
-      environmentId,
-      input: {
-        runId: question.runId,
-        name: question.name,
-        choice: choice.value,
-        ...(given === "" ? {} : { reason: given }),
-      },
-    });
-    setBusy(false);
-    reportFailure(gt`Could not answer the question`, result);
-  };
-  return (
-    <FeedCard tone="ask" label={view.title} reveal>
-      <p className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span className={cn("font-medium", WORKFLOW_TONE_CLASS.input)}>
-          <T context="the workflow run waits on a person">Needs you</T>
-        </span>
-        <span>
-          <T>
-            asked{" "}
-            <Var>
-              <RelativeLabel value={question.askedAt} />
-            </Var>{" "}
-            · the run waits for you
-          </T>
-        </span>
-      </p>
-      <h3 className="mt-1 text-sm font-semibold break-words">{view.title}</h3>
-      {view.body ? (
-        <ChatMarkdown text={view.body} cwd={undefined} className="mt-1 text-sm" />
-      ) : null}
-      {view.links.length === 0 ? null : (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {view.links.map((link) => (
-            <Button
-              key={`${link.label}:${link.url}`}
-              size="sm"
-              variant="outline"
-              render={<a href={link.url} target="_blank" rel="noreferrer" />}
-            >
-              {link.label}
-              <ExternalLinkIcon aria-hidden />
-            </Button>
-          ))}
-        </div>
-      )}
-      <div className="mt-2.5 flex flex-wrap items-start gap-2">
-        {view.choices.map((choice, index) => (
-          <div key={choice.value} className="flex flex-col items-start gap-1">
-            <Button
-              size="sm"
-              variant={index === 0 ? "default" : "outline"}
-              disabled={busy || !canAnswer}
-              onClick={() => void choose(choice)}
-            >
-              {choice.value}
-            </Button>
-            {choice.description === null ? null : (
-              <span className="max-w-60 text-xs text-muted-foreground">{choice.description}</span>
-            )}
-          </div>
-        ))}
-      </div>
-      {reason === null || (question.thread !== null && reachable) ? (
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          {reason === null ? (
-            <button
-              type="button"
-              disabled={busy}
-              className="cursor-pointer hover:text-foreground disabled:cursor-default"
-              onClick={() => setReason("")}
-            >
-              <T>Add a reason</T>
-            </button>
-          ) : null}
-          {question.thread === null || !reachable ? null : (
-            <button
-              type="button"
-              className="cursor-pointer hover:text-foreground"
-              onClick={() => question.thread !== null && onOpenThread(question.thread)}
-            >
-              <T>Ask the agent first</T>
-            </button>
-          )}
-        </div>
-      ) : null}
-      {reason === null ? null : (
-        <div className="mt-2">
-          <Input
-            size="sm"
-            autoFocus
-            value={reason}
-            disabled={busy || !canAnswer}
-            aria-label={gt`Reason for ${{ title: view.title }}`}
-            placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
-            onChange={(event) => setReason(event.currentTarget.value)}
-          />
-          {reasonFor === null || (reason?.trim() ?? "") !== "" ? null : (
-            <p className="mt-1 text-xs text-muted-foreground">
-              <T>
-                <Var>{reasonFor}</Var> needs a reason.
-              </T>
-            </p>
-          )}
-        </div>
-      )}
     </FeedCard>
   );
 }

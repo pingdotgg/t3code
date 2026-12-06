@@ -8,6 +8,7 @@ import {
   type ServerLifecycleStreamEvent,
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
+  type WorkflowCounts,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -1548,5 +1549,106 @@ describe("MCP gateway and icon query inputs", () => {
           expect(lifecycleCalls).toBe(1);
         }),
       ),
+  );
+});
+
+describe("workflow counts across environments", () => {
+  it.effect("sums each server's live counts and never asks for the run lists", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const first = EnvironmentId.make("first");
+        const second = EnvironmentId.make("second");
+        const requested: string[] = [];
+        const supervisorFor = Effect.fn("test.workflowCountsSupervisor")(function* (
+          environmentId: EnvironmentId,
+          counts: Queue.Queue<WorkflowCounts>,
+        ) {
+          // Records every workflow method asked for, so a run-list request cannot slip by.
+          const client = new Proxy(
+            {},
+            {
+              get: (_target, method) => {
+                if (typeof method === "string" && method.startsWith("workflows.")) {
+                  requested.push(method);
+                }
+                return method === WS_METHODS.workflowsCounts
+                  ? () => Stream.fromQueue(counts)
+                  : undefined;
+              },
+            },
+          ) as WsRpcProtocolClient;
+          return EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: new PrimaryConnectionTarget({ ...TARGET, environmentId }),
+            state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+              ...AVAILABLE_CONNECTION_STATE,
+              phase: "connected",
+            }),
+            session: yield* SubscriptionRef.make(Option.some(session(client))),
+            prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+        });
+        const firstCounts = yield* Queue.unbounded<WorkflowCounts>();
+        const secondCounts = yield* Queue.unbounded<WorkflowCounts>();
+        const supervisors = new Map([
+          [first, yield* supervisorFor(first, firstCounts)],
+          [second, yield* supervisorFor(second, secondCounts)],
+        ]);
+        const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+          run: (id, effect) =>
+            Effect.provideService(
+              effect,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisors.get(id)!,
+            ),
+          followStream: (id, stream) =>
+            Stream.provideService(
+              stream,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisors.get(id)!,
+            ),
+        } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const runtime = Atom.runtime(
+          Layer.merge(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+            Layer.succeed(Persistence.EnvironmentCacheStore, {
+              loadServerConfig: () => Effect.succeedNone,
+            } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+          ),
+        );
+        const atoms = createServerEnvironmentAtoms(runtime, {
+          initialConfigValueAtom: () => Atom.make(CONFIG),
+        });
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+          Effect.sync(() => value.dispose()),
+        );
+        const total = atoms.workflowCountsAcross(JSON.stringify([first, second]));
+        const seen = yield* Queue.unbounded<WorkflowCounts>();
+        registry.subscribe(total, (counts) => Queue.offerUnsafe(seen, counts), {
+          immediate: true,
+        });
+        const reaches = (expected: WorkflowCounts) =>
+          Effect.gen(function* () {
+            let counts = yield* Queue.take(seen);
+            while (JSON.stringify(counts) !== JSON.stringify(expected)) {
+              counts = yield* Queue.take(seen);
+            }
+          });
+
+        // A server not heard from yet adds nothing.
+        yield* reaches({ needsYou: 0, active: 0, total: 0 });
+        yield* Queue.offer(firstCounts, { needsYou: 2, active: 3, total: 9 });
+        yield* reaches({ needsYou: 2, active: 3, total: 9 });
+        yield* Queue.offer(secondCounts, { needsYou: 1, active: 1, total: 4 });
+        yield* reaches({ needsYou: 3, active: 4, total: 13 });
+        // A later update from one server moves the total live.
+        yield* Queue.offer(firstCounts, { needsYou: 0, active: 2, total: 9 });
+        yield* reaches({ needsYou: 1, active: 3, total: 13 });
+
+        expect(new Set(requested)).toEqual(new Set([WS_METHODS.workflowsCounts]));
+      }),
+    ),
   );
 });

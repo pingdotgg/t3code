@@ -8,6 +8,7 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerProvider,
   type ServerSettings,
+  type WorkflowCounts,
 } from "@t3tools/contracts";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -170,6 +171,30 @@ const environmentConnectionsAtom = Atom.make((get) => {
   }
   return environments;
 });
+
+/** The connected environments whose server has workflows turned on in Labs. */
+export const workflowEnvironmentIdsAtom = Atom.make((get): ReadonlyArray<EnvironmentId> => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  const next = [...get(environmentConnectionsAtom)].flatMap(([environmentId, environment]) =>
+    // The supervisor can still say connected for a moment after the user disables a server.
+    catalog.entries.get(environmentId)?.enabled === true &&
+    environment.connection.phase === "connected" &&
+    environment.serverConfig?.settings.workflowsEnabled === true
+      ? [environmentId]
+      : [],
+  );
+  const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentId>>());
+  return previous !== null &&
+    previous.length === next.length &&
+    next.every((id, index) => id === previous[index])
+    ? previous
+    : next;
+}).pipe(Atom.withLabel("web-workflow-environment-ids"));
+
+/** What waits on a person and what is under way, summed over those environments' count streams. */
+export const workflowCountsAtom = Atom.make((get): WorkflowCounts =>
+  get(serverEnvironment.workflowCountsAcross(JSON.stringify(get(workflowEnvironmentIdsAtom)))),
+).pipe(Atom.withLabel("web-workflow-counts"));
 
 export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   primaryEnvironmentIdAtom,

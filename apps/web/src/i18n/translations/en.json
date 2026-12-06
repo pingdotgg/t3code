@@ -2630,6 +2630,7 @@
   "8aa55921887920b0": ["Starts on ", ["triggers"]],
   "a39bd5adbd093b60": "Needs you",
   "8f12754030c723ca": "Working",
+  "920c3ebad75d726f": "Retrying",
   "295506a7f56f39ef": "Paused",
   "4e534d11043e22f2": "Sleeping",
   "02f1544098540869": "Queued",
@@ -2638,6 +2639,9 @@
   "f2d69af8bb8ab95f": "Stopped",
   "942cf8575f9f220f": "Skipped",
   "f00677a25c67c859": "Cancelled",
+  "51a775c6ed57c53d": "Retrying now",
+  "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
   "ad45a833487361a1": ["Asks: ", ["question"], " and ", ["more"], " more"],
   "afbd60f79b703561": ["Asks: ", ["question"]],
   "794853f6ca41f68e": "A step failed",
@@ -11178,16 +11182,16 @@
   "d20f79d41609a48e": "Chat code block",
   "31b60d3150b19482": "This question cannot accept attachments.",
   "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
-  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images."
   ],
+  "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
+  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
   "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],
-  "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
   "0fcedfe017ea763a": [
     ["names"],
     " could not be restored: the composer is at its ",
@@ -11978,6 +11982,7 @@
   "5795a0816a769bb2": "Show HTML source",
   "e72b61666a3eb635": "Show rendered page",
   "66251caf5c62b282": "Could not load this file.",
+  "13d102953829974d": "Could not copy file",
   "17152036324b3d69": "The file could not be loaded. Try again.",
   "844e7289a3f27db4": "Could not save file",
   "6c987c36a20ce867": "Please try again.",
@@ -11988,7 +11993,6 @@
   "cd5b9b44450869c0": "Enable word wrap",
   "ee361b7450085f83": "Copy preview",
   "537ec701af9e7cd6": "Copy contents",
-  "13d102953829974d": "Could not copy file",
   "54367c72c33f08aa": "Wait for the file to finish loading before copying.",
   "194297f5a3784c22": "Preparing file…",
   "875b2caa1031dd9a": "Save file",
@@ -20950,6 +20954,10 @@
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
   "18600b36873c0a35": "T3 Code home",
+  "8262378d48334ad6": "Workspace",
+  "70f7bd541a9a5148": ["Workflows, ", ["count"], " waiting on you"],
+  "7de6cc7b1fe0d9e6": "Threads",
+  "2d6107cb78382d08": "Workflows",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21893,54 +21901,60 @@
   "8e97cf734b4463e7": "Create",
   "2ec0d5108fd6cebe": "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
   "5601350626e8cfe9": "Does not load",
-  "4ac409f8bf70ce6e": "Other",
+  "6ae47f3ca6c2aff0": "Paused",
+  "2685373b828ba976": "Question",
+  "f299f44b785e5853": "Workflow run",
+  "1cc2901cea59419c": "How to show workflows",
+  "aef880ea5764d8c4": "Select a run first",
   "7d6347e616f3d1dd": "Could not load workflow runs",
-  "e9afc8b777d5ad22": "This run is not here",
-  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
   "c39d3d15fe08b066": "This run no longer lists it.",
+  "e9afc8b777d5ad22": "This run is not here",
   "fe37795066feca8e": "No workflow runs yet",
+  "5b2d286c615193ef": "Linked item",
+  "df319c2f329d9589": "The run",
+  "7c3fb7d13f1dca5a": "Needs you",
+  "148a1a7017316b42": "Running",
+  "988aefc07f7d05fc": "Finished",
+  "f41fc02494b881b6": "All",
+  "11994d8d83cefeee": "Paused",
+  "39c9de9993d07d31": "Skipped",
+  "ddb4eff81475fcdd": "Closed elsewhere",
   "7f9ba1635ae9dda1": "Workflow runs",
   "7782481f5c90d8ae": "Questions waiting on you",
-  "929542200fbf35bf": "Filter",
-  "6ab17ee6d574224b": "Filter runs",
-  "d3f471b112c784d1": "Filter questions",
-  "7a14fd27fb7d2023": "Workflow",
-  "1f234f546c8cb9d5": "All workflows",
-  "1678039af0cea7ea": "Kind of question",
+  "1519dcd526ea2606": "Search runs",
+  "db9a32efaa47a7a9": "Search questions",
+  "7396d44bd1e6a2d7": "Clear search",
+  "710f15c025c7cb48": "Status",
+  "546286babc66546a": "Kind",
   "543a3951db444a35": "All kinds",
-  "a38e1ea592180dcf": "Order",
+  "79e79a0cd57292e8": "Workflow",
+  "1f234f546c8cb9d5": "All workflows",
+  "fe1ec8cd97d31c6e": "Tag",
+  "2a2714241a93ff0b": "All tags",
+  "b61820b2d1e99626": "Environment",
+  "db273696cf033d0f": "Env",
+  "d8d5c97a31d1a984": "Priority",
+  "9f401b6369957d62": "Newest",
+  "f95ce2633bb3ad62": "Oldest",
   "ac0aa5d12ede894b": "Loading workflow runs",
-  "cbffef669b8d6c8f": "Has not run yet.",
   "3c5913885f50099a": "No run matches the filter.",
-  "faddd2cd3785f761": "Nothing waits on you.",
-  "42db5ac20ca78625": "No question matches the filter.",
   "9df234c85ea4dd13": "Runs",
   "cf89c8609f7d9be1": "Questions",
-  "ddb4eff81475fcdd": "Closed elsewhere",
-  "53df0600313b6fc3": [
+  "db71c0643c33a4eb": "The picked run",
+  "1a0156884c000be7": "The picked question",
+  "4101f92b3ad7578c": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " run"],
-        "other": [["count"], " runs"]
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
       }
     ]
   ],
-  "6e273cbecdaed47a": [["count"], " waiting on you"],
-  "eea200a1bede92b3": [["count"], " waiting"],
-  "417e75621733422e": [["count"], " answered"],
-  "63b544ca065ab8d5": "Hide skipped",
-  "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
-  "db71c0643c33a4eb": "The picked run",
-  "1a0156884c000be7": "The picked question",
-  "e9a2106deb26d981": "Back to the list",
-  "60fbd9ca94b40a70": ["Reason for ", ["title"]],
-  "f12c220132c148da": "Reason (r). Goes with whichever answer you pick.",
-  "df319c2f329d9589": "The run",
-  "e9fa2a9e07bc739a": "Open on its own page",
-  "43940245d18474c4": "Open on the web",
-  "5b2d286c615193ef": "Linked item",
+  "5b89593fcd070edf": "may be stalled",
+  "3e52bc2b3ba49404": ["PR ", ["number"]],
+  "65daaec61d462640": ["Issue ", ["number"]],
   "3b1102df77761fb7": "Nothing here waits on you.",
   "6abe01667275d0ab": "Queue clear.",
   "98c3e3f0f7430d74": [["count"], " answered in this session. "],
@@ -21954,7 +21968,54 @@
       }
     ]
   ],
-  "ca238566fb4e2e4a": "Keyboard shortcuts",
+  "60fbd9ca94b40a70": ["Reason for ", ["title"]],
+  "ead3a602e32ea16c": "Reason, optional",
+  "689c5c177d1eea6e": ["Reason, required for ", ["choices"]],
+  "bf25ea7a59cfa33d": "Needs you",
+  "8840ea8008a98b10": "All",
+  "00251f33f83dfb48": [
+    "Loading the runs on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "3c5a6621e1351dd9": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "Could not load the runs on ",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "."
+      ]
+    },
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "119be59f278c5ec0": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "A workflow file on ",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " has a problem."
+      ]
+    },
+    " ",
+    "The last version that did keeps running."
+  ],
   "cae5c3205c01d062": [
     {
       "t": "span",
@@ -21965,8 +22026,8 @@
     "The last version that did keeps running."
   ],
   "ed8ce6ebc73dc12d": "Open the file",
-  "145e1f7503ba3b2c": [
-    "This environment has no run with that link.",
+  "33e259265dd9058d": [
+    "No connected environment has a run with that link.",
     " ",
     {
       "t": "button",
@@ -21974,7 +22035,6 @@
       "c": "Back to the runs"
     }
   ],
-  "7934a79b6cf5cf3e": "Back to the list",
   "783e616cb0476c17": [
     "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
     " ",
@@ -21992,19 +22052,9 @@
     }
   ],
   "4af0894e3bf41cce": "Loading the run…",
-  "5d8d278ff828102d": "All workflows",
-  "3b0f1659172107e4": "All kinds",
-  "33f61ceb98a7f91d": "Oldest first",
-  "fafb84c35e1cd95d": "Newest first",
-  "5609160185fd6322": [
-    "asked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "c98009be9a273b31": "Open run",
+  "6bc7d41e095831d3": "Show all",
+  "dd4fa82281e70834": "confirm",
+  "f34929a0fbfcc536": "next run",
   "92b3fd4692be3196": "This question was closed somewhere else, so nothing here can answer it. Press J for the next one.",
   "4533c2667c3e567d": [
     "Answered ",
@@ -22014,6 +22064,7 @@
     },
     ". The run goes on without you."
   ],
+  "9d4c0014e44e1083": "Reason required",
   "77073122a060f708": [
     "Sending ",
     {
@@ -22046,29 +22097,39 @@
     "? Press"
   ],
   "5dcc608130058a91": "You can read this question but not answer it here.",
-  "5a67b54b4d3b5e88": "Pick with a number, then confirm with Enter, or click a choice.",
-  "2c88228dcf68136f": "Click a choice, or press Esc and pick with a number.",
-  "a0853e7a9b995cd3": "Back to decision",
-  "1513a15edb785f58": "Back to run",
-  "a9daa49a2cea608e": "Back to question",
-  "b46c8cabe10d10dc": "What the run did",
-  "6bc7d41e095831d3": "Show all",
-  "fab2b840662befd1": "back to the decision",
-  "10adc9b6e0f77f91": "back to the run",
-  "63b70a451c08e1aa": "back to the list",
-  "0bfd940ca0057c26": "scroll",
-  "4150fabf1c2ab1e0": "its controls",
-  "80c048a9aa342fd6": "move",
-  "ad54b42fb39e5444": "move between controls",
-  "88e1a60a5763ae49": "press",
-  "6ae2c21c8ce9a9be": "pick a choice",
-  "ed21071d64e5b294": "confirm",
-  "de36e8073b449873": "cancel",
-  "de83551dc1d3e27f": "open linked item",
-  "0f2d3267c005ee86": "reason",
-  "e5f0a740f34abf81": "open run",
-  "b64bad46b0393fcc": "read the run",
-  "8779da9f65deb1b4": "filter",
+  "3d9761e81798fcd8": "Resume",
+  "917201f691df9a45": "It cannot go on until its workflow version is registered again.",
+  "fd5f685928e0ecd6": "You can read this run but not resume it here.",
+  "41122180b2d9f81a": [
+    "Resumes at ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "293e995cc6d4d1e7": [
+    "waiting",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "26097826ca0d404b": [
+    "waiting",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6cf9f6f0ec3d4469": "back to run",
   "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
@@ -22100,18 +22161,20 @@
   "68bbd009a6d1b2d9": "Stopped",
   "e7306bac986e531e": "Skipped",
   "381cb077d77f652c": "Cancelled",
-  "44d2da5f43eb82da": "Back to the list of runs",
+  "8c11fd0cbfec959b": "Paused until you resume it",
+  "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
+  "9fed22034d69bb6c": [["step"], " failed"],
+  "59242bf7656eda70": "Paused",
   "653d4c0672c71cf7": "Cancel run",
   "d7d74ac6a9f96f6a": "Stop",
-  "3ef72248aecef948": ["took ", ["duration"]],
-  "4de86ef104523c56": [["duration"], " so far"],
+  "8bcb2174415df170": "Result",
   "21e5f768537773a1": "What the run touched",
-  "16001dc86b606203": "What happened",
+  "47618e124a8c9437": ["tries again by itself in ", ["duration"]],
+  "394a8e237a31f40e": "about to try again by itself",
   "7ac83c5d3de4625e": [["names"], " and ", ["count"], " more"],
   "2b2b26d531b9208f": [["count"], " in parallel"],
   "fcec2af28d2309e2": [["count"], " running"],
   "d705a8ecb8581a52": "Asks you",
-  "59242bf7656eda70": "Paused",
   "8abb35a2b7c99f0a": "Steps so far",
   "06e22c4e59d9e3e0": "waits for your approval",
   "f96ef44f51316f7c": "starting",
@@ -22129,19 +22192,12 @@
   "61fd58806359dfce": "withdrawn",
   "942e2a0941c2d777": "slept",
   "3d1a88af11cc773c": "waited",
+  "4de86ef104523c56": [["duration"], " so far"],
   "fd9f4d3d3f64f954": "queued",
   "eb26df2cde78651e": ["running for ", ["duration"]],
-  "5cf1711f75abaf49": "Watch live",
-  "2a1ec0dca9cd50a0": "Transcript",
-  "5c79467a48def53e": "cannot go on until its workflow version is registered again",
-  "44a664599c204f5c": "waits for you to resume it",
-  "47618e124a8c9437": ["tries again by itself in ", ["duration"]],
-  "394a8e237a31f40e": "about to try again by itself",
-  "00bca85ab38e38e2": "Why it paused",
-  "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
-  "cd3a5d96dda4cc72": "Could not answer the question",
-  "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
-  "004c41aff9c97873": "Runs",
+  "795dd474a703e4a2": "Open live thread",
+  "d8d5a1783890c1bc": "waiting for you",
+  "7934a79b6cf5cf3e": "Back to the list",
   "2996e0b92cb5a68f": [
     "Part of ",
     {
@@ -22158,8 +22214,17 @@
     }
   ],
   "8bffb377e2a6a7de": "its version is no longer registered",
+  "d85cff0bdfc8ee3d": [
+    "Paused at a checkpoint. Resume runs ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " again from there; the steps before it keep their results."
+  ],
   "f92d9132f7b85d1a": "Loading steps…",
-  "6ebc59f64c761a49": "Nothing yet.",
+  "b805711b9c15625d": "Result",
+  "21189e045edfffa1": "Touched",
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -22236,6 +22301,7 @@
       "v": "v"
     }
   ],
+  "c98009be9a273b31": "Open run",
   "1c8fbdd3d75ac3ae": [
     "Thread on ",
     {
@@ -22243,45 +22309,15 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Resume",
-  "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
-  "bc1e0a2a0f1e9552": "Needs you",
-  "baafd874834e2074": "Go to decision",
-  "5ff658b6115e1070": [
-    "asked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "· the run waits for you"
-  ],
-  "02dfe6c63fd0b8a1": "Add a reason",
-  "19abd94828a3bdbc": "Ask the agent first",
-  "15cf3d003cde7ed7": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " needs a reason."
-  ],
-  "5b89593fcd070edf": "may be stalled",
   "16f1a3f1b6ae2035": "This thread is no longer there.",
   "4963c6955bddfb92": "Loading the thread…",
   "11dd359b78813cb2": "Workflows breadcrumb",
   "6dee991a67aeabcf": "Environment",
-  "1cc2901cea59419c": "How to show workflows",
   "5a91caa9e89d9378": "Definitions",
   "97c2f81dfd3f97c7": "Workflows are off",
   "6b3d4937bd201f1a": "No environment connected",
   "1f4cbbe2dbf718ea": "Connect an environment to see its workflow runs.",
-  "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Definitions",
-  "bf25ea7a59cfa33d": "Needs you",
-  "ff20ebd6cbe36638": "All runs",
-  "f0a212aadfe1257b": "Loading the editor…",
-  "2400254d362de84d": "Loading workflow runs…",
   "20f194e003885e95": [
     "Turn them on for this server in",
     " ",
@@ -22292,6 +22328,8 @@
     },
     "."
   ],
+  "2400254d362de84d": "Loading workflow runs…",
+  "f0a212aadfe1257b": "Loading the editor…",
   "7196a691b6f6f9c1": [
     "Primary environment request failed during ",
     ["operation"],

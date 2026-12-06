@@ -36,6 +36,10 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import {
+  useWorkflowCounts,
+  useWorkflowEnvironmentIds,
+} from "../workflows/useWorkflowEnvironmentIds";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -44,11 +48,21 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  trailing,
+  mobileTitle,
+  ownTrigger = true,
 }: {
   isElectron: boolean;
+  /** Actions at the row's end, over the backdrop. */
+  trailing?: ReactNode;
+  /** Compact heading shown on narrow screens where the desktop brand mark hides. */
+  mobileTitle?: ReactNode;
+  /** False where the layout's floating trigger already toggles the sidebar on narrow screens. */
+  ownTrigger?: boolean;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -70,15 +84,18 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       )}
     >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-      <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
-        <SidebarTrigger
-          variant={backdropVariant ? "media-navigation" : "ghost"}
-          className="relative top-auto translate-y-0"
-          aria-label={gt`Toggle main sidebar`}
-        />
-      </div>
+      {ownTrigger ? (
+        <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+          <SidebarTrigger
+            variant={backdropVariant ? "media-navigation" : "ghost"}
+            className="relative top-auto translate-y-0"
+            aria-label={gt`Toggle main sidebar`}
+          />
+        </div>
+      ) : null}
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
+          {mobileTitle}
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
             <div className="hidden items-center md:flex">
@@ -95,6 +112,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
       </div>
+      {trailing === undefined ? null : (
+        <div className="relative z-10 flex shrink-0 items-center [-webkit-app-region:no-drag]">
+          {trailing}
+        </div>
+      )}
     </div>
   );
 });
@@ -226,13 +248,86 @@ function SidebarUtilityItem({
   );
 }
 
+/**
+ * Primary workspace mode switcher anchored in the sidebar footer. Structured around a compact
+ * segmented strip so a third mode (Bots) slots in without crowding the topbar or resizing the rail.
+ * Badged only while runs wait on a person and the user is outside the runs list.
+ */
+export function SidebarModeSwitch() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const enabled = useWorkflowEnvironmentIds().length > 0;
+  const { needsYou } = useWorkflowCounts();
+  const location = useLocation({
+    select: (loc) => ({
+      onWorkflows: loc.pathname === "/workflows",
+      onDefinitions:
+        loc.pathname === "/workflows" &&
+        (loc.searchStr.includes("definitions=true") || loc.searchStr.includes("file=")),
+    }),
+  });
+  if (!enabled) return null;
+  const activeMode = location.onWorkflows ? "workflows" : "threads";
+  // When already looking at the runs list, the Needs you scope toggle owns the queue count.
+  const showWorkflowsBadge = needsYou > 0 && (!location.onWorkflows || location.onDefinitions);
+  const choose = (mode: string | undefined) => {
+    if (mode === undefined || mode === activeMode) return;
+    if (isMobile) setOpenMobile(false);
+    if (mode === "workflows") void navigate({ to: "/workflows" });
+    else void navigateToMainApp();
+  };
+  return (
+    <div
+      className="relative min-w-0 shrink-0 [-webkit-app-region:no-drag]"
+      data-sidebar-mode-switch=""
+    >
+      <ToggleGroup
+        aria-label={gt({
+          context: "switch between workspaces such as threads and workflows",
+        })`Workspace`}
+        className="w-full"
+        value={[activeMode]}
+        onValueChange={(next) => choose(next[0])}
+      >
+        <Toggle value="threads" className="min-w-0 flex-1">
+          <span className="truncate">
+            <T>Threads</T>
+          </span>
+        </Toggle>
+        <Toggle
+          value="workflows"
+          className="min-w-0 flex-1"
+          aria-label={
+            needsYou > 0 ? gt`Workflows, ${{ count: needsYou }} waiting on you` : gt`Workflows`
+          }
+        >
+          <span className="truncate">
+            <T>Workflows</T>
+          </span>
+          {showWorkflowsBadge ? (
+            <span
+              aria-hidden
+              className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning/16 px-1 text-3xs font-semibold tabular-nums text-warning-foreground"
+            >
+              {needsYou > 99 ? "99+" : needsYou}
+            </span>
+          ) : null}
+        </Toggle>
+      </ToggleGroup>
+    </div>
+  );
+}
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
+    select: (location) =>
+      location.pathname !== "/workflows" && isSidebarUtilityPage(location.pathname),
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
@@ -271,7 +366,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="flex-row items-center">
+    // Wraps only when the undo notice cannot keep room for its button beside the icons.
+    <SidebarMenu className="flex-row flex-wrap items-center">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -317,7 +413,28 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  layout = "stacked",
+}: {
+  /** Inline places the workspace switch at the exact sidebar width beside utilities in wider columns. */
+  readonly layout?: "stacked" | "inline";
+}) {
+  if (layout === "inline") {
+    return (
+      <div
+        data-sidebar="footer"
+        className="flex shrink-0 flex-wrap items-end justify-between gap-2 border-t border-sidebar-border/60 px-(--sidebar-content-inset) pt-1.5 pb-(--sidebar-content-inset)"
+      >
+        {/* Matches the sidebar's inner width (minus its 1px right border) so the switch never shifts. */}
+        <div className="w-full min-w-0 md:w-[calc(var(--sidebar-width)-2*var(--sidebar-content-inset)-1px)] md:max-w-full">
+          <SidebarModeSwitch />
+        </div>
+        <div className="hidden shrink-0 items-center md:flex">
+          <SidebarUtilityMenu />
+        </div>
+      </div>
+    );
+  }
   return (
     <SidebarFooter>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
@@ -327,6 +444,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
         <SidebarUpdateArchitectureWarning />
       </div>
       <SidebarUtilityMenu />
+      <SidebarModeSwitch />
     </SidebarFooter>
   );
 });

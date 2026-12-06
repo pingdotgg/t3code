@@ -6,6 +6,7 @@ import {
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
+  type WorkflowCounts,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunDetail,
@@ -130,6 +131,18 @@ export function workflowRunChildren(
   return [...children.values()];
 }
 
+/** Several environments' counts as one, for a badge over all of them. */
+export function sumWorkflowCounts(counts: ReadonlyArray<WorkflowCounts>): WorkflowCounts {
+  return counts.reduce(
+    (sum, next) => ({
+      needsYou: sum.needsYou + next.needsYou,
+      active: sum.active + next.active,
+      total: sum.total + next.total,
+    }),
+    { needsYou: 0, active: 0, total: 0 },
+  );
+}
+
 export interface WorkflowRunNode {
   readonly run: WorkflowRun;
   /** The runs it invoked, in the order they started. */
@@ -152,14 +165,29 @@ export interface WorkflowSection {
 }
 
 export interface WorkflowRunGroups {
-  /** Runs a person has to act on: one has a question open or is paused, itself or below it. */
+  /**
+   * Runs a person has to act on: one has a question open or is paused until resumed, itself or
+   * below it. A run that will try again by itself is not among them.
+   */
   readonly needsYou: ReadonlyArray<WorkflowRunNode>;
   /** Every workflow there is, busiest first, each with its other runs. */
   readonly workflows: ReadonlyArray<WorkflowSection>;
 }
 
-const needsPerson = (node: WorkflowRunNode): boolean =>
-  node.questions.length > 0 || node.run.status === "paused" || node.children.some(needsPerson);
+/** Paused until a person resumes it: held, or out of the tries its workflow gives it. */
+const workflowRunHeld = (run: Pick<WorkflowRun, "status" | "resumesAt">): boolean =>
+  run.status === "paused" && run.resumesAt === null;
+
+/** Paused after a failure, to be tried again by itself at `resumesAt`. */
+const workflowRunRetrying = (run: Pick<WorkflowRun, "status" | "resumesAt">): boolean =>
+  run.status === "paused" && run.resumesAt !== null;
+
+const waitsOnPerson = (node: WorkflowRunNode): boolean =>
+  node.questions.length > 0 || workflowRunHeld(node.run);
+
+/** A question or a held pause on the run, or on a run it invoked: what Needs you lists. */
+export const workflowRunNeedsPerson = (node: WorkflowRunNode): boolean =>
+  waitsOnPerson(node) || node.children.some(workflowRunNeedsPerson);
 
 /**
  * The list a person reads: what waits on them first, then each workflow with its runs. A run
@@ -215,7 +243,7 @@ export function groupWorkflowRuns(
     return made;
   };
   for (const root of roots.map(node)) {
-    if (needsPerson(root)) needsYou.push(root);
+    if (workflowRunNeedsPerson(root)) needsYou.push(root);
     else if (root.run.endedAt === null) sectionOf(root.run.workflow).active.push(root);
     else sectionOf(root.run.workflow).finished.push(root);
   }
@@ -263,9 +291,7 @@ export function allWorkflowRunNodes(groups: WorkflowRunGroups): ReadonlyArray<Wo
 
 /** The run to show when none was picked: the first that waits on a person, else one under way. */
 export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
-  const waiting = flattenWorkflowRunNodes(groups.needsYou).find(
-    (node) => node.questions.length > 0 || node.run.status === "paused",
-  );
+  const waiting = flattenWorkflowRunNodes(groups.needsYou).find(waitsOnPerson);
   const rest = groups.workflows;
   return (
     waiting?.run.runId ??
@@ -447,9 +473,14 @@ export function workflowRunState(
     word: resolve(msg({ context: "workflow run status" })`Working`),
     tone: "working",
   } as const;
+  const retrying = {
+    word: resolve(msg({ context: "workflow run status: it tries a failed step again" })`Retrying`),
+    tone: "quiet",
+  } as const;
   if (node.questions.length > 0) return input;
   switch (run.status) {
     case "paused":
+      if (workflowRunRetrying(run)) return retrying;
       return {
         word: resolve(msg({ context: "workflow run status" })`Paused`),
         tone: "failed",
@@ -457,6 +488,12 @@ export function workflowRunState(
     case "running":
       return working;
     case "waiting": {
+      // Something below it holds it up; say that before what one parallel branch last did, as
+      // `workflowRunNow` does.
+      if (node.children.some(workflowRunNeedsPerson)) return input;
+      if (flattenWorkflowRunNodes(node.children).some((child) => workflowRunRetrying(child.run))) {
+        return retrying;
+      }
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
       if (detail.startsWith("sleep ")) {
@@ -471,8 +508,6 @@ export function workflowRunState(
           tone: "quiet",
         };
       }
-      // Something below it holds it up; say that, not that it idles.
-      if (node.children.some(needsPerson)) return input;
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
@@ -491,8 +526,22 @@ export function workflowRunState(
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
-/** What a run is at right now, as the line under its title. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
+/** When a run that will try again by itself does, as words: `Retrying in 3m`. */
+function workflowRetryIn(resumesAt: string, nowMs: number, resolve: M): string {
+  const ms = Date.parse(resumesAt) - nowMs;
+  if (!(ms > 0)) return resolve(msg("Retrying now"));
+  const minutes = Math.ceil(ms / 60_000);
+  return minutes < 60
+    ? resolve(msg`Retrying in ${{ minutes }}m`)
+    : resolve(msg`Retrying in ${{ hours: Math.round(minutes / 60) }}h`);
+}
+
+/** What a run is at right now, as the line under its title. A retry counts down on `nowMs`. */
+export function workflowRunNow(
+  node: WorkflowRunNode,
+  resolve: M = mFallback,
+  nowMs?: number,
+): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
@@ -504,17 +553,21 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
       : resolve(msg`Asks: ${{ question }}`);
   }
   const below = flattenWorkflowRunNodes(node.children);
-  const holding = below.find(
-    (child) => child.questions.length > 0 || child.run.status === "paused",
-  );
+  const holding =
+    below.find(waitsOnPerson) ?? below.find((child) => workflowRunRetrying(child.run));
   switch (run.status) {
     case "paused":
+      if (run.resumesAt !== null) {
+        return nowMs === undefined
+          ? resolve(msg({ context: "workflow run status: it tries a failed step again" })`Retrying`)
+          : workflowRetryIn(run.resumesAt, nowMs, resolve);
+      }
       return detail === "" ? resolve(msg("A step failed")) : firstLine(detail);
     case "running":
       return resolve(msg("Running its own steps"));
     case "waiting":
       if (holding !== undefined) {
-        return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
+        return `${holding.run.title}: ${workflowRunNow(holding, resolve, nowMs)}`;
       }
       if (detail.startsWith("agent ")) {
         return resolve(msg`${{ step: detail.slice(6) }} is working`);

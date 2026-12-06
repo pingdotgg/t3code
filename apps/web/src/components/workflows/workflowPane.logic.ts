@@ -1,8 +1,8 @@
 import { WorkflowReferenceKind } from "@t3tools/contracts";
 
 /**
- * What is open beside a run: agent transcripts and the things the run touched, one tab each. It
- * lives in the address, so a reload or a shared link opens the same tabs.
+ * What is open beside a run, as sibling tabs of its own: agent transcripts and the things the run
+ * touched, one tab each. It lives in the address, so a reload or a shared link opens the same tabs.
  */
 export type WorkflowPaneTab =
   /** An agent's thread, and the linked environment it is in when not the run's own. */
@@ -12,9 +12,12 @@ export type WorkflowPaneTab =
 
 export interface WorkflowPaneState {
   readonly pane?: ReadonlyArray<WorkflowPaneTab> | undefined;
-  /** Which tab shows; the last one when it names none. */
+  /** Which tab shows: the last one when it names none, the run's own when `WORKFLOW_RUN_TAB`. */
   readonly tab?: number | undefined;
 }
+
+/** The `tab` that shows the run itself, with the tabs it opened still beside it. */
+export const WORKFLOW_RUN_TAB = -1;
 
 // A link is typed into an address bar: what it holds is capped like the rest of the address.
 const MOST_TABS = 12;
@@ -64,6 +67,7 @@ export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPan
       : typeof rawTab === "string" && rawTab.trim() !== ""
         ? Number(rawTab)
         : Number.NaN;
+  if (tab === WORKFLOW_RUN_TAB) return { pane: tabs, tab };
   const selected = readTab(entries[tab]);
   const at = selected === null ? -1 : tabs.findIndex((open) => sameWorkflowPaneTab(open, selected));
   return {
@@ -72,11 +76,15 @@ export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPan
   };
 }
 
-/** The index of the tab that shows, or -1 when nothing is open. */
+/** The index of the tab that shows, or -1 when the run does. */
 function activeWorkflowPaneIndex(state: WorkflowPaneState): number {
   const count = state.pane?.length ?? 0;
   return state.tab !== undefined && state.tab < count ? state.tab : count - 1;
 }
+
+/** Shows the run, keeping the tabs it opened beside it. */
+export const showWorkflowRunTab = (state: WorkflowPaneState): WorkflowPaneState =>
+  stateOf(state.pane ?? [], WORKFLOW_RUN_TAB);
 
 export function activeWorkflowPaneTab(state: WorkflowPaneState): WorkflowPaneTab | null {
   return state.pane?.[activeWorkflowPaneIndex(state)] ?? null;
@@ -87,7 +95,7 @@ const stateOf = (tabs: ReadonlyArray<WorkflowPaneTab>, active: number): Workflow
     ? {}
     : active === tabs.length - 1
       ? { pane: tabs }
-      : { pane: tabs, tab: active };
+      : { pane: tabs, tab: Math.max(active, WORKFLOW_RUN_TAB) };
 
 /** Shows `tab`, opening it after the others when it is not open yet. */
 export function openWorkflowPaneTab(
@@ -110,13 +118,13 @@ export function closeWorkflowPaneTab(state: WorkflowPaneState, index: number): W
   return stateOf(rest, active > index ? active - 1 : Math.min(active, rest.length - 1));
 }
 
-/** Asking for the tab that shows closes it, as the pressed control that asked says it will. */
+/** Asking for the tab that shows goes back to the run, as the pressed control that asked says. */
 export function toggleWorkflowPaneTab(
   state: WorkflowPaneState,
   tab: WorkflowPaneTab,
 ): WorkflowPaneState {
   const active = activeWorkflowPaneTab(state);
   return active !== null && sameWorkflowPaneTab(active, tab)
-    ? closeWorkflowPaneTab(state, activeWorkflowPaneIndex(state))
+    ? showWorkflowRunTab(state)
     : openWorkflowPaneTab(state, tab);
 }

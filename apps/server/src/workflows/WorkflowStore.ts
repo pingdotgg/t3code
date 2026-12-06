@@ -1,7 +1,6 @@
 import {
   type MilestoneEvent,
   MilestoneId,
-  type WorkflowCounts,
   type WorkflowRunProgress,
   WorkflowReferenceKind,
   WorkflowRun,
@@ -70,6 +69,11 @@ export interface RunSummaryRow {
   readonly updated_at: string;
   readonly ended_at: string | null;
 }
+/** What tells a paused run that resumes by itself from one that waits on a person. */
+export type PausedRunRow = Pick<
+  RunSummaryRow,
+  "engine_tag" | "status" | "pauses" | "held" | "updated_at"
+>;
 export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
@@ -444,7 +448,16 @@ export class WorkflowStore extends Context.Service<
     ) => Effect.Effect<
       ReadonlyMap<string, { readonly threadId: string; readonly environmentId: string | null }>
     >;
-    readonly counts: Effect.Effect<WorkflowCounts>;
+    /**
+     * The counts behind the workflows badge. Paused runs come as rows, since only the engine knows
+     * which of them its workflow resumes by itself.
+     */
+    readonly counts: Effect.Effect<{
+      readonly questions: number;
+      readonly active: number;
+      readonly total: number;
+      readonly paused: ReadonlyArray<PausedRunRow>;
+    }>;
     /** Each run's progress, by run, for the runs a list holds. One query for all of them. */
     readonly progress: (
       runIds: ReadonlyArray<string>,
@@ -1584,19 +1597,42 @@ export const make = Effect.gen(function* () {
         ]),
       );
     }),
-    counts: sql<{ questions: number; paused: number; active: number; total: number }>`
-      SELECT
-        (SELECT COUNT(*) FROM workflow_waits
-          WHERE request_json IS NOT NULL AND signalled_at IS NULL) AS questions,
-        (SELECT COUNT(*) FROM workflow_runs WHERE status = 'paused') AS paused,
-        (SELECT COUNT(*) FROM workflow_runs WHERE ended_at IS NULL) AS active,
-        (SELECT COUNT(*) FROM workflow_runs) AS total
+    // One statement, so the scalars and the paused rows come from the same snapshot.
+    counts: sql<
+      { questions: number; active: number; total: number } & (
+        | PausedRunRow
+        | { readonly engine_tag: null }
+      )
+    >`
+      SELECT counts.questions, counts.active, counts.total,
+        paused.engine_tag, paused.status, paused.pauses, paused.held, paused.updated_at
+      FROM (SELECT
+          (SELECT COUNT(*) FROM workflow_waits
+            WHERE request_json IS NOT NULL AND signalled_at IS NULL) AS questions,
+          (SELECT COUNT(*) FROM workflow_runs WHERE ended_at IS NULL) AS active,
+          (SELECT COUNT(*) FROM workflow_runs) AS total
+        ) AS counts
+      LEFT JOIN workflow_runs AS paused ON paused.status = 'paused'
     `.pipe(
       Effect.orDie,
       Effect.map((rows) => ({
-        needsYou: Number(rows[0]?.questions ?? 0) + Number(rows[0]?.paused ?? 0),
+        questions: Number(rows[0]?.questions ?? 0),
         active: Number(rows[0]?.active ?? 0),
         total: Number(rows[0]?.total ?? 0),
+        // With nothing paused, the join leaves one row of only the scalars.
+        paused: rows.flatMap((row) =>
+          row.engine_tag === null
+            ? []
+            : [
+                {
+                  engine_tag: row.engine_tag,
+                  status: row.status,
+                  pauses: row.pauses,
+                  held: row.held,
+                  updated_at: row.updated_at,
+                },
+              ],
+        ),
       })),
     ),
     stepResult: Effect.fn("WorkflowStore.stepResult")(function* (runId, name, value, said) {

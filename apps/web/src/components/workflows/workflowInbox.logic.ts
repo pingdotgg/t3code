@@ -1,14 +1,20 @@
 import {
+  groupWorkflowRuns,
+  listedWorkflowRuns,
   readWorkflowQuestion,
+  type WorkflowRunGroups,
   type WorkflowRunNode,
   workflowReferenceIssue,
   workflowReferenceLabel,
   workflowReferencePullRequest,
   workflowReferenceThreadId,
+  workflowRunInvolves,
+  workflowRunNeedsPerson,
   type WorkflowQuestionView,
 } from "@t3tools/client-runtime/workflows";
 import {
   workflowQuestionKey,
+  type EnvironmentId,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunSubject,
@@ -26,20 +32,38 @@ export interface WorkflowInboxAsk {
 }
 
 /**
+ * Where a run stands for the person: waiting on them, under way by itself (retries included), or
+ * ended. The list is grouped, and quietened, in this order.
+ */
+export type WorkflowInboxTier = "needs-you" | "running" | "finished";
+export const WORKFLOW_INBOX_TIERS: ReadonlyArray<WorkflowInboxTier> = [
+  "needs-you",
+  "running",
+  "finished",
+];
+
+/**
  * A row of the list, in either scope: an open question with its run under Needs you, a whole run
  * under All runs. Either way the same row, decided where it stands when it has an ask.
  */
 export interface WorkflowInboxRow {
   readonly key: string;
+  /** The environment the run is on: rows of every connected environment share one list. */
+  readonly environmentId: EnvironmentId;
   /** The run the row is: the one that asks under Needs you, the whole piece of work under All. */
   readonly runId: string;
   readonly run: WorkflowRun | null;
   readonly ask: WorkflowInboxAsk | null;
   readonly item: "issue" | "pr" | "other";
+  readonly tier: WorkflowInboxTier;
 }
 
-const workflowInboxAsk = (question: WorkflowQuestion): WorkflowInboxAsk => ({
-  key: workflowQuestionKey(question),
+// Run ids are only unique on their own server, so every key names the environment too.
+const workflowInboxAsk = (
+  environmentId: EnvironmentId,
+  question: WorkflowQuestion,
+): WorkflowInboxAsk => ({
+  key: `${environmentId}/${workflowQuestionKey(question)}`,
   question,
   view: readWorkflowQuestion(question),
   kind: question.kind ?? "",
@@ -47,12 +71,22 @@ const workflowInboxAsk = (question: WorkflowQuestion): WorkflowInboxAsk => ({
 
 export type WorkflowInboxSort = "oldest" | "newest";
 
+/** Needs you's filter; null for every kind, workflow or environment. */
 export interface WorkflowInboxFilter {
   readonly text: string;
-  /** null for every kind. */
   readonly kind: string | null;
+  readonly workflow: string | null;
+  readonly environmentId: EnvironmentId | null;
   readonly sort: WorkflowInboxSort;
 }
+
+export const WORKFLOW_INBOX_FILTER: WorkflowInboxFilter = {
+  text: "",
+  kind: null,
+  workflow: null,
+  environmentId: null,
+  sort: "oldest",
+};
 
 const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   const subject = run?.subject;
@@ -65,30 +99,124 @@ const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   return "other";
 };
 
-export function workflowInboxRows(snapshot: WorkflowRunsSnapshot): ReadonlyArray<WorkflowInboxRow> {
+/** The kind a manually paused run files under in the Needs you kind filter; no ask kind has a colon. */
+export const WORKFLOW_INBOX_PAUSED_KIND = ":paused";
+
+export const workflowInboxRowKind = (row: WorkflowInboxRow) =>
+  row.ask?.kind ?? WORKFLOW_INBOX_PAUSED_KIND;
+
+/** Paused until a person resumes it (excludes auto-retrying runs). */
+export const isWorkflowRunHeld = (run: Pick<WorkflowRun, "status" | "resumesAt">) =>
+  run.status === "paused" && run.resumesAt === null;
+
+/** Needs you: every open question, then every run paused until a person resumes it. */
+export function workflowInboxRows(
+  environmentId: EnvironmentId,
+  snapshot: WorkflowRunsSnapshot,
+): ReadonlyArray<WorkflowInboxRow> {
   const runs = new Map(snapshot.runs.map((run) => [run.runId, run]));
-  return snapshot.questions.map((question) => {
+  const asking = new Set(snapshot.questions.map((question) => question.runId));
+  const questions = snapshot.questions.map((question) => {
     const run = runs.get(question.runId) ?? null;
-    const ask = workflowInboxAsk(question);
-    return { key: ask.key, runId: question.runId, run, ask, item: itemOf(run) };
+    const ask = workflowInboxAsk(environmentId, question);
+    return {
+      key: ask.key,
+      environmentId,
+      runId: question.runId,
+      run,
+      ask,
+      item: itemOf(run),
+      tier: "needs-you" as const,
+    };
   });
+  const held = snapshot.runs
+    .filter((run) => isWorkflowRunHeld(run) && !asking.has(run.runId))
+    .map((run) => ({
+      key: `paused:${environmentId}/${run.runId}`,
+      environmentId,
+      runId: run.runId,
+      run,
+      ask: null,
+      item: itemOf(run),
+      tier: "needs-you" as const,
+    }));
+  return [...questions, ...held];
 }
+
+/** Since when a row has waited: its question's asking, else its run's last change. */
+const waitingSince = (row: WorkflowInboxRow) =>
+  row.ask?.question.askedAt ?? row.run?.updatedAt ?? "";
+
+export interface WorkflowInboxNode {
+  readonly environmentId: EnvironmentId;
+  readonly node: WorkflowRunNode;
+  readonly tier: WorkflowInboxTier;
+}
+
+/** A run's tier, read the way the grouping reads it, for a run reached outside the list. */
+export const workflowInboxTier = (node: WorkflowRunNode): WorkflowInboxTier =>
+  workflowRunNeedsPerson(node) ? "needs-you" : node.run.endedAt === null ? "running" : "finished";
+
+export interface WorkflowInboxSource {
+  readonly environmentId: EnvironmentId;
+  readonly groups: WorkflowRunGroups;
+}
+
+/** Each environment's runs grouped on their own, since a run only invokes runs of its server. */
+export function workflowInboxSources(
+  snapshots: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly snapshot: WorkflowRunsSnapshot;
+  }>,
+): ReadonlyArray<WorkflowInboxSource> {
+  return snapshots.map(({ environmentId, snapshot }) => ({
+    environmentId,
+    groups: groupWorkflowRuns(
+      snapshot.workflows,
+      listedWorkflowRuns(snapshot.runs, true).runs,
+      snapshot.questions,
+    ),
+  }));
+}
+
+/** Every environment's runs in tier order (needs you, running, finished). */
+export function workflowInboxAllRuns(
+  sources: ReadonlyArray<WorkflowInboxSource>,
+): ReadonlyArray<WorkflowInboxNode> {
+  const tier = (
+    name: WorkflowInboxTier,
+    pick: (groups: WorkflowRunGroups) => ReadonlyArray<WorkflowRunNode>,
+  ) =>
+    sources.flatMap(({ environmentId, groups }) =>
+      pick(groups).map((node) => ({ environmentId, node, tier: name })),
+    );
+  return [
+    ...tier("needs-you", (groups) => groups.needsYou),
+    ...tier("running", (groups) => groups.workflows.flatMap((section) => section.active)),
+    ...tier("finished", (groups) => groups.workflows.flatMap((section) => section.finished)),
+  ];
+}
+
+export const workflowInboxRunKey = (environmentId: EnvironmentId, runId: string) =>
+  `run:${environmentId}/${runId}`;
 
 const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined =>
   node.questions[0] ?? node.children.map(firstQuestion).find((question) => question !== undefined);
 
 /** All runs as rows: one per piece of work, with the first question open in it, if any. */
 export function workflowInboxRunRows(
-  nodes: ReadonlyArray<WorkflowRunNode>,
+  nodes: ReadonlyArray<WorkflowInboxNode>,
 ): ReadonlyArray<WorkflowInboxRow> {
-  return nodes.map((node) => {
+  return nodes.map(({ environmentId, node, tier }) => {
     const question = firstQuestion(node);
     return {
-      key: `run:${node.run.runId}`,
+      key: workflowInboxRunKey(environmentId, node.run.runId),
+      environmentId,
       runId: node.run.runId,
       run: node.run,
-      ask: question === undefined ? null : workflowInboxAsk(question),
+      ask: question === undefined ? null : workflowInboxAsk(environmentId, question),
       item: itemOf(node.run),
+      tier,
     };
   });
 }
@@ -100,6 +228,8 @@ const matchesText = (row: WorkflowInboxRow, text: string) => {
     row.ask?.view.title ?? "",
     row.run?.title ?? "",
     row.run?.workflow ?? "",
+    row.run?.subject === undefined ? "" : workflowReferenceLabel(row.run.subject),
+    row.run?.subject?.title ?? "",
     ...(row.run?.tags ?? []),
   ]
     .join(" ")
@@ -107,12 +237,81 @@ const matchesText = (row: WorkflowInboxRow, text: string) => {
   return words.every((word) => haystack.includes(word));
 };
 
-/** All runs as shown: in the order given, narrowed by the filter's words. */
+/** All runs' Status filter. Skipped runs show only when it asks for them. */
+export type WorkflowRunsStatus = "all" | WorkflowInboxTier | "paused" | "skipped";
+export type WorkflowRunsSort = "priority" | "newest" | "oldest";
+
+/** All runs' filter; null for every workflow, tag or environment. */
+export interface WorkflowRunsFilter {
+  readonly text: string;
+  readonly status: WorkflowRunsStatus;
+  readonly workflow: string | null;
+  readonly tag: string | null;
+  readonly environmentId: EnvironmentId | null;
+  readonly sort: WorkflowRunsSort;
+}
+
+export const WORKFLOW_RUNS_FILTER: WorkflowRunsFilter = {
+  text: "",
+  status: "all",
+  workflow: null,
+  tag: null,
+  environmentId: null,
+  sort: "priority",
+};
+
+const someRun = (node: WorkflowRunNode, test: (run: WorkflowRun) => boolean): boolean =>
+  test(node.run) || node.children.some((child) => someRun(child, test));
+
+/** Every tag on these runs or the runs they invoked, sorted. */
+export function workflowInboxTags(nodes: ReadonlyArray<WorkflowInboxNode>): ReadonlyArray<string> {
+  const tags = new Set<string>();
+  const collect = (node: WorkflowRunNode) => {
+    for (const tag of node.run.tags ?? []) tags.add(tag);
+    node.children.forEach(collect);
+  };
+  for (const { node } of nodes) collect(node);
+  return [...tags].toSorted((left, right) => left.localeCompare(right));
+}
+
+const matchesStatus = ({ node, tier }: WorkflowInboxNode, status: WorkflowRunsStatus) => {
+  const skipped = node.run.status === "skipped";
+  if (status === "skipped") return skipped;
+  if (skipped) return false;
+  if (status === "all") return true;
+  if (status === "paused") return someRun(node, (run) => run.status === "paused");
+  return tier === status;
+};
+
+/**
+ * All runs grouped by tier. Priority orders each tier by latest activity (waiting time for
+ * needs-you, else updatedAt); newest and oldest order every tier by startedAt.
+ */
 export function workflowInboxRunList(
-  rows: ReadonlyArray<WorkflowInboxRow>,
-  text: string,
+  nodes: ReadonlyArray<WorkflowInboxNode>,
+  filter: WorkflowRunsFilter,
 ): ReadonlyArray<WorkflowInboxRow> {
-  return rows.filter((row) => matchesText(row, text));
+  const { workflow, tag, environmentId } = filter;
+  const kept = nodes.filter(
+    (entry) =>
+      matchesStatus(entry, filter.status) &&
+      (workflow === null || workflowRunInvolves(entry.node, workflow)) &&
+      (tag === null || someRun(entry.node, (run) => run.tags?.includes(tag) === true)) &&
+      (environmentId === null || entry.environmentId === environmentId),
+  );
+  const startedAt = (row: WorkflowInboxRow) => row.run?.startedAt ?? "";
+  const order = (left: WorkflowInboxRow, right: WorkflowInboxRow) => {
+    if (filter.sort === "newest") return startedAt(right).localeCompare(startedAt(left));
+    if (filter.sort === "oldest") return startedAt(left).localeCompare(startedAt(right));
+    if (left.tier === "needs-you") return waitingSince(right).localeCompare(waitingSince(left));
+    return (right.run?.updatedAt ?? "").localeCompare(left.run?.updatedAt ?? "");
+  };
+  const rows = workflowInboxRunRows(kept).filter((row) => matchesText(row, filter.text));
+  return WORKFLOW_INBOX_TIERS.flatMap((tier) =>
+    rows
+      .filter((row) => row.tier === tier)
+      .toSorted((left, right) => order(left, right) || left.key.localeCompare(right.key)),
+  );
 }
 
 /**
@@ -127,14 +326,16 @@ export function workflowInboxQueue(
   const openKeys = new Set(open.map((row) => row.key));
   const rows = [...open, ...answered.filter((row) => !openKeys.has(row.key))];
   const matches = (row: WorkflowInboxRow) =>
-    (filter.kind === null || row.ask?.kind === filter.kind) && matchesText(row, filter.text);
+    (filter.kind === null || workflowInboxRowKind(row) === filter.kind) &&
+    (filter.workflow === null || row.run?.workflow === filter.workflow) &&
+    (filter.environmentId === null || row.environmentId === filter.environmentId) &&
+    matchesText(row, filter.text);
   const direction = filter.sort === "oldest" ? 1 : -1;
   return rows
     .filter(matches)
     .toSorted(
       (left, right) =>
-        direction *
-          (left.ask?.question.askedAt ?? "").localeCompare(right.ask?.question.askedAt ?? "") ||
+        direction * waitingSince(left).localeCompare(waitingSince(right)) ||
         left.key.localeCompare(right.key),
     );
 }
@@ -182,12 +383,6 @@ const opensInApp = (reference: WorkflowRunSubject) =>
   workflowReferencePullRequest(reference) !== null ||
   workflowReferenceThreadId(reference) !== null;
 
-/** The subject, when the app can open it beside the queue: what a moved selection follows. */
-export function workflowInboxPrimaryLink(row: WorkflowInboxRow): WorkflowRunSubject | null {
-  const subject = row.run?.subject;
-  return subject !== undefined && opensInApp(subject) ? subject : null;
-}
-
 export function workflowInboxLinks(
   row: WorkflowInboxRow,
   references: ReadonlyArray<WorkflowRunSubject>,
@@ -218,4 +413,14 @@ export function workflowInboxLinks(
   }
   for (const link of row.ask?.view.links ?? []) addExternal(link.label, link.url);
   return { inApp, external };
+}
+
+/** What Resume resumes for a run: itself, or a run it invoked, while paused until resumed. */
+export function workflowInboxHeldRun(node: WorkflowRunNode): WorkflowRunNode | null {
+  if (isWorkflowRunHeld(node.run)) return node;
+  for (const child of node.children) {
+    const held = workflowInboxHeldRun(child);
+    if (held !== null) return held;
+  }
+  return null;
 }
