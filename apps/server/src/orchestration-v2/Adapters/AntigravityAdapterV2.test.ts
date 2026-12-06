@@ -1805,6 +1805,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly skipInitialUsage?: boolean;
     readonly runtimeMode?: "full-access" | "approval-required";
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly onPromptWireSettled?: () => Effect.Effect<void>;
+    readonly onUserInputProbe?: (found: boolean) => Effect.Effect<void>;
     readonly onSteerPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -1987,6 +1989,29 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                       Effect.as(undefined),
                     ),
                 }),
+            ...(baseFlavor.watchPromptOutcome === undefined ||
+            options?.onUserInputProbe === undefined
+              ? {}
+              : {
+                  watchPromptOutcome: (sessionId, turnStart) =>
+                    baseFlavor.watchPromptOutcome!(sessionId, turnStart).pipe(
+                      Effect.map((check) =>
+                        check.hasUserInputSinceBaseline === undefined
+                          ? check
+                          : Object.assign(
+                              (...args: Parameters<typeof check>): ReturnType<typeof check> =>
+                                check(...args),
+                              check,
+                              {
+                                hasUserInputSinceBaseline: () =>
+                                  check.hasUserInputSinceBaseline!().pipe(
+                                    Effect.tap((found) => options.onUserInputProbe!(found)),
+                                  ),
+                              },
+                            ),
+                      ),
+                    ),
+                }),
             ...(trailingTranscriptGate === undefined
               ? {}
               : {
@@ -2034,6 +2059,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             : { continuationRequests: adapterOptions.continuationRequests }),
           testHooks: {
             onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
+            ...(options?.onPromptWireSettled === undefined
+              ? {}
+              : { afterPromptWireSettled: options.onPromptWireSettled }),
             afterPromptSettledWithBackgroundWork: () =>
               Queue.offer(promptSettledWithBackgroundWork, undefined),
           },
@@ -4207,7 +4235,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           mode === "after intervening user turn with post-end_turn SQLite USER_INPUT";
         const isPostEndTurnSqliteCommit =
           mode === "after intervening user turn with post-end_turn SQLite USER_INPUT";
-        const postEndTurnSteerReturned = yield* Deferred.make<void>();
+        let postEndTurnSettled = false;
+        const postEndTurnNegativeProbe = yield* Deferred.make<void>();
         const { profileDirectory, appendSteps } = yield* makeSessionStepAppender(
           "t3-agy-continuation-error-",
         );
@@ -4232,6 +4261,18 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           undefined,
           {
             profileDirectory,
+            ...(isPostEndTurnSqliteCommit
+              ? {
+                  onPromptWireSettled: () =>
+                    Effect.sync(() => {
+                      postEndTurnSettled = true;
+                    }),
+                  onUserInputProbe: (found) =>
+                    postEndTurnSettled && !found
+                      ? Deferred.succeed(postEndTurnNegativeProbe, undefined).pipe(Effect.asVoid)
+                      : Effect.void,
+                }
+              : {}),
             ...(isInterveningUserTurn
               ? {
                   onSteerPrompt: ({ send: sendUpdate }) =>
@@ -4250,9 +4291,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                           size: 100,
                           used: 20,
                         });
-                        if (isPostEndTurnSqliteCommit) {
-                          yield* Deferred.succeed(postEndTurnSteerReturned, undefined);
-                        } else {
+                        if (!isPostEndTurnSqliteCommit) {
                           appendSteps([
                             [14, Buffer.from("user follow-up")],
                             [15, Buffer.from("User reply ok.")],
@@ -4325,16 +4364,16 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           content: { type: "text", text: "502 Bad Gateway" },
         });
         if (isInterveningUserTurn) {
+          postEndTurnSettled = false;
           yield* startTurn(2, false);
           if (isPostEndTurnSqliteCommit) {
-            yield* Deferred.await(postEndTurnSteerReturned);
-            // Let the immediate check and first 25ms retry observe USER_INPUT still uncommitted.
-            yield* TestClock.adjust("25 millis");
+            // Wait until followPrompt's real post-end_turn SQLite probe completes with false.
+            yield* Deferred.await(postEndTurnNegativeProbe);
             appendSteps([
               [14, Buffer.from("user follow-up")],
               [15, Buffer.from("User reply ok.")],
             ]);
-            yield* TestClock.adjust("50 millis");
+            yield* TestClock.adjust("25 millis");
           }
           const userEvents = yield* throughTerminal;
           const userTerminal = userEvents.at(-1);
