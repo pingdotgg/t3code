@@ -362,6 +362,27 @@ export interface DerivedThreadListShelves<T> {
   readonly hiddenSettledCount: number;
 }
 
+// A group counts once toward the limit and shows whole, so a large group cannot stall "Show more".
+function settledPage<T extends Pick<EnvironmentThreadShell, "group">>(
+  threads: readonly T[],
+  limit: number,
+): readonly T[] {
+  if (threads.length <= limit) return threads;
+  const groups = new Set<string>();
+  const page: T[] = [];
+  let taken = 0;
+  for (const thread of threads) {
+    const id = thread.group?.id;
+    if (id !== undefined && groups.has(id)) page.push(thread);
+    else if (taken < limit) {
+      taken++;
+      if (id !== undefined) groups.add(id);
+      page.push(thread);
+    }
+  }
+  return page;
+}
+
 export function deriveThreadListShelves<
   T extends Pick<EnvironmentThreadShell, "environmentId" | "id" | "group">,
 >(input: DeriveThreadListShelvesInput<T>): DerivedThreadListShelves<T> {
@@ -370,10 +391,7 @@ export function deriveThreadListShelves<
       ? input.settledThreads
       : input.settledThreads.filter(input.isListedSettled);
   const settledCount = input.settledThreads.length + (input.unloadedSettledCount ?? 0);
-  const limited =
-    listedSettledThreads.length > input.settledLimit
-      ? listedSettledThreads.slice(0, input.settledLimit)
-      : listedSettledThreads;
+  const limited = settledPage(listedSettledThreads, input.settledLimit);
   const routeSettled =
     input.parkedRouteThreadKey === null ||
     limited.some(

@@ -1471,11 +1471,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     collapsedGroups.size === 0
       ? allOrderedThreadKeys
       : allOrderedThreadKeys.filter((key) => !outlines.get(key)?.collapsed);
-  const [previousGroupRoute, setPreviousGroupRoute] = useState(routeRowThreadKey);
+  // The route can arrive before its thread loads, so it stays pending until the row has an outline.
+  const [previousGroupRoute, setPreviousGroupRoute] = useState<string | null>(null);
   if (previousGroupRoute !== routeRowThreadKey) {
-    setPreviousGroupRoute(routeRowThreadKey);
     const outline = routeRowThreadKey ? outlines.get(routeRowThreadKey) : null;
     if (outline?.collapsed) setRevealedGroupId(outline.group.id);
+    if (routeRowThreadKey === null || outline) setPreviousGroupRoute(routeRowThreadKey);
   }
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
