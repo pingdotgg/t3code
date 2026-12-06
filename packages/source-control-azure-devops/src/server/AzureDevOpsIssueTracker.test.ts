@@ -3,8 +3,10 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
+import { definition } from "../shared/definition.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsIssueTracker from "./AzureDevOpsIssueTracker.ts";
 
@@ -201,7 +203,7 @@ describe("AzureDevOpsIssueTracker", () => {
       ]);
       expect(issue.linkedPullRequests).toEqual([
         {
-          repository: "Web App/web",
+          repository: "acme/Web App/_git/web",
           number: 50,
           title: "fix(web): keep composer focus",
           url: "https://dev.azure.com/acme/Web%20App/_git/web/pullrequest/50",
@@ -210,6 +212,27 @@ describe("AzureDevOpsIssueTracker", () => {
           closesIssue: false,
         },
       ]);
+      // Clients open a linked pull request on the work item's host, keyed like a checkout's remote.
+      const [link] = issue.linkedPullRequests;
+      expect(
+        definition.canonicalRepositoryKey?.(
+          `dev.azure.com/${canonicalRepositoryPath(link?.repository ?? "")}`,
+        ),
+      ).toBe("dev.azure.com/acme/web%20app/_git/web");
+      // A legacy organization is its hostname, so the path below it starts at the project.
+      const legacy = yield* api.getIssue({
+        cwd: "/w",
+        host: "acme.visualstudio.com",
+        scope: "Web App",
+        key: "7",
+      });
+      const [legacyLink] = legacy.linkedPullRequests;
+      expect(legacyLink?.repository).toBe("Web App/_git/web");
+      expect(
+        definition.canonicalRepositoryKey?.(
+          `acme.visualstudio.com/${canonicalRepositoryPath(legacyLink?.repository ?? "")}`,
+        ),
+      ).toBe("dev.azure.com/acme/web%20app/_git/web");
     }),
   );
 
