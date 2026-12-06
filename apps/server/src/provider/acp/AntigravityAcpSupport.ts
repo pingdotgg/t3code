@@ -225,22 +225,38 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
 
+// Any MCP server's tool, named by server: proxied through call_mcp_tool, or called directly.
+const ANTIGRAVITY_MCP_TITLE = /^Run mcp_[\w-]+_\w+\??$/;
+
+function isAntigravityMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  const title = request.toolCall.title?.trim() ?? "";
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  // A shell command is never an MCP call, whatever its title says.
+  if (typeof rawInput?.CommandLine === "string") return false;
+  if (ANTIGRAVITY_PROXIED_MCP_TITLE.test(title)) return typeof rawInput?.ServerName === "string";
+  return ANTIGRAVITY_MCP_TITLE.test(title);
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
+  const neverAsks = policy.approvalPolicy === undefined || policy.approvalPolicy === "never";
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
-    (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
+    neverAsks &&
     isAntigravityT3McpRequest(request)
   ) {
     return "allow";
   }
   // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
-  return policy.runtimeMode === "auto" ? "ask" : disposition;
+  // Other MCP servers' tools follow the shared policy only when no approval policy asks.
+  return policy.runtimeMode === "auto" && !(neverAsks && isAntigravityMcpRequest(request))
+    ? "ask"
+    : disposition;
 }
 
 /** The runtime mode an Antigravity session mode grants; the inverse of `antigravityPermissionMode`. */

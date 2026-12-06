@@ -165,10 +165,7 @@ describe("Antigravity Auto", () => {
           ),
         ).toBe("deny");
       }
-      for (const otherCall of [
-        // Names no server, so another MCP server's tool of the same name looks identical.
-        request("Running preview_status"),
-        request("Running tool_call"),
+      const otherMcpCalls = [
         request("Run mcp_t3-code_tool_call?"),
         request("Run mcp_t3-code_tool_call?", { name: "tool_call", arguments: {} }),
         request("Run mcp_t3-code_tool_call?", { name: "tool_search", arguments: {} }),
@@ -181,22 +178,124 @@ describe("Antigravity Auto", () => {
         request("Run mcp_github_create_issue"),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
         request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
-        request("Run mcp_t3-code_preview_status", {
-          CommandLine: "Run mcp_t3-code_preview_status",
-        }),
         // A directly called tool's rawInput is its own arguments, whatever their names.
         request("Run mcp_github_create_issue", {
           ServerName: "t3-code",
           ToolName: "delegate_task",
         }),
-        request("Running create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
         // call_mcp_tool is titled for the tool it calls.
         request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
-      ]) {
+      ];
+      const nonMcpCalls = [
+        // Names no server, so another MCP server's tool of the same name looks identical.
+        request("Running preview_status"),
+        request("Running tool_call"),
+        request("Run mcp_t3-code_preview_status", {
+          CommandLine: "Run mcp_t3-code_preview_status",
+        }),
+        request("Running create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
+      ];
+      // Auto lets other MCP servers' tools follow the shared policy; Auto-accept edits still asks.
+      for (const otherCall of otherMcpCalls) {
+        expect(antigravityPermissionDisposition(policy, otherCall)).toBe(
+          runtimeMode === "auto" ? "allow" : "ask",
+        );
+      }
+      for (const otherCall of nonMcpCalls) {
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
       }
     },
   );
+
+  it("runs other MCP servers' tools in Auto only as the shared policy allows", () => {
+    const request = (
+      title: string,
+      rawInput?: Record<string, unknown>,
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    const mcpCalls = [
+      request("Run mcp_toggl-studio_get_brand"),
+      request("Run mcp_github_create_issue?", { owner: "o", repo: "r" }),
+      request("MCP Tool get_brand", { ServerName: "toggl-studio", ToolName: "get_brand" }),
+    ];
+    const shellCall = request("Run command", { CommandLine: "rm -rf build" });
+    const auto = { runtimeMode: "auto", cwd: "/workspace" } as const;
+
+    for (const call of mcpCalls) {
+      expect(antigravityPermissionDisposition(auto, call)).toBe("allow");
+      expect(
+        antigravityPermissionDisposition({ ...auto, approvalPolicy: "on-request" }, call),
+      ).toBe("ask");
+      expect(
+        antigravityPermissionDisposition({ ...auto, sandboxPolicy: { type: "readOnly" } }, call),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          { runtimeMode: "approval-required", cwd: "/workspace" },
+          call,
+        ),
+      ).toBe("ask");
+      expect(
+        antigravityPermissionDisposition({ runtimeMode: "full-access", cwd: "/workspace" }, call),
+      ).toBe("allow");
+    }
+    expect(antigravityPermissionDisposition(auto, shellCall)).toBe("ask");
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "approval-required", cwd: "/workspace" },
+        shellCall,
+      ),
+    ).toBe("ask");
+  });
+
+  it("asks about other MCP servers' read calls in Auto when an approval policy asks", () => {
+    const request = (
+      title: string,
+      rawInput?: Record<string, unknown>,
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title, kind: "read", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    const auto = { runtimeMode: "auto", cwd: "/workspace" } as const;
+    for (const call of [
+      request("Run mcp_toggl-studio_get_brand"),
+      request("MCP Tool get_brand", { ServerName: "toggl-studio", ToolName: "get_brand" }),
+    ]) {
+      expect(antigravityPermissionDisposition(auto, call)).toBe("allow");
+      expect(antigravityPermissionDisposition({ ...auto, approvalPolicy: "never" }, call)).toBe(
+        "allow",
+      );
+      for (const approvalPolicy of ["on-request", "untrusted"]) {
+        expect(antigravityPermissionDisposition({ ...auto, approvalPolicy }, call)).toBe("ask");
+      }
+    }
+  });
+
+  it("asks about shell commands in Auto even when titled as an MCP tool", () => {
+    const request = (
+      title: string,
+      rawInput: Record<string, unknown>,
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    const auto = { runtimeMode: "auto", cwd: "/workspace" } as const;
+    for (const call of [
+      request("MCP Tool get_brand", {
+        ServerName: "toggl-studio",
+        ToolName: "get_brand",
+        CommandLine: "rm -rf build",
+      }),
+      request("Run mcp_toggl-studio_get_brand", { CommandLine: "rm -rf build" }),
+    ]) {
+      expect(antigravityPermissionDisposition(auto, call)).toBe("ask");
+    }
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
