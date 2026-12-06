@@ -76,6 +76,7 @@ import {
   isRuntimeModeAbove,
   resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
+  type ProviderRequestKind,
   type ProviderSessionId,
   type ProviderThreadId,
   type ProviderDriverKind,
@@ -627,6 +628,22 @@ export interface OrchestratorV2Shape {
 export class OrchestratorV2 extends Context.Service<OrchestratorV2, OrchestratorV2Shape>()(
   "t3/orchestration-v2/Orchestrator/OrchestratorV2",
 ) {}
+
+/**
+ * Pending approvals a live runtime-mode change answers. Auto leaves them to the user: providers
+ * there let a reviewer decide, and a prompt that reached the user is one it did not clear.
+ */
+function runtimeModeAcceptedRequestKinds(runtimeMode: RuntimeMode): ReadonlySet<string> {
+  switch (runtimeMode) {
+    case "full-access":
+      return new Set<ProviderRequestKind>(["command", "file-read", "file-change", "permission"]);
+    case "auto-accept-edits":
+      return new Set<ProviderRequestKind>(["file-read", "file-change"]);
+    case "auto":
+    case "approval-required":
+      return new Set();
+  }
+}
 
 /** Run ordinals can skip values: a queued run moves past newer runs when it starts. */
 function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs">): number {
@@ -6319,6 +6336,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         { concurrency: 1, discard: true },
       );
+    }
+
+    if (command.type === "thread.runtime-mode.set") {
+      const switchedSessionIds = new Set(
+        (providerContext?.providerSessions ?? [])
+          .filter(
+            (session) =>
+              !detachSessionIds.has(session.id) &&
+              session.status !== "stopped" &&
+              session.status !== "error",
+          )
+          .map((session) => session.id),
+      );
+      for (const providerSessionId of switchedSessionIds) {
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          {
+            id: `effect:${command.commandId}:provider-session.runtime-mode.set:${providerSessionId}`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: { type: "provider-session.runtime-mode.set", providerSessionId },
+          } satisfies PendingOrchestrationEffectV2,
+        ]);
+      }
+      // Answers queue after the mode change, so the resumed tool runs under the new mode.
+      const acceptedKinds = runtimeModeAcceptedRequestKinds(command.runtimeMode);
+      if (switchedSessionIds.size > 0 && acceptedKinds.size > 0) {
+        const { runtimeRequests } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runtimeRequests"])
+          .pipe(mapDispatchError(command));
+        for (const request of runtimeRequests) {
+          if (
+            request.status !== "pending" ||
+            request.responseCapability.type !== "live" ||
+            !switchedSessionIds.has(request.responseCapability.providerSessionId) ||
+            !acceptedKinds.has(request.kind)
+          ) {
+            continue;
+          }
+          const { item } = yield* projectionStore
+            .getRuntimeResponseContext(command.threadId, request.id)
+            .pipe(mapDispatchError(command));
+          if (
+            item?.type === "approval_request" &&
+            (item.fullAccessOverride !== undefined ||
+              (item.options !== undefined &&
+                !item.options.some((option) => option.decision === "accept")))
+          ) {
+            continue;
+          }
+          yield* dispatchRuntimeRequestRespond(
+            {
+              type: "runtime-request.respond",
+              commandId: command.commandId,
+              threadId: command.threadId,
+              requestId: request.id,
+              decision: "accept",
+            },
+            events,
+            effects,
+          );
+        }
+      }
     }
 
     if (command.type === "thread.archive") {

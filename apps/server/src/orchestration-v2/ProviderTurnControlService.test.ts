@@ -225,6 +225,7 @@ function layerSessions(
       closeInstance: () => Effect.void,
       release: () => Effect.void,
       detach: () => Effect.void,
+      updateRuntimePolicy: () => Effect.void,
       otherWorkingThreads: () => Effect.succeed([]),
       releaseUnlessBusy: () => Effect.succeed(true),
       forgetLoadedProviderThread: () => Effect.void,

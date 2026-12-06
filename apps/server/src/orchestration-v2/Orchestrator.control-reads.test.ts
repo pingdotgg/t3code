@@ -18,6 +18,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  type RuntimeMode,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -502,6 +503,181 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "switches live sessions in place and answers only the pending approvals the new mode allows",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:live-mode");
+      const liveSessionId = ProviderSessionId.make("session:live-mode");
+      const reopenedSessionId = ProviderSessionId.make("session:live-mode-reopened");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-live-mode"),
+        threadId,
+        projectId: ProjectId.make("project:live-mode"),
+        title: "Live mode",
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      for (const [providerSessionId, supportsRuntimeModeSwitchInSession] of [
+        [liveSessionId, true],
+        [reopenedSessionId, false],
+      ] as const) {
+        yield* projections.apply({
+          id: EventId.make(`attach:${providerSessionId}`),
+          type: "provider-session.attached",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: providerSessionId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            status: "ready",
+            cwd: "/repo",
+            model: modelSelection.model,
+            capabilities: {
+              ...CodexProviderCapabilitiesV2,
+              sessions: {
+                ...CodexProviderCapabilitiesV2.sessions,
+                supportsRuntimeModeSwitchInSession,
+              },
+            },
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+        });
+      }
+      for (const [name, kind] of [
+        ["edit", "file-change"],
+        ["command", "command"],
+        ["asks", "command"],
+        ["question", "user_input"],
+      ] as const) {
+        const requestId = RuntimeRequestId.make(`request:${name}`);
+        yield* projections.apply({
+          id: EventId.make(`request:${name}`),
+          type: "runtime-request.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId: NodeId.make(`node:${name}`),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind,
+            status: "pending",
+            responseCapability: { type: "live", providerSessionId: liveSessionId },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        });
+      }
+      // The user's own ask rule keeps this approval in front of them even under full access.
+      yield* projections.apply({
+        id: EventId.make("item:asks"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("item:asks"),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make("node:asks"),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "approval_request",
+          requestId: RuntimeRequestId.make("request:asks"),
+          requestKind: "command",
+          fullAccessOverride: "ask_rule",
+        },
+      });
+      const setMode = Effect.fn("test.setMode")(function* (runtimeMode: RuntimeMode) {
+        const commandId = CommandId.make(`mode:${runtimeMode}`);
+        yield* orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId,
+          threadId,
+          runtimeMode,
+        });
+        const projection = yield* projections.getThreadProjection(threadId);
+        return {
+          effects: (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request),
+          statuses: Object.fromEntries(
+            projection.runtimeRequests.map((request) => [
+              request.id,
+              [request.status, request.decision ?? null],
+            ]),
+          ),
+        };
+      });
+      const modeSwitch = {
+        type: "provider-session.runtime-mode.set",
+        providerSessionId: liveSessionId,
+      } as const;
+      const accepted = (name: string) =>
+        ({
+          type: "runtime-request.respond",
+          providerSessionId: liveSessionId,
+          requestId: RuntimeRequestId.make(`request:${name}`),
+          decision: "accept",
+        }) as const;
+
+      // Auto leaves every prompt to the user; the session without in-place switching reopens.
+      assert.deepEqual(yield* setMode("auto"), {
+        effects: [
+          {
+            type: "provider-session.detach",
+            providerSessionId: reopenedSessionId,
+            detail: "Runtime mode changed.",
+          },
+          modeSwitch,
+        ],
+        statuses: {
+          "request:edit": ["pending", null],
+          "request:command": ["pending", null],
+          "request:asks": ["pending", null],
+          "request:question": ["pending", null],
+        },
+      });
+      assert.deepEqual(yield* setMode("auto-accept-edits"), {
+        effects: [modeSwitch, accepted("edit")],
+        statuses: {
+          "request:edit": ["resolved", "accept"],
+          "request:command": ["pending", null],
+          "request:asks": ["pending", null],
+          "request:question": ["pending", null],
+        },
+      });
+      assert.deepEqual(yield* setMode("full-access"), {
+        effects: [modeSwitch, accepted("command")],
+        statuses: {
+          "request:edit": ["resolved", "accept"],
+          "request:command": ["resolved", "accept"],
+          "request:asks": ["pending", null],
+          "request:question": ["pending", null],
+        },
+      });
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("marks a never-visited thread's first completion unread", () =>

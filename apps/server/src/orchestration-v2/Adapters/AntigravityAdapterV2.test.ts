@@ -15,6 +15,7 @@ import {
   ProviderSessionId,
   RunAttemptId,
   RunId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -4203,6 +4204,167 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         Stream.runHead,
       );
       assert.equal((yield* runtime!.getModeState)?.currentModeId, "default");
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
+describe("AntigravityAdapterV2 live runtime mode", () => {
+  const makeLiveModeAdapter = (failFirst: string | undefined) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const modesSet: Array<string> = [];
+      let runtimesStarted = 0;
+      let failing = failFirst;
+      const promptReceived = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("antigravity-live-mode-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_HANG_PROMPT_FOREVER: "1" },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => {
+              runtimesStarted += 1;
+              return {
+                ...runtime,
+                setMode: (modeId) => {
+                  if (modeId === failing) {
+                    failing = undefined;
+                    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound(modeId));
+                  }
+                  modesSet.push(modeId);
+                  return runtime.setMode(modeId);
+                },
+                prompt: (request, options) =>
+                  Deferred.succeed(promptReceived, undefined).pipe(
+                    Effect.andThen(runtime.prompt(request, options)),
+                  ),
+              };
+            }),
+          ),
+        withProcess: (_stop, task) => task,
+        // @effect-diagnostics-next-line effectSucceedWithVoid:off - This optional result requires undefined, not the wider void type.
+        defaultModel: Effect.succeed(undefined),
+      });
+      const threadId = ThreadId.make("thread-antigravity-live-mode");
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const policy = (runtimeMode: RuntimeMode) =>
+        ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode,
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-live-mode"),
+        modelSelection,
+        runtimePolicy: policy("approval-required"),
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy: policy("approval-required"),
+      });
+      return {
+        session,
+        providerThread,
+        policy,
+        modesSet,
+        promptReceived,
+        runtimesStarted: () => runtimesStarted,
+        startHangingTurn: Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* session.startTurn({
+            appThread: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make("project-antigravity-live-mode"),
+              title: "Antigravity live mode",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: providerThread.id,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            threadId,
+            runId: RunId.make("run-antigravity-live-mode"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: RunAttemptId.make("attempt-antigravity-live-mode"),
+            rootNodeId: NodeId.make("node-antigravity-live-mode"),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-antigravity-live-mode"),
+              text: "keep working",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy: policy("full-access"),
+          });
+          yield* Deferred.await(promptReceived);
+        }),
+      };
+    });
+
+  it.effect("switches the native mode of an idle session and of a turn in progress", () =>
+    Effect.gen(function* () {
+      const live = yield* makeLiveModeAdapter(undefined);
+      assert.deepEqual(live.modesSet, ["default"]);
+      yield* live.session.updateRuntimePolicy!(live.policy("full-access"));
+      assert.deepEqual(live.modesSet, ["default", "yolo"]);
+      // The prompt holds no transition permit, so the change reaches the agent mid-turn.
+      yield* live.startHangingTurn;
+      yield* live.session.updateRuntimePolicy!(live.policy("approval-required"));
+      assert.deepEqual(live.modesSet, ["default", "yolo", "default"]);
+      yield* live.session.updateRuntimePolicy!(live.policy("auto-accept-edits"));
+      assert.deepEqual(live.modesSet, ["default", "yolo", "default", "auto_edit"]);
+      assert.equal(live.runtimesStarted(), 1);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+
+  it.effect("fails a rejected switch and restarts the runtime in that mode on the next turn", () =>
+    Effect.gen(function* () {
+      const live = yield* makeLiveModeAdapter("yolo");
+      const error = yield* live.session.updateRuntimePolicy!(live.policy("full-access")).pipe(
+        Effect.flip,
+      );
+      assert.equal(error._tag, "ProviderAdapterProtocolError");
+      assert.deepEqual(live.modesSet, ["default"]);
+      yield* live.session.resumeThread({
+        providerThread: live.providerThread,
+        runtimePolicy: live.policy("full-access"),
+      });
+      assert.equal(live.runtimesStarted(), 2);
+      assert.deepEqual(live.modesSet, ["default", "yolo"]);
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 });
