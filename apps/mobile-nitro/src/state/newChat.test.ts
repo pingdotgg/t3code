@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-vi.mock("../platform/native.ts", () => ({ randomUUID: () => crypto.randomUUID() }));
+vi.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
 vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
