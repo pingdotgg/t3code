@@ -2804,7 +2804,7 @@ it.layer(
         expect(wrongGen.incremental).toBeUndefined();
         expect(wrongGen.history).toBe("initial-history\ndelta-1\ndelta-2\n");
 
-        // Delta exceeding maxHistoryBytes falls back to bounded full snapshot.
+        // Delta exceeding maxHistoryBytes falls back to bounded full snapshot in both attach and observe.
         const boundedPull = yield* Stream.toPull(
           manager.attachOutputStream(
             { ...input, afterSequence: seqInitial, sessionGeneration: gen1, maxHistoryBytes: 4 },
@@ -2818,6 +2818,47 @@ it.layer(
         });
         if (boundedEvent?.type === "snapshot") {
           expect(boundedEvent.snapshot.incremental).toBeUndefined();
+        }
+
+        const boundedObserved: TerminalAttachStreamEvent[] = [];
+        const stopBoundedObserve = yield* manager.observeStream(
+          {
+            threadId: input.threadId,
+            terminalId: input.terminalId,
+            afterSequence: seqInitial,
+            sessionGeneration: gen1,
+            maxHistoryBytes: 4,
+          },
+          (event) => Effect.sync(() => boundedObserved.push(event)),
+        );
+        stopBoundedObserve();
+        expect(boundedObserved[0]).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: "a-2\n" },
+        });
+        if (boundedObserved[0]?.type === "snapshot") {
+          expect(boundedObserved[0].snapshot.incremental).toBeUndefined();
+        }
+
+        // Overflow recovery (resyncStream) always sends a non-incremental snapshot bounded by maxHistoryBytes.
+        const resyncEvents: TerminalAttachStreamEvent[] = [];
+        const stopResync = yield* manager.resyncStream(
+          {
+            threadId: input.threadId,
+            terminalId: input.terminalId,
+            afterSequence: seqDelta,
+            sessionGeneration: gen1,
+            maxHistoryBytes: 4,
+          },
+          (event) => Effect.sync(() => resyncEvents.push(event)),
+        );
+        stopResync();
+        expect(resyncEvents[0]).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: "a-2\n", sequence: seqDelta, sessionGeneration: gen1 },
+        });
+        if (resyncEvents[0]?.type === "snapshot") {
+          expect(resyncEvents[0].snapshot.incremental).toBeUndefined();
         }
 
         // Eviction past the 64-byte delta ring falls back to full snapshot.

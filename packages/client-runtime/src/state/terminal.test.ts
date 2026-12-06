@@ -770,6 +770,7 @@ effectIt.effect(
       );
       expect(yield* Queue.take(harness.observeInputs)).toEqual({
         ...input,
+        maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         sessionGeneration: "gen-obs",
         afterSequence: 7,
         supportsSnapshotSequenceState: true,
