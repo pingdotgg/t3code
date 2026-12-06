@@ -72,6 +72,7 @@ import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
@@ -192,8 +193,10 @@ export class TerminalCwdRecovery extends Context.Reference<
 export class TerminalManager extends Context.Service<
   TerminalManager,
   {
+    /** `closeOnInterrupt` closes what a cancelled open started before another open can reuse it. */
     readonly open: (
       input: TerminalOpenInput,
+      options?: { readonly closeOnInterrupt?: boolean },
     ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
@@ -239,6 +242,12 @@ export class TerminalManager extends Context.Service<
       input: TerminalWriteInput,
       viewerId?: string,
     ) => Effect.Effect<void, TerminalError>;
+
+    /** Checks permission after any wait. Returns true only when input reaches the PTY. */
+    readonly writeAuthorized: (
+      input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "data" | "expectedPid">,
+      canWrite: Effect.Effect<boolean>,
+    ) => Effect.Effect<boolean, TerminalError>;
 
     readonly resize: (
       input: TerminalResizeInput,
@@ -342,6 +351,8 @@ interface TerminalSessionState {
   hasRunningSubprocess: boolean;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
+  /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
+  runtimeUnsetEnv: ReadonlyArray<string>;
   stopOnSettle: boolean;
   startupError: string | null;
 }
@@ -1742,17 +1753,32 @@ function shouldExcludeTerminalEnvKey(key: string): boolean {
   return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
 }
 
+// Unset names are applied as a set (case-insensitively on Windows), so order and duplicates
+// must not count as a change to the shell environment.
+function normalizedRuntimeUnsetEnv(
+  unsetEnv: ReadonlyArray<string> | undefined,
+  platform: NodeJS.Platform,
+): ReadonlyArray<string> {
+  if (!unsetEnv || unsetEnv.length === 0) return [];
+  const names = unsetEnv.map((name) => (platform === "win32" ? name.toUpperCase() : name));
+  return [...new Set(names)].toSorted();
+}
+
 function createTerminalSpawnEnv(
   baseEnv: NodeJS.ProcessEnv,
   runtimeEnv: Record<string, string> | null | undefined,
+  runtimeUnsetEnv: ReadonlyArray<string>,
   platform: NodeJS.Platform,
   home: string,
   threadId: string,
 ): NodeJS.ProcessEnv {
+  const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
+  const unset = new Set(runtimeUnsetEnv.map(envName));
   const spawnEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
     if (shouldExcludeTerminalEnvKey(key)) continue;
+    if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();
       if (normalizedKey === "TERM_PROGRAM" || normalizedKey === "TERM_PROGRAM_VERSION") continue;
@@ -1792,6 +1818,10 @@ function createTerminalSpawnEnv(
     spawnEnv[fishFeaturesKey] = fishFeatures ? `${fishFeatures},no-query-term` : "no-query-term";
   }
   return stripAppImageRuntimeEnv(spawnEnv);
+}
+
+interface LaunchEnvironmentUnset {
+  readonly unsetEnv?: ReadonlyArray<string>;
 }
 
 function normalizedRuntimeEnv(
@@ -1835,9 +1865,18 @@ interface TerminalManagerOptions {
     providerInstanceId: string,
     env: Record<string, string> | undefined,
   ) => Effect.Effect<
-    Record<string, string>,
+    ProviderInstanceTerminalEnvironment,
     TerminalProviderInstanceNotFoundError | TerminalProviderEnvironmentError
   >;
+}
+
+interface ProviderInstanceTerminalEnvironment {
+  readonly env: Record<string, string>;
+  /**
+   * Names the instance sets from a secret reference. Terminals are not given secret values, and
+   * the host's value of the same name must not stand in for the instance's, so they are unset.
+   */
+  readonly unset: ReadonlyArray<string>;
 }
 
 export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
@@ -1877,9 +1916,14 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     }
   }
 
-  return Object.fromEntries(
-    Object.entries(resolved).filter((entry): entry is [string, string] => entry[1] !== undefined),
-  );
+  return {
+    env: Object.fromEntries(
+      Object.entries(resolved).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ),
+    unset: (instance.environment ?? []).flatMap((variable) =>
+      typeof variable.value === "string" ? [] : [variable.name],
+    ),
+  } satisfies ProviderInstanceTerminalEnvironment;
 });
 
 /** @public */
@@ -1942,7 +1986,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     function* <Input extends TerminalOpenInput | TerminalAttachInput>(
       input: Input,
     ): Effect.fn.Return<
-      Input,
+      Input & LaunchEnvironmentUnset,
       TerminalProviderInstanceNotFoundError | TerminalProviderEnvironmentError
     > {
       if (input.providerInstanceId === undefined) return input;
@@ -1952,8 +1996,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           providerInstanceId: ProviderInstanceId.make(input.providerInstanceId),
         });
       }
-      const env = yield* resolver(input.providerInstanceId, input.env);
-      return { ...input, env };
+      const { env, unset } = yield* resolver(input.providerInstanceId, input.env);
+      const resolved: Input = { ...input, env };
+      return Object.assign(resolved, { unsetEnv: unset });
     },
   );
   // Share one process table per poll; per-terminal scans can exhaust PIDs on busy hosts.
@@ -2150,6 +2195,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
   // Shells whose first input already started a watch, so later short input skips it.
   const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
+  // A held line resolves `true` once written; input typed after a failed one is dropped with it.
+  const heldLines = new WeakMap<
+    PtyAdapter.PtyProcess,
+    { readonly written: Deferred.Deferred<boolean>; readonly cancel: Deferred.Deferred<void> }
+  >();
   // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
   const rawInputProbeSpacing = "250 millis";
   // Long enough for slow startup files; a shell with no line editor never reads raw.
@@ -2519,19 +2569,33 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
 
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
+  const closedHistories = new WeakSet<BoundedTerminalHistory>();
+  // Flushes run outside the worker's dispatcher; writes stay one at a time, as when it ran them
+  // all. Distinct terminal ids can also share a file on case-insensitive filesystems.
+  const historyWrites = yield* Semaphore.make(1);
   const persistWorker = yield* makeKeyedCoalescingWorker<
     string,
     PersistHistoryRequest,
     never,
     never
   >({
-    merge: (current, next) => ({
-      history: next.history,
-      immediate: current.immediate || next.immediate,
-    }),
+    merge: (current, next) => {
+      if (closedHistories.has(next.history)) return current;
+      if (closedHistories.has(current.history)) return next;
+      return {
+        history: next.history,
+        immediate: current.immediate || next.immediate,
+      };
+    },
     process: Effect.fn("terminal.persistHistoryWorker")(function* (sessionKey, request) {
+      if (closedHistories.has(request.history)) {
+        return;
+      }
       if (!request.immediate) {
         yield* Effect.sleep(DEFAULT_PERSIST_DEBOUNCE_MS);
+      }
+      if (closedHistories.has(request.history)) {
+        return;
       }
 
       const [threadId, terminalId] = sessionKey.split("\u0000");
@@ -2551,6 +2615,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           flag: update.append ? "a" : "w",
         })
         .pipe(
+          historyWrites.withPermits(1),
           Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
           Effect.catch((error) =>
             Effect.logWarning("failed to persist terminal history", {
@@ -2563,11 +2628,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }),
   });
 
-  const queuePersist = Effect.fn("terminal.queuePersist")(function* (
+  // Runs for every output chunk; a span each would flood the trace file.
+  const queuePersist = Effect.fnUntraced(function* (
     threadId: string,
     terminalId: string,
     history: BoundedTerminalHistory,
   ) {
+    if (closedHistories.has(history)) {
+      return;
+    }
     yield* persistWorker.enqueue(toSessionKey(threadId, terminalId), {
       history,
       immediate: false,
@@ -2590,7 +2659,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       history,
       immediate: true,
     });
-    yield* flushPersist(threadId, terminalId);
+    yield* persistWorker.flushKey(toSessionKey(threadId, terminalId));
   });
 
   const readHistoryTail = Effect.fn("terminal.readHistoryTail")(function* (filePath: string) {
@@ -2840,7 +2909,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     },
   );
 
-  const drainProcessEvents = Effect.fn("terminal.drainProcessEvents")(function* (
+  // Runs for every output burst; a span each would flood the trace file.
+  const drainProcessEvents = Effect.fnUntraced(function* (
     session: TerminalSessionState,
     expectedPid: number,
   ) {
@@ -3010,7 +3080,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     // PATH lookup must use the child's working directory, not the server's.
-    const searchDirectories = (spawnEnv.PATH ?? spawnEnv.Path ?? spawnEnv.path ?? "")
+    // With no PATH, execvp searches the system default, never the working directory. A set but
+    // empty PATH keeps shell semantics and searches the working directory.
+    const searchDirectories = (spawnEnv.PATH ?? spawnEnv.Path ?? spawnEnv.path ?? "/bin:/usr/bin")
       .split(":")
       // An empty entry means the working directory, which resolve("") yields.
       .map((entry) => path.resolve(session.cwd, entry.replace(/^"+|"+$/g, "")));
@@ -3149,6 +3221,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             const terminalEnv = createTerminalSpawnEnv(
               baseEnv,
               session.runtimeEnv,
+              session.runtimeUnsetEnv,
               platform,
               yield* HostProcess.HomeDirectory,
               session.threadId,
@@ -3302,7 +3375,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     const removed = yield* modifyManagerState((state) => {
       closedSessionKeys.add(key);
-      if (!state.sessions.has(key)) {
+      const current = state.sessions.get(key);
+      if (current !== undefined) {
+        closedHistories.add(current.history);
+      }
+      if (Option.isSome(session)) {
+        closedHistories.add(session.value.history);
+      }
+      if (current === undefined) {
         return [false, state] as const;
       }
       const sessions = new Map(state.sessions);
@@ -3321,6 +3401,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     if (deleteHistoryOnClose) {
+      // Drain any late write queued before the history was marked closed.
+      yield* flushPersist(threadId, terminalId);
       yield* deleteHistory(threadId, terminalId);
     }
   });
@@ -3553,7 +3635,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   );
 
   const openWithWorkspaceLease = Effect.fn("terminal.openLocked")(function* (
-    requestedInput: TerminalOpenInput,
+    requestedInput: TerminalOpenInput & LaunchEnvironmentUnset,
   ) {
     const terminalId = requestedInput.terminalId;
     yield* assertValidCwd(requestedInput.cwd);
@@ -3614,6 +3696,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         hasRunningSubprocess: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
+        runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,
         startupError: null,
       };
@@ -3646,10 +3729,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const liveSession = existing;
     if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
+    const nextRuntimeUnsetEnv = normalizedRuntimeUnsetEnv(input.unsetEnv, platform);
     const currentRuntimeEnv = liveSession.runtimeEnv;
     const targetCols = input.cols ?? liveSession.cols;
     const targetRows = input.rows ?? liveSession.rows;
-    const runtimeEnvChanged = !Equal.equals(currentRuntimeEnv, nextRuntimeEnv);
+    const runtimeEnvChanged =
+      !Equal.equals(currentRuntimeEnv, nextRuntimeEnv) ||
+      liveSession.runtimeUnsetEnv.join("\0") !== nextRuntimeUnsetEnv.join("\0");
     const nextWorktreePath =
       input.worktreePath !== undefined ? (input.worktreePath ?? null) : liveSession.worktreePath;
     const launchContextChanged =
@@ -3662,6 +3748,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       liveSession.cwd = input.cwd;
       liveSession.worktreePath = nextWorktreePath;
       liveSession.runtimeEnv = nextRuntimeEnv;
+      liveSession.runtimeUnsetEnv = nextRuntimeUnsetEnv;
       liveSession.history.clear();
       liveSession.pendingHistoryControlSequence = "";
       liveSession.pendingProcessEvents = [];
@@ -3670,6 +3757,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* persistHistory(liveSession.threadId, liveSession.terminalId, liveSession.history);
     } else if (liveSession.status === "exited" || liveSession.status === "error") {
       liveSession.runtimeEnv = nextRuntimeEnv;
+      liveSession.runtimeUnsetEnv = nextRuntimeUnsetEnv;
       liveSession.worktreePath = nextWorktreePath;
       liveSession.history.clear();
       liveSession.pendingHistoryControlSequence = "";
@@ -3700,7 +3788,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return liveSession;
   });
 
-  const openLocked = (input: TerminalOpenInput, supportsSnapshotSequenceState?: boolean) =>
+  const openLocked = (
+    input: TerminalOpenInput & LaunchEnvironmentUnset,
+    supportsSnapshotSequenceState?: boolean,
+  ) =>
     withWorkspaceLease(
       path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input).pipe(
@@ -3709,10 +3800,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
-  const open: TerminalManager["Service"]["open"] = (input) =>
+  const open: TerminalManager["Service"]["open"] = (input, options) =>
     withThreadLock(
       input.threadId,
-      resolveLaunchInputEnvironment(input).pipe(Effect.flatMap(openLocked)),
+      resolveLaunchInputEnvironment(input).pipe(
+        Effect.flatMap(openLocked),
+        options?.closeOnInterrupt
+          ? Effect.onInterrupt(() =>
+              closeSession(input.threadId, input.terminalId, false).pipe(Effect.ignore),
+            )
+          : (effect) => effect,
+      ),
     );
 
   const getShell = Effect.fn("terminal.getShell")(function* (input: TerminalObserveInput) {
@@ -3808,9 +3906,24 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const streamSession = (
     input: TerminalObserveInput,
     initial: Effect.Effect<TerminalSessionSnapshot | null, TerminalError>,
-    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+    rawListener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
     registerCleanup?: (stop: () => void) => void,
   ) => {
+    const { maxHistoryBytes, supportsSnapshotSequenceState } = input;
+    const listener =
+      maxHistoryBytes === undefined
+        ? rawListener
+        : (event: TerminalAttachStreamEvent) => {
+            if (!("snapshot" in event)) return rawListener(event);
+            const retained = retainTerminalSnapshotHistory(event.snapshot.history, maxHistoryBytes);
+            return rawListener({
+              ...event,
+              snapshot: {
+                ...event.snapshot,
+                ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+              },
+            });
+          };
     let unsubscribe: (() => void) | null = null;
     const stop = () => {
       unsubscribe?.();
@@ -3976,21 +4089,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     input,
     viewerId,
   ) => {
-    const { maxHistoryBytes, supportsSnapshotSequenceState } = input;
-    const retained = (listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>) =>
-      maxHistoryBytes === undefined
-        ? listener
-        : (event: TerminalAttachStreamEvent) => {
-            if (!("snapshot" in event)) return listener(event);
-            const retained = retainTerminalSnapshotHistory(event.snapshot.history, maxHistoryBytes);
-            return listener({
-              ...event,
-              snapshot: {
-                ...event.snapshot,
-                ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
-              },
-            });
-          };
     const sessionKey = toSessionKey(input.threadId, input.terminalId);
     let behind = false;
     let ended = false;
@@ -4022,11 +4120,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         Effect.as(
           terminalOutputStream(
             (listener, registerCleanup) =>
-              attachStream(input, retained(listener), stopsBehind(registerCleanup), viewerId),
+              attachStream(input, listener, stopsBehind(registerCleanup), viewerId),
             (listener, registerCleanup) =>
               Effect.suspend(() => {
                 setBehind(false);
-                return resyncStream(input, retained(listener), stopsBehind(registerCleanup));
+                return resyncStream(input, listener, stopsBehind(registerCleanup));
               }),
           ),
         ),
@@ -4103,101 +4201,141 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }),
     );
 
-  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
-    function* (input, viewerId) {
-      const terminalId = input.terminalId;
-      const phase = input.bracketedPaste ?? input.plainWrite;
-      const bracketed = input.bracketedPaste !== undefined;
-      const found = yield* getSession(input.threadId, terminalId);
-      if (Option.isNone(found)) {
-        if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
-        return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
+  const writeInput = Effect.fnUntraced(function* (
+    input: TerminalWriteInput,
+    viewerId: string | undefined,
+    hold: { release?: (written: boolean) => void },
+    canWrite: Effect.Effect<boolean> | undefined,
+  ) {
+    const terminalId = input.terminalId;
+    const phase = input.bracketedPaste ?? input.plainWrite;
+    const bracketed = input.bracketedPaste !== undefined;
+    const found = yield* getSession(input.threadId, terminalId);
+    if (Option.isNone(found)) {
+      if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
+      return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
+    }
+    const session = found.value;
+    const process = session.process;
+    if (
+      input.expectedPid !== undefined &&
+      (process?.pid !== input.expectedPid || session.status !== "running")
+    ) {
+      return yield* new TerminalProcessChangedError();
+    }
+    if (!process || session.status !== "running") {
+      if (session.status === "exited") return;
+      return yield* new TerminalNotRunningError({
+        threadId: input.threadId,
+        terminalId,
+      });
+    }
+    if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
+      return;
+    }
+    const writeError = (cause: unknown) =>
+      new TerminalWriteError({
+        threadId: input.threadId,
+        terminalId,
+        terminalPid: process.pid,
+        cause,
+      });
+    const writeData = (data: string, binary?: boolean) =>
+      Effect.try({
+        try: () => {
+          session.inputCount += 1;
+          process.write(PtyAdapter.ptyInput(data, binary));
+        },
+        catch: writeError,
+      });
+    if (
+      phase &&
+      (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
+    ) {
+      return yield* writeError("Invalid split terminal write");
+    }
+    if (phase === "continue" || phase === "end" || phase === "abort") {
+      const paste = activePastes.get(process);
+      if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
+        if (phase === "abort") return;
+        return yield* writeError("Split terminal write is no longer active");
       }
-      const session = found.value;
-      const process = session.process;
       if (
-        input.expectedPid !== undefined &&
-        (process?.pid !== input.expectedPid || session.status !== "running")
+        bracketed &&
+        phase === "end" &&
+        !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
       ) {
-        return yield* new TerminalProcessChangedError();
+        return yield* writeError("Missing end of bracketed paste");
       }
-      if (!process || session.status !== "running") {
-        if (session.status === "exited") return;
-        return yield* new TerminalNotRunningError({
-          threadId: input.threadId,
-          terminalId,
-        });
-      }
-      if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
+      paste.lastWrite = clock.currentTimeMillisUnsafe();
+      if (phase === "continue") {
+        yield* writeData(input.data);
+        paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
         return;
       }
-      const writeError = (cause: unknown) =>
-        new TerminalWriteError({
-          threadId: input.threadId,
-          terminalId,
-          terminalPid: process.pid,
-          cause,
-        });
-      const writeData = (data: string, binary?: boolean) =>
-        Effect.try({
-          try: () => {
-            session.inputCount += 1;
-            process.write(PtyAdapter.ptyInput(data, binary));
-          },
-          catch: writeError,
-        });
-      if (
-        phase &&
-        (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
-      ) {
-        return yield* writeError("Invalid split terminal write");
+      if (phase !== "abort" || bracketed) {
+        yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
       }
-      if (phase === "continue" || phase === "end" || phase === "abort") {
-        const paste = activePastes.get(process);
-        if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
-          if (phase === "abort") return;
-          return yield* writeError("Split terminal write is no longer active");
-        }
-        if (
-          bracketed &&
-          phase === "end" &&
-          !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
-        ) {
-          return yield* writeError("Missing end of bracketed paste");
-        }
-        paste.lastWrite = clock.currentTimeMillisUnsafe();
-        if (phase === "continue") {
-          yield* writeData(input.data);
-          paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
-          return;
-        }
-        if (phase !== "abort" || bracketed) {
-          yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
-        }
-        return releasePaste(process);
-      }
+      return releasePaste(process);
+    }
 
-      // A command can reach a new shell before its line editor reads raw. Only a line the kernel
-      // would cut waits for that, so a startup prompt can still be answered.
-      if (!input.reply && canonicalLineBytes !== undefined) {
-        const overlong = exceedsCanonicalLine(input.data);
-        const raw =
-          firstInputs.get(process) ??
-          (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
-        if (overlong && raw !== true) {
-          const ready = yield* Deferred.await(raw);
-          if (session.process !== process || session.status !== "running") {
-            return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
-          }
-          if (!ready) {
-            return yield* writeError("The shell reads whole lines and would cut this input");
-          }
+    // A command can reach a new shell before its line editor reads raw. Only a line the kernel
+    // would cut waits for that, so a startup prompt can still be answered.
+    if (!input.reply && canonicalLineBytes !== undefined) {
+      // Input after a held line that has no Enter yet continues that line, so it keeps its place.
+      let held = heldLines.get(process);
+      // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
+      if (held && /[\x03\x04]/.test(input.data)) {
+        Deferred.doneUnsafe(held.cancel, Effect.void);
+        held = undefined;
+      }
+      while (held) {
+        const written = yield* Deferred.await(held.written);
+        if (session.process !== process || session.status !== "running") {
+          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        }
+        if (!written) return;
+        held = heldLines.get(process);
+      }
+      const overlong = exceedsCanonicalLine(input.data);
+      const raw =
+        firstInputs.get(process) ??
+        (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
+      if (overlong && raw !== true) {
+        // A split write's first chunk stays cancellable even when it happens to end a line.
+        const line =
+          /[\r\n]$/.test(input.data) && phase !== "start"
+            ? undefined
+            : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+        if (line) {
+          heldLines.set(process, line);
+          hold.release = (written) => {
+            if (heldLines.get(process) === line) heldLines.delete(process);
+            Deferred.doneUnsafe(line.written, Effect.succeed(written));
+          };
+        }
+        const ready = yield* line
+          ? Effect.raceFirst(
+              Deferred.await(raw),
+              Deferred.await(line.cancel).pipe(Effect.as("cancelled" as const)),
+            )
+          : Deferred.await(raw);
+        if (ready === "cancelled") {
+          return yield* writeError("Input cancelled before the shell was ready");
+        }
+        if (session.process !== process || session.status !== "running") {
+          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        }
+        if (!ready) {
+          return yield* writeError("The shell reads whole lines and would cut this input");
         }
       }
+    }
 
-      // A write that waits for a paste belongs to the same PTY even if its session restarts.
-      let active = activePastes.get(process);
-      while (active) {
+    // A write that waits for a paste belongs to the same PTY even if its session restarts.
+    while (true) {
+      const active = activePastes.get(process);
+      if (active) {
         if (phase === "start" && active.owner === viewerId) {
           return yield* writeError("Split terminal write already active");
         }
@@ -4205,50 +4343,75 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         if (session.process !== process || session.status !== "running") {
           return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
         }
-        active = activePastes.get(process);
+        continue;
       }
-      if (phase !== "start" || viewerId === undefined) {
-        return yield* writeData(input.data, input.binary);
+      if (canWrite === undefined) break;
+      if (!(yield* canWrite)) return false;
+      if (session.process !== process || session.status !== "running") {
+        return yield* new TerminalProcessChangedError();
       }
-      if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
-        return yield* writeError("Missing start of bracketed paste");
-      }
+      if (!activePastes.has(process)) break;
+    }
+    if (phase !== "start" || viewerId === undefined) {
+      yield* writeData(input.data, input.binary);
+      return true;
+    }
+    if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
+      return yield* writeError("Missing start of bracketed paste");
+    }
 
-      const paste = {
-        owner: viewerId,
-        bracketed,
-        finished: Deferred.makeUnsafe<void>(),
-        lastWrite: clock.currentTimeMillisUnsafe(),
-        trailingData: input.data.slice(-pasteEndOverlap),
-      };
-      // A disconnected sender cannot close its bracket. Close it on the original PTY
-      // before releasing queued input, even when the rest of the paste never arrives.
-      yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          yield* writeData(input.data);
-          activePastes.set(process, paste);
-          yield* Effect.gen(function* () {
-            while (activePastes.get(process) === paste && session.process === process) {
-              const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
-              if (remaining <= 0) {
-                if (bracketed) {
-                  yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
-                    Effect.ignoreCause({ log: true }),
-                  );
-                }
-                break;
+    const paste = {
+      owner: viewerId,
+      bracketed,
+      finished: Deferred.makeUnsafe<void>(),
+      lastWrite: clock.currentTimeMillisUnsafe(),
+      trailingData: input.data.slice(-pasteEndOverlap),
+    };
+    // A disconnected sender cannot close its bracket. Close it on the original PTY
+    // before releasing queued input, even when the rest of the paste never arrives.
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* writeData(input.data);
+        activePastes.set(process, paste);
+        yield* Effect.gen(function* () {
+          while (activePastes.get(process) === paste && session.process === process) {
+            const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
+            if (remaining <= 0) {
+              if (bracketed) {
+                yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
+                  Effect.ignoreCause({ log: true }),
+                );
               }
-              const finished = yield* Deferred.await(paste.finished).pipe(
-                Effect.timeoutOption(Duration.millis(remaining)),
-              );
-              if (Option.isSome(finished)) return;
+              break;
             }
-            if (activePastes.get(process) === paste) releasePaste(process);
-          }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
-        }),
-      );
-    },
-  );
+            const finished = yield* Deferred.await(paste.finished).pipe(
+              Effect.timeoutOption(Duration.millis(remaining)),
+            );
+            if (Option.isSome(finished)) return;
+          }
+          if (activePastes.get(process) === paste) releasePaste(process);
+        }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
+      }),
+    );
+  });
+
+  const performWrite = Effect.fn("terminal.write")(function* (
+    input: TerminalWriteInput,
+    viewerId?: string,
+    canWrite?: Effect.Effect<boolean>,
+  ) {
+    const hold: { release?: (written: boolean) => void } = {};
+    // A held line lets later input through only once it is written or has failed.
+    return yield* writeInput(input, viewerId, hold, canWrite).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => hold.release?.(Exit.isSuccess(exit) && exit.value !== false)),
+      ),
+    );
+  });
+  const write: TerminalManager["Service"]["write"] = (input, viewerId) =>
+    performWrite(input, viewerId).pipe(Effect.asVoid);
+  const writeAuthorized: TerminalManager["Service"]["writeAuthorized"] = (input, canWrite) =>
+    performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result === true));
 
   const resizeLocked = Effect.fn("terminal.resize")(function* (
     input: TerminalResizeInput,
@@ -4349,6 +4512,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         );
 
         if (input.deleteHistory) {
+          // Wait for pending saves of evicted/closed terminals before erasing the thread's logs.
+          const keyPrefix = `${input.threadId}\u0000`;
+          const pendingKeys: Array<string> = [];
+          for (const key of closedSessionKeys) {
+            if (key.startsWith(keyPrefix)) {
+              pendingKeys.push(key);
+            }
+          }
+          yield* Effect.forEach(
+            pendingKeys,
+            (key) => persistWorker.flushKey(key).pipe(Effect.andThen(persistWorker.drainKey(key))),
+            { discard: true },
+          );
           yield* deleteAllHistoryForThread(input.threadId);
         }
       }),
@@ -4444,6 +4620,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     observeStream,
     resyncStream,
     write,
+    writeAuthorized,
     resize,
     clear,
     close,
