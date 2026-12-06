@@ -236,4 +236,19 @@ describe("IssueDetailPanel", () => {
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
   });
+
+  it("renders shorthand references in issue bodies as links", async () => {
+    const previousBody = detail.body;
+    (detail as { body: string }).body = "Fix opened in #38661.";
+    try {
+      await using screen = await render(
+        <IssueDetailPanel environmentId={EnvironmentId.make("env-1")} reference={reference} />,
+      );
+      await expect
+        .element(screen.getByRole("link", { name: "#38661" }))
+        .toHaveAttribute("href", "https://github.com/owner/repo/issues/38661");
+    } finally {
+      (detail as { body: string }).body = previousBody;
+    }
+  });
 });
