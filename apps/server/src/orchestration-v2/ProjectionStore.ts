@@ -64,6 +64,7 @@ import type {
 import {
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
+  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -2110,6 +2111,7 @@ export function threadShellFromProjection(
     latestRun,
     providerThreads: projection.providerThreads,
     turnItems: projection.turnItems,
+    subagents: projection.subagents,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
     pullRequests: projection.thread.pullRequests,
@@ -10298,12 +10300,55 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND item.thread_id = ${threadId}
               `,
             )).filter((item) => !retainedIds.has(item.id));
+            const retainedSubagentIds = new Set(
+              projection.turnItems.flatMap((item) =>
+                item.type === "subagent" ? [item.subagentId] : [],
+              ),
+            );
+            const rolledBackRunIds = new Set(
+              projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+            );
+            const missingDelegatedSubagentIds = projection.subagents.flatMap((subagent) =>
+              subagent.origin === "app_owned" &&
+              isOrchestrationV2WorkActive(subagent.status) &&
+              (subagent.runId === null || !rolledBackRunIds.has(subagent.runId)) &&
+              !retainedSubagentIds.has(subagent.id)
+                ? [subagent.id]
+                : [],
+            );
+            const delegatedSubagentItems =
+              missingDelegatedSubagentIds.length === 0
+                ? []
+                : (yield* decodeRows(
+                    decodeTurnItemPayload,
+                    threadId,
+                  )(
+                    yield* sql<PayloadRow>`
+                      SELECT item.payload_json
+                      FROM json_each(${encodeIdList(missingDelegatedSubagentIds)}) AS missing
+                      CROSS JOIN orchestration_v2_projection_turn_items AS item
+                        INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
+                        ON item.node_id = missing.value
+                      LEFT JOIN orchestration_v2_projection_runs AS run
+                        ON run.run_id = item.run_id
+                      WHERE item.thread_id = ${threadId}
+                        AND item.type = 'subagent'
+                        AND item.status IN ('pending', 'running', 'waiting')
+                        AND (item.run_id IS NULL OR run.status IS NULL OR run.status <> 'rolled_back')
+                    `,
+                  )).filter(
+                    (item) =>
+                      item.type === "subagent" &&
+                      item.origin === "app_owned" &&
+                      !retainedIds.has(item.id),
+                  );
+            const extraTurnItems = [...pendingCards, ...delegatedSubagentItems];
             const windowProjection =
-              pendingCards.length === 0
+              extraTurnItems.length === 0
                 ? projection
                 : {
                     ...projection,
-                    turnItems: [...projection.turnItems, ...pendingCards].toSorted(
+                    turnItems: [...projection.turnItems, ...extraTurnItems].toSorted(
                       (left, right) =>
                         left.ordinal - right.ordinal || left.id.localeCompare(right.id),
                     ),

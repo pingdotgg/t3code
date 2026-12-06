@@ -4448,6 +4448,121 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId} AND ordinal = 580
       `;
 
+      // An active delegated subagent outside the window stays in the snapshot so a provider
+      // handoff keeps its card and Background work entry.
+      const delegatedId = NodeId.make("node:bounded-sql-history:delegated");
+      const delegatedItemId = TurnItemId.make("turn-item:bounded-sql-history:delegated");
+      const delegatedChildId = ThreadId.make("thread:bounded-sql-history:delegated-child");
+      // An old completed run, so retention still has to pass the parent-run checks.
+      const delegatedRunId = RunId.make("run:bounded-sql-history:579");
+      const delegatedAt = DateTime.formatIso(now);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+          parent_item_id, ordinal, type, status, updated_at, payload_json
+        ) VALUES (
+          ${delegatedItemId}, ${threadId}, ${delegatedRunId}, ${delegatedId}, NULL, NULL, NULL, 579,
+          'subagent', 'running', ${delegatedAt},
+          ${encodeUnknownJsonString({
+            id: delegatedItemId,
+            threadId,
+            runId: delegatedRunId,
+            nodeId: delegatedId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 579,
+            status: "running",
+            title: "Delegated worker",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "subagent",
+            subagentId: delegatedId,
+            origin: "app_owned",
+            driver,
+            providerInstanceId,
+            childThreadId: delegatedChildId,
+            prompt: "Delegated",
+            result: null,
+          })}
+        )
+      `;
+      const delegatedPayload = {
+        id: delegatedId,
+        threadId,
+        runId: delegatedRunId,
+        parentNodeId: NodeId.make("node:bounded-sql-history:delegated-parent"),
+        origin: "app_owned" as const,
+        createdBy: "agent" as const,
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: delegatedChildId,
+        nativeTaskRef: null,
+        prompt: "Delegated",
+        title: "Delegated worker",
+        model: null,
+        status: "running" as const,
+        result: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      };
+      yield* projectionStore.apply({
+        id: EventId.make("event:bounded-sql-history:delegated"),
+        type: "subagent.updated",
+        threadId,
+        nodeId: delegatedId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: delegatedPayload,
+      });
+      const delegatedWindow = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+        rowLimit: 76,
+      });
+      assert.isTrue(
+        delegatedWindow.projection.turnItems.some((item) => item.id === delegatedItemId),
+      );
+      assert.isFalse(
+        delegatedWindow.projection.visibleTurnItems.some(
+          (row) => row.sourceItemId === delegatedItemId,
+        ),
+      );
+      assert.deepEqual(
+        ProjectionStore.threadShellFromProjection({
+          ...delegatedWindow.projection,
+          turnItems: [],
+        }).pendingBackgroundTasks,
+        [
+          {
+            taskId: delegatedId,
+            description: "Delegated worker",
+            kind: "subagent",
+            childThreadId: delegatedChildId,
+          },
+        ],
+      );
+      yield* projectionStore.apply({
+        id: EventId.make("event:bounded-sql-history:delegated-settled"),
+        type: "subagent.updated",
+        threadId,
+        nodeId: delegatedId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: { ...delegatedPayload, status: "completed", completedAt: now },
+      });
+      assert.isFalse(
+        (yield* projectionStore.getThreadSnapshotWindow(threadId, {
+          rowLimit: 76,
+        })).projection.turnItems.some((item) => item.id === delegatedItemId),
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id = ${delegatedId}`;
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${delegatedItemId}`;
+
       // Older pages and timeline pages read the rows near the page, not the whole history. A
       // full index that another read left cached gives the same page.
       yield* sql`

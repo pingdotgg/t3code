@@ -1,6 +1,7 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
+  isOrchestrationV2WorkActive,
   isQueuedProviderThreadPlaceholder,
 } from "@t3tools/contracts";
 import type {
@@ -206,6 +207,19 @@ function isBelowPartialWindow(
   }
   const oldest = oldestLocalTurnOrdinal(projection.visibleTurnItems);
   return oldest !== null && item.ordinal < oldest;
+}
+
+function isRetainedPartialSubagent(
+  projection: OrchestrationV2ThreadProjection,
+  item: OrchestrationV2TurnItem,
+): boolean {
+  return (
+    item.type === "subagent" &&
+    item.origin === "app_owned" &&
+    isOrchestrationV2WorkActive(item.status) &&
+    (item.runId === null ||
+      !projection.runs.some((run) => run.id === item.runId && run.status === "rolled_back"))
+  );
 }
 
 function upsertVisibleTurnItem(
@@ -488,6 +502,7 @@ export function applyOrchestrationV2ProjectionEvent(
       if (
         partialTimeline &&
         itemIndex === -1 &&
+        !isRetainedPartialSubagent(projection, payload) &&
         shouldDropMissingPartialTurnItem(projection, payload, latestLocalTurnOrdinal)
       ) {
         return projection;

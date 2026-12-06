@@ -16,7 +16,7 @@ import {
   snapshotComposerSend,
 } from "./ChatView.logic";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { NodeId, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
 import {
@@ -935,6 +935,77 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
     },
   );
+
+  it("keeps pre-handoff app_owned subagents from projection.subagents while hiding a live run's own subagent", () => {
+    const preSubagent = {
+      id: NodeId.make("node-pre"),
+      threadId: base.thread.id,
+      runId: RunId.make("run-1"),
+      parentNodeId: NodeId.make("root-1"),
+      origin: "app_owned" as const,
+      createdBy: "agent" as const,
+      driver: "claudeAgent" as const,
+      providerInstanceId: base.thread.providerInstanceId,
+      providerThreadId: null,
+      childThreadId: ThreadId.make("child-pre"),
+      nativeTaskRef: null,
+      prompt: "Pre-handoff task",
+      title: "Pre worker",
+      model: null,
+      status: "running" as const,
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const postSubagent = {
+      ...preSubagent,
+      id: NodeId.make("node-post"),
+      runId: RunId.make("run-2"),
+      childThreadId: ThreadId.make("child-post"),
+      title: "Post worker",
+    };
+
+    expect(
+      deriveThreadPendingBackgroundTasks(
+        projection({
+          thread: { ...base.thread, activeProviderThreadId: "provider-thread-2" },
+          runs: [run(1, "failed"), run(2, "running")],
+          subagents: [preSubagent, postSubagent],
+        }),
+      ),
+    ).toEqual([
+      {
+        taskId: "node-pre",
+        description: "Pre worker",
+        kind: "subagent",
+        childThreadId: "child-pre",
+      },
+    ]);
+
+    expect(
+      deriveThreadPendingBackgroundTasks(
+        projection({
+          thread: { ...base.thread, activeProviderThreadId: "provider-thread-2" },
+          runs: [run(1, "failed"), run(2, "completed")],
+          subagents: [preSubagent, postSubagent],
+        }),
+      ),
+    ).toEqual([
+      {
+        taskId: "node-pre",
+        description: "Pre worker",
+        kind: "subagent",
+        childThreadId: "child-pre",
+      },
+      {
+        taskId: "node-post",
+        description: "Post worker",
+        kind: "subagent",
+        childThreadId: "child-post",
+      },
+    ]);
+  });
 });
 
 describe("resolveThreadErrorBanner", () => {

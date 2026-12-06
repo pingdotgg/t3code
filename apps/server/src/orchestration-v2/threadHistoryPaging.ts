@@ -1,4 +1,5 @@
 import {
+  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   NonNegativeInt,
   type OrchestrationV2ProjectedTurnItem,
@@ -1097,33 +1098,52 @@ function isLocalProjectedRow(
   return row.visibility === "local" || String(row.sourceThreadId) === String(projection.thread.id);
 }
 
-function pendingRequestIdsOf(
-  projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests">,
-): ReadonlySet<string> {
-  return new Set(
-    projection.runtimeRequests
-      .filter((request) => request.status === "pending")
-      .map((request) => String(request.id)),
-  );
+function retainedDependencyContext(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests" | "subagents">,
+) {
+  return {
+    pendingRequestIds: new Set(
+      projection.runtimeRequests
+        .filter((request) => request.status === "pending")
+        .map((request) => String(request.id)),
+    ),
+    rolledBackRunIds: new Set(
+      projection.runs.filter((run) => run.status === "rolled_back").map((run) => String(run.id)),
+    ),
+    settledDelegatedSubagentIds: new Set(
+      projection.subagents
+        .filter(
+          (subagent) =>
+            subagent.origin === "app_owned" && !isOrchestrationV2WorkActive(subagent.status),
+        )
+        .map((subagent) => String(subagent.id)),
+    ),
+  };
 }
 
-// Clients build the answer panel of an open question or approval from its row,
-// and a run that kept working pushes that row out of the newest turns.
+// Clients build open question/approval panels and background subagent rows from their turn items
+// even after later turns push those rows out of the newest window.
 function isRetainedDependency(
   item: OrchestrationV2TurnItem,
-  pendingRequestIds: ReadonlySet<string>,
+  context: ReturnType<typeof retainedDependencyContext>,
 ): boolean {
   return (
     item.type === "run_interrupt_request" ||
     ((item.type === "user_input_request" || item.type === "approval_request") &&
-      pendingRequestIds.has(String(item.requestId)))
+      context.pendingRequestIds.has(String(item.requestId))) ||
+    (item.type === "subagent" &&
+      item.origin === "app_owned" &&
+      isOrchestrationV2WorkActive(item.status) &&
+      (item.runId === null || !context.rolledBackRunIds.has(String(item.runId))) &&
+      !context.settledDelegatedSubagentIds.has(String(item.subagentId)))
   );
 }
 
-/** Retain small requests outside the visible window; later result pages still need them for attempt/run reducers. */
-function retainedInterruptRequestTurnItems(
+/** Retain small requests and active delegated subagents outside the visible window. */
+function retainedDependencyTurnItems(
   projection: OrchestrationV2ThreadProjection,
   visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  context: ReturnType<typeof retainedDependencyContext>,
 ): OrchestrationV2TurnItem[] {
   const visibleLocalIds = new Set<string>();
   for (const row of visible) {
@@ -1132,10 +1152,9 @@ function retainedInterruptRequestTurnItems(
     }
   }
 
-  const pendingRequestIds = pendingRequestIdsOf(projection);
   const retained: OrchestrationV2TurnItem[] = [];
   for (const item of projection.turnItems) {
-    if (!isRetainedDependency(item, pendingRequestIds)) {
+    if (!isRetainedDependency(item, context)) {
       continue;
     }
     if (visibleLocalIds.has(String(item.id))) {
@@ -1371,11 +1390,11 @@ export function buildBoundedThreadProjection(input: {
   };
   const latestLocalTurnOrdinal = computeLatestLocalTurnOrdinal(input.projection.turnItems);
 
+  const dependencyContext = retainedDependencyContext(controlProjection);
   const dependencyReserve = (() => {
     let reserve = 0;
-    const pendingRequestIds = pendingRequestIdsOf(controlProjection);
     for (const item of controlProjection.turnItems) {
-      if (isRetainedDependency(item, pendingRequestIds)) {
+      if (isRetainedDependency(item, dependencyContext)) {
         reserve += bytesOfJson(item);
       }
     }
@@ -1402,9 +1421,10 @@ export function buildBoundedThreadProjection(input: {
   });
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
-  const dependencyTurnItems = retainedInterruptRequestTurnItems(
+  const dependencyTurnItems = retainedDependencyTurnItems(
     controlProjection,
     visibleTurnItems,
+    dependencyContext,
   );
   const turnItemById = new Map<string, OrchestrationV2TurnItem>();
   for (const item of windowTurnItems) {

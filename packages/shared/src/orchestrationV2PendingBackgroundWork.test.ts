@@ -233,6 +233,214 @@ describe("derivePendingBackgroundWork", () => {
 
     expect(tasks).toEqual([]);
   });
+
+  it("keeps active app_owned subagents across handoff and drops settled, rolled-back, or old provider_native ones", () => {
+    const preHandoff = ProviderThreadId.make("pt-pre");
+    const postHandoff = ProviderThreadId.make("pt-post");
+    const postOwner = ProviderInstanceId.make("antigravity-main");
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-post" as never, ordinal: 3, status: "completed" },
+      activeProviderThreadId: postHandoff,
+      runs: [
+        { id: "run-rolled-back" as never, ordinal: 1, status: "rolled_back" },
+        { id: "run-pre" as never, ordinal: 2, status: "failed" },
+        { id: "run-post" as never, ordinal: 3, status: "completed" },
+      ],
+      providerThreads: [
+        {
+          id: preHandoff,
+          providerInstanceId: ProviderInstanceId.make("claude-main"),
+          pendingBackgroundTasks: [{ taskId: "native-old", kind: "subagent" }],
+        },
+        {
+          id: postHandoff,
+          providerInstanceId: postOwner,
+          pendingBackgroundTasks: [{ taskId: "native-current", kind: "subagent" }],
+        },
+      ],
+      turnItems: [
+        {
+          id: "item-post-app",
+          type: "subagent",
+          origin: "app_owned",
+          subagentId: "node-post-app",
+          status: "running",
+          title: "Post worker",
+          runId: "run-post",
+          childThreadId: "thread:post-child" as never,
+        },
+        {
+          id: "item-remote-app",
+          type: "subagent",
+          origin: "app_owned",
+          subagentId: "node-remote-app",
+          status: "running",
+          title: "Remote worker",
+          runId: "run-pre",
+          childThreadId: null,
+        },
+        {
+          id: "item-stale-settled",
+          type: "subagent",
+          origin: "app_owned",
+          subagentId: "node-stale-settled",
+          status: "running",
+          title: "Already finished",
+          runId: "run-pre",
+          childThreadId: "thread:stale-child" as never,
+        },
+        {
+          id: "item-native-old",
+          type: "subagent",
+          origin: "provider_native",
+          subagentId: "node-native-old",
+          providerThreadId: preHandoff,
+          status: "running",
+          title: "Old native worker",
+          runId: "run-pre",
+          childThreadId: null,
+        },
+      ],
+      subagents: [
+        {
+          id: "node-pre-app" as never,
+          origin: "app_owned",
+          status: "running",
+          title: "Pre worker",
+          prompt: "Audit pre-handoff code",
+          runId: "run-pre",
+          childThreadId: "thread:pre-child" as never,
+        },
+        {
+          id: "node-pre-prompt-only" as never,
+          origin: "app_owned",
+          status: "waiting",
+          title: null,
+          prompt: "Inspect remote logs",
+          runId: "run-pre",
+          childThreadId: null,
+        },
+        {
+          id: "node-post-app" as never,
+          origin: "app_owned",
+          status: "running",
+          title: "Post worker",
+          prompt: "Do post work",
+          runId: "run-post",
+          childThreadId: "thread:post-child" as never,
+        },
+        {
+          id: "node-remote-app" as never,
+          origin: "app_owned",
+          status: "running",
+          title: "Remote worker",
+          prompt: "Do remote work",
+          runId: "run-pre",
+          childThreadId: null,
+        },
+        {
+          id: "node-stale-settled" as never,
+          origin: "app_owned",
+          status: "completed",
+          title: "Already finished",
+          prompt: "Done",
+          runId: "run-pre",
+          childThreadId: "thread:stale-child" as never,
+        },
+        {
+          id: "node-rolled-back" as never,
+          origin: "app_owned",
+          status: "running",
+          title: "Rewound",
+          prompt: "Rewound",
+          runId: "run-rolled-back",
+          childThreadId: "thread:rewound-child" as never,
+        },
+        {
+          id: "node-native-old" as never,
+          origin: "provider_native",
+          status: "running",
+          title: "Old native worker",
+          prompt: "Old native",
+          runId: "run-pre",
+          childThreadId: null,
+        },
+      ],
+    });
+    expect(tasks).toEqual([
+      { taskId: "native-current", kind: "subagent", providerInstanceId: postOwner },
+      {
+        taskId: "node-post-app",
+        nativeItemId: "item-post-app",
+        description: "Post worker",
+        kind: "subagent",
+        childThreadId: "thread:post-child",
+      },
+      {
+        taskId: "node-remote-app",
+        nativeItemId: "item-remote-app",
+        description: "Remote worker",
+        kind: "subagent",
+      },
+      {
+        taskId: "node-pre-app",
+        description: "Pre worker",
+        kind: "subagent",
+        childThreadId: "thread:pre-child",
+      },
+      {
+        taskId: "node-pre-prompt-only",
+        description: "Inspect remote logs",
+        kind: "subagent",
+      },
+    ]);
+
+    expect(
+      derivePendingBackgroundWork({
+        latestRun: null,
+        hasActiveRun: false,
+        providerThreads: [],
+        turnItems: [],
+        subagents: [
+          {
+            id: "node-unloaded-run" as never,
+            origin: "app_owned",
+            status: "running",
+            title: "Pre worker",
+            prompt: "Still running",
+            runId: "run-pre",
+            childThreadId: "thread:pre-child" as never,
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        taskId: "node-unloaded-run",
+        description: "Pre worker",
+        kind: "subagent",
+        childThreadId: "thread:pre-child",
+      },
+    ]);
+
+    expect(
+      derivePendingBackgroundWork({
+        latestRun: { id: "run-pre" as never, ordinal: 1, status: "rolled_back" },
+        providerThreads: [],
+        turnItems: [],
+        subagents: [
+          {
+            id: "node-rewound-latest" as never,
+            origin: "app_owned",
+            status: "running",
+            title: "Rewound",
+            prompt: "Rewound",
+            runId: "run-pre",
+            childThreadId: "thread:rewound" as never,
+          },
+        ],
+      }),
+    ).toEqual([]);
+  });
 });
 
 describe("derivePendingBackgroundWork kinds", () => {
