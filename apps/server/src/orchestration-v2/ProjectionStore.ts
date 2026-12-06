@@ -3352,7 +3352,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${createdAt},
                 ${updatedAt},
                 ${payloadJson},
-                ${readableSearchText(event.payload.text)}
+                ${event.payload.streaming ? null : readableSearchText(event.payload.text)}
               )
               ON CONFLICT(message_id)
               DO UPDATE SET

@@ -2871,7 +2871,6 @@
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
-  "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
   "b621c5f18bf15dbe": [
     "Mettez à jour T3 Code sur ",
     ["host"],
@@ -2898,7 +2897,6 @@
     ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."
   ],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
-  "29c315e16c5b92cc": "Les environnements T3 Connect ne peuvent pas être renommés ici.",
   "35ae3cbd471897be": [
     "Le profil de connexion ",
     ["connectionId"],
@@ -16544,6 +16542,7 @@
   ],
   "2b382086196fdd96": "Distribution par défaut",
   "dd2ebe5b11195240": "Les changements d’exposition réseau redémarrent le backend et doivent être gérés là où le processus serveur est lancé.",
+  "a7f525695195f5b3": "Renommer…",
   "5efa21c55ba2ac54": "Cette connexion peut créer des liens d’accès, mais ne peut pas voir les clients autorisés.",
   "40335d08877bc746": "Application…",
   "84fc63fcbcce915e": "Désactiver Tailscale HTTPS ?",
@@ -18349,10 +18348,10 @@
   "db1e3734340dd332": "Impossible d’enregistrer l’autorisation de routage des pull requests",
   "e91d7f236678f00d": ["Routage des pull requests de ", ["environment"]],
   "ae4761ddc038b102": "Les machines auxquelles vous faites confiance ici peuvent lire les données des PR via l’accès à la gestion de versions des unes et des autres. Activez les deux machines. Lire et agir peut utiliser des autorisations plus larges que celles de la machine qui les possède. Ne s’applique qu’à cet appareil.",
-  "e5998552f8cae195": "Impossible de renommer l’environnement",
-  "f0e9c50b8128116f": "Le libellé n’a pas été enregistré.",
+  "add9fe899cdbb545": "Connectez-vous à cet environnement pour le renommer.",
+  "b628f596e7e9e45d": "Mettez à jour T3 Code dans cet environnement pour le renommer.",
+  "d9b307729a2ddeaf": "Nom de la machine",
   "7a5b4572ef7aeae7": "Renommer l’environnement",
-  "12213bee093a9859": "Libellé",
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " min"],
   "23fe7d8dce85d3f8": [["value"], " h"],
@@ -18611,7 +18610,6 @@
   "74e07ef595e2da40": "Pour modifier ces paramètres, appairez cette connexion avec les autorisations Voir le relais et Gérer le relais.",
   "381a8aa201ad37bb": "Cliquez sur « Ajouter un environnement » pour appairer un autre environnement, ou connectez-en un depuis T3 Connect.",
   "65bd4de1da736b95": "Cliquez sur « Ajouter un environnement » pour appairer un autre environnement.",
-  "a7f525695195f5b3": "Renommer…",
   "579a261154e2db62": "Copier l’URL MCP",
   "4a1e6124e121d54f": "Copier l’ID de trace",
   "ffd3cdd328e21c9d": "Copier",
@@ -22860,5 +22858,72 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
+  "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
+  "2bd26446508bc312": "Cette demande de machine n'existe plus.",
+  "c68e969fff89a16e": "Cette demande de machine a déjà été traitée.",
+  "6fc38d4f0413a5d5": "Trop de machines attendent pour cette adresse.",
+  "ee5ae0984a30bebf": "Le chargement des demandes de machines a expiré.",
+  "d9496b9763a7f3b3": "L'ajout de la machine a expiré.",
+  "54466884913fc9fd": "Le refus de la machine a expiré.",
+  "3fee85a44fb6e14e": "Impossible de charger les demandes de machines.",
+  "56aab9a5adf8bd92": "Impossible de charger les demandes de machines :",
+  "64d07c90396d11ae": "Impossible d'ajouter la machine.",
+  "d94081fe7365f85b": "Impossible d'ajouter la machine :",
+  "a91876ba6f77c9da": "Impossible de refuser la machine.",
+  "9d4f6d521e23b390": "Impossible de refuser la machine :",
+  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
+  "f86e7e678621647e": "Impossible d'ajouter la machine",
+  "8b883c038d6b98a6": "Impossible de refuser la machine",
+  "d87189f4efe88d9a": "Réessayez dans un instant.",
+  "cd54512f1e4f9f95": "Machines en attente d'ajout",
+  "d0f0ffdbc8828415": [
+    "Indiqué : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Vu depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Demandé ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Refuser",
+  "826346d0d6895dd7": "Ajouter la machine",
+  "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
+  "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
+  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
+  "90dc1a10c5f91071": ["Impossible de lister les cibles épinglées : ", ["cause"]],
+  "a76c815f75905b7c": ["Impossible d’épingler ou de désépingler la connexion : ", ["cause"]],
+  "2738331b829934c0": "Impossible d’épingler l’environnement",
+  "97f8c83ea826b655": "Impossible de désépingler l’environnement",
+  "fd9d8d170c75cbb5": "Échec de l’épinglage de l’environnement.",
+  "4836930a469c8a9c": "Échec du désépinglage de l’environnement.",
+  "70cf445fcddd0a13": "Désépingler",
+  "a0264063c718257f": "Épingler",
+  "3f48a92617b7e6ce": "Épinglés",
+  "f505b62311ba6476": "Autres environnements",
+  "36fe056f9e13d36f": ["Désépingler ", ["label"]],
+  "b71568956ab7ff02": ["Épingler ", ["label"]]
 }
