@@ -501,7 +501,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("uses the fork release feed by default and omits preview feeds", () =>
+  it.effect("uses the fork release feed regardless of environment and omits preview feeds", () =>
     Effect.gen(function* () {
       const preview = yield* createBuildConfig(
         "mac",
@@ -524,24 +524,30 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
-      for (const version of ["1.0.0", "0.0.38-nightly.20261026.3740"]) {
-        const release = yield* createBuildConfig(
-          "linux",
-          "AppImage",
-          version,
-          false,
-          false,
-          undefined,
-          undefined,
-        );
-        assert.deepStrictEqual(release.publish, [
-          {
-            provider: "github",
-            owner: "luinbytes",
-            repo: "l3code",
-            releaseType: "release",
-          },
-        ]);
+      for (const env of [
+        {},
+        { GITHUB_REPOSITORY: "pingdotgg/t3code" },
+        { L3CODE_DESKTOP_UPDATE_REPOSITORY: "pingdotgg/t3code" },
+      ]) {
+        for (const version of ["1.0.0", "0.0.38-nightly.20261026.3740"]) {
+          const release = yield* createBuildConfig(
+            "linux",
+            "AppImage",
+            version,
+            false,
+            false,
+            undefined,
+            undefined,
+          ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+          assert.deepStrictEqual(release.publish, [
+            {
+              provider: "github",
+              owner: "luinbytes",
+              repo: "l3code",
+              releaseType: "release",
+            },
+          ]);
+        }
       }
     }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
@@ -682,13 +688,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notInclude(stable, "${version}");
       assert.notInclude(nightly, "${version}");
       assert.notEqual(stable, nightly);
-    }).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "luinbytes/l3code" } }),
-        ),
-      ),
-    ),
+    }),
   );
 
   it.effect("declares Calendar and Apple Events access for hosted commands in macOS builds", () =>

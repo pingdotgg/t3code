@@ -1,4 +1,4 @@
-const CLI_RELEASE_REPOSITORY = "luinbytes/l3code";
+export const CLI_RELEASE_REPOSITORY = "luinbytes/l3code";
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "L3CODE_RELEASE_BASE_URL";
 
