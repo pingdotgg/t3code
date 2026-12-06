@@ -7,6 +7,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { supportsPullRequestWatchOwnPosts } from "./scopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -34,6 +35,7 @@ export function LabsSettingsPanel() {
 }
 
 function PullRequestWatchOwnPostsRows() {
+  const { scope, connectedEnvironments } = useSettingsScope();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -56,6 +58,12 @@ function PullRequestWatchOwnPostsRows() {
       ),
     },
   ] as const;
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    !supportsPullRequestWatchOwnPosts(connectedEnvironments)
+  )
+    return null;
   return rows.map(({ id, setting, title, description }) => (
     <SettingsRow
       key={id}

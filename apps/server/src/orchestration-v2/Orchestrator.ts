@@ -5404,7 +5404,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
                       remarksThrough: startedAt,
-                      remarkIds: [],
+                      remarkIds:
+                        existing.endedWatch &&
+                        Math.floor(Date.parse(existing.endedWatch.remarksThrough) / 1000) ===
+                          Math.floor(Date.parse(startedAt) / 1000)
+                          ? existing.endedWatch.remarkIds
+                          : [],
+                      ...(existing.endedWatch?.suppressedRemarks && {
+                        suppressedRemarks: existing.endedWatch.suppressedRemarks.filter(
+                          (remark) =>
+                            Math.floor(Date.parse(remark.at) / 1000) ===
+                            Math.floor(Date.parse(startedAt) / 1000),
+                        ),
+                      }),
                       wakes: 0,
                     },
                     command.until,

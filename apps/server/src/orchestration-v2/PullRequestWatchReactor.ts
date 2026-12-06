@@ -224,6 +224,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.approvalAnnounced ?? false) === (right.approvalAnnounced ?? false) &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    JSON.stringify(left.suppressedRemarks ?? []) ===
+      JSON.stringify(right.suppressedRemarks ?? []) &&
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
@@ -735,7 +737,7 @@ export const make = Effect.gen(function* () {
         )
       : null;
     const settings = remarks?.length
-      ? yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null))
+      ? yield* settingsService.getTrustedSettings.pipe(Effect.orElseSucceed(() => null))
       : null;
     const settingsUnavailable = Boolean(remarks?.length) && settings === null;
     if (settingsUnavailable) remarks = null;

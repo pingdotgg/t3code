@@ -72,6 +72,7 @@ export interface SettingsSearchItem {
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
+  readonly pullRequestWatchOwnPostsOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -88,6 +89,7 @@ export interface SettingsSearchAvailability {
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
+  readonly hasPullRequestWatchOwnPostsEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -564,6 +566,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pr-watch-own-posts-owned",
+    pullRequestWatchOwnPostsOnly: true,
     title: msg("Detect my posts in repositories I own"),
     to: "/settings/labs",
     scope: "environment",
@@ -571,6 +574,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pr-watch-own-posts-everywhere",
+    pullRequestWatchOwnPostsOnly: true,
     title: msg("Detect my posts in all repositories"),
     to: "/settings/labs",
     scope: "environment",
@@ -1674,6 +1678,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
+      (!item.pullRequestWatchOwnPostsOnly ||
+        availability.hasPullRequestWatchOwnPostsEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );

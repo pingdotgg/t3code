@@ -94,6 +94,24 @@ describe("searchSettings", () => {
     }
   });
 
+  it("hides own-post settings without a capable environment", () => {
+    for (const supported of [undefined, false, true]) {
+      const items = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        ...(supported === undefined ? {} : { hasPullRequestWatchOwnPostsEnvironment: supported }),
+      });
+      expect(items.some((item) => item.id === "pr-watch-own-posts-owned")).toBe(supported === true);
+      expect(items.some((item) => item.id === "pr-watch-own-posts-everywhere")).toBe(
+        supported === true,
+      );
+    }
+  });
+
   it("finds where subagents and side chats open by any of its names", () => {
     for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
       expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");

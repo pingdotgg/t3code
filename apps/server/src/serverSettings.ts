@@ -265,6 +265,8 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    readonly getTrustedSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+
     readonly updateSettings: (
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
@@ -355,6 +357,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getTrustedSettings: getSettings,
     updateSettings: (patch) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -1022,20 +1025,22 @@ const make = Effect.gen(function* () {
     secretWriteGeneration++;
     materialized = null;
   });
-  const getMaterializedSettings = getSettingsFromCache.pipe(
-    Effect.flatMap((source) => {
-      if (materialized?.source === source) return Effect.succeed(materialized.value);
-      const generation = secretWriteGeneration;
-      return materializeSettingsSecrets(source).pipe(
-        Effect.map(toEffective),
-        Effect.tap((value) =>
-          Effect.sync(() => {
-            if (generation === secretWriteGeneration) materialized = { source, value };
-          }),
-        ),
-      );
-    }),
-  );
+  const materializeSettings = Effect.fn("serverSettings.materializeSettings")((
+    source: ServerSettings,
+  ) => {
+    if (materialized?.source === source) return Effect.succeed(materialized.value);
+    const generation = secretWriteGeneration;
+    return materializeSettingsSecrets(source).pipe(
+      Effect.map(toEffective),
+      Effect.tap((value) =>
+        Effect.sync(() => {
+          if (generation === secretWriteGeneration) materialized = { source, value };
+        }),
+      ),
+    );
+  });
+
+  const getMaterializedSettings = getSettingsFromCache.pipe(Effect.flatMap(materializeSettings));
 
   const materializeChanges = (changes: Stream.Stream<ServerSettings>) =>
     changes.pipe(
@@ -1450,6 +1455,19 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getTrustedSettings: Cache.get(settingsCache, cacheKey).pipe(
+      Effect.flatMap(({ settings, parseFailure }) =>
+        Option.isSome(parseFailure)
+          ? Effect.fail(
+              new ServerSettingsError({
+                settingsPath,
+                operation: "read-file",
+                cause: parseFailure.value,
+              }),
+            )
+          : materializeSettings(settings),
+      ),
+    ),
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
