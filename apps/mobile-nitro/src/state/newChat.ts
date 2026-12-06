@@ -117,7 +117,17 @@ export function beginNewChatFromPullRequest(input: {
 
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
-  if (current !== null) appAtomRegistry.set(newChatDraftAtom, { ...current, ...patch });
+  if (current === null) return;
+  const { pullRequestReference, ...rest } = current;
+  // A pull request belongs to the project it was opened on.
+  const sameProject =
+    (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
+    (patch.projectId === undefined || patch.projectId === current.projectId);
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...rest,
+    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...patch,
+  });
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
