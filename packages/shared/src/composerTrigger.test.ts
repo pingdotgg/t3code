@@ -142,4 +142,13 @@ describe("parseSideChatCommand", () => {
     });
     expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
   });
+
+  it("keeps the first line's indentation of a fragment on the lines after /side", () => {
+    expect(parseSideChatCommand('/side\n    if ready:\n        print("go")\n')).toEqual({
+      prompt: '    if ready:\n        print("go")',
+    });
+    expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
+      prompt: "  retries: 3\n  timeout: 30",
+    });
+  });
 });
