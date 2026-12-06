@@ -24,6 +24,10 @@ export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
+const LFS_POINTER_MAX_BYTES = 1024;
+// 250 SHA-256 ids are about 16,000 characters, well under Windows' 32,767-character command line.
+const LFS_GREP_BATCH = 250;
+
 const NON_INTERACTIVE_ENV: NodeJS.ProcessEnv = {
   GCM_INTERACTIVE: "never",
   GIT_ASKPASS: "",
@@ -687,36 +691,55 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Git LFS pointer files are under 1024 bytes (the spec's limit, and git-lfs's own cutoff), so
+  // only blobs that small are read. Grepping the whole tree reads every blob, which on a
+  // repository with large binaries costs seconds of CPU and gigabytes of memory per check.
   const requireNoLfsPointers = Effect.fn("HandoffGit.requireNoLfsPointers")(function* (
     repoRoot: string,
     tree: string,
   ) {
-    const lfs = yield* git(
+    const candidates = new Set<string>();
+    yield* streamNullRecords(
       repoRoot,
-      [
-        "grep",
-        "--quiet",
-        "--all-match",
-        "--extended-regexp",
-        "-e",
-        "^version https://(git-lfs[.]github[.]com|hawser[.]github[.]com)/spec/v1\r?$",
-        "-e",
-        "^oid sha256:[0-9a-f]{64}\r?$",
-        "-e",
-        "^size [0-9]+\r?$",
-        tree,
-        "--",
-      ],
-      { allowNonZeroExit: true },
+      ["ls-tree", "-r", "-l", "-z", "--full-tree", tree],
+      (entry) => {
+        const tab = entry.indexOf("\t");
+        if (tab === -1) return;
+        const [, type, oid, size] = entry.slice(0, tab).split(/ +/);
+        if (type === "blob" && oid !== undefined && Number(size) < LFS_POINTER_MAX_BYTES) {
+          candidates.add(oid);
+        }
+      },
     );
-    if (lfs.exitCode !== 1) {
-      return yield* new HandoffGitStepError({
-        step: "grep",
-        detail:
-          lfs.exitCode === 0
-            ? "Thread moves do not support repositories with Git LFS files."
-            : "The checkout could not be checked for Git LFS files.",
-      });
+    const blobs = [...candidates];
+    for (let start = 0; start < blobs.length; start += LFS_GREP_BATCH) {
+      const lfs = yield* git(
+        repoRoot,
+        [
+          "grep",
+          "--quiet",
+          "--all-match",
+          "--extended-regexp",
+          "-e",
+          "^version https://(git-lfs[.]github[.]com|hawser[.]github[.]com)/spec/v1\r?$",
+          "-e",
+          "^oid sha256:[0-9a-f]{64}\r?$",
+          "-e",
+          "^size [0-9]+\r?$",
+          ...blobs.slice(start, start + LFS_GREP_BATCH),
+          "--",
+        ],
+        { allowNonZeroExit: true },
+      );
+      if (lfs.exitCode !== 1) {
+        return yield* new HandoffGitStepError({
+          step: "grep",
+          detail:
+            lfs.exitCode === 0
+              ? "Thread moves do not support repositories with Git LFS files."
+              : "The checkout could not be checked for Git LFS files.",
+        });
+      }
     }
   });
 
