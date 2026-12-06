@@ -402,6 +402,27 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
   },
 );
 
+/** Names the engine's conversation after the thread. */
+export const postContextAgentSessionTitle = Effect.fn("contextAgent.postSessionTitle")(function* (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  sessionId: string,
+  title: string,
+) {
+  yield* Effect.scoped(
+    httpClient
+      .execute(
+        HttpClientRequest.post(
+          `${normalizeAppUrl(appUrl)}/api/sessions/${encodeURIComponent(sessionId)}`,
+        ).pipe(HttpClientRequest.bodyJsonUnsafe({ _tag: "Rename", title })),
+      )
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.text),
+      ),
+  ).pipe(Effect.timeout(REQUEST_TIMEOUT));
+});
+
 /** Applies a session's model selection on the engine side. */
 export const postContextAgentSessionModel = Effect.fn("contextAgent.postSessionModel")(function* (
   httpClient: HttpClient.HttpClient,

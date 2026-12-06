@@ -47,6 +47,7 @@ import {
 } from "./acpSupport.ts";
 import {
   postContextAgentSessionModel,
+  postContextAgentSessionTitle,
   type ContextAgentEngineCatalog,
   type ContextAgentSessionModel,
 } from "./status.ts";
@@ -175,6 +176,23 @@ function makeContextAgentAcpAdapterFlavor(
     // The engine's Goal outlives the prompt that set it; the bridge reports how it stands.
     supportsNativeGoals: Effect.succeed(true),
     readGoal: contextAgentReportedGoal,
+    // A thread renamed in T3 renames the engine's conversation, which its own pages show.
+    applyThreadTitle: ({ sessionId, title }) =>
+      postContextAgentSessionTitle(
+        options.httpClient,
+        options.settings.appUrl,
+        sessionId,
+        title,
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new EffectAcpErrors.AcpRequestError({
+              code: -32603,
+              errorMessage: "The context-agent app did not accept the title.",
+              cause,
+            }),
+        ),
+      ),
     // The engine starts runs by itself (the board calls the planner, a notification wakes the
     // conversation) and the bridge sends them outside a prompt; each shows as a turn of its own.
     enablePostSettleContinuation: true,
