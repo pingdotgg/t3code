@@ -104,11 +104,10 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing for a platform-managed environment, which the host
-     * owns. `adopt` is the `relayGeneration` of a T3 Connect listing: it also changes nothing for an
-     * environment that is saved or was removed on this device, or after a later sign-out cleanup.
-     * `knownAddressOnly` fails like `assertKnownAddress`. Every route of the environment takes the
-     * registration's label, the name its server reported.
+     * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
+     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
+     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
+     * route takes the registration's label, the name its server reported.
      */
     readonly register: (
       registration: ConnectionRegistration,
