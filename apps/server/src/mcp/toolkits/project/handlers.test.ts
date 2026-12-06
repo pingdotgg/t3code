@@ -81,7 +81,7 @@ const clientLaunchHarness = (input: {
       capabilities: { repositoryIdentity: false },
     },
     settings: {
-      fallbackModelSelection: input.fallbackModel ?? null,
+      fallbackModelSelections: input.fallbackModel ? [input.fallbackModel] : [],
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
       ...(input.defaultRuntimeMode === undefined
         ? {}

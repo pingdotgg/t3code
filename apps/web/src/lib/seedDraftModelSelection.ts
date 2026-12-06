@@ -26,7 +26,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
       (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
         ? null
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
-    fallbackSelection: settings?.fallbackModelSelection ?? null,
+    fallbackSelections: settings?.fallbackModelSelections ?? [],
     providers,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,

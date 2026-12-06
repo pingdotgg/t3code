@@ -198,6 +198,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("reads a single saved fallback model as the first of the list", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const fallback = {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-fable-5-1",
+      };
+      yield* fs.writeFileString(
+        config.settingsPath,
+        `{"fallbackModelSelection":${JSON.stringify(fallback)}}`,
+      );
+
+      assert.deepEqual((yield* service.getSettings).fallbackModelSelections, [fallback]);
+
+      yield* service.updateSettings({ defaultRuntimeMode: "full-access" });
+      const persisted = yield* fs.readFileString(config.settingsPath);
+      assert.notInclude(persisted, '"fallbackModelSelection":');
+      assert.include(persisted, '"fallbackModelSelections"');
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("stores no secret provider of an unloaded kind or with a config its kind rejects", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
