@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
+import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const IMPORT_EVENT_PREFIX = "thread-import:v1";
@@ -88,6 +89,10 @@ export class ThreadImportService extends Context.Service<
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
+    /** Whether an earlier import of `source` already created its thread here. */
+    readonly landed: (
+      source: OrchestratorMcpThreadImportInput["source"],
+    ) => Effect.Effect<boolean, Orchestrator.OrchestratorV2Error>;
   }
 >()("t3/orchestration-v2/ThreadImportService") {}
 
@@ -278,7 +283,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  return ThreadImportService.of({ importThread });
+  const landed: ThreadImportService["Service"]["landed"] = (source) =>
+    importedThreadId(source).pipe(
+      Effect.flatMap((threadId) => threads.getThreadShell(threadId)),
+      Effect.map((shell) => shell !== null),
+    );
+
+  return ThreadImportService.of({ importThread, landed });
 });
 
 export const layer = Layer.effect(ThreadImportService, make);

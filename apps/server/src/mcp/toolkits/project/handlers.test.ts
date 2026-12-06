@@ -718,6 +718,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     ]);
 
     const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      landed: () => Effect.succeed(false),
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
         return Effect.succeed({

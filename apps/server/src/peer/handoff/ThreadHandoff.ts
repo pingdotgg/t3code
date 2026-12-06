@@ -113,6 +113,12 @@ const STILL_FENCED =
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them.";
 
+const ACCESS_REFUSALS: ReadonlySet<OrchestratorMcpFailure["code"]> = new Set([
+  "capability_denied",
+  "runtime_mode_escalation_denied",
+  "interaction_mode_escalation_denied",
+]);
+
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
 
@@ -449,22 +455,20 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       }
-      // The import is idempotent: a try that landed earlier answers with that thread. So a
-      // refusal is the other side's answer for this move, and ends it even when an earlier
-      // try's reply was lost; only a lost reply (`orchestration_error`) leaves it uncertain.
+      // A retry of an import that landed answers with that thread, so any other answer means
+      // nothing landed there. Access is checked before that lookup, so an access refusal after
+      // an unanswered try still leaves the move uncertain.
+      const refused = (failure: OrchestratorMcpFailure) => {
+        if (!ACCESS_REFUSALS.has(failure.code)) uncertain = false;
+        return fromRemote(failure);
+      };
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
-      if (reply.failure.code !== "orchestration_error") {
-        uncertain = false;
-        return yield* fromRemote(reply.failure);
-      }
+      if (reply.failure.code !== "orchestration_error") return yield* refused(reply.failure);
       uncertain = true;
       const again = yield* Effect.result(importThere);
       if (again._tag === "Success") return again.success;
-      if (again.failure.code !== "orchestration_error") {
-        uncertain = false;
-        return yield* fromRemote(again.failure);
-      }
+      if (again.failure.code !== "orchestration_error") return yield* refused(again.failure);
       return yield* fromRemote(reply.failure);
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
