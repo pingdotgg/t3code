@@ -13169,7 +13169,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             statement.includes("orchestration_v2_projection_messages_latest_user_idx"),
         );
         assert.isDefined(prunedMessagesQuery);
-        assert.isBelow((prunedMessagesQuery!.match(/\bUNION\b/g) ?? []).length, 20);
+        assert.isAtMost((prunedMessagesQuery!.match(/\bUNION\b/g) ?? []).length + 1, 9);
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${prunedMessagesQuery}`,
         )).map((row) => row.detail);

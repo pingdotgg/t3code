@@ -785,7 +785,32 @@ describe("threadHistoryMerge", () => {
     const mergedItems = mergeOlderHistoryIntoProjection(withBgCmd, olderPage);
     expect(mergedItems.messages).toBe(withBgCmd.messages);
 
-    const merged = mergeRestoredHistoryMessagesIntoProjection(mergedItems, olderPage);
+    // Simulate a returned authoritative page.messages record for early1Id merged before fallback
+    // restoration, proving strict precedence: live messages -> returned records -> inferred fallback.
+    const authoritativeEarly1: OrchestrationV2ConversationMessage = {
+      id: early1Id,
+      threadId: v2ThreadId,
+      runId: activeRunId,
+      nodeId: null,
+      role: "assistant",
+      text: "Authoritative early step 1",
+      attachments: [],
+      streaming: false,
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: t3,
+      updatedAt: t3,
+    };
+    const withReturnedRecords: OrchestrationV2ThreadProjection = {
+      ...mergedItems,
+      messages: [
+        ...mergedItems.messages.slice(0, 3),
+        authoritativeEarly1,
+        ...mergedItems.messages.slice(3),
+      ],
+    };
+
+    const merged = mergeRestoredHistoryMessagesIntoProjection(withReturnedRecords, olderPage);
     expect(merged.messages.map((message) => message.id)).toEqual([
       promptId,
       bgAssistantId,
@@ -796,7 +821,7 @@ describe("threadHistoryMerge", () => {
     ]);
     expect(merged.messages.find((m) => m.id === delegatedId)).toBe(retainedMessages[2]);
     expect(merged.messages.find((m) => m.id === promptId)?.workflowScript).toBe(true);
-    expect(merged.messages.find((m) => m.id === early1Id)?.text).toBe("Early step 1");
+    expect(merged.messages.find((m) => m.id === early1Id)).toBe(authoritativeEarly1);
     expect(merged.messages.find((m) => m.id === early2Id)?.text).toBe("Early step 2");
     expect(merged.providerThreads[0]?.pendingBackgroundTasks).toEqual([
       { kind: "command", taskId: "bg_task_1", runId: bgRunId },
