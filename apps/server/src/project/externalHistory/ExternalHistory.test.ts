@@ -233,9 +233,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
           "codex",
           "pi",
         ]);
-        expect(catalog.unsupported.find((source) => source.provider === "grok")?.reason).toContain(
-          "readable format",
-        );
+        expect(
+          catalog.unsupported.find((source) => source.provider === "cursor")?.reason,
+        ).toContain("readable format");
         const legacy = yield* service.query({ operation: "sources" });
         expect(
           legacy.operation === "sources" && legacy.sources.map((source) => source.kind),
