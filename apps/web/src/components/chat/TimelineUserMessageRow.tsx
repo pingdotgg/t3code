@@ -22,13 +22,14 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type ReactNode } from "react";
+import { memo, use, useState, type ComponentProps, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
 } from "../../session-logic";
 import {
   type ChatFileAttachment,
+  type ChatImageAttachment,
   isFileAttachment,
   isImageAttachment,
   isVideoAttachment,
@@ -190,6 +191,44 @@ function UserFileCard({
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * A sent image's URL can stop working after it rendered: its local blob preview may be released
+ * early, or its signed URL may expire. The server still has the file, so mint a fresh URL once.
+ */
+function UserMessageImage({
+  image,
+  onRecovered,
+  ...props
+}: Omit<ComponentProps<typeof AttachmentImage>, "name" | "mimeType" | "src" | "alt"> & {
+  readonly image: ChatImageAttachment;
+  readonly onRecovered: (url: string) => void;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const refresh = useAssetUrlRefresh(ctx.activeThreadEnvironmentId, {
+    _tag: "attachment",
+    attachmentId: image.id,
+  });
+  const [recovering, setRecovering] = useState(false);
+  return (
+    <AttachmentImage
+      {...props}
+      name={image.name}
+      mimeType={image.mimeType}
+      src={image.previewUrl}
+      alt={image.name}
+      onError={() => {
+        if (recovering) return;
+        setRecovering(true);
+        void refresh()
+          .then((url) => {
+            if (url) onRecovered(url);
+          })
+          .catch(() => undefined);
+      }}
+    />
   );
 }
 
@@ -527,8 +566,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       return url ? [[resource.attachmentId, url] as const] : [];
     }),
   );
-  const messageWithPreviews = projectPreviews(row.message, (attachment) =>
-    previewUrlsById.get(attachment.id),
+  const [recoveredUrls, setRecoveredUrls] = useState<Readonly<Record<string, string>>>({});
+  const messageWithPreviews = projectPreviews(
+    row.message,
+    (attachment) => recoveredUrls[attachment.id] ?? previewUrlsById.get(attachment.id),
   );
   const userImages = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
   const userFiles = (row.message.attachments ?? []).filter(isFileAttachment);
@@ -851,11 +892,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 }}
               >
                 {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
-                <AttachmentImage
-                  name={image.name}
-                  mimeType={image.mimeType}
-                  src={image.previewUrl}
-                  alt={image.name}
+                <UserMessageImage
+                  image={image}
+                  onRecovered={(url) =>
+                    setRecoveredUrls((current) => ({ ...current, [image.id]: url }))
+                  }
                   decoding="async"
                   loading="lazy"
                   className={cn(
