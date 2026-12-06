@@ -358,7 +358,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const sharedTooltip = useSharedTooltip({
     render: () => tooltipContent,
     contentKey: `${iconPath}\u0000${targetPath}`,
-    variant: "code",
+    variant: "path",
   });
   const chip = hasPrimaryAction ? (
     <ContextChip
@@ -428,7 +428,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     <SharedTooltipTrigger
       render={chip}
       label={tooltipContent}
-      variant="code"
+      variant="path"
       className="pointer-events-auto"
     />
   );
