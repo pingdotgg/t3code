@@ -145,6 +145,7 @@ function makeFakeBrowserWindow() {
   return {
     window: window as unknown as Electron.BrowserWindow,
     close: window.close,
+    isVisible: window.isVisible,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
     isDestroyed: window.isDestroyed,
@@ -693,6 +694,7 @@ describe("DesktopWindow", () => {
         yield* Effect.yieldNow;
         revealed.length = 0;
 
+        fake.isVisible.mockReturnValue(false);
         yield* windows.hostAgentTabs;
         yield* windows.hostAgentTabs;
         fake.windowListeners.get("ready-to-show")?.();
@@ -703,6 +705,15 @@ describe("DesktopWindow", () => {
         assert.equal(fake.close.mock.calls.length, 1);
         fake.windowListeners.get("closed")?.();
         yield* Effect.yieldNow;
+
+        // Shown directly (a notification click) rather than through activate.
+        yield* windows.hostAgentTabs;
+        fake.isVisible.mockReturnValue(true);
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 1);
+        fake.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+        fake.isVisible.mockReturnValue(false);
 
         yield* windows.hostAgentTabs;
         fake.windowListeners.get("ready-to-show")?.();

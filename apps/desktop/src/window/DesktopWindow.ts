@@ -1248,7 +1248,8 @@ export const make = Effect.gen(function* () {
   const agentTabsIdle = Effect.sync(() => {
     const window = agentTabsWindow;
     agentTabsWindow = null;
-    if (window !== null && !window.isDestroyed()) window.close();
+    // Some paths (notification clicks, auth resume) show the window without going through revealMain.
+    if (window !== null && !window.isDestroyed() && !window.isVisible()) window.close();
   }).pipe(Effect.withSpan("desktop.window.agentTabsIdle"));
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>
