@@ -138,6 +138,8 @@ export type ProviderUsageReader<Config, R> =
           readonly dir: string;
           readonly fileName?: string;
           readonly refreshing?: true;
+          /** Discovered inside a CLIProxyAPI data dir rather than configured as a provider home. */
+          readonly cliproxy?: true;
         }>,
         never,
         R
