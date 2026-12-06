@@ -526,7 +526,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         process.cwd(),
       ).pipe(withSpawner);
       expect(broken).toMatchObject({
-        installed: false,
+        installed: true,
         status: "error",
         message: "The Vibe app server exited while starting. Reinstalling Mistral Vibe may fix it.",
       });

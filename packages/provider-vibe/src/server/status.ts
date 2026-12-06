@@ -239,12 +239,12 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
 ): Effect.fn.Return<VibeProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
   let version: string | null = null;
   const fallbackModels = fallbackModelsFor(settings);
-  const fallback = (message: string): VibeProbeResult => ({
+  const fallback = (message: string, installed = true): VibeProbeResult => ({
     version,
     auth: cachedAccount?.auth ?? { status: "unknown" },
     usageLimits: cachedAccount?.usageLimits,
     models: fallbackModels,
-    installed: version !== null,
+    installed,
     message,
   });
   return yield* Effect.scoped(
@@ -275,17 +275,18 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
     ),
     Effect.catchCause((cause) => {
       const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-      const unconnected = version === null ? failure : undefined;
-      const message =
-        unconnected?._tag === "VibeAppServerProtocolError" &&
-        isCommandMissingCause(unconnected.cause)
-          ? `Mistral Vibe (\`${settings.binaryPath || VIBE_DEFAULT_BINARY}\`) is not installed or not on PATH.`
-          : unconnected?._tag === "VibeAppServerRequestError" && unconnected.code === "terminated"
-            ? "The Vibe app server exited while starting. Reinstalling Mistral Vibe may fix it."
-            : "Vibe app server probe failed.";
+      const missing =
+        failure?._tag === "VibeAppServerProtocolError" && isCommandMissingCause(failure.cause);
+      const message = missing
+        ? `Mistral Vibe (\`${settings.binaryPath || VIBE_DEFAULT_BINARY}\`) is not installed or not on PATH.`
+        : version === null &&
+            failure?._tag === "VibeAppServerRequestError" &&
+            failure.code === "terminated"
+          ? "The Vibe app server exited while starting. Reinstalling Mistral Vibe may fix it."
+          : "Vibe app server probe failed.";
       return Effect.logWarning("Vibe app server probe failed").pipe(
         Effect.annotateLogs({ failure: failure?._tag ?? "unexpected" }),
-        Effect.map(() => fallback(message)),
+        Effect.map(() => fallback(message, !missing)),
       );
     }),
   );
@@ -315,8 +316,8 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
     probe: {
       installed: probe.installed,
       version: probe.version,
-      // Only a live session can check sign-in. Keep Vibe selectable so it can open that session.
-      status: !probe.installed ? "error" : probe.message ? "warning" : "ready",
+      // Only a live session can check sign-in, so Vibe stays selectable once its handshake completes.
+      status: probe.version === null ? "error" : probe.message ? "warning" : "ready",
       auth: probe.auth,
       ...(probe.message ? { message: probe.message } : {}),
       ...(probe.usageLimits ? { usageLimits: probe.usageLimits } : {}),
