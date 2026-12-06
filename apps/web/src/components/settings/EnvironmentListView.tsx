@@ -303,9 +303,10 @@ function StatusLabel({ item, className }: ItemProps & { className?: string }) {
 
 const dash = <span className="text-muted-foreground/60">–</span>;
 
-// Rows and the column header share one template so every column lines up.
+// Rows and the column header share one template so every column lines up. The column before the
+// chevron holds the on/off switch.
 const GRID =
-  "grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,.8fr)_0.875rem] @min-[30rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,.85fr)_0.875rem] @min-[36rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)_minmax(0,1.13fr)_minmax(0,1.1fr)_minmax(0,.9fr)_0.875rem] @min-[42rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.09fr)_minmax(0,1.01fr)_minmax(0,1.03fr)_minmax(0,.88fr)_0.875rem] @min-[49rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1.05fr)_minmax(0,1.16fr)_minmax(0,1.05fr)_minmax(0,1.1fr)_minmax(0,.74fr)_minmax(0,.91fr)_0.875rem] @min-[54rem]/table:grid-cols-[minmax(0,1.65fr)_minmax(0,1.03fr)_minmax(0,1.19fr)_minmax(0,1.17fr)_minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,.8fr)_minmax(0,.91fr)_0.875rem]";
+  "grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,.8fr)_2rem_0.875rem] @min-[30rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,.85fr)_2rem_0.875rem] @min-[36rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)_minmax(0,1.13fr)_minmax(0,1.1fr)_minmax(0,.9fr)_2rem_0.875rem] @min-[42rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.09fr)_minmax(0,1.01fr)_minmax(0,1.03fr)_minmax(0,.88fr)_2rem_0.875rem] @min-[49rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1.05fr)_minmax(0,1.16fr)_minmax(0,1.05fr)_minmax(0,1.1fr)_minmax(0,.74fr)_minmax(0,.91fr)_2rem_0.875rem] @min-[54rem]/table:grid-cols-[minmax(0,1.65fr)_minmax(0,1.03fr)_minmax(0,1.19fr)_minmax(0,1.17fr)_minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,.8fr)_minmax(0,.91fr)_2rem_0.875rem]";
 const SHOWN = {
   net: "hidden @min-[36rem]/table:flex",
   cpu: "hidden @min-[42rem]/table:flex",
@@ -409,19 +410,26 @@ export function GroupBand({
         {active}
         <span className="text-muted-foreground">/ {threads}</span>
       </SharedTooltipTrigger>
+      {/* Keeps the totals over the Threads column, clear of the switch column. */}
+      <span aria-hidden className="w-8 shrink-0" />
       <ChevronRightIcon aria-hidden className={cn("size-3.5 shrink-0", open && "rotate-90")} />
     </button>
   );
 }
 
-/** One machine. Its picture, when it has one, fades in behind the name. */
+/**
+ * One machine. Its picture, when it has one, fades in behind the name. `power` is the on/off
+ * switch: it sits over the row, because a button cannot hold another control.
+ */
 export function FleetRow({
   item,
   wallpaper,
+  power,
   expanded,
   onToggle,
 }: ItemProps & {
   wallpaper: string | null;
+  power?: ReactNode;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -442,7 +450,7 @@ export function FleetRow({
   ]
     .filter(Boolean)
     .join(" · ");
-  return (
+  const row = (
     <button
       type="button"
       aria-expanded={expanded}
@@ -570,11 +578,22 @@ export function FleetRow({
           </>
         )}
       </span>
+      <span aria-hidden />
       <ChevronRightIcon
         aria-hidden
         className={cn("size-3.5 justify-self-end text-muted-foreground", expanded && "rotate-90")}
       />
     </button>
+  );
+  return (
+    <div className="relative">
+      {row}
+      {power ? (
+        <span className="absolute inset-y-0 right-9 flex w-8 items-center justify-center">
+          {power}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -635,10 +654,15 @@ export function EnvironmentDetail({
         <div className="mt-2">{wallpaperControls}</div>
       </div>
       <div className="grid min-w-0 gap-1.5 text-muted-foreground">
-        <h3 className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-base font-medium text-foreground">
-          <span className="truncate">{item.label}</span>
-          <StatusLabel item={item} />
-        </h3>
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 text-base font-medium text-foreground">
+            <span className="truncate">{item.label}</span>
+            <StatusLabel item={item} />
+          </h3>
+          {row?.children ? (
+            <span className="flex shrink-0 items-center gap-1">{row.children}</span>
+          ) : null}
+        </div>
         <p>{facts.filter(Boolean).join(" · ")}</p>
         <p className="tabular-nums">{load.filter(Boolean).join(" · ") || item.statusText}</p>
         {item.latestThread === null ? null : (
@@ -655,13 +679,8 @@ export function EnvironmentDetail({
         {row?.below}
       </div>
       <div className="grid min-w-0 gap-2.5">
-        {row?.children ? (
-          <div className="flex items-center justify-between gap-2">
-            <span>{gt({ context: "label of the switch that connects a machine" })`Connected`}</span>
-            <span className="flex shrink-0 items-center gap-1">{row.children}</span>
-          </div>
-        ) : (
-          // A saved machine has its pin button in the controls above. This machine has no controls.
+        {row ? null : (
+          // A saved machine has its pin button on the title line. This machine has no controls.
           <label className="flex items-center justify-between gap-2">
             <span>
               {gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}

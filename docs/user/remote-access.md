@@ -95,7 +95,7 @@ In the web or desktop app, go to **Settings → Environments → List**. Each ma
 
 Use **Sort and group** to group machines by type, by network, or by availability. **Network** uses the connection in use, so a nearby machine reached through Tailscale counts as remote. Pinned machines stay first in each group, whatever the sort. Sort by **Total RAM** to find the largest machine. A machine that is offline keeps the memory size from its last connection.
 
-Open a machine and turn on **Always online** for machines that must stay up. If one of them disconnects, it shows **Unreachable** instead of **Offline**. This setting stays on this device and does not change the machine's sleep settings.
+Use the switch on a machine's row to switch it off or on. Open a machine and turn on **Always online** for machines that must stay up. If one of them disconnects, it shows **Unreachable** instead of **Offline**. This setting stays on this device and does not change the machine's sleep settings.
 
 To recognize a machine by its background, open it and choose **Use desktop wallpaper**. This needs file access and a supported desktop on the host. T3 Code saves a thumbnail on this device. Import it again after a wallpaper change, use **Choose image** for a different picture, or select **Remove image** to clear it. The list shows the picture behind the machine's name.
 
@@ -133,7 +133,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t3 pair`, `t3 auth pairing create`, or `t3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Deregister from T3 Connect**: In **Settings → Environments**, open the machine's menu, select **Remove…**, then **Remove from T3 Connect too**. You can also open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only

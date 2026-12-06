@@ -37,6 +37,7 @@ import {
 import type { EnvironmentRow } from "./EnvironmentRow";
 import { clearEnvironmentWallpaper, useEnvironmentWallpaper } from "./EnvironmentWallpaper";
 import {
+  EnvironmentSwitch,
   savedBackendStatus,
   SavedBackendListRow,
   type SavedBackendListRowProps,
@@ -418,7 +419,21 @@ function Entry({
   const { wallpaper, controls } = useEnvironmentWallpaper(item.id);
   return (
     <div className="border-b border-border/50">
-      <FleetRow item={item} wallpaper={wallpaper} expanded={open} onToggle={onToggle} />
+      <FleetRow
+        item={item}
+        wallpaper={wallpaper}
+        expanded={open}
+        onToggle={onToggle}
+        power={
+          item.local ? null : (
+            <EnvironmentSwitch
+              environment={item.environment}
+              removing={actions.removingEnvironmentId === item.id}
+              onSetEnabled={actions.onSetEnabled}
+            />
+          )
+        }
+      />
       {open ? (
         <Detail
           item={item}

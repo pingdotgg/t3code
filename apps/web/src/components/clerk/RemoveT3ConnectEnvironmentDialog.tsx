@@ -1,9 +1,22 @@
-import { Discovery } from "@t3tools/client-runtime/relay";
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { Discovery, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
+import {
+  deregisterManagedRelayEnvironmentCommand,
+  refreshManagedTunnelUsage,
+} from "../../cloud/managedRelayState";
+import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { useRelayEnvironmentDiscovery } from "../../state/environments";
+import { relayEnvironmentDiscovery } from "../../state/relay";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -14,8 +27,14 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import { stackedThreadToast } from "../ui/toastHelpers";
 import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
 
+/**
+ * Removes a T3 Connect environment from this device. When the signed-in account still holds it,
+ * the dialog can also remove it from the account, so nobody needs the account page for that.
+ */
 export function RemoveT3ConnectEnvironmentDialog({
   environmentLabel,
   environmentId,
@@ -29,6 +48,15 @@ export function RemoveT3ConnectEnvironmentDialog({
 }) {
   const accountPage = useT3ConnectAccountPage();
   const gt = useGT();
+  const m = useMessages();
+  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
+  const deregister = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
+    reportFailure: false,
+  });
+  const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
+    reportFailure: false,
+  });
+  const [deregistering, setDeregistering] = useState(false);
   const discovery = useRelayEnvironmentDiscovery();
   const registration = environmentId
     ? Discovery.relayEnvironmentRegistration(discovery, environmentId)
@@ -40,6 +68,32 @@ export function RemoveT3ConnectEnvironmentDialog({
   ) {
     setShown({ label: environmentLabel, registration });
   }
+  const onAccount = shown.registration === "registered" && accountId !== null;
+  // The account goes first: if that fails, the machine stays here and the user can try again.
+  const removeEverywhere = async () => {
+    if (!environmentId || !accountId) return;
+    setDeregistering(true);
+    const result = await deregister({ accountId, environmentId });
+    setDeregistering(false);
+    if (result._tag === "Success") {
+      refreshManagedTunnelUsage();
+      void refreshDiscovery();
+      onConfirm();
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const cause = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not deregister server`,
+        description:
+          relayFailureReason(cause) ??
+          thrownErrorMessage(cause, m) ??
+          gt`Could not deregister the server.`,
+      }),
+    );
+  };
   const openAccountPage = accountPage.open;
   const accountPageLink = openAccountPage ? (
     <InlineButton
@@ -65,15 +119,27 @@ export function RemoveT3ConnectEnvironmentDialog({
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              <T>
-                Remove <Var>{shown.label}</Var> from this device?
-              </T>
+              {onAccount ? (
+                <T>
+                  Remove <Var>{shown.label}</Var>?
+                </T>
+              ) : (
+                <T>
+                  Remove <Var>{shown.label}</Var> from this device?
+                </T>
+              )}
             </AlertDialogTitle>
             <AlertDialogDescription>
               <T>This forgets its pairing, credentials, and cached threads here.</T>
             </AlertDialogDescription>
             <AlertDialogDescription>
-              {shown.registration === "registered" ? (
+              {onAccount ? (
+                <T>
+                  It stays on your T3 Connect account unless you remove it there too. That revokes
+                  T3 Connect access for every device, removes its managed tunnel, and frees its host
+                  space.
+                </T>
+              ) : shown.registration === "registered" ? (
                 <T>
                   It stays on your T3 Connect account and keeps its host space. Deregister it in{" "}
                   <Var>{accountPageLink}</Var> to free it.
@@ -92,9 +158,22 @@ export function RemoveT3ConnectEnvironmentDialog({
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button variant="destructive" onClick={onConfirm}>
+            <Button
+              variant={onAccount ? "destructive-outline" : "destructive"}
+              disabled={deregistering}
+              onClick={onConfirm}
+            >
               <T>Remove from this device</T>
             </Button>
+            {onAccount ? (
+              <Button
+                variant="destructive"
+                disabled={deregistering}
+                onClick={() => void removeEverywhere()}
+              >
+                {deregistering ? gt`Removing…` : gt`Remove from T3 Connect too`}
+              </Button>
+            ) : null}
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
