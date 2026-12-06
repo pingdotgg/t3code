@@ -305,6 +305,13 @@ export function readAloudSpeech(
     if (spokenStart !== null && sourceStart !== undefined && sourceEnd !== undefined)
       blocks.push({ spokenStart, spokenEnd: text.length, sourceStart, sourceEnd });
   };
+  // Words said for a chip the reply shows otherwise, so cues leave them out.
+  const sayInstead = (value: string, node: Positioned) => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start !== undefined && end !== undefined) named.push({ start, end });
+    return spread(value, node);
+  };
   const inline = (node: RootContent): Run => {
     if (node.type === "break") return added("\n");
     if (node.type === "html" || node.type === "image" || node.type === "imageReference")
@@ -314,7 +321,7 @@ export function readAloudSpeech(
     if (node.type === "inlineCode") {
       const path = inlineCodeFilePathCandidate(node.value);
       const file = path ? spokenFile(path) : undefined;
-      if (file) return spread(file, node);
+      if (file) return sayInstead(file, node);
     }
     if (node.type === "link") {
       const label = nodeText(node);
