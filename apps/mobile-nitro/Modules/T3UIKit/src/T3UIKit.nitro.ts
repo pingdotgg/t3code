@@ -253,6 +253,12 @@ export declare class T3UIKit extends HybridObject {
   rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer>;
 
   /**
+   * A video's first frame as JPEG bytes, at most `maxEdge` pixels on its longer edge, for an inline
+   * player's poster. Takes a signed HTTP(S) or `file://` URL; rejects when no frame can be read.
+   */
+  videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer>;
+
+  /**
    * Selects UTF-16 offsets `start`..`end` in the focused text input (a caret when equal).
    * Nitro UI's TextInput keeps its selection across `setText`, so an insertion moves it here.
    */

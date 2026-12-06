@@ -967,6 +967,36 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       ArrayBuffer.copy(ByteBuffer.wrap(png))
     }
 
+  override fun videoPoster(url: String, maxEdge: Double): Promise<ArrayBuffer> =
+    Promise.async {
+      val jpeg = withContext(Dispatchers.IO) {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+          if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
+          else retriever.setDataSource(url, HashMap())
+          val frame = retriever.getFrameAtTime(0) ?: error("The video has no frame to show.")
+          val scale = minOf(1.0, maxEdge / maxOf(frame.width, frame.height))
+          val poster =
+            if (scale < 1.0) {
+              android.graphics.Bitmap.createScaledBitmap(
+                frame,
+                maxOf(1, (frame.width * scale).toInt()),
+                maxOf(1, (frame.height * scale).toInt()),
+                true,
+              )
+            } else {
+              frame
+            }
+          java.io.ByteArrayOutputStream().also {
+            poster.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it)
+          }.toByteArray()
+        } finally {
+          retriever.release()
+        }
+      }
+      ArrayBuffer.copy(ByteBuffer.wrap(jpeg))
+    }
+
   override fun setFocusedTextSelection(start: Double, end: Double) {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
