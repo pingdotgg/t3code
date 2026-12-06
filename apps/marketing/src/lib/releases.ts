@@ -51,15 +51,27 @@ async function fetchNightly(): Promise<Release> {
   return nightly;
 }
 
+const revalidatedChannels = new Set<ReleaseChannel>();
+
+function pageWasReloaded() {
+  return performance
+    .getEntriesByType("navigation")
+    .some((entry) => "type" in entry && entry.type === "reload");
+}
+
 export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Promise<Release> {
   const key = cacheKey(channel);
   let cached: string | null = null;
-  try {
-    cached = sessionStorage.getItem(key);
-  } catch {}
+  // A reload asks for fresh data, so skip the tab's cache once per channel in that document.
+  if (revalidatedChannels.has(channel) || !pageWasReloaded()) {
+    try {
+      cached = sessionStorage.getItem(key);
+    } catch {}
+  }
   if (cached) return JSON.parse(cached);
 
   const data = channel === "nightly" ? await fetchNightly() : await fetchStable();
+  revalidatedChannels.add(channel);
 
   if (data?.assets) {
     try {
