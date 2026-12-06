@@ -57,7 +57,9 @@ orchestrator never calls them; each adapter does and picks its own channel.
 | Pi | a generated Pi extension hooking `before_agent_start` | `packages/provider-pi/src/server/mcpExtensionSource.ts`; does not call `buildRuntimeInstructions` |
 
 Each provider also reads its own files from the thread's cwd and home (CLAUDE.md,
-AGENTS.md, skills folders); T3 does not manage those.
+AGENTS.md, skills folders); T3 does not manage those. What each provider reads on
+its own (rules, skills, hooks, memory) is tabled in
+[codeguard notes/agent-providers.md](https://github.com/tieo/codeguard/blob/main/notes/agent-providers.md).
 
 ## Extension points that need no core change
 
@@ -134,5 +136,6 @@ The existing per-turn `appContext` channel (`RunExecutionService.ts`, filled fro
 as quoted user-level context, not as instructions, and Cursor, OpenCode, Pi and Muse
 ignore it.
 
-Where the memory text itself lives (a project setting, a file in the repo, a store of
-its own) is a separate decision.
+Claude Code, Muse and Qwen Code already keep memory as a `MEMORY.md` index plus one
+file per memory, so the text handed to each thread is that index. Where the store
+lives is a separate decision.
