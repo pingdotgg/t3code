@@ -162,6 +162,9 @@ export const make = Effect.gen(function* () {
             endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
           }
         : {}),
+      ...(config.kind === "http" && url && /^https?:$/.test(url.protocol)
+        ? { endpoint: `${url.origin}${url.pathname.replace(/\/*$/, "")}` }
+        : {}),
       checkedAt,
     } as const;
     const managementKey = yield* readManagementKey(config);
