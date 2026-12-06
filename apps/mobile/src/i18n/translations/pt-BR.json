@@ -11765,6 +11765,7 @@
   "6412eceb5b20f04d": "Mantém os commits e adiciona um commit de merge.",
   "150f968e128f81fd": "Adiciona os commits sem um commit de merge.",
   "f540512317e4ec1a": "Adiciona os commits como estão. Exige que o branch contenha a base.",
+  "08ecaaf616f1b410": "As regras do repositório bloqueiam a mesclagem até que seus requisitos sejam atendidos.",
   "96e36e0333af5535": "Threads concluídas",
   "d640091c26cf252c": "Vídeo",
   "89225c450ff7f5a6": [

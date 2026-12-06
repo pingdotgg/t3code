@@ -14241,6 +14241,7 @@
   "becf3e34a74397c7": "Zugehörigkeit zum Stack konnte nicht geprüft werden",
   "6b9d2b7e175ebfa0": "Zugehörigkeit zum Stack wird geprüft…",
   "d3e7281c3d7f33f1": "Auto-Merge",
+  "08ecaaf616f1b410": "Die Regeln des Repositorys blockieren das Zusammenführen, bis alle Anforderungen erfüllt sind.",
   "d37a348d26551bcc": [
     [
       "term",

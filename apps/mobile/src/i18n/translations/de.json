@@ -11808,6 +11808,7 @@
   "6412eceb5b20f04d": "Die Commits behalten und einen Merge-Commit hinzufügen.",
   "150f968e128f81fd": "Die Commits ohne Merge-Commit hinzufügen.",
   "f540512317e4ec1a": "Die Commits unverändert hinzufügen. Der Branch muss die Basis enthalten.",
+  "08ecaaf616f1b410": "Die Regeln des Repositorys blockieren das Zusammenführen, bis alle Anforderungen erfüllt sind.",
   "96e36e0333af5535": "Erledigte Threads",
   "d640091c26cf252c": "Video",
   "89225c450ff7f5a6": [

@@ -11591,6 +11591,7 @@
   "6412eceb5b20f04d": "Keep the commits and add a merge commit.",
   "150f968e128f81fd": "Add the commits without a merge commit.",
   "f540512317e4ec1a": "Add the commits as they are. Needs the branch to contain the base.",
+  "08ecaaf616f1b410": "The repository's rules block merging until their requirements are met.",
   "96e36e0333af5535": "Settled threads",
   "d640091c26cf252c": "Video",
   "89225c450ff7f5a6": [

@@ -11782,6 +11782,7 @@
   "6412eceb5b20f04d": "Conserva los commits y añade un commit de merge.",
   "150f968e128f81fd": "Añade los commits sin un commit de merge.",
   "f540512317e4ec1a": "Añade los commits tal cual. Requiere que la rama contenga la base.",
+  "08ecaaf616f1b410": "Las reglas del repositorio impiden la fusión hasta que se cumplan sus requisitos.",
   "96e36e0333af5535": "Hilos resueltos",
   "d640091c26cf252c": "Vídeo",
   "89225c450ff7f5a6": [

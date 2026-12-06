@@ -132,6 +132,12 @@ describe("pull request primary control", () => {
       "enable-auto-merge",
     );
   });
+
+  it("offers auto-merge for a merge the host's branch rules block", () => {
+    expect(resolvePullRequestPrimaryControl({ ...open, mergeBlocked: true })).toBe(
+      "enable-auto-merge",
+    );
+  });
 });
 
 describe("review verdicts", () => {
@@ -895,6 +901,11 @@ describe("the compact row's single action slot", () => {
         openDetail({ checks: [check("failure"), check("pending")] }),
       ),
     ).toBe("fix");
+  });
+
+  it("does not offer a merge the host's branch rules block", () => {
+    expect(resolveThreadPanelPullRequestAction(openDetail())).toBe("merge");
+    expect(resolveThreadPanelPullRequestAction(openDetail({ mergeBlocked: true }))).toBeNull();
   });
 });
 
