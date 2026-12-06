@@ -3,7 +3,6 @@ import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { Browser, BrowserContext, CDPSession } from "playwright-core";
 
@@ -93,20 +92,33 @@ const chromeUserAgent = (chrome: Options["chrome"]) => {
     : null;
 };
 
+// Chromium's GREASE brand rotation from components/embedder_support/user_agent_utils.cc.
+const GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"] as const;
+const GREASE_VERSIONS = ["8", "99", "24"] as const;
+
+const greaseBrand = (major: string) => {
+  const seed = Number(major);
+  return {
+    brand: `Not${GREASE_CHARS[seed % GREASE_CHARS.length]}A${GREASE_CHARS[(seed + 1) % GREASE_CHARS.length]}Brand`,
+    version: GREASE_VERSIONS[seed % GREASE_VERSIONS.length]!,
+  };
+};
+
 /** Change user agent and Sec-CH-UA together; sites block mismatches. */
 const chromeIdentity = (
   browser: { readonly product: string; readonly userAgent: string },
-  host: { readonly platform: NodeJS.Platform; readonly arch: string; readonly release: string },
+  host: { readonly platform: NodeJS.Platform; readonly arch: string },
 ) => {
   // A launch that already named Chrome in the user agent still reports the headless product.
   const version = /^(?:Headless)?Chrome\/((\d+)[\d.]*)/.exec(browser.product);
   const fullVersion = version?.[1];
   const major = version?.[2];
   if (!version || !fullVersion || !major) return null;
+  const grease = greaseBrand(major);
   const brands = (names: (version: string) => string) => [
     { brand: "Chromium", version: names(major) },
     { brand: "Google Chrome", version: names(major) },
-    { brand: "Not A(Brand", version: names("99") },
+    { brand: grease.brand, version: names(grease.version) },
   ];
   return {
     userAgent: browser.userAgent.replace(/HeadlessChrome\/[\d.]+/, chromeToken(major)),
@@ -114,7 +126,7 @@ const chromeIdentity = (
       brands: brands((value) => value),
       fullVersionList: brands((value) => (value === major ? fullVersion : `${value}.0.0.0`)),
       platform: UA_PLATFORMS[host.platform] ?? "Unknown",
-      platformVersion: host.platform === "linux" ? host.release : "",
+      platformVersion: "",
       architecture: host.arch.startsWith("arm") ? "arm" : "x86",
       bitness: host.arch.endsWith("64") ? "64" : "32",
       model: "",
@@ -129,7 +141,7 @@ export const presentAsChrome = async (
   host: { readonly platform: NodeJS.Platform; readonly arch: string },
 ) => {
   const browser = await cdp.send("Browser.getVersion");
-  const identity = chromeIdentity(browser, { ...host, release: NodeOS.release() });
+  const identity = chromeIdentity(browser, host);
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
