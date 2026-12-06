@@ -417,7 +417,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           }
           yield* session
             .start()
-            .pipe(Effect.mapError((cause) => failure("verify", message, cause)));
+            .pipe(Effect.mapError((cause) => sessionVerificationFailure(message, cause)));
         });
         if (method.type === "terminal") {
           yield* Scope.close(runtimeScope, Exit.void);

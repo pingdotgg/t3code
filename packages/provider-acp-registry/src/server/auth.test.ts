@@ -173,7 +173,7 @@ const makeHarness = (
                   return yield* new AcpRequestError({
                     method: "session/new",
                     code: -32000,
-                    errorMessage: "Authentication required",
+                    errorMessage: "Authentication required: https://private.example/?token=test",
                   });
                 return {
                   sessionId: "verified",
@@ -415,7 +415,7 @@ it.effect("does not report authentication when post-login verification fails", (
     assert.isTrue(h.killed());
     assert.strictEqual(
       failed.message,
-      "The provider could not create a session after terminal sign-in. Authentication required",
+      "The provider could not create a session after terminal sign-in.",
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -498,10 +498,7 @@ it.effect(
       yield* h.phase("verifying");
       yield* Deferred.succeed(h.verify, undefined);
       const failed = yield* h.phase("failed");
-      assert.strictEqual(
-        failed.message,
-        "The provider could not create a session after sign-in. Authentication required",
-      );
+      assert.strictEqual(failed.message, "The provider could not create a session after sign-in.");
       assert.deepEqual(h.changed, []);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
