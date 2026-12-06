@@ -23,7 +23,7 @@ import type { ModelPreviewKind } from "@t3tools/shared/filePreview";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   CameraIcon,
-  ChevronDownIcon,
+  ContrastIcon,
   Grid3x3Icon,
   MapPinIcon,
   MaximizeIcon,
@@ -48,15 +48,7 @@ import { useComposerSendHeld } from "~/components/chat/preparingComposerImages";
 import { composerTargetKey } from "~/composerDraftStore";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuTrigger,
-} from "~/components/ui/menu";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle } from "~/components/ui/toggle";
@@ -85,7 +77,7 @@ import {
 } from "./modelNotes";
 import { modelStatsLabel } from "./modelStats";
 import { previewErrorText } from "./previewFailureMessages";
-import { ViewerDock } from "./ViewerDock";
+import { ViewerDockBar } from "./ViewerDock";
 
 const SHADING_LABELS = {
   shaded: msg("Shaded"),
@@ -102,14 +94,8 @@ const PRESET_LABELS = {
   top: msg("Top"),
 } as const;
 
-/** Below this width the dock folds Fit into the camera preset menu so it never wraps. */
-const COMPACT_DOCK_MAX_WIDTH = 480;
-/** Narrower than the web's phone-width panel, as beside an open file tree, Capture view keeps
- * only its camera icon. */
-const NARROW_DOCK_MAX_WIDTH = 340;
-/** Below this, as in the default split pane, Send to chat leaves room only for icon-only
- * Annotate and Capture view on one row. */
-const ROOMY_DOCK_MIN_WIDTH = 640;
+/** Below this width the right dock drops text labels so both pills stay on one row. */
+const COMPACT_DOCK_MAX_WIDTH = 420;
 const ORBIT_STEP = Math.PI / 12;
 /** A press that moves farther than this is an orbit, not a pin. */
 const CLICK_SLOP = 4;
@@ -174,8 +160,6 @@ export default function ModelViewer(props: {
   const [grid, setGrid] = useState(true);
   const [preset, setPreset] = useState<ModelViewPreset>("iso");
   const [compact, setCompact] = useState(false);
-  const [narrow, setNarrow] = useState(false);
-  const [roomy, setRoomy] = useState(true);
   const [revision, setRevision] = useState<string | null>(null);
   const [annotating, setAnnotating] = useState(false);
   const [editor, setEditor] = useState<NoteEditor | null>(null);
@@ -323,8 +307,6 @@ export default function ModelViewer(props: {
       const entry = entries.at(-1);
       if (!entry) return;
       setCompact(entry.contentRect.width < COMPACT_DOCK_MAX_WIDTH);
-      setNarrow(entry.contentRect.width < NARROW_DOCK_MAX_WIDTH);
-      setRoomy(entry.contentRect.width >= ROOMY_DOCK_MIN_WIDTH);
     });
   }, []);
 
@@ -488,15 +470,15 @@ export default function ModelViewer(props: {
   };
 
   const fitLabel = gt`Fit model to view`;
+  const shadingLabel = gt`Shading: ${{ shading: messages(SHADING_LABELS[shading]) }}`;
+  const presetLabel = gt`Camera preset: ${{ preset: messages(PRESET_LABELS[preset]) }}`;
   const annotateLabel = gt({
     context: "toggle that places numbered notes on a 3D model",
   })`Annotate`;
   const captureLabel = gt`Capture view`;
-  // The Blender mode switch takes the room Capture view's label needs on a phone.
-  const captureIconOnly =
-    (compact && (entry !== null || narrow || props.dockLead !== undefined)) ||
-    (entry !== null && !roomy);
-  const annotateIconOnly = compact || (entry !== null && !roomy);
+  const sendLabel = gt`Send to chat`;
+  const sendDisabled = !entry || !canSend || editor !== null || capturing || sendHeld;
+  const sendTooltip = entry ? sendLabel : gt`Add a pin or capture a view first`;
   return (
     <div
       ref={rootRef}
@@ -572,125 +554,162 @@ export default function ModelViewer(props: {
           </div>
         )}
         {props.overlay}
-        {scene && !props.hideDock ? (
-          <ViewerDock compact={compact} label={gt`3D view controls`}>
-            {props.dockLead?.(compact)}
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button variant="ghost" size="dock" aria-label={gt`Shading`}>
-                    {messages(SHADING_LABELS[shading])}
-                    <ChevronDownIcon className="size-3 text-muted-foreground" />
-                  </Button>
-                }
-              />
-              <MenuPopup side="top" align="start">
-                <MenuRadioGroup
-                  value={shading}
-                  onValueChange={(value: ModelShading) => changeShading(value)}
-                >
-                  {(Object.keys(SHADING_LABELS) as ModelShading[]).map((value) => (
-                    <MenuRadioItem key={value} value={value} closeOnClick>
-                      {messages(SHADING_LABELS[value])}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-              </MenuPopup>
-            </Menu>
-            <SharedTooltipTrigger
-              label={gt`Floor grid`}
-              render={
-                <Toggle
-                  size="dock"
-                  pressed={grid}
-                  onPressedChange={toggleGrid}
-                  aria-label={gt`Floor grid`}
-                >
-                  <Grid3x3Icon />
-                </Toggle>
-              }
-            />
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button variant="ghost" size="dock" aria-label={gt`Camera preset`}>
-                    {compact ? null : <Rotate3dIcon className="size-3 text-muted-foreground" />}
-                    {messages(PRESET_LABELS[preset])}
-                    <ChevronDownIcon className="size-3 text-muted-foreground" />
-                  </Button>
-                }
-              />
-              <MenuPopup side="top" align="center">
-                <MenuRadioGroup
-                  value={preset}
-                  onValueChange={(value: ModelViewPreset) => changePreset(value)}
-                >
-                  {MODEL_VIEW_PRESETS.map((value) => (
-                    <MenuRadioItem key={value} value={value} closeOnClick>
-                      {messages(PRESET_LABELS[value])}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-                {compact ? (
+        {!props.hideDock && (scene || props.dockLead) ? (
+          <ViewerDockBar
+            compact={compact}
+            label={gt`3D view controls`}
+            left={
+              scene ? (
+                <>
+                  {props.dockLead?.(compact)}
+                  {props.dockLead ? (
+                    <div aria-hidden className="mx-0.5 h-4.5 w-px shrink-0 bg-border" />
+                  ) : null}
+                  <Menu>
+                    <SharedTooltipTrigger
+                      label={shadingLabel}
+                      render={
+                        <MenuTrigger
+                          render={
+                            <Button variant="ghost" size="icon-dock" aria-label={shadingLabel}>
+                              <ContrastIcon />
+                            </Button>
+                          }
+                        />
+                      }
+                    />
+                    <MenuPopup side="top" align="start">
+                      <MenuRadioGroup
+                        value={shading}
+                        onValueChange={(value: ModelShading) => changeShading(value)}
+                      >
+                        {(Object.keys(SHADING_LABELS) as ModelShading[]).map((value) => (
+                          <MenuRadioItem key={value} value={value} closeOnClick>
+                            {messages(SHADING_LABELS[value])}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuPopup>
+                  </Menu>
+                  <SharedTooltipTrigger
+                    label={gt`Floor grid`}
+                    render={
+                      <Toggle
+                        size="dock"
+                        pressed={grid}
+                        onPressedChange={toggleGrid}
+                        aria-label={gt`Floor grid`}
+                      >
+                        <Grid3x3Icon />
+                      </Toggle>
+                    }
+                  />
+                  <Menu>
+                    <SharedTooltipTrigger
+                      label={presetLabel}
+                      render={
+                        <MenuTrigger
+                          render={
+                            <Button variant="ghost" size="icon-dock" aria-label={presetLabel}>
+                              <Rotate3dIcon />
+                            </Button>
+                          }
+                        />
+                      }
+                    />
+                    <MenuPopup side="top" align="start">
+                      <MenuRadioGroup
+                        value={preset}
+                        onValueChange={(value: ModelViewPreset) => changePreset(value)}
+                      >
+                        {MODEL_VIEW_PRESETS.map((value) => (
+                          <MenuRadioItem key={value} value={value} closeOnClick>
+                            {messages(PRESET_LABELS[value])}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuPopup>
+                  </Menu>
+                  <SharedTooltipTrigger
+                    label={fitLabel}
+                    render={
+                      <Button variant="ghost" size="icon-dock" aria-label={fitLabel} onClick={fit}>
+                        <MaximizeIcon />
+                      </Button>
+                    }
+                  />
+                </>
+              ) : (
+                props.dockLead?.(compact)
+              )
+            }
+            right={
+              notesTarget ? (
+                scene ? (
                   <>
-                    <MenuSeparator />
-                    <MenuItem onClick={fit}>
-                      <MaximizeIcon />
-                      {gt({ context: "verb, frames the whole 3D model" })`Fit`}
-                    </MenuItem>
+                    <SharedTooltipTrigger
+                      label={annotateLabel}
+                      render={
+                        <Toggle
+                          size="dock"
+                          pressed={annotating}
+                          onPressedChange={(pressed) => {
+                            setAnnotating(pressed);
+                            if (!pressed) setEditor(null);
+                          }}
+                          aria-label={annotateLabel}
+                        >
+                          <MapPinIcon />
+                        </Toggle>
+                      }
+                    />
+                    <SharedTooltipTrigger
+                      label={captureLabel}
+                      render={
+                        <Button
+                          variant={entry ? "ghost" : "default"}
+                          size={compact ? "icon-dock" : "dock"}
+                          aria-label={captureLabel}
+                          onClick={captureView}
+                          disabled={revision === null}
+                        >
+                          <CameraIcon />
+                          {compact ? null : captureLabel}
+                        </Button>
+                      }
+                    />
+                    <SharedTooltipTrigger
+                      label={sendTooltip}
+                      render={
+                        <span className="inline-flex">
+                          <Button
+                            variant={entry ? "default" : "ghost"}
+                            size="icon-dock"
+                            aria-label={sendLabel}
+                            onClick={sendToChat}
+                            disabled={sendDisabled}
+                          >
+                            <SendIcon />
+                          </Button>
+                        </span>
+                      }
+                    />
                   </>
-                ) : null}
-              </MenuPopup>
-            </Menu>
-            {compact ? null : (
-              <SharedTooltipTrigger
-                label={fitLabel}
-                render={
-                  <Button variant="ghost" size="icon-dock" aria-label={fitLabel} onClick={fit}>
-                    <MaximizeIcon />
-                  </Button>
-                }
-              />
-            )}
-            {notesTarget ? (
-              <>
-                <div aria-hidden className="mx-0.5 h-4.5 w-px shrink-0 bg-border" />
-                <Toggle
-                  size={annotateIconOnly ? "dock" : "dock-label"}
-                  pressed={annotating}
-                  onPressedChange={(pressed) => {
-                    setAnnotating(pressed);
-                    if (!pressed) setEditor(null);
-                  }}
-                  aria-label={annotateLabel}
-                >
-                  <MapPinIcon />
-                  {annotateIconOnly ? null : annotateLabel}
-                </Toggle>
-                <Button
-                  variant={entry || (compact && props.dockLead) ? "ghost" : "default"}
-                  size={captureIconOnly ? "icon-dock" : "dock"}
-                  aria-label={captureLabel}
-                  onClick={captureView}
-                  disabled={revision === null}
-                >
-                  <CameraIcon />
-                  {captureIconOnly ? null : captureLabel}
-                </Button>
-                {entry && !compact ? (
-                  <Button
-                    variant="default"
-                    size="dock"
-                    onClick={sendToChat}
-                    disabled={!canSend || editor !== null || capturing || sendHeld}
-                  >
-                    <SendIcon />
-                    {gt`Send to chat`}
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
-          </ViewerDock>
+                ) : (
+                  <SharedTooltipTrigger
+                    label={sendTooltip}
+                    render={
+                      <span className="inline-flex">
+                        <Button variant="ghost" size="icon-dock" aria-label={sendLabel} disabled>
+                          <SendIcon />
+                        </Button>
+                      </span>
+                    }
+                  />
+                )
+              ) : null
+            }
+          />
         ) : null}
       </div>
     </div>

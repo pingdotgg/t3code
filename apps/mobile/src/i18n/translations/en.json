@@ -13506,7 +13506,6 @@
   "a70a4d999f28752a": "Render the scene's active camera with its own render engine.",
   "8a53647ab10f9e62": "Render progress",
   "a63a7d2246359eb3": "Cancel",
-  "2e4b3c6f61b069c8": "Render again",
   "53e39aa2515b39af": "Render",
   "9107de4f22cd5322": "Send render to chat",
   "2495f58faa692508": "Blender previews are off on this environment. Turn them on in Settings → Labs.",
@@ -13618,5 +13617,34 @@
   "339e844206197226": [["path"], " could not be started."],
   "21ab7d1e99850da1": [["path"], " did not answer in time."],
   "56acbcd23c231022": [["path"], " exited with code ", ["code"], "."],
-  "a3cf52a3fe2b733e": [["path"], " did not report a Blender version."]
+  "a3cf52a3fe2b733e": [["path"], " did not report a Blender version."],
+  "1551d30392707c7d": "Send to chat",
+  "5e9b31b2d00d38e6": [
+    "This animation has ",
+    ["frames"],
+    " frames, which exceeds the ",
+    ["max"],
+    "-frame preview limit."
+  ],
+  "72281dd72bc44612": [
+    "Render a ",
+    ["frames"],
+    "-frame animation (",
+    ["fps"],
+    " fps) through the scene camera."
+  ],
+  "e6f92d260f50c1c0": "Render the scene's frame range through the scene camera.",
+  "ac4753ddc1335359": "Send animation to chat",
+  "43f98b2530b7ad15": "Rendering animation through the scene camera…",
+  "9114d527b1800565": "Still",
+  "42259b0d5655760a": "Animation",
+  "11fc8c350ea5543c": ["This animation exceeds the ", ["max"], "-frame preview limit."],
+  "48ed9d2dee0e12fc": [
+    "The animation render took longer than ",
+    ["minutes"],
+    " minutes and was stopped."
+  ],
+  "0c2ae23d170c25cb": ["Shading: ", ["shading"]],
+  "048158620768c174": ["Camera preset: ", ["preset"]],
+  "354a873581e7435e": "Fit model to view"
 }

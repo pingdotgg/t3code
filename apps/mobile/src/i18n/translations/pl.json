@@ -14776,7 +14776,6 @@
   "a70a4d999f28752a": "Wyrenderuj aktywną kamerę sceny jej własnym silnikiem renderowania.",
   "8a53647ab10f9e62": "Postęp renderowania",
   "a63a7d2246359eb3": "Anuluj",
-  "2e4b3c6f61b069c8": "Renderuj ponownie",
   "53e39aa2515b39af": "Renderuj",
   "9107de4f22cd5322": "Wyślij render do czatu",
   "2495f58faa692508": "Podglądy Blendera są wyłączone w tym środowisku. Włącz je w Ustawienia → Laboratorium.",
@@ -14898,5 +14897,34 @@
   "339e844206197226": ["Nie udało się uruchomić ", ["path"], "."],
   "21ab7d1e99850da1": [["path"], " nie odpowiedział na czas."],
   "56acbcd23c231022": [["path"], " zakończył działanie z kodem ", ["code"], "."],
-  "a3cf52a3fe2b733e": [["path"], " nie podał wersji Blendera."]
+  "a3cf52a3fe2b733e": [["path"], " nie podał wersji Blendera."],
+  "1551d30392707c7d": "Wyślij na czat",
+  "5e9b31b2d00d38e6": [
+    "Ta animacja ma ",
+    ["frames"],
+    " klatek, co przekracza limit podglądu ",
+    ["max"],
+    " klatek."
+  ],
+  "72281dd72bc44612": [
+    "Wyrenderuj animację (",
+    ["frames"],
+    " klatek, ",
+    ["fps"],
+    " kl./s) przez kamerę sceny."
+  ],
+  "e6f92d260f50c1c0": "Wyrenderuj zakres klatek sceny przez kamerę sceny.",
+  "ac4753ddc1335359": "Wyślij animację na czat",
+  "43f98b2530b7ad15": "Renderowanie animacji przez kamerę sceny…",
+  "9114d527b1800565": "Klatka",
+  "42259b0d5655760a": "Animacja",
+  "11fc8c350ea5543c": ["Ta animacja przekracza limit podglądu ", ["max"], " klatek."],
+  "48ed9d2dee0e12fc": [
+    "Renderowanie animacji trwało dłużej niż ",
+    ["minutes"],
+    " min i zostało zatrzymane."
+  ],
+  "0c2ae23d170c25cb": ["Cieniowanie: ", ["shading"]],
+  "048158620768c174": ["Widok kamery: ", ["preset"]],
+  "354a873581e7435e": "Dopasuj model do widoku"
 }

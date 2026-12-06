@@ -22794,7 +22794,6 @@
   "db27e84aba5088cf": "Camera render controls",
   "8a53647ab10f9e62": "Render progress",
   "a63a7d2246359eb3": "Cancel",
-  "2e4b3c6f61b069c8": "Render again",
   "53e39aa2515b39af": "Render",
   "8b175ea8c647a19d": [
     [
@@ -22842,10 +22841,7 @@
     ". Drag or use the arrow keys to orbit, + and - to zoom, F to fit."
   ],
   "a069a2dc934cec7b": "3D view controls",
-  "65a6346bae293402": "Shading",
   "378a6955664085ef": "Floor grid",
-  "e613cfbad4ce3da7": "Camera preset",
-  "9e4d3ac9346e8b6a": "Fit",
   "1551d30392707c7d": "Send to chat",
   "8ab8c0d77f3f1f17": ["Stale note ", ["number"], ": ", ["text"]],
   "31de49a313274e2c": ["Note ", ["number"], ": ", ["text"]],
@@ -22880,5 +22876,38 @@
   "56acbcd23c231022": [["path"], " exited with code ", ["code"], "."],
   "a3cf52a3fe2b733e": [["path"], " did not report a Blender version."],
   "c239d14dd0ba8137": "Blender previews",
-  "6130e9e2721dbe41": "beta blender .blend 3d scene render camera executable path detect"
+  "6130e9e2721dbe41": "beta blender .blend 3d scene render camera executable path detect",
+  "0a5deb2161c0a2c6": "Finish the open question first",
+  "781e5a4eacc0ed3c": "Answer or dismiss the active question before sending a render to the chat.",
+  "5fc181d50a0a1790": "Add a pin or capture a view first",
+  "9114d527b1800565": "Still",
+  "42259b0d5655760a": "Animation",
+  "ac4753ddc1335359": "Send animation to chat",
+  "e83c4548ed6e6564": "Render the scene first",
+  "137fc61595b3e39c": ["Too large to attach (", ["size"], " exceeds ", ["limit"], ")"],
+  "5e9b31b2d00d38e6": [
+    "This animation has ",
+    ["frames"],
+    " frames, which exceeds the ",
+    ["max"],
+    "-frame preview limit."
+  ],
+  "72281dd72bc44612": [
+    "Render a ",
+    ["frames"],
+    "-frame animation (",
+    ["fps"],
+    " fps) through the scene camera."
+  ],
+  "e6f92d260f50c1c0": "Render the scene's frame range through the scene camera.",
+  "b4b3f058e6837bca": ["Camera animation of ", ["name"]],
+  "43f98b2530b7ad15": "Rendering animation through the scene camera…",
+  "11fc8c350ea5543c": ["This animation exceeds the ", ["max"], "-frame preview limit."],
+  "48ed9d2dee0e12fc": [
+    "The animation render took longer than ",
+    ["minutes"],
+    " minutes and was stopped."
+  ],
+  "0c2ae23d170c25cb": ["Shading: ", ["shading"]],
+  "048158620768c174": ["Camera preset: ", ["preset"]]
 }

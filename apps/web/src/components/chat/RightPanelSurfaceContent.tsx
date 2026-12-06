@@ -30,6 +30,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { ModelNotesTargetContext } from "../files/modelNotes";
 
 const PreviewPanel = lazy(() =>
@@ -57,7 +58,7 @@ interface RightPanelPullRequestProps {
 }
 
 interface RightPanelFileProps {
-  readonly onAttachFile?: ((readFile: () => Promise<File>) => Promise<void>) | undefined;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;

@@ -13579,7 +13579,6 @@
   "a70a4d999f28752a": "Rendera scenens aktiva kamera med dess egen renderingsmotor.",
   "8a53647ab10f9e62": "Renderingsförlopp",
   "a63a7d2246359eb3": "Avbryt",
-  "2e4b3c6f61b069c8": "Rendera igen",
   "53e39aa2515b39af": "Rendera",
   "9107de4f22cd5322": "Skicka renderingen till chatten",
   "2495f58faa692508": "Blender-förhandsvisningar är av i den här miljön. Slå på dem under Inställningar → Labs.",
@@ -13691,5 +13690,38 @@
   "339e844206197226": [["path"], " kunde inte startas."],
   "21ab7d1e99850da1": [["path"], " svarade inte i tid."],
   "56acbcd23c231022": [["path"], " avslutades med kod ", ["code"], "."],
-  "a3cf52a3fe2b733e": [["path"], " rapporterade ingen Blender-version."]
+  "a3cf52a3fe2b733e": [["path"], " rapporterade ingen Blender-version."],
+  "1551d30392707c7d": "Skicka till chatten",
+  "5e9b31b2d00d38e6": [
+    "Denna animation har ",
+    ["frames"],
+    " bildrutor, vilket överstiger förhandsgranskningsgränsen på ",
+    ["max"],
+    " bildrutor."
+  ],
+  "72281dd72bc44612": [
+    "Rendera en animation med ",
+    ["frames"],
+    " bildrutor (",
+    ["fps"],
+    " fps) genom scenkameran."
+  ],
+  "e6f92d260f50c1c0": "Rendera scenens bildruteintervall genom scenkameran.",
+  "ac4753ddc1335359": "Skicka animation till chatten",
+  "43f98b2530b7ad15": "Renderar animation genom scenkameran…",
+  "9114d527b1800565": "Stillbild",
+  "42259b0d5655760a": "Animation",
+  "11fc8c350ea5543c": [
+    "Denna animation överstiger förhandsgranskningsgränsen på ",
+    ["max"],
+    " bildrutor."
+  ],
+  "48ed9d2dee0e12fc": [
+    "Animationsrenderingen tog längre tid än ",
+    ["minutes"],
+    " minuter och stoppades."
+  ],
+  "0c2ae23d170c25cb": ["Skuggning: ", ["shading"]],
+  "048158620768c174": ["Kameraförval: ", ["preset"]],
+  "354a873581e7435e": "Anpassa modellen till vyn"
 }

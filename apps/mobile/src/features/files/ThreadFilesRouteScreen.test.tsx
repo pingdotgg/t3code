@@ -118,6 +118,14 @@ vi.mock("./WorkspaceFileImagePreview", () => ({ WorkspaceFileImagePreview: stub 
 vi.mock("./WorkspaceFilePreviewError", () => ({ WorkspaceFilePreviewError: stub }));
 vi.mock("./WorkspaceFileVideoPreview", () => ({ WorkspaceFileVideoPreview: stub }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: stub }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+vi.mock("../../components/ui/ScreenContent", () => ({
+  ScreenContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../../components/ui/Toast", () => ({ Toast: stub }));
+vi.mock("./thread-file-navigator-pane", () => ({ ThreadFileNavigatorPane: stub }));
 vi.mock("./BlenderFilePreview", () => ({ BlenderFilePreview: stub }));
 vi.mock("./ModelFilePreview", () => ({
   ModelFilePreview: (props: Record<string, unknown>) => {

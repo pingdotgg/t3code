@@ -60,6 +60,7 @@ const view = Effect.fn("BlenderMcp.view")(function* (detail: Blender.BlenderJobD
       ? undefined
       : yield* link("preview", job.result.preview.revision);
   const render = job.result?.render === undefined ? undefined : yield* link("render");
+  const animation = job.result?.animation === undefined ? undefined : yield* link("animation");
   return {
     jobId: job.id,
     status: job.status,
@@ -70,12 +71,13 @@ const view = Effect.fn("BlenderMcp.view")(function* (detail: Blender.BlenderJobD
       : { failure: { reason: job.failure.reason, message: job.failure.message } }),
     ...(detail.saved === undefined ? {} : { saved: detail.saved }),
     ...(detail.log === undefined ? {} : { log: detail.log }),
-    ...(preview === undefined && render === undefined
+    ...(preview === undefined && render === undefined && animation === undefined
       ? {}
       : {
           links: {
             ...(preview === undefined ? {} : { preview }),
             ...(render === undefined ? {} : { render }),
+            ...(animation === undefined ? {} : { animation }),
           },
         }),
   } satisfies BlenderJobView;

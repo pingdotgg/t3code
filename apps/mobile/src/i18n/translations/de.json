@@ -13759,7 +13759,6 @@
   "a70a4d999f28752a": "Rendere die aktive Kamera der Szene mit ihrer eigenen Render-Engine.",
   "8a53647ab10f9e62": "Render-Fortschritt",
   "a63a7d2246359eb3": "Abbrechen",
-  "2e4b3c6f61b069c8": "Erneut rendern",
   "53e39aa2515b39af": "Rendern",
   "9107de4f22cd5322": "Render an Chat senden",
   "2495f58faa692508": "Blender-Vorschauen sind in dieser Umgebung aus. Aktiviere sie unter Einstellungen → Labs.",
@@ -13875,5 +13874,34 @@
   "339e844206197226": [["path"], " konnte nicht gestartet werden."],
   "21ab7d1e99850da1": [["path"], " hat nicht rechtzeitig geantwortet."],
   "56acbcd23c231022": [["path"], " wurde mit Code ", ["code"], " beendet."],
-  "a3cf52a3fe2b733e": [["path"], " hat keine Blender-Version gemeldet."]
+  "a3cf52a3fe2b733e": [["path"], " hat keine Blender-Version gemeldet."],
+  "1551d30392707c7d": "An Chat senden",
+  "5e9b31b2d00d38e6": [
+    "Diese Animation hat ",
+    ["frames"],
+    " Frames und überschreitet das Vorschaulimit von ",
+    ["max"],
+    " Frames."
+  ],
+  "72281dd72bc44612": [
+    "Eine Animation mit ",
+    ["frames"],
+    " Frames (",
+    ["fps"],
+    " fps) durch die Szenenkamera rendern."
+  ],
+  "e6f92d260f50c1c0": "Den Frame-Bereich der Szene durch die Szenenkamera rendern.",
+  "ac4753ddc1335359": "Animation an Chat senden",
+  "43f98b2530b7ad15": "Animation wird durch die Szenenkamera gerendert…",
+  "9114d527b1800565": "Einzelbild",
+  "42259b0d5655760a": "Animation",
+  "11fc8c350ea5543c": ["Diese Animation überschreitet das Vorschaulimit von ", ["max"], " Frames."],
+  "48ed9d2dee0e12fc": [
+    "Das Rendern der Animation dauerte länger als ",
+    ["minutes"],
+    " Minuten und wurde gestoppt."
+  ],
+  "0c2ae23d170c25cb": ["Schattierung: ", ["shading"]],
+  "048158620768c174": ["Kameravoreinstellung: ", ["preset"]],
+  "354a873581e7435e": "Modell in Ansicht einpassen"
 }

@@ -13709,7 +13709,6 @@
   "a70a4d999f28752a": "Renderize a câmera ativa da cena com o próprio motor de render dela.",
   "8a53647ab10f9e62": "Progresso do render",
   "a63a7d2246359eb3": "Cancelar",
-  "2e4b3c6f61b069c8": "Renderizar novamente",
   "53e39aa2515b39af": "Renderizar",
   "9107de4f22cd5322": "Enviar render ao chat",
   "2495f58faa692508": "As pré-visualizações do Blender estão desativadas neste ambiente. Ative-as em Configurações → Labs.",
@@ -13821,5 +13820,38 @@
   "339e844206197226": ["Não foi possível iniciar ", ["path"], "."],
   "21ab7d1e99850da1": [["path"], " não respondeu a tempo."],
   "56acbcd23c231022": [["path"], " encerrou com o código ", ["code"], "."],
-  "a3cf52a3fe2b733e": [["path"], " não informou uma versão do Blender."]
+  "a3cf52a3fe2b733e": [["path"], " não informou uma versão do Blender."],
+  "1551d30392707c7d": "Enviar para o chat",
+  "5e9b31b2d00d38e6": [
+    "Esta animação tem ",
+    ["frames"],
+    " quadros, excedendo o limite de pré-visualização de ",
+    ["max"],
+    " quadros."
+  ],
+  "72281dd72bc44612": [
+    "Renderize uma animação de ",
+    ["frames"],
+    " quadros (",
+    ["fps"],
+    " fps) pela câmera da cena."
+  ],
+  "e6f92d260f50c1c0": "Renderize o intervalo de quadros da cena pela câmera da cena.",
+  "ac4753ddc1335359": "Enviar animação para o chat",
+  "43f98b2530b7ad15": "Renderizando animação pela câmera da cena…",
+  "9114d527b1800565": "Imagem fixa",
+  "42259b0d5655760a": "Animação",
+  "11fc8c350ea5543c": [
+    "Esta animação excede o limite de pré-visualização de ",
+    ["max"],
+    " quadros."
+  ],
+  "48ed9d2dee0e12fc": [
+    "A renderização da animação levou mais de ",
+    ["minutes"],
+    " minutos e foi interrompida."
+  ],
+  "0c2ae23d170c25cb": ["Sombreamento: ", ["shading"]],
+  "048158620768c174": ["Predefinição de câmera: ", ["preset"]],
+  "354a873581e7435e": "Ajustar modelo à visualização"
 }

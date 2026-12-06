@@ -71,14 +71,34 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
-  useAssetUrlState: ((_environmentId: unknown, resource: { jobId?: string; revision?: number }) =>
+  useAssetUrlCreator: (() => async (resource: { jobId?: string; output?: string }) => ({
+    url: `/signed/${resource.jobId}/${resource.output === "animation" ? "animation.mp4" : "render.png"}`,
+  })) as never,
+  useAssetUrlState: ((
+    _environmentId: unknown,
+    resource: { jobId?: string; output?: string; revision?: number } | null,
+  ) =>
     resource?.jobId !== undefined
-      ? { _tag: "Success", url: `/signed/${resource.jobId}/${resource.revision}.glb` }
+      ? {
+          _tag: "Success",
+          url:
+            resource.output === "preview"
+              ? `/signed/${resource.jobId}/${resource.revision}.glb`
+              : `/signed/${resource.jobId}/${resource.output === "animation" ? "animation.mp4" : "render.png"}`,
+        }
       : { _tag: "Loading" }) as never,
 }));
 vi.mock(import("./ModelViewer"), () => ({
-  default: ((props: { readonly src: string }) => (
-    <div data-testid="model-viewer" data-src={props.src} />
+  default: ((props: {
+    readonly src: string;
+    readonly dockLead?: (compact: boolean) => unknown;
+    readonly hideDock?: boolean;
+    readonly overlay?: unknown;
+  }) => (
+    <div data-testid="model-viewer" data-src={props.src}>
+      {props.overlay as never}
+      {props.hideDock ? null : (props.dockLead?.(false) as never)}
+    </div>
   )) as never,
 }));
 
@@ -96,7 +116,12 @@ const job = (patch: Partial<BlenderJob>): BlenderJob => ({
 });
 
 // The dock floats over the bottom of the preview, which needs a real height to sit on screen.
-const preview = () => (
+const preview = (
+  onAttachFile?: (
+    readFile: () => Promise<File>,
+    options?: { readonly send?: boolean },
+  ) => Promise<void>,
+) => (
   <div className="flex h-[600px] w-[900px] flex-col">
     <BlenderFilePreview
       environmentId={environmentId}
@@ -106,6 +131,7 @@ const preview = () => (
       draft={false}
       workspaceMutationId={null}
       actionsTarget={undefined}
+      onAttachFile={onAttachFile}
     />
   </div>
 );
@@ -156,8 +182,120 @@ describe("BlenderFilePreview", () => {
     await userEvent.click(page.getByRole("button", { name: "Render", exact: true }));
     expect(state.calls.at(-1)).toEqual({
       command: "render",
-      value: { environmentId, input: { threadId, path: "scenes/shelf_unit.blend" } },
+      value: {
+        environmentId,
+        input: { threadId, path: "scenes/shelf_unit.blend", output: "render" },
+      },
     });
+  });
+
+  it("offers Still and Animation renders for animated scenes, enforces the 1000-frame cap, and sends plain attachments", async () => {
+    state.enabled = true;
+    state.jobs = [
+      job({
+        id: BlenderJobId.make("job-preview"),
+        outputs: ["preview"],
+        status: "succeeded",
+        result: {
+          preview: { bytes: 16, current: true, revision: 1 },
+          scene: {
+            objectCount: 4,
+            renderEngine: "CYCLES",
+            animation: { frameStart: 1, frameEnd: 48, fps: 24, frameCount: 48 },
+          },
+        },
+      }),
+    ];
+    state.calls = [];
+    const attached: Array<{ file: File; send: boolean | undefined }> = [];
+    const onAttachFile = vi.fn(
+      async (readFile: () => Promise<File>, options?: { readonly send?: boolean }) => {
+        attached.push({ file: await readFile(), send: options?.send });
+      },
+    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]), { status: 200 }),
+      );
+    try {
+      await using screen = await render(preview(onAttachFile));
+      const modeButton = page.getByRole("button", { name: "Camera Render" });
+      await userEvent.click(modeButton);
+      const modeLeftInRender = modeButton.element().getBoundingClientRect().left;
+      await userEvent.click(page.getByRole("button", { name: "Animation" }));
+      await expect
+        .element(page.getByText("Render a 48-frame animation (24 fps) through the scene camera."))
+        .toBeVisible();
+      // Switching Still <-> Animation keeps the Viewport/Camera Render switch stationary.
+      expect(modeButton.element().getBoundingClientRect().left).toBe(modeLeftInRender);
+
+      await userEvent.click(page.getByRole("button", { name: "Render", exact: true }));
+      expect(state.calls.at(-1)).toEqual({
+        command: "render",
+        value: {
+          environmentId,
+          input: { threadId, path: "scenes/shelf_unit.blend", output: "animation" },
+        },
+      });
+
+      state.jobs = [
+        job({
+          id: BlenderJobId.make("job-anim"),
+          sequence: 2,
+          outputs: ["animation"],
+          status: "succeeded",
+          result: {
+            animation: { bytes: 1024, frames: 48, fps: 24 },
+            scene: {
+              objectCount: 4,
+              renderEngine: "CYCLES",
+              animation: { frameStart: 1, frameEnd: 48, fps: 24, frameCount: 48 },
+            },
+          },
+        }),
+        ...state.jobs,
+      ];
+      await screen.rerender(preview(onAttachFile));
+      const sendAnimation = page.getByRole("button", { name: "Send animation to chat" });
+      await expect.element(sendAnimation).toBeEnabled();
+      await userEvent.click(sendAnimation);
+      await vi.waitFor(() => expect(attached).toHaveLength(1));
+      expect(attached[0]?.send).toBe(true);
+      expect(attached[0]?.file.name).toBe("camera-animation-shelf_unit.mp4");
+      expect(attached[0]?.file.type).toBe("video/mp4");
+
+      // Scenes over 1000 frames explain the cap and disable Render.
+      state.jobs = [
+        job({
+          id: BlenderJobId.make("job-preview-big"),
+          sequence: 3,
+          outputs: ["preview"],
+          status: "succeeded",
+          result: {
+            preview: { bytes: 16, current: true, revision: 1 },
+            scene: {
+              objectCount: 4,
+              renderEngine: "CYCLES",
+              animation: { frameStart: 1, frameEnd: 1200, fps: 24, frameCount: 1200 },
+            },
+          },
+        }),
+      ];
+      await screen.rerender(preview(onAttachFile));
+      await expect
+        .element(
+          page.getByText(
+            "This animation has 1200 frames, which exceeds the 1000-frame preview limit.",
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Render", exact: true }))
+        .toBeDisabled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("shows a running render's progress with Cancel, and a scene without a camera", async () => {

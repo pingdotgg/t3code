@@ -148,6 +148,7 @@ async function decodePng(file: File) {
 
 describe("model notes", () => {
   it("pins numbered notes to the surface and writes them to the composer with a camera link", async () => {
+    await page.viewport(1200, 800);
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     using scenes = watchScenes();
     let commits = 0;
@@ -259,6 +260,7 @@ describe("model notes", () => {
   it("captures a transparent view without the floor grid, even with no pins", async () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     using scenes = watchScenes();
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "capture.stl")} />);
     const capture = screen.getByRole("button", { name: "Capture view" });
     await expect.element(capture).toBeEnabled();
@@ -297,6 +299,7 @@ describe("model notes", () => {
   it("opens a saved view exactly and keeps pins stale but readable when the file changes", async () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     using scenes = watchScenes();
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "revised.stl")} />);
     const viewport = screen.getByRole("application");
     await expect.element(screen.getByRole("button", { name: "Capture view" })).toBeEnabled();
@@ -328,6 +331,7 @@ describe("model notes", () => {
 
   it("keeps every dock control inside the dock beside an open file tree and on phones", async () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
+    await page.viewport(1200, 800);
     for (const width of [280, 390, 1000]) {
       await using screen = await render(
         <Viewer file={cubeStl(20, `dock-${width}.stl`)} width={width} />,
@@ -342,14 +346,49 @@ describe("model notes", () => {
         expect(rect.left).toBeGreaterThanOrEqual(bounds.left);
         expect(rect.right).toBeLessThanOrEqual(bounds.right);
       }
-      // Only a roomy dock spells the action out.
-      expect(capture.element().textContent).toBe(width < 340 ? "" : "Capture view");
+      // Below 420 px the right pill drops Capture view's label so both pills stay on one row.
+      expect(capture.element().textContent).toBe(width < 420 ? "" : "Capture view");
     }
+  });
+
+  it("keeps Annotate, Capture view, and Send to chat stationary across view and pin state changes", async () => {
+    await page.viewport(1200, 800);
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    await using screen = await render(<Viewer file={cubeStl(20, "stable.stl")} width={540} />);
+    const annotate = screen.getByRole("button", { name: "Annotate" });
+    const capture = screen.getByRole("button", { name: "Capture view" });
+    const send = screen.getByRole("button", { name: "Send to chat" });
+    await expect.element(capture).toBeEnabled();
+    await expect.element(send).toBeDisabled();
+
+    const dock = screen.getByRole("toolbar", { name: "3D view controls" }).element();
+    const snapshot = () => {
+      const origin = dock.getBoundingClientRect().left;
+      return {
+        annotate: annotate.element().getBoundingClientRect().left - origin,
+        capture: capture.element().getBoundingClientRect().left - origin,
+        send: send.element().getBoundingClientRect().left - origin,
+      };
+    };
+    const initial = snapshot();
+
+    await userEvent.click(screen.getByRole("button", { name: "Shading: Shaded" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Wireframe" }));
+    expect(snapshot()).toEqual(initial);
+
+    await userEvent.click(screen.getByRole("button", { name: "Camera preset: Iso" }));
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Front" }));
+    expect(snapshot()).toEqual(initial);
+
+    await userEvent.click(capture);
+    await expect.element(send).toBeEnabled();
+    expect(snapshot()).toEqual(initial);
   });
 
   it("sends the newest capture with its own camera, holding the send until it is staged", async () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     using scenes = watchScenes();
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "order.stl")} />);
     const capture = screen.getByRole("button", { name: "Capture view" });
     await expect.element(capture).toBeEnabled();
@@ -382,6 +421,7 @@ describe("model notes", () => {
 
   it("keeps the note editor inside the pane next to its right edge", async () => {
     for (const width of [390, 1000]) {
+      await page.viewport(1200, 800);
       useComposerDraftStore.getState().clearComposerContent(threadRef);
       await using screen = await render(
         <Viewer file={cubeStl(20, `edge-${width}.stl`)} width={width} />,
@@ -410,6 +450,7 @@ describe("model notes", () => {
   });
 
   it("reaches Delete from the note field with Tab", async () => {
+    await page.viewport(1200, 800);
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     await using screen = await render(<Viewer file={cubeStl(20, "tab.stl")} />);
     await expect.element(screen.getByRole("button", { name: "Capture view" })).toBeEnabled();
@@ -433,6 +474,7 @@ describe("model notes", () => {
   it("keeps the last capture and camera when the model is out of frame, and offers to fit", async () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     using scenes = watchScenes();
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "frame.stl")} />);
     const capture = screen.getByRole("button", { name: "Capture view" });
     await expect.element(capture).toBeEnabled();
@@ -453,6 +495,7 @@ describe("model notes", () => {
   });
 
   it("keeps the pins of two attachments with the same name apart", async () => {
+    await page.viewport(1200, 800);
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     await using screen = await render(<Viewer file={cubeStl(20, "part.stl")} attachment />);
     await expect.element(screen.getByRole("button", { name: "Capture view" })).toBeEnabled();
@@ -487,6 +530,7 @@ describe("model notes", () => {
         };
       }),
     );
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "full.stl")} />);
     const capture = screen.getByRole("button", { name: "Capture view" });
     await expect.element(capture).toBeEnabled();
@@ -501,7 +545,7 @@ describe("model notes", () => {
     // No notes without their picture: the refused capture leaves nothing in the draft.
     expect(draft()?.previewAnnotations ?? []).toEqual([]);
     expect(draft()?.images).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
-    expect(screen.getByRole("button", { name: "Send to chat" }).query()).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "Send to chat" })).toBeDisabled();
   });
 
   it("keeps a pin edited during a refused first capture out of the composer", async () => {
@@ -521,6 +565,7 @@ describe("model notes", () => {
         };
       }),
     );
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "edit-first.stl")} />);
     await expect.element(screen.getByRole("button", { name: "Capture view" })).toBeEnabled();
     const open = gate();
@@ -560,6 +605,7 @@ describe("model notes", () => {
         />
       </section>
     );
+    await page.viewport(1200, 800);
     await using screen = await render(
       <ModelNotesTargetContext value={{ composerTarget: threadRef, onSend: sent }}>
         {model("Bracket", cubeStl(20, "bracket.stl"))}
@@ -596,6 +642,7 @@ describe("model notes", () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     using scenes = watchScenes();
     using capture = vi.spyOn(ModelScene.prototype, "capture");
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "swap.stl")} />);
     await expect.element(screen.getByRole("button", { name: "Capture view" })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "Annotate" }));
@@ -622,6 +669,7 @@ describe("model notes", () => {
   it("refuses a note that would push the notes past one message, keeping what was typed", async () => {
     useComposerDraftStore.getState().clearComposerContent(threadRef);
     using scenes = watchScenes();
+    await page.viewport(1200, 800);
     await using screen = await render(<Viewer file={cubeStl(20, "budget.stl")} />);
     await expect.element(screen.getByRole("button", { name: "Capture view" })).toBeEnabled();
     const key = modelNotesKey(threadRef, { path: MODEL_PATH, attachmentKey: "budget.stl" });

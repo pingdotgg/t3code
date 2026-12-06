@@ -137,14 +137,12 @@ describe("ModelViewer", () => {
     await expect.element(screen.getByRole("button", { name: "Fit model to view" })).toBeVisible();
 
     const original = scenes.material;
-    const shade = async (label: string) => {
-      await userEvent.click(screen.getByRole("button", { name: "Shading" }));
-      await userEvent.click(page.getByRole("menuitemradio", { name: label }));
-      await expect
-        .element(screen.getByRole("button", { name: "Shading" }))
-        .toHaveTextContent(label);
+    const shade = async (current: string, next: string) => {
+      await userEvent.click(screen.getByRole("button", { name: `Shading: ${current}` }));
+      await userEvent.click(page.getByRole("menuitemradio", { name: next }));
+      await expect.element(screen.getByRole("button", { name: `Shading: ${next}` })).toBeVisible();
     };
-    await shade("Clay");
+    await shade("Shaded", "Clay");
     expect(scenes.current.shading).toBe("clay");
     // Clay is a neutral matte stand-in for the model's own material.
     expect(scenes.material).not.toBe(original);
@@ -153,57 +151,60 @@ describe("ModelViewer", () => {
       wireframe: false,
       roughness: 0.85,
     });
-    await shade("Wireframe");
+    await shade("Clay", "Wireframe");
     expect(scenes.current.shading).toBe("wireframe");
     expect(scenes.material).toMatchObject({ wireframe: true });
-    await shade("Shaded");
+    await shade("Wireframe", "Shaded");
     expect(scenes.material).toBe(original);
   });
 
-  it("toggles the floor grid and applies camera presets from the dock", async () => {
+  it("toggles the floor grid and applies camera presets without moving dock controls", async () => {
     using scenes = watchScenes();
     await using screen = await renderModel(binaryStl(), 1000);
     const grid = screen.getByRole("button", { name: "Floor grid" });
+    const fit = screen.getByRole("button", { name: "Fit model to view" });
     await expect.element(grid).toHaveAttribute("aria-pressed", "true");
+    const dock = screen.getByRole("toolbar", { name: "3D view controls" }).element();
+    const fitBefore =
+      fit.element().getBoundingClientRect().left - dock.getBoundingClientRect().left;
     expect(scenes.current.gridVisible).toBe(true);
     await userEvent.click(grid);
     expect(scenes.current.gridVisible).toBe(false);
 
-    await userEvent.click(screen.getByRole("button", { name: "Camera preset" }));
+    await userEvent.click(screen.getByRole("button", { name: "Camera preset: Iso" }));
     for (const preset of ["Iso", "Front", "Back", "Left", "Right", "Top"]) {
       await expect.element(page.getByRole("menuitemradio", { name: preset })).toBeVisible();
     }
     await userEvent.click(page.getByRole("menuitemradio", { name: "Top" }));
-    await expect
-      .element(screen.getByRole("button", { name: "Camera preset" }))
-      .toHaveTextContent("Top");
+    await expect.element(screen.getByRole("button", { name: "Camera preset: Top" })).toBeVisible();
+    // Icon-only view controls never shift neighbouring controls when the active preset changes.
+    expect(fit.element().getBoundingClientRect().left - dock.getBoundingClientRect().left).toBe(
+      fitBefore,
+    );
     const { position, target } = scenes.current.view;
     expect(position.clone().sub(target).normalize().y).toBeCloseTo(1, 3);
   });
 
-  it("sizes the dock to Option C at desktop and phone widths", async () => {
-    for (const [width, dockHeight, dockRadius, controlHeight, controlRadius, gridWidth, text] of [
-      [1000, 36, "10px", 28, "7px", 30, "12px"],
-      [390, 38, "12px", 30, "9px", 32, "13px"],
+  it("sizes the dock pills at desktop and phone widths", async () => {
+    for (const [width, pillHeight, pillRadius, controlHeight, controlRadius, gridWidth] of [
+      [1000, 36, "10px", 28, "7px", 30],
+      [390, 38, "12px", 30, "9px", 32],
     ] as const) {
       await using screen = await renderModel(binaryStl(), width);
       const dock = screen.getByRole("toolbar", { name: "3D view controls" });
       await expect.element(dock).toBeVisible();
-      expect(dock.element().getBoundingClientRect().height).toBe(dockHeight);
-      expect(getComputedStyle(dock.element()).borderTopLeftRadius).toBe(dockRadius);
+      const leftPill = dock.element().firstElementChild as HTMLElement;
+      expect(leftPill.getBoundingClientRect().height).toBe(pillHeight);
+      expect(getComputedStyle(leftPill).borderTopLeftRadius).toBe(pillRadius);
       const grid = screen.getByRole("button", { name: "Floor grid" }).element();
       expect(grid.getBoundingClientRect()).toMatchObject({
         width: gridWidth,
         height: controlHeight,
       });
       expect(getComputedStyle(grid).borderTopLeftRadius).toBe(controlRadius);
-      const preset = screen.getByRole("button", { name: "Camera preset" }).element();
+      const preset = screen.getByRole("button", { name: "Camera preset: Iso" }).element();
       expect(preset.getBoundingClientRect().height).toBe(controlHeight);
-      for (const label of [preset, screen.getByRole("button", { name: "Shading" }).element()]) {
-        expect(getComputedStyle(label).fontSize).toBe(text);
-      }
-      // The phone trigger is text only, so Capture view fits beside it later.
-      expect(preset.querySelectorAll("svg")).toHaveLength(width === 390 ? 1 : 2);
+      expect(preset.querySelectorAll("svg")).toHaveLength(1);
     }
   });
 
@@ -228,15 +229,13 @@ describe("ModelViewer", () => {
     }
   });
 
-  it("folds Fit into the preset menu at phone width without overflowing", async () => {
+  it("keeps Fit directly on the icon dock at phone width without overflowing", async () => {
     await using screen = await renderModel(binaryStl(), 390);
     // The subheader keeps its room for the file name; the stats move to a bar over the view.
     await expect.element(screen.getByText("1 mesh · 1 tris · 10 × 20 × 0 mm")).toBeVisible();
     const dock = screen.getByRole("toolbar", { name: "3D view controls" });
     await expect.element(dock).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Fit model to view" }))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Fit model to view" })).toBeVisible();
     const dockBox = dock.element().getBoundingClientRect();
     expect(dockBox.left).toBeGreaterThanOrEqual(0);
     expect(dockBox.right).toBeLessThanOrEqual(390);
@@ -249,7 +248,7 @@ describe("ModelViewer", () => {
     );
   });
 
-  it("restores framing from Fit in the phone preset menu", async () => {
+  it("restores framing from Fit on the phone dock", async () => {
     using scenes = watchScenes();
     await using screen = await renderModel(binaryStl(), 390);
     await expect.element(screen.getByText("1 mesh · 1 tris · 10 × 20 × 0 mm")).toBeVisible();
@@ -258,16 +257,13 @@ describe("ModelViewer", () => {
     const canvas = view.querySelector("canvas");
     const ratio = Math.min(window.devicePixelRatio, 2);
     await expect.poll(() => canvas?.height).toBe(Math.floor(view.clientHeight * ratio));
-    const fitFromMenu = async () => {
-      await userEvent.click(screen.getByRole("button", { name: "Camera preset" }));
-      await userEvent.click(page.getByRole("menuitem", { name: "Fit" }));
-    };
-    await fitFromMenu();
+    const fitButton = screen.getByRole("button", { name: "Fit model to view" });
+    await userEvent.click(fitButton);
     const framed = distance(scenes.current);
     (view as HTMLElement).focus();
     await userEvent.keyboard("++");
     expect(distance(scenes.current)).toBeLessThan(framed * 0.7);
-    await fitFromMenu();
+    await userEvent.click(fitButton);
     expect(distance(scenes.current)).toBeCloseTo(framed, 3);
   });
 
@@ -301,7 +297,12 @@ describe("ModelViewer", () => {
       await userEvent.keyboard("{Tab}");
       reached.push(document.activeElement?.getAttribute("aria-label") ?? "");
     }
-    expect(reached).toEqual(["Shading", "Floor grid", "Camera preset", "Fit model to view"]);
+    expect(reached).toEqual([
+      "Shading: Shaded",
+      "Floor grid",
+      "Camera preset: Iso",
+      "Fit model to view",
+    ]);
   });
 
   it("opens a ZIP-labelled 3MF and a text-labelled ASCII STL attachment", async () => {

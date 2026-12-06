@@ -39,11 +39,12 @@ export const BlenderJobView = Schema.Struct({
   saved: Schema.optionalKey(Schema.String),
   /** The end of what the job's Python printed. */
   log: Schema.optionalKey(Schema.String),
-  /** Signed links to the preview GLB and render PNG. */
+  /** Signed links to the preview GLB, still render PNG, and animation MP4. */
   links: Schema.optionalKey(
     Schema.Struct({
       preview: Schema.optionalKey(Schema.String),
       render: Schema.optionalKey(Schema.String),
+      animation: Schema.optionalKey(Schema.String),
     }),
   ),
 });
@@ -52,7 +53,7 @@ export type BlenderJobView = typeof BlenderJobView.Type;
 const BlenderInspectTool = Tool.make("blender_inspect", {
   ...shared,
   description:
-    "Summarize a workspace .blend without changing it: objects (type, dimensions, selection), active camera, render engine.",
+    "Summarize a workspace .blend without changing it: objects (type, dimensions, selection), active camera, render engine, and animation range when animated.",
   parameters: Schema.Struct({ path: WorkspacePath }),
   success: Blender.SceneInspection,
 })
@@ -82,7 +83,7 @@ const BlenderEditTool = Tool.make("blender_edit", {
 const BlenderRunTool = Tool.make("blender_run", {
   ...shared,
   description:
-    'Start a Blender job and return it. With `script` (workspace .py, full access only): run it on `input` .blend or a blank scene, save to `saveAs` on success; `publish_preview()` streams previews. Without `script`: export a preview GLB of `input` or render its camera to a PNG (`outputs` ["render"]). Default outputs ["preview"].',
+    'Start a Blender job and return it. With `script` (workspace .py, full access only): run it on `input` .blend or a blank scene, save to `saveAs` on success; `publish_preview()` streams previews. Without `script`: export a preview GLB of `input`, render its camera to a PNG (`outputs` ["render"]), or render its animation to an MP4 (`outputs` ["animation"]). Default outputs ["preview"].',
   parameters: Schema.Struct({
     input: Schema.optionalKey(WorkspacePath),
     script: Schema.optionalKey(WorkspacePath),

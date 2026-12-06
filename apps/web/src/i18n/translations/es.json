@@ -23080,7 +23080,6 @@
   "db27e84aba5088cf": "Controles del render de cámara",
   "8a53647ab10f9e62": "Progreso del render",
   "a63a7d2246359eb3": "Cancelar",
-  "2e4b3c6f61b069c8": "Renderizar de nuevo",
   "53e39aa2515b39af": "Renderizar",
   "8b175ea8c647a19d": [
     [
@@ -23119,7 +23118,7 @@
   "129875c1a96c4859": "El modelo está fuera de la vista",
   "edffcd7b0ba77fa9": "Encuadra el modelo para capturar esta vista.",
   "b9825d6ddb4893f3": "Ajustar y capturar",
-  "354a873581e7435e": "Ajustar el modelo a la vista",
+  "354a873581e7435e": "Ajustar modelo a la vista",
   "98e97a7020bcf398": "Anotar",
   "df0e5b95c1425f9a": "Capturar vista",
   "a4f52a2ad4393d91": [
@@ -23128,10 +23127,7 @@
     ". Arrastra o usa las flechas para orbitar, + y - para hacer zoom, F para ajustar."
   ],
   "a069a2dc934cec7b": "Controles de la vista 3D",
-  "65a6346bae293402": "Sombreado",
   "378a6955664085ef": "Cuadrícula del suelo",
-  "e613cfbad4ce3da7": "Vista de cámara",
-  "9e4d3ac9346e8b6a": "Ajustar",
   "1551d30392707c7d": "Enviar al chat",
   "8ab8c0d77f3f1f17": ["Nota obsoleta ", ["number"], ": ", ["text"]],
   "31de49a313274e2c": ["Nota ", ["number"], ": ", ["text"]],
@@ -23166,5 +23162,42 @@
   "56acbcd23c231022": [["path"], " terminó con el código ", ["code"], "."],
   "a3cf52a3fe2b733e": [["path"], " no indicó una versión de Blender."],
   "c239d14dd0ba8137": "Vistas previas de Blender",
-  "6130e9e2721dbe41": "beta blender .blend 3d escena render cámara ejecutable ruta detectar"
+  "6130e9e2721dbe41": "beta blender .blend 3d escena render cámara ejecutable ruta detectar",
+  "0a5deb2161c0a2c6": "Completa primero la pregunta abierta",
+  "781e5a4eacc0ed3c": "Responde o descarta la pregunta activa antes de enviar un renderizado al chat.",
+  "5fc181d50a0a1790": "Añade un pin o captura una vista primero",
+  "9114d527b1800565": "Imagen fija",
+  "42259b0d5655760a": "Animación",
+  "ac4753ddc1335359": "Enviar animación al chat",
+  "e83c4548ed6e6564": "Renderiza la escena primero",
+  "137fc61595b3e39c": ["Demasiado grande para adjuntar (", ["size"], " supera ", ["limit"], ")"],
+  "5e9b31b2d00d38e6": [
+    "Esta animación tiene ",
+    ["frames"],
+    " fotogramas, lo que supera el límite de vista previa de ",
+    ["max"],
+    " fotogramas."
+  ],
+  "72281dd72bc44612": [
+    "Renderiza una animación de ",
+    ["frames"],
+    " fotogramas (",
+    ["fps"],
+    " fps) a través de la cámara de la escena."
+  ],
+  "e6f92d260f50c1c0": "Renderiza el rango de fotogramas de la escena a través de la cámara de la escena.",
+  "b4b3f058e6837bca": ["Animación de cámara de ", ["name"]],
+  "43f98b2530b7ad15": "Renderizando animación a través de la cámara de la escena…",
+  "11fc8c350ea5543c": [
+    "Esta animación supera el límite de vista previa de ",
+    ["max"],
+    " fotogramas."
+  ],
+  "48ed9d2dee0e12fc": [
+    "El renderizado de la animación tardó más de ",
+    ["minutes"],
+    " minutos y se detuvo."
+  ],
+  "0c2ae23d170c25cb": ["Sombreado: ", ["shading"]],
+  "048158620768c174": ["Preajuste de cámara: ", ["preset"]]
 }

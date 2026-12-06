@@ -23155,7 +23155,6 @@
   "db27e84aba5088cf": "Steuerung des Kamera-Renders",
   "8a53647ab10f9e62": "Render-Fortschritt",
   "a63a7d2246359eb3": "Abbrechen",
-  "2e4b3c6f61b069c8": "Erneut rendern",
   "53e39aa2515b39af": "Rendern",
   "8b175ea8c647a19d": [
     [
@@ -23207,10 +23206,7 @@
     ". Ziehen oder Pfeiltasten zum Drehen, + und - zum Zoomen, F zum Einpassen."
   ],
   "a069a2dc934cec7b": "3D-Ansichtssteuerung",
-  "65a6346bae293402": "Schattierung",
   "378a6955664085ef": "Bodenraster",
-  "e613cfbad4ce3da7": "Kameravorgabe",
-  "9e4d3ac9346e8b6a": "Einpassen",
   "1551d30392707c7d": "An Chat senden",
   "8ab8c0d77f3f1f17": ["Veraltete Notiz ", ["number"], ": ", ["text"]],
   "31de49a313274e2c": ["Notiz ", ["number"], ": ", ["text"]],
@@ -23245,5 +23241,38 @@
   "56acbcd23c231022": [["path"], " wurde mit Code ", ["code"], " beendet."],
   "a3cf52a3fe2b733e": [["path"], " hat keine Blender-Version gemeldet."],
   "c239d14dd0ba8137": "Blender-Vorschauen",
-  "6130e9e2721dbe41": "beta blender .blend 3d szene rendern kamera programm pfad erkennen"
+  "6130e9e2721dbe41": "beta blender .blend 3d szene rendern kamera programm pfad erkennen",
+  "0a5deb2161c0a2c6": "Offene Frage zuerst abschließen",
+  "781e5a4eacc0ed3c": "Beantworte oder schließe die aktive Frage, bevor du ein Rendering an den Chat sendest.",
+  "5fc181d50a0a1790": "Zuerst einen Pin hinzufügen oder eine Ansicht aufnehmen",
+  "9114d527b1800565": "Einzelbild",
+  "42259b0d5655760a": "Animation",
+  "ac4753ddc1335359": "Animation an Chat senden",
+  "e83c4548ed6e6564": "Szene zuerst rendern",
+  "137fc61595b3e39c": ["Zu groß zum Anhängen (", ["size"], " überschreitet ", ["limit"], ")"],
+  "5e9b31b2d00d38e6": [
+    "Diese Animation hat ",
+    ["frames"],
+    " Frames und überschreitet das Vorschaulimit von ",
+    ["max"],
+    " Frames."
+  ],
+  "72281dd72bc44612": [
+    "Eine Animation mit ",
+    ["frames"],
+    " Frames (",
+    ["fps"],
+    " fps) durch die Szenenkamera rendern."
+  ],
+  "e6f92d260f50c1c0": "Den Frame-Bereich der Szene durch die Szenenkamera rendern.",
+  "b4b3f058e6837bca": ["Kamera-Animation von ", ["name"]],
+  "43f98b2530b7ad15": "Animation wird durch die Szenenkamera gerendert…",
+  "11fc8c350ea5543c": ["Diese Animation überschreitet das Vorschaulimit von ", ["max"], " Frames."],
+  "48ed9d2dee0e12fc": [
+    "Das Rendern der Animation dauerte länger als ",
+    ["minutes"],
+    " Minuten und wurde gestoppt."
+  ],
+  "0c2ae23d170c25cb": ["Schattierung: ", ["shading"]],
+  "048158620768c174": ["Kameravoreinstellung: ", ["preset"]]
 }

@@ -28,6 +28,8 @@ import IconBolt from "@tabler/icons-react-native/IconBolt";
 import IconBox from "@tabler/icons-react-native/IconBox";
 import IconGrid3x3 from "@tabler/icons-react-native/IconGrid3x3";
 import IconAperture from "@tabler/icons-react-native/IconAperture";
+import IconContrast from "@tabler/icons-react-native/IconContrast";
+import IconMovie from "@tabler/icons-react-native/IconMovie";
 import IconSend from "@tabler/icons-react-native/IconSend";
 import IconMapPin from "@tabler/icons-react-native/IconMapPin";
 import IconRotate3d from "@tabler/icons-react-native/IconRotate3d";
@@ -212,6 +214,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "rotate.3d": IconRotate3d,
   "square.grid.3x3": IconGrid3x3,
   "camera.aperture": IconAperture,
+  "circle.lefthalf.filled": IconContrast,
+  film: IconMovie,
   paperplane: IconSend,
   "chevron.down": IconChevronDown,
   "chevron.left": IconChevronLeft,

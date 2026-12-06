@@ -3468,48 +3468,74 @@ export default function ChatView(props: ChatViewProps) {
     supportsAttachmentUploads &&
     !isProviderSubagent &&
     activeThreadRef !== null;
-  const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
-    const draftKey = composerRef.current?.getAttachmentTargetKey();
-    if (!canAttachPreviewFile || draftKey === undefined) return;
-    // Claims the clicked draft so it cannot be sent or stashed while the file is read.
-    pendingDraftWork.begin(draftKey);
-    const attach = async () => {
-      const file = await readFile();
-      if (
-        currentRouteThreadKeyRef.current !== routeThreadKey ||
-        composerRef.current?.getAttachmentTargetKey() !== draftKey ||
-        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-      )
-        return;
-      const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
-        focus: false,
-      });
-      if (staging) {
-        await staging;
+  const onAttachPreviewFile = useStableCallback(
+    async (readFile: () => Promise<File>, options?: { readonly send?: boolean }) => {
+      const draftKey = composerRef.current?.getAttachmentTargetKey();
+      if (!canAttachPreviewFile || draftKey === undefined) return;
+      const questionOwnsComposer = () =>
+        draftKey !== composerTargetKey(composerDraftTarget) ||
+        (Boolean(activePendingUserInput) &&
+          composerRef.current?.getSendContext().answeringPendingUserInput !== false);
+      if (options?.send && questionOwnsComposer()) {
+        toastManager.add({
+          type: "info",
+          title: gt`Finish the open question first`,
+          description: gt`Answer or dismiss the active question before sending a render to the chat.`,
+        });
         return;
       }
-      toastManager.add({
-        type: "error",
-        title: gt`Unable to add to chat`,
-        description: gt`The chat isn't ready to accept input right now.`,
-      });
-    };
-    // A .finally() call, since the React Compiler cannot compile try/finally.
-    await attach()
-      .catch((error: unknown) => {
+      // Claims the clicked draft so it cannot be sent or stashed while the file is read.
+      pendingDraftWork.begin(draftKey);
+      let attached = false;
+      const attach = async () => {
+        const file = await readFile();
         if (
           currentRouteThreadKeyRef.current !== routeThreadKey ||
-          composerRef.current?.getAttachmentTargetKey() !== draftKey
+          composerRef.current?.getAttachmentTargetKey() !== draftKey ||
+          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+          (options?.send && questionOwnsComposer())
         )
           return;
+        const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+          focus: false,
+        });
+        if (staging) {
+          attached = await staging;
+          return;
+        }
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          description: gt`The chat isn't ready to accept input right now.`,
         });
-      })
-      .finally(() => pendingDraftWork.end(draftKey));
-  });
+      };
+      // A .finally() call, since the React Compiler cannot compile try/finally.
+      await attach()
+        .catch((error: unknown) => {
+          if (
+            currentRouteThreadKeyRef.current !== routeThreadKey ||
+            composerRef.current?.getAttachmentTargetKey() !== draftKey
+          )
+            return;
+          toastManager.add({
+            type: "error",
+            title: gt`Unable to add to chat`,
+            description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          });
+        })
+        .finally(() => pendingDraftWork.end(draftKey));
+      if (
+        options?.send &&
+        attached &&
+        currentRouteThreadKeyRef.current === routeThreadKey &&
+        composerRef.current?.getAttachmentTargetKey() === draftKey &&
+        !questionOwnsComposer() &&
+        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      ) {
+        await onSend();
+      }
+    },
+  );
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
   });

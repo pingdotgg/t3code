@@ -13766,7 +13766,6 @@
   "a70a4d999f28752a": "Rendez la caméra active de la scène avec son propre moteur de rendu.",
   "8a53647ab10f9e62": "Progression du rendu",
   "a63a7d2246359eb3": "Annuler",
-  "2e4b3c6f61b069c8": "Refaire le rendu",
   "53e39aa2515b39af": "Rendre",
   "9107de4f22cd5322": "Envoyer le rendu au chat",
   "2495f58faa692508": "Les aperçus Blender sont désactivés dans cet environnement. Activez-les dans Paramètres → Labs.",
@@ -13878,5 +13877,34 @@
   "339e844206197226": ["Impossible de démarrer ", ["path"], "."],
   "21ab7d1e99850da1": [["path"], " n'a pas répondu à temps."],
   "56acbcd23c231022": [["path"], " s'est arrêté avec le code ", ["code"], "."],
-  "a3cf52a3fe2b733e": [["path"], " n'a indiqué aucune version de Blender."]
+  "a3cf52a3fe2b733e": [["path"], " n'a indiqué aucune version de Blender."],
+  "1551d30392707c7d": "Envoyer dans le chat",
+  "5e9b31b2d00d38e6": [
+    "Cette animation compte ",
+    ["frames"],
+    " images, ce qui dépasse la limite d'aperçu de ",
+    ["max"],
+    " images."
+  ],
+  "72281dd72bc44612": [
+    "Rendre une animation de ",
+    ["frames"],
+    " images (",
+    ["fps"],
+    " ips) à travers la caméra de la scène."
+  ],
+  "e6f92d260f50c1c0": "Rendre la plage d'images de la scène à travers la caméra de la scène.",
+  "ac4753ddc1335359": "Envoyer l'animation dans le chat",
+  "43f98b2530b7ad15": "Rendu de l'animation à travers la caméra de la scène…",
+  "9114d527b1800565": "Image fixe",
+  "42259b0d5655760a": "Animation",
+  "11fc8c350ea5543c": ["Cette animation dépasse la limite d'aperçu de ", ["max"], " images."],
+  "48ed9d2dee0e12fc": [
+    "Le rendu de l'animation a dépassé ",
+    ["minutes"],
+    " minutes et a été arrêté."
+  ],
+  "0c2ae23d170c25cb": ["Ombrage : ", ["shading"]],
+  "048158620768c174": ["Préréglage caméra : ", ["preset"]],
+  "354a873581e7435e": "Ajuster le modèle à la vue"
 }

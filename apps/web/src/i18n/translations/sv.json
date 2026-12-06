@@ -22929,7 +22929,6 @@
   "db27e84aba5088cf": "Kontroller för kamerarendering",
   "8a53647ab10f9e62": "Renderingsförlopp",
   "a63a7d2246359eb3": "Avbryt",
-  "2e4b3c6f61b069c8": "Rendera igen",
   "53e39aa2515b39af": "Rendera",
   "8b175ea8c647a19d": [
     [
@@ -22977,10 +22976,7 @@
     ". Dra eller använd piltangenterna för att rotera, + och - för att zooma, F för att anpassa."
   ],
   "a069a2dc934cec7b": "Kontroller för 3D-vyn",
-  "65a6346bae293402": "Skuggning",
   "378a6955664085ef": "Golvrutnät",
-  "e613cfbad4ce3da7": "Kameravy",
-  "9e4d3ac9346e8b6a": "Anpassa",
   "1551d30392707c7d": "Skicka till chatten",
   "8ab8c0d77f3f1f17": ["Inaktuell anteckning ", ["number"], ": ", ["text"]],
   "31de49a313274e2c": ["Anteckning ", ["number"], ": ", ["text"]],
@@ -23015,5 +23011,42 @@
   "56acbcd23c231022": [["path"], " avslutades med kod ", ["code"], "."],
   "a3cf52a3fe2b733e": [["path"], " rapporterade ingen Blender-version."],
   "c239d14dd0ba8137": "Blender-förhandsvisningar",
-  "6130e9e2721dbe41": "beta blender .blend 3d scen rendering kamera körbar fil sökväg identifiera"
+  "6130e9e2721dbe41": "beta blender .blend 3d scen rendering kamera körbar fil sökväg identifiera",
+  "0a5deb2161c0a2c6": "Slutför den öppna frågan först",
+  "781e5a4eacc0ed3c": "Besvara eller avfärda den aktiva frågan innan du skickar en rendering till chatten.",
+  "5fc181d50a0a1790": "Lägg till en nål eller fånga en vy först",
+  "9114d527b1800565": "Stillbild",
+  "42259b0d5655760a": "Animation",
+  "ac4753ddc1335359": "Skicka animation till chatten",
+  "e83c4548ed6e6564": "Rendera scenen först",
+  "137fc61595b3e39c": ["För stor för att bifoga (", ["size"], " överstiger ", ["limit"], ")"],
+  "5e9b31b2d00d38e6": [
+    "Denna animation har ",
+    ["frames"],
+    " bildrutor, vilket överstiger förhandsgranskningsgränsen på ",
+    ["max"],
+    " bildrutor."
+  ],
+  "72281dd72bc44612": [
+    "Rendera en animation med ",
+    ["frames"],
+    " bildrutor (",
+    ["fps"],
+    " fps) genom scenkameran."
+  ],
+  "e6f92d260f50c1c0": "Rendera scenens bildruteintervall genom scenkameran.",
+  "b4b3f058e6837bca": ["Kameraanimation av ", ["name"]],
+  "43f98b2530b7ad15": "Renderar animation genom scenkameran…",
+  "11fc8c350ea5543c": [
+    "Denna animation överstiger förhandsgranskningsgränsen på ",
+    ["max"],
+    " bildrutor."
+  ],
+  "48ed9d2dee0e12fc": [
+    "Animationsrenderingen tog längre tid än ",
+    ["minutes"],
+    " minuter och stoppades."
+  ],
+  "0c2ae23d170c25cb": ["Skuggning: ", ["shading"]],
+  "048158620768c174": ["Kameraförval: ", ["preset"]]
 }

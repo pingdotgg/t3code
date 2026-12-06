@@ -399,6 +399,7 @@ import {
   BlenderJobEvent,
   BlenderJobRef,
   BlenderOpenSceneInput,
+  BlenderRenderSceneInput,
   BlenderRequestError,
   BlenderSceneFile,
   BlenderSceneInput,
@@ -1359,7 +1360,7 @@ const WsBlenderOpenSceneRpc = Rpc.make(WS_METHODS.blenderOpenScene, {
 });
 
 const WsBlenderRenderSceneRpc = Rpc.make(WS_METHODS.blenderRenderScene, {
-  payload: BlenderSceneInput,
+  payload: BlenderRenderSceneInput,
   success: BlenderJob,
   error: Schema.Union([BlenderRequestError, ServerSettingsError, EnvironmentAuthorizationError]),
 });

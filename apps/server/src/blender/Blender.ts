@@ -1,9 +1,11 @@
 import {
+  BLENDER_ANIMATION_TIMEOUT_SECONDS,
   BLENDER_MINIMUM_VERSION,
   BLENDER_MINIMUM_VERSION_LABEL,
   BLENDER_RENDER_TIMEOUT_SECONDS,
   BlenderJobId,
   BlenderRequestError,
+  BlenderSceneAnimation,
   isBlenderJobTerminal,
   type BlenderExecutableSource,
   type BlenderJob,
@@ -13,6 +15,7 @@ import {
   type BlenderJobRef,
   type BlenderOpenSceneInput,
   type BlenderProbeFailure,
+  type BlenderRenderSceneInput,
   type BlenderRequestErrorReason,
   type BlenderSceneFile,
   type BlenderSceneInput,
@@ -68,6 +71,7 @@ const MAX_THUMBNAILS = 64;
 export const MAX_SCRIPT_TIMEOUT_SECONDS = 30 * 60;
 const previewFileName = (revision: number) => `preview-${revision}.glb`;
 const RENDER_FILE = "render.png";
+const ANIMATION_FILE = "animation.mp4";
 
 /**
  * Thread-scoped Blender integration on this environment; stops jobs when a thread ends
@@ -95,9 +99,9 @@ export class Blender extends Context.Service<
     readonly openScene: (
       input: BlenderOpenSceneInput,
     ) => Effect.Effect<BlenderJob, BlenderRequestError | ServerSettingsError>;
-    /** Renders the scene's active camera with its own engine; an unfinished render is reused. */
+    /** Renders the scene's active camera (still PNG or MP4 animation); an unfinished run is reused. */
     readonly renderScene: (
-      input: BlenderSceneInput,
+      input: BlenderRenderSceneInput,
     ) => Effect.Effect<BlenderJob, BlenderRequestError | ServerSettingsError>;
     /** Ends a queued or running job and its processes. A finished job is returned unchanged. */
     readonly cancelJob: (ref: BlenderJobRef) => Effect.Effect<BlenderJob, BlenderRequestError>;
@@ -141,6 +145,7 @@ export const SceneInspection = Schema.Struct({
   objectCount: Schema.Number,
   renderEngine: Schema.String,
   activeCamera: Schema.NullOr(Schema.String),
+  animation: Schema.optionalKey(BlenderSceneAnimation),
   objects: Schema.Array(
     Schema.Struct({
       name: Schema.String,
@@ -197,6 +202,7 @@ export interface BlenderLimits {
   readonly logBytes: number;
   readonly exportTimeout: Duration.Input;
   readonly renderTimeout: Duration.Input;
+  readonly animationTimeout: Duration.Input;
 }
 
 const DEFAULT_LIMITS: BlenderLimits = {
@@ -207,20 +213,26 @@ const DEFAULT_LIMITS: BlenderLimits = {
   logBytes: 1024 * 1024,
   exportTimeout: "10 minutes",
   renderTimeout: `${BLENDER_RENDER_TIMEOUT_SECONDS} seconds`,
+  animationTimeout: `${BLENDER_ANIMATION_TIMEOUT_SECONDS} seconds`,
 };
 
-const SceneSummary = Schema.Struct({ objectCount: Schema.Number, renderEngine: Schema.String });
+const SceneSummary = Schema.Struct({
+  objectCount: Schema.Number,
+  renderEngine: Schema.String,
+  animation: Schema.optionalKey(BlenderSceneAnimation),
+});
 const JobReport = Schema.Union([
   Schema.Struct({
     ok: Schema.Literal(true),
     previewRevision: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+    animation: Schema.optionalKey(Schema.Struct({ frames: Schema.Number, fps: Schema.Number })),
     scene: Schema.optionalKey(SceneSummary),
     inspection: Schema.optionalKey(SceneInspection),
     log: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     ok: Schema.Literal(false),
-    reason: Schema.optionalKey(Schema.Literal("no-camera")),
+    reason: Schema.optionalKey(Schema.Literals(["no-camera", "too-many-frames"])),
     message: Schema.String,
     log: Schema.optionalKey(Schema.String),
   }),
@@ -680,7 +692,9 @@ const make = Effect.fn("Blender.make")(function* (options: {
           data.toString("ascii", 0, 4) === "glTF" &&
           data.readUInt32LE(4) === 2 &&
           data.readUInt32LE(8) === bytes
-        : data.toString("hex") === "89504e470d0a1a0a";
+        : output === "animation"
+          ? data.length >= 8 && data.toString("ascii", 4, 8) === "ftyp"
+          : data.toString("hex") === "89504e470d0a1a0a";
     return complete ? bytes : null;
   });
 
@@ -767,23 +781,33 @@ const make = Effect.fn("Blender.make")(function* (options: {
   const collectOutputs = Effect.fn("Blender.collectOutputs")(function* (
     entry: JobEntry,
     previewRevision: number | null | undefined,
+    animationMeta: { readonly frames: number; readonly fps: number } | undefined,
   ) {
     const out = path.join(entry.dir, "out");
     let preview: { readonly bytes: number; readonly revision: number } | undefined;
     let render: { readonly bytes: number } | undefined;
+    let animation:
+      | { readonly bytes: number; readonly frames: number; readonly fps: number }
+      | undefined;
     for (const output of entry.job.outputs) {
       const revision = output === "preview" ? (previewRevision ?? null) : 0;
       if (revision === null) return "output-missing" as const;
-      const bytes = yield* checkOutput(
-        output,
-        path.join(out, output === "preview" ? previewFileName(revision) : RENDER_FILE),
-      );
+      const fileName =
+        output === "preview"
+          ? previewFileName(revision)
+          : output === "animation"
+            ? ANIMATION_FILE
+            : RENDER_FILE;
+      const bytes = yield* checkOutput(output, path.join(out, fileName));
       if (bytes === null) return "output-missing" as const;
       if (bytes > limits.outputBytes) return "output-too-large" as const;
       if (output === "preview") preview = { bytes, revision };
-      else render = { bytes };
+      else if (output === "animation") {
+        if (animationMeta === undefined) return "output-missing" as const;
+        animation = { bytes, frames: animationMeta.frames, fps: animationMeta.fps };
+      } else render = { bytes };
     }
-    return { preview, render };
+    return { preview, render, animation };
   });
 
   /** Replaces the target with what the script saved; the target then shows this job's preview. */
@@ -828,7 +852,8 @@ const make = Effect.fn("Blender.make")(function* (options: {
           }
           yield* publishJob(entry, { status: "running", startedAt: yield* now });
           const work = path.join(entry.dir, "work");
-          const rendering = entry.job.outputs.includes("render");
+          const rendering =
+            entry.job.outputs.includes("render") || entry.job.outputs.includes("animation");
           let tail = "";
           const progress = yield* Queue.sliding<number>(1);
           const previews = yield* Queue.sliding<number>(1);
@@ -899,8 +924,12 @@ const make = Effect.fn("Blender.make")(function* (options: {
           const report = yield* readReport(path.join(work, "result.json"));
           if (Option.isSome(report)) entry.log = report.value.log || undefined;
           const exitCode = output.value.code === null ? undefined : Number(output.value.code);
-          if (Option.isSome(report) && !report.value.ok && report.value.reason === "no-camera") {
-            return yield* failJob(entry, "no-camera", report.value.message);
+          if (
+            Option.isSome(report) &&
+            !report.value.ok &&
+            (report.value.reason === "no-camera" || report.value.reason === "too-many-frames")
+          ) {
+            return yield* failJob(entry, report.value.reason, report.value.message);
           }
           if (exitCode !== 0 || Option.isNone(report) || !report.value.ok) {
             const message =
@@ -909,9 +938,9 @@ const make = Effect.fn("Blender.make")(function* (options: {
                 : lastLines(output.value.stderr || output.value.stdout) || "Blender failed.";
             return yield* failJob(entry, "script-error", message, exitCode);
           }
-          const { scene, inspection, previewRevision } = report.value;
+          const { scene, inspection, previewRevision, animation: animationMeta } = report.value;
           entry.inspection = inspection;
-          const outputs = yield* collectOutputs(entry, previewRevision);
+          const outputs = yield* collectOutputs(entry, previewRevision, animationMeta);
           if (outputs === "output-missing") {
             return yield* failJob(entry, outputs, "Blender wrote no complete output.");
           }
@@ -938,6 +967,7 @@ const make = Effect.fn("Blender.make")(function* (options: {
                   ...(rendering ? { progress: 1 } : {}),
                   result: {
                     ...(outputs.render === undefined ? {} : { render: outputs.render }),
+                    ...(outputs.animation === undefined ? {} : { animation: outputs.animation }),
                     ...(outputs.preview === undefined
                       ? {}
                       : {
@@ -1110,6 +1140,13 @@ const make = Effect.fn("Blender.make")(function* (options: {
     return entry;
   });
 
+  const outputTimeout = (outputs: ReadonlyArray<BlenderJobOutput>): Duration.Input =>
+    outputs.includes("animation")
+      ? limits.animationTimeout
+      : outputs.includes("render")
+        ? limits.renderTimeout
+        : limits.exportTimeout;
+
   /** A client's preview export or render of a workspace scene, read in place. */
   const queueSceneJob = (
     input: BlenderSceneInput,
@@ -1126,7 +1163,7 @@ const make = Effect.fn("Blender.make")(function* (options: {
       executablePath,
       sourceVersion: sceneSourceVersion(scene.version, executablePath),
       startedBy: "client",
-      timeout: output === "render" ? limits.renderTimeout : limits.exportTimeout,
+      timeout: outputTimeout([output]),
       mode: "scene",
     });
 
@@ -1183,14 +1220,15 @@ const make = Effect.fn("Blender.make")(function* (options: {
   );
 
   const renderScene = Effect.fn("Blender.renderScene")(
-    function* (input: BlenderSceneInput) {
+    function* (input: BlenderRenderSceneInput) {
       const executablePath = yield* executableForJobs;
       const scene = yield* sceneFile(input);
-      const running = sceneJobs(sceneTarget(input.threadId, scene.file), "render").find(
+      const output = input.output ?? "render";
+      const running = sceneJobs(sceneTarget(input.threadId, scene.file), output).find(
         (entry) => !isBlenderJobTerminal(entry.job),
       );
       if (running !== undefined) return running.job;
-      return (yield* queueSceneJob(input, "render", executablePath, scene)).job;
+      return (yield* queueSceneJob(input, output, executablePath, scene)).job;
     },
     (effect) => staging.withPermit(effect),
   );
@@ -1315,7 +1353,10 @@ const make = Effect.fn("Blender.make")(function* (options: {
         executablePath,
         sourceVersion: "",
         startedBy: "agent",
-        timeout: timeoutFor(input.timeoutSeconds, limits.exportTimeout),
+        timeout: timeoutFor(
+          input.timeoutSeconds,
+          input.outputs.includes("animation") ? limits.animationTimeout : limits.exportTimeout,
+        ),
         mode: "script",
         script: {
           source: source?.exists === true ? source.file : undefined,
@@ -1338,7 +1379,6 @@ const make = Effect.fn("Blender.make")(function* (options: {
     ) {
       const executablePath = yield* executableForJobs;
       const scene = yield* sceneFile(input);
-      const rendering = input.outputs.includes("render");
       return yield* queueJob({
         threadId: input.threadId,
         root: scene.root,
@@ -1348,10 +1388,7 @@ const make = Effect.fn("Blender.make")(function* (options: {
         executablePath,
         sourceVersion: sceneSourceVersion(scene.version, executablePath),
         startedBy: "agent",
-        timeout: timeoutFor(
-          input.timeoutSeconds,
-          rendering ? limits.renderTimeout : limits.exportTimeout,
-        ),
+        timeout: timeoutFor(input.timeoutSeconds, outputTimeout(input.outputs)),
         mode: "scene",
       });
     },
@@ -1424,6 +1461,10 @@ const make = Effect.fn("Blender.make")(function* (options: {
           return yield* requestError("job-not-found");
         }
         return path.join(dir, "out", previewFileName(preview.revision));
+      }
+      if (ref.output === "animation") {
+        if (job.result?.animation === undefined) return yield* requestError("job-not-found");
+        return path.join(dir, "out", ANIMATION_FILE);
       }
       if (job.result?.render === undefined) return yield* requestError("job-not-found");
       return path.join(dir, "out", RENDER_FILE);

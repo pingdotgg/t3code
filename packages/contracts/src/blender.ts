@@ -19,6 +19,10 @@ export const formatBlenderEngineName = (engine: string) =>
 
 /** A Camera Render that runs longer than this is stopped. */
 export const BLENDER_RENDER_TIMEOUT_SECONDS = 5 * 60;
+/** An animation render that runs longer than this is stopped. */
+export const BLENDER_ANIMATION_TIMEOUT_SECONDS = 30 * 60;
+/** Hard upper bound on frames rendered into one preview animation. */
+export const BLENDER_ANIMATION_MAX_FRAMES = 1000;
 
 /** Where the probed executable came from: the environment's override, PATH, or a standard install. */
 export const BlenderExecutableSource = Schema.Literals(["override", "path", "standard-install"]);
@@ -97,9 +101,29 @@ export const BlenderSceneFile = Schema.Struct({
 });
 export type BlenderSceneFile = typeof BlenderSceneFile.Type;
 
-/** `preview` is a GLB the viewer shows; `render` is a still PNG from the scene camera. */
-export const BlenderJobOutput = Schema.Literals(["preview", "render"]);
+/** `preview` is a GLB the viewer shows; `render` is a still PNG; `animation` is an MP4 video. */
+export const BlenderJobOutput = Schema.Literals(["preview", "render", "animation"]);
 export type BlenderJobOutput = typeof BlenderJobOutput.Type;
+
+/** Outputs a client Camera Render request can ask Blender to produce. */
+export const BlenderRenderOutput = Schema.Literals(["render", "animation"]);
+export type BlenderRenderOutput = typeof BlenderRenderOutput.Type;
+
+export const BlenderRenderSceneInput = Schema.Struct({
+  ...BlenderSceneInput.fields,
+  /** Defaults to a still `"render"` PNG when omitted. */
+  output: Schema.optionalKey(BlenderRenderOutput),
+});
+export type BlenderRenderSceneInput = typeof BlenderRenderSceneInput.Type;
+
+/** Animation range and rate of an animated `.blend` scene. */
+export const BlenderSceneAnimation = Schema.Struct({
+  frameStart: Schema.Int,
+  frameEnd: Schema.Int,
+  fps: Schema.Number,
+  frameCount: NonNegativeInt,
+});
+export type BlenderSceneAnimation = typeof BlenderSceneAnimation.Type;
 
 export const BlenderJobRef = Schema.Struct({ threadId: ThreadId, jobId: BlenderJobId });
 export type BlenderJobRef = typeof BlenderJobRef.Type;
@@ -112,6 +136,7 @@ export const BlenderJobFailureReason = Schema.Literals([
   "spawn-failed",
   "script-error",
   "no-camera",
+  "too-many-frames",
   "timed-out",
   "output-missing",
   "output-too-large",
@@ -140,9 +165,16 @@ export const BlenderJob = Schema.Struct({
         Schema.Struct({ bytes: NonNegativeInt, current: Schema.Boolean, revision: NonNegativeInt }),
       ),
       render: Schema.optionalKey(Schema.Struct({ bytes: NonNegativeInt })),
+      animation: Schema.optionalKey(
+        Schema.Struct({ bytes: NonNegativeInt, frames: NonNegativeInt, fps: Schema.Number }),
+      ),
       /** Scene facts for the file subheader. */
       scene: Schema.optionalKey(
-        Schema.Struct({ objectCount: NonNegativeInt, renderEngine: Schema.String }),
+        Schema.Struct({
+          objectCount: NonNegativeInt,
+          renderEngine: Schema.String,
+          animation: Schema.optionalKey(BlenderSceneAnimation),
+        }),
       ),
     }),
   ),

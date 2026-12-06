@@ -114,6 +114,7 @@ vi.mock("./modelNotes", () => ({
     nextNumber: 1,
     createdAt: "",
   }),
+  sendComposerDraft: () => true,
   staleModelNotes: (entry: unknown) => entry,
   updateModelNotes: () => true,
   writeModelCapture: () => true,
@@ -219,12 +220,12 @@ it("waits for a fresh URL after Retry instead of reloading the one that failed",
   expect(harness.fetched.filter((url) => url === "https://env.test/old.glb")).toHaveLength(1);
 });
 
-it("shows Capture view as its icon alone beside a .blend's mode switch", () => {
+it("keeps Capture view icon-only with and without a .blend mode switch", () => {
   const captureText = () => container!.querySelector('[aria-label="Capture view"]')!.textContent;
   mount({ uri: "https://env.test/a.glb", draftKey: "env:thread" });
   page({ type: "ready" });
   page({ type: "loaded", id: lastLoadId(), revision: "r1", summary, view });
-  expect(captureText()).toBe("Capture view");
+  expect(captureText()).toBe("");
   act(() => root?.unmount());
   container?.remove();
 

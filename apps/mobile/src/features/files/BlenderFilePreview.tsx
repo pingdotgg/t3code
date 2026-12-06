@@ -4,12 +4,18 @@ import { formatModelTriangles } from "@t3tools/client-runtime/model-preview/form
 import type { ModelSummary } from "@t3tools/client-runtime/model-preview/load";
 import {
   AuthSettingsWriteScope,
+  BLENDER_ANIMATION_MAX_FRAMES,
+  BLENDER_ANIMATION_TIMEOUT_SECONDS,
   BLENDER_RENDER_TIMEOUT_SECONDS,
   BlenderRequestError,
   EnvironmentAuthorizationError,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   formatBlenderEngineName,
   isBlenderJobTerminal,
   type BlenderJob,
+  type BlenderRenderOutput,
+  type BlenderSceneAnimation,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -23,12 +29,15 @@ import { part, plural, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
+import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
+import { COMPOSER_ATTACHMENT_DIRECTORY } from "../../lib/composerAttachmentFiles";
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { uuidv4 } from "../../lib/uuid";
 import { useFreshAssetUrl } from "../../state/assets";
@@ -102,10 +111,14 @@ function jobFailureText(job: BlenderJob, gt: Gt): string {
   switch (job.failure?.reason) {
     case "no-camera":
       return gt`This scene has no active camera. Set one in Blender, then render again.`;
+    case "too-many-frames":
+      return gt`This animation exceeds the ${{ max: BLENDER_ANIMATION_MAX_FRAMES }}-frame preview limit.`;
     case "timed-out":
-      return job.outputs.includes("render")
-        ? gt`The render took longer than ${{ minutes: BLENDER_RENDER_TIMEOUT_SECONDS / 60 }} minutes and was stopped.`
-        : gt`Blender took too long to export this scene.`;
+      return job.outputs.includes("animation")
+        ? gt`The animation render took longer than ${{ minutes: BLENDER_ANIMATION_TIMEOUT_SECONDS / 60 }} minutes and was stopped.`
+        : job.outputs.includes("render")
+          ? gt`The render took longer than ${{ minutes: BLENDER_RENDER_TIMEOUT_SECONDS / 60 }} minutes and was stopped.`
+          : gt`Blender took too long to export this scene.`;
     case "spawn-failed":
       return gt`Blender did not start on this environment.`;
     default:
@@ -113,16 +126,46 @@ function jobFailureText(job: BlenderJob, gt: Gt): string {
   }
 }
 
-/** A finished render as a composer image attachment. */
-async function readRenderAttachment(url: string, sceneName: string) {
+/** A finished render (PNG image or MP4 video) as a composer attachment. */
+async function deleteStagedRenderFile(fileUri: string) {
+  const { File } = await import("expo-file-system");
+  try {
+    new File(fileUri).delete();
+  } catch {
+    // Best-effort cleanup of a rejected staged render file.
+  }
+}
+
+async function readRenderAttachment(
+  url: string,
+  sceneName: string,
+  output: BlenderRenderOutput,
+): Promise<DraftComposerAttachment> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Render request failed (${response.status}).`);
   const bytes = new Uint8Array(await response.arrayBuffer());
+  const stem = sceneName.replace(/\.blend$/i, "") || "scene";
+  if (output === "animation") {
+    const { Directory, File, Paths } = await import("expo-file-system");
+    const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
+    directory.create({ idempotent: true, intermediates: true });
+    const name = `camera-animation-${stem}.mp4`;
+    const file = new File(directory, `${uuidv4()}-animation.mp4`);
+    file.write(bytes);
+    return {
+      id: uuidv4(),
+      type: "file",
+      name,
+      mimeType: "video/mp4",
+      sizeBytes: bytes.byteLength,
+      fileUri: file.uri,
+    };
+  }
   const dataUrl = `data:image/png;base64,${bytesToBase64(bytes)}`;
   return {
     id: uuidv4(),
-    type: "image" as const,
-    name: `camera-render-${sceneName.replace(/\.blend$/i, "")}.png`,
+    type: "image",
+    name: `camera-render-${stem}.png`,
     mimeType: "image/png",
     sizeBytes: bytes.byteLength,
     dataUrl,
@@ -144,8 +187,8 @@ interface BlenderFilePreviewProps {
 }
 
 /**
- * Workspace `.blend` preview: cached GLB viewport plus on-demand Camera Render when enabled,
- * or the file's dimmed saved thumbnail with an inline enable dock when off.
+ * Workspace `.blend` preview: cached GLB viewport plus on-demand Camera Render (still or
+ * animation) when enabled, or the file's dimmed saved thumbnail with an inline enable dock when off.
  */
 export function BlenderFilePreview(props: BlenderFilePreviewProps) {
   const gt = useGT();
@@ -290,14 +333,14 @@ function BlenderDisabled(props: ReadyProps & { readonly environmentLabel: string
   );
 }
 
+/** Icon-only in both modes so switching between Viewport and Camera Render never shifts the dock. */
 function Switcher(props: {
   readonly mode: "viewport" | "render";
   readonly onMode: (mode: "viewport" | "render") => void;
-  readonly labelled: boolean;
 }) {
   const gt = useGT();
   return (
-    <View className="flex-row items-center rounded-[10px] p-0.5">
+    <View className="flex-row items-center gap-0.5">
       <DockButton
         label={gt({ context: "3D view mode of a Blender scene" })`Viewport`}
         icon="cube"
@@ -307,7 +350,6 @@ function Switcher(props: {
       <DockButton
         label={gt`Camera Render`}
         icon="camera.aperture"
-        {...(props.labelled ? { text: gt`Camera Render` } : {})}
         active={props.mode === "render"}
         onPress={() => props.onMode("render")}
       />
@@ -330,6 +372,7 @@ function BlenderScene(props: ReadyProps) {
     readonly error: unknown;
   }>({ job: undefined, error: undefined });
   const [mode, setMode] = useState<"viewport" | "render">("viewport");
+  const [selectedRenderKind, setSelectedRenderKind] = useState<BlenderRenderOutput | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
@@ -365,7 +408,8 @@ function BlenderScene(props: ReadyProps) {
   const sceneInput = opened.job?.input ?? path;
   const sceneJobs = stream.data?.filter((job) => job.input === sceneInput) ?? [];
   const exports = sceneJobs.filter((job) => job.outputs.includes("preview"));
-  const renders = sceneJobs.filter((job) => job.outputs.includes("render"));
+  const stillRenders = sceneJobs.filter((job) => job.outputs.includes("render"));
+  const animationRenders = sceneJobs.filter((job) => job.outputs.includes("animation"));
   const liveOpened = exports.find((job) => job.id === opened.job?.id) ?? opened.job;
   const tracked = liveOpened?.cancelledBy === "replaced" ? (exports[0] ?? liveOpened) : liveOpened;
   const currentPreview = exports.find((job) => job.result?.preview?.current);
@@ -393,7 +437,20 @@ function BlenderScene(props: ReadyProps) {
   if (AsyncResult.isSuccess(previewUrl) && previewKey !== null && preview?.key !== previewKey) {
     setPreview({ key: previewKey, url: previewUrl.value.url });
   }
-  const sceneFacts = currentPreview?.result?.scene ?? renders[0]?.result?.scene;
+  const sceneFacts =
+    currentPreview?.result?.scene ??
+    stillRenders[0]?.result?.scene ??
+    animationRenders[0]?.result?.scene;
+  const hasAnimation = sceneFacts?.animation !== undefined || animationRenders.length > 0;
+  const latestAnimationSequence = animationRenders[0]?.sequence ?? -1;
+  const latestStillSequence = stillRenders[0]?.sequence ?? -1;
+  const defaultRenderKind: BlenderRenderOutput =
+    latestAnimationSequence > latestStillSequence ? "animation" : "render";
+  const renderKind: BlenderRenderOutput = hasAnimation
+    ? (selectedRenderKind ?? defaultRenderKind)
+    : "render";
+  const activeRenderJob = renderKind === "animation" ? animationRenders[0] : stillRenders[0];
+
   const exportFailure =
     opened.error !== undefined
       ? requestErrorText(opened.error, gt)
@@ -403,19 +460,24 @@ function BlenderScene(props: ReadyProps) {
           ? gt`Previewing .blend files needs permission to run Blender on this environment.`
           : null;
 
-  const latestRender = renders[0];
-  const render = async () => {
+  const startRender = async (output: BlenderRenderOutput) => {
     setMode("render");
+    setSelectedRenderKind(output);
     setRenderError(null);
-    const result = await renderScene({ environmentId, input: { threadId, path } });
+    const result = await renderScene({ environmentId, input: { threadId, path, output } });
     if (!AsyncResult.isSuccess(result)) {
       setRenderError(requestErrorText(Cause.squash(result.cause), gt));
     }
   };
+  const renderDone =
+    activeRenderJob?.status === "succeeded" &&
+    (renderKind === "animation"
+      ? activeRenderJob.result?.animation !== undefined
+      : activeRenderJob.result?.render !== undefined);
   const renderUrl = useFreshAssetUrl(
     environmentId,
-    latestRender?.status === "succeeded" && latestRender.result?.render
-      ? { _tag: "blender-output", threadId, jobId: latestRender.id, output: "render" }
+    renderDone
+      ? { _tag: "blender-output", threadId, jobId: activeRenderJob.id, output: renderKind }
       : null,
     0,
   );
@@ -424,9 +486,12 @@ function BlenderScene(props: ReadyProps) {
     const draftKey = props.draftKey;
     if (!draftKey || !AsyncResult.isSuccess(renderUrl)) return;
     setSending(true);
-    void readRenderAttachment(renderUrl.value.url, props.name)
-      .then((attachment) => {
+    void readRenderAttachment(renderUrl.value.url, props.name, renderKind)
+      .then(async (attachment) => {
         if (appendComposerDraftAttachments(draftKey, [attachment], { appendReference: true }) > 0) {
+          if (attachment.type === "file") {
+            await deleteStagedRenderFile(attachment.fileUri);
+          }
           setRenderError(gt`The render could not be sent to the chat.`);
           return;
         }
@@ -436,19 +501,26 @@ function BlenderScene(props: ReadyProps) {
       .finally(() => setSending(false));
   };
 
-  const switcher = <Switcher mode={mode} onMode={setMode} labelled={mode === "render"} />;
+  const switcher = <Switcher mode={mode} onMode={setMode} />;
   const overlay: ReactNode =
     mode === "render" ? (
       <View className="absolute inset-0 bg-model-canvas">
         <CameraRenderView
-          job={latestRender}
-          imageUrl={AsyncResult.isSuccess(renderUrl) ? renderUrl.value.url : null}
+          job={activeRenderJob}
+          renderKind={renderKind}
+          hasAnimation={hasAnimation}
+          sceneAnimation={sceneFacts?.animation}
+          assetUrl={AsyncResult.isSuccess(renderUrl) ? renderUrl.value.url : null}
           error={renderError}
           canRun={canRun}
           canSend={props.draftKey !== null && !sending}
           switcher={switcher}
           name={props.name}
-          onRender={() => void render()}
+          onSelectRenderKind={(next) => {
+            setSelectedRenderKind(next);
+            setRenderError(null);
+          }}
+          onRender={() => void startRender(renderKind)}
           onCancel={(job) => void cancelJob({ environmentId, input: { threadId, jobId: job.id } })}
           onSend={sendRender}
         />
@@ -481,13 +553,6 @@ function BlenderScene(props: ReadyProps) {
             </Pressable>
           </View>
         ) : null}
-        {preview ? null : (
-          <View pointerEvents="box-none" className="absolute inset-x-0 bottom-3 items-center">
-            <View className="h-[42px] flex-row items-center rounded-xl border border-border bg-card/95 p-1">
-              {switcher}
-            </View>
-          </View>
-        )}
       </>
     );
 
@@ -525,20 +590,36 @@ function BlenderScene(props: ReadyProps) {
 
 function CameraRenderView(props: {
   readonly job: BlenderJob | undefined;
-  readonly imageUrl: string | null;
+  readonly renderKind: BlenderRenderOutput;
+  readonly hasAnimation: boolean;
+  readonly sceneAnimation: BlenderSceneAnimation | undefined;
+  readonly assetUrl: string | null;
   readonly error: string | null;
   readonly canRun: boolean;
   readonly canSend: boolean;
   readonly switcher: ReactNode;
   readonly name: string;
+  readonly onSelectRenderKind: (kind: BlenderRenderOutput) => void;
   readonly onRender: () => void;
   readonly onCancel: (job: BlenderJob) => void;
   readonly onSend: () => void;
 }) {
   const gt = useGT();
-  const { job } = props;
+  const { job, renderKind, sceneAnimation } = props;
+  const isAnimation = renderKind === "animation";
   const running = job !== undefined && !isBlenderJobTerminal(job);
-  const done = job?.status === "succeeded" && job.result?.render !== undefined;
+  const done =
+    job?.status === "succeeded" &&
+    (isAnimation ? job.result?.animation !== undefined : job.result?.render !== undefined);
+  const outputBytes = isAnimation ? job?.result?.animation?.bytes : job?.result?.render?.bytes;
+  const maxSendBytes = isAnimation
+    ? PROVIDER_SEND_TURN_MAX_FILE_BYTES
+    : PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+  const tooLargeToSend = done && outputBytes !== undefined && outputBytes > maxSendBytes;
+  const tooManyFrames =
+    isAnimation &&
+    sceneAnimation !== undefined &&
+    sceneAnimation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
   const percent = Math.round((job?.progress ?? 0) * 100);
   const failure =
     props.error ??
@@ -547,73 +628,112 @@ function CameraRenderView(props: {
       : job?.status === "cancelled"
         ? gt`The render was cancelled.`
         : null);
+  const idleHint = isAnimation
+    ? tooManyFrames
+      ? gt`This animation has ${{ frames: sceneAnimation.frameCount }} frames, which exceeds the ${{ max: BLENDER_ANIMATION_MAX_FRAMES }}-frame preview limit.`
+      : sceneAnimation !== undefined
+        ? gt`Render a ${{ frames: sceneAnimation.frameCount }}-frame animation (${{ fps: sceneAnimation.fps }} fps) through the scene camera.`
+        : gt`Render the scene's frame range through the scene camera.`
+    : gt`Render the scene's active camera with its own render engine.`;
+  const renderLabel = gt({ context: "verb, renders a 3D scene" })`Render`;
+  const cancelLabel = gt({ context: "verb, stops a running render" })`Cancel`;
+  const sendLabel = isAnimation ? gt`Send animation to chat` : gt`Send render to chat`;
+
   return (
     <View className="flex-1 items-center justify-center px-3 pb-24">
       <View className="aspect-video w-full items-center justify-center overflow-hidden border border-border bg-card">
-        {done && props.imageUrl ? (
-          <Image
-            source={{ uri: props.imageUrl }}
-            accessibilityLabel={gt`Camera render of ${{ name: props.name }}`}
-            contentFit="contain"
-            style={{ width: "100%", height: "100%" }}
-          />
+        {done && props.assetUrl && !running ? (
+          isAnimation ? (
+            <MediaVideoPlayer
+              uri={props.assetUrl}
+              name={`camera-animation-${props.name}.mp4`}
+              thumbnailKey={`blender-animation:${job.id}`}
+              hideMoreActions
+            />
+          ) : (
+            <Image
+              source={{ uri: props.assetUrl }}
+              accessibilityLabel={gt`Camera render of ${{ name: props.name }}`}
+              contentFit="contain"
+              style={{ width: "100%", height: "100%" }}
+            />
+          )
+        ) : running ? (
+          <View className="max-w-xs items-center gap-3 px-4">
+            <Text className="text-center text-xs text-foreground-muted">
+              {isAnimation
+                ? gt`Rendering animation through the scene camera…`
+                : gt`Rendering through the scene camera…`}
+            </Text>
+            <View className="flex-row items-center gap-2.5">
+              <View
+                accessibilityRole="progressbar"
+                accessibilityLabel={gt`Render progress`}
+                accessibilityValue={{ min: 0, max: 100, now: percent }}
+                className="h-1.5 w-32 overflow-hidden rounded-full bg-grouped-card"
+              >
+                <View className="h-full bg-primary" style={{ width: `${percent}%` }} />
+              </View>
+              <Text className="font-mono text-xs text-foreground-muted">{`${percent}%`}</Text>
+            </View>
+          </View>
         ) : (
           <Text
             accessibilityRole={failure ? "alert" : undefined}
             className="max-w-xs px-4 text-center text-xs text-foreground-muted"
           >
-            {failure ??
-              (running
-                ? gt`Rendering through the scene camera…`
-                : gt`Render the scene's active camera with its own render engine.`)}
+            {failure ?? idleHint}
           </Text>
         )}
       </View>
-      <View pointerEvents="box-none" className="absolute inset-x-0 bottom-3 items-center">
-        <View className="h-[42px] flex-row items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1">
+      <View
+        pointerEvents="box-none"
+        className="absolute inset-x-0 bottom-3 flex-row items-center justify-between gap-2 px-3"
+      >
+        <View className="h-[38px] flex-row items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1">
           {props.switcher}
-          {running ? (
+          {props.hasAnimation ? (
             <>
-              <View className="flex-row items-center gap-2 px-1.5">
-                <View
-                  accessibilityRole="progressbar"
-                  accessibilityLabel={gt`Render progress`}
-                  accessibilityValue={{ min: 0, max: 100, now: percent }}
-                  className="h-1 w-11 overflow-hidden rounded-full bg-grouped-card"
-                >
-                  <View className="h-full bg-primary" style={{ width: `${percent}%` }} />
-                </View>
-                <Text className="font-mono text-xs text-foreground-muted">{`${percent}%`}</Text>
-              </View>
+              <View className="mx-0.5 h-[18px] w-px bg-border" />
               <DockButton
-                label={gt({ context: "verb, stops a running render" })`Cancel`}
-                text={gt({ context: "verb, stops a running render" })`Cancel`}
-                active
-                onPress={() => props.onCancel(job)}
+                label={gt({ context: "still image camera render mode" })`Still`}
+                icon="photo"
+                active={renderKind === "render"}
+                onPress={() => props.onSelectRenderKind("render")}
+              />
+              <DockButton
+                label={gt({ context: "animated video camera render mode" })`Animation`}
+                icon="film"
+                active={renderKind === "animation"}
+                onPress={() => props.onSelectRenderKind("animation")}
               />
             </>
+          ) : null}
+        </View>
+        <View className="h-[38px] flex-row items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1">
+          {running ? (
+            <DockButton
+              label={cancelLabel}
+              text={cancelLabel}
+              icon="xmark"
+              active
+              onPress={() => props.onCancel(job)}
+            />
           ) : (
             <DockButton
-              label={
-                done || failure
-                  ? gt`Render again`
-                  : gt({ context: "verb, renders a 3D scene" })`Render`
-              }
-              text={
-                done || failure
-                  ? gt`Render again`
-                  : gt({ context: "verb, renders a 3D scene" })`Render`
-              }
-              icon="camera.aperture"
+              label={renderLabel}
+              text={renderLabel}
+              icon={isAnimation ? "film" : "camera.aperture"}
               primary={!done}
-              disabled={!props.canRun}
+              disabled={!props.canRun || tooManyFrames}
               onPress={props.onRender}
             />
           )}
           <DockButton
-            label={gt`Send render to chat`}
+            label={sendLabel}
             icon="paperplane"
-            disabled={!done || !props.canSend}
+            primary={done && !tooLargeToSend}
+            disabled={!done || !props.canSend || tooLargeToSend}
             onPress={props.onSend}
           />
         </View>

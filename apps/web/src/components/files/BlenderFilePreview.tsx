@@ -1,12 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
+  BLENDER_ANIMATION_MAX_FRAMES,
+  BLENDER_ANIMATION_TIMEOUT_SECONDS,
   BLENDER_RENDER_TIMEOUT_SECONDS,
   BlenderRequestError,
   EnvironmentAuthorizationError,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   formatBlenderEngineName,
   isBlenderJobTerminal,
   type BlenderJob,
+  type BlenderRenderOutput,
+  type BlenderSceneAnimation,
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -17,29 +23,29 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { part, plural, useGT } from "gt-react";
-import { ApertureIcon, BoxIcon, RefreshCwIcon, SendIcon, XIcon } from "lucide-react";
 import {
-  lazy,
-  Suspense,
-  use,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+  ApertureIcon,
+  BoxIcon,
+  FilmIcon,
+  ImageIcon,
+  RefreshCwIcon,
+  SendIcon,
+  XIcon,
+} from "lucide-react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { useAssetUrlCreator, useAssetUrlState } from "~/assets/assetUrls";
-import { readComposerImageBytes } from "~/components/chat/composerAttachmentFiles";
+import type { AttachPreviewFile } from "~/components/media/mediaContent";
+import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Toggle } from "~/components/ui/toggle";
 import { useLiveRefresh, LIVE_REFRESH_MIN_INTERVAL_MS } from "~/hooks/useLiveRefresh";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatBytes } from "~/lib/formatBytes";
-import { dataUrlToFile, readFileAsDataUrl } from "~/lib/imageCompression";
 import { observeResize } from "~/lib/observeResize";
-import { cn, randomUUID } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import { useEnvironment } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
@@ -51,18 +57,13 @@ import {
   FileSurfaceLoading,
   FileSurfaceUnavailable,
 } from "./fileSurfaceChrome";
-import { ModelNotesTargetContext } from "./modelNotes";
-import { ViewerDock } from "./ViewerDock";
+import { ViewerDock, ViewerDockBar } from "./ViewerDock";
 
 const ModelViewer = lazy(() => import("./ModelViewer"));
 const isBlenderRequestError = Schema.is(BlenderRequestError);
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
-/** Match the model viewer's phone layout and its narrower layout beside a file tree. */
-const COMPACT_MAX_WIDTH = 480;
-/** Below this, as in the web's phone-width panel, a running render's dock cannot also name
- * Camera Render. */
-const TIGHT_MAX_WIDTH = 380;
-const NARROW_MAX_WIDTH = 340;
+/** Match the model viewer's single breakpoint where the right dock drops text labels. */
+const COMPACT_MAX_WIDTH = 420;
 
 type Gt = ReturnType<typeof useGT>;
 
@@ -93,11 +94,11 @@ function sceneStatsLabel(
   return parts.join(" · ");
 }
 
-/** Width of the preview's own box, so its docks fold like the model viewer's. */
+/** Width of the preview's own box, so its docks fold at the same threshold as the model viewer. */
 function useCompact() {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folds the dock to the phone layout when the preview's width crosses the threshold
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- folds the dock to compact layout when the preview's width crosses the threshold
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -109,15 +110,12 @@ function useCompact() {
   return {
     ref,
     compact: width !== null && width < COMPACT_MAX_WIDTH,
-    tight: width !== null && width < TIGHT_MAX_WIDTH,
-    // Narrower than a phone, as beside an open file tree, the dock has no room for the switch.
-    narrow: width !== null && width < NARROW_MAX_WIDTH,
   };
 }
 
 /**
- * Workspace `.blend` preview: cached GLB viewport plus on-demand Camera Render when enabled,
- * or the file's dimmed saved thumbnail with an inline enable dock when off.
+ * Workspace `.blend` preview: cached GLB viewport plus on-demand Camera Render (still or
+ * animation) when enabled, or the file's dimmed saved thumbnail with an inline enable dock when off.
  */
 export function BlenderFilePreview(props: {
   readonly environmentId: EnvironmentId;
@@ -129,6 +127,7 @@ export function BlenderFilePreview(props: {
   readonly draft: boolean;
   readonly workspaceMutationId: string | null;
   readonly actionsTarget: HTMLElement | null | undefined;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
 }) {
   const gt = useGT();
   const environment = useEnvironment(props.environmentId);
@@ -305,10 +304,14 @@ function jobFailureText(job: BlenderJob, gt: Gt): string {
   switch (job.failure?.reason) {
     case "no-camera":
       return gt`This scene has no active camera. Set one in Blender, then render again.`;
+    case "too-many-frames":
+      return gt`This animation exceeds the ${{ max: BLENDER_ANIMATION_MAX_FRAMES }}-frame preview limit.`;
     case "timed-out":
-      return job.outputs.includes("render")
-        ? gt`The render took longer than ${{ minutes: BLENDER_RENDER_TIMEOUT_SECONDS / 60 }} minutes and was stopped.`
-        : gt`Blender took too long to export this scene.`;
+      return job.outputs.includes("animation")
+        ? gt`The animation render took longer than ${{ minutes: BLENDER_ANIMATION_TIMEOUT_SECONDS / 60 }} minutes and was stopped.`
+        : job.outputs.includes("render")
+          ? gt`The render took longer than ${{ minutes: BLENDER_RENDER_TIMEOUT_SECONDS / 60 }} minutes and was stopped.`
+          : gt`Blender took too long to export this scene.`;
     case "spawn-failed":
       return gt`Blender did not start on this environment.`;
     default:
@@ -321,12 +324,16 @@ const formatElapsed = (ms: number) => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
+function renderAttachmentFileName(sceneName: string, output: BlenderRenderOutput) {
+  const stem = sceneName.replace(/\.blend$/i, "") || "scene";
+  return output === "animation" ? `camera-animation-${stem}.mp4` : `camera-render-${stem}.png`;
+}
+
 function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const { environmentId, threadRef, path } = props;
   const threadId = threadRef.threadId;
-  const notesTarget = use(ModelNotesTargetContext);
   const canRun = useAtomValue(serverEnvironment.blenderOpenScene.permissionAtom(environmentId));
   const openScene = useAtomCommand(serverEnvironment.blenderOpenScene, { reportFailure: false });
   const renderScene = useAtomCommand(serverEnvironment.blenderRenderScene, {
@@ -334,9 +341,10 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
   });
   const cancelJob = useAtomCommand(serverEnvironment.blenderCancelJob, { reportFailure: false });
   const createAssetUrl = useAssetUrlCreator(environmentId);
-  const { ref, compact, tight, narrow } = useCompact();
+  const { ref, compact } = useCompact();
   const [opened, setOpened] = useState<Opened>({ request: 0, job: undefined, error: undefined });
   const [mode, setMode] = useState<"viewport" | "render">("viewport");
+  const [selectedRenderKind, setSelectedRenderKind] = useState<BlenderRenderOutput | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [summary, setSummary] = useState<ModelSummary | null>(null);
   const [sending, setSending] = useState(false);
@@ -377,7 +385,8 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
   const sceneInput = opened.job?.input ?? path;
   const sceneJobs = stream.data?.filter((job) => job.input === sceneInput) ?? [];
   const exports = sceneJobs.filter((job) => job.outputs.includes("preview"));
-  const renders = sceneJobs.filter((job) => job.outputs.includes("render"));
+  const stillRenders = sceneJobs.filter((job) => job.outputs.includes("render"));
+  const animationRenders = sceneJobs.filter((job) => job.outputs.includes("animation"));
   const liveOpened = exports.find((job) => job.id === opened.job?.id) ?? opened.job;
   const tracked = liveOpened?.cancelledBy === "replaced" ? (exports[0] ?? liveOpened) : liveOpened;
   const currentPreview = exports.find((job) => job.result?.preview?.current);
@@ -404,8 +413,21 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
   if (previewAsset._tag === "Success" && previewKey !== null && preview?.key !== previewKey) {
     setPreview({ key: previewKey, url: previewAsset.url });
   }
-  const sceneFacts = currentPreview?.result?.scene ?? renders[0]?.result?.scene;
+  const sceneFacts =
+    currentPreview?.result?.scene ??
+    stillRenders[0]?.result?.scene ??
+    animationRenders[0]?.result?.scene;
   const statsLabel = sceneStatsLabel(sceneFacts, summary, gt, locale);
+
+  const hasAnimation = sceneFacts?.animation !== undefined || animationRenders.length > 0;
+  const defaultRenderKind: BlenderRenderOutput =
+    (animationRenders[0]?.sequence ?? -1) > (stillRenders[0]?.sequence ?? -1)
+      ? "animation"
+      : "render";
+  const renderKind: BlenderRenderOutput = hasAnimation
+    ? (selectedRenderKind ?? defaultRenderKind)
+    : "render";
+  const activeRenderJob = renderKind === "animation" ? animationRenders[0] : stillRenders[0];
 
   const exportFailure =
     opened.error !== undefined
@@ -419,115 +441,105 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
             : null;
   const retryExport = canRun ? () => void open(true) : undefined;
 
-  const latestRender = renders[0];
-  const render = async () => {
+  const startRender = async (output: BlenderRenderOutput) => {
     setMode("render");
+    setSelectedRenderKind(output);
     setRenderError(null);
-    const result = await renderScene({ environmentId, input: { threadId, path } });
+    const result = await renderScene({ environmentId, input: { threadId, path, output } });
     if (!AsyncResult.isSuccess(result)) {
       setRenderError(requestErrorText(Cause.squash(result.cause), gt));
     }
   };
   const cancel = (job: BlenderJob) =>
     void cancelJob({ environmentId, input: { threadId, jobId: job.id } });
-  const sendRender = (job: BlenderJob) => {
-    if (!notesTarget) return;
+  const sendRender = (job: BlenderJob, output: BlenderRenderOutput) => {
+    if (!props.onAttachFile) return;
     setSending(true);
-    void createAssetUrl({ _tag: "blender-output", threadId, jobId: job.id, output: "render" })
-      .then((signed) => readRenderImage(signed?.url ?? null))
-      .then(({ dataUrl, file, width, height }) => {
-        const id = randomUUID();
-        notesTarget.onSend(
-          {
-            id,
-            pageUrl: path,
-            pageTitle: props.name,
-            // Read by the agent, so it stays English.
-            comment: `Camera render of ${path}`,
-            elements: [],
-            regions: [],
-            strokes: [],
-            styleChanges: [],
-            screenshot: { dataUrl, width, height, cropRect: { x: 0, y: 0, width, height } },
-            createdAt: new Date().toISOString(),
-          },
-          {
-            type: "image",
-            id,
-            name: file.name,
-            mimeType: file.type,
-            sizeBytes: file.size,
-            previewUrl: dataUrl,
-            file,
-          },
-        );
-      })
+    setRenderError(null);
+    const mimeType = output === "animation" ? "video/mp4" : "image/png";
+    const fileName = renderAttachmentFileName(props.name, output);
+    void props
+      .onAttachFile(
+        async () => {
+          const signed = await createAssetUrl({
+            _tag: "blender-output",
+            threadId,
+            jobId: job.id,
+            output,
+          });
+          if (!signed?.url) throw new Error("The render has no signed URL.");
+          const response = await fetch(signed.url);
+          if (!response.ok) throw new Error(`Render request failed (${response.status}).`);
+          const blob = await response.blob();
+          return new File([blob], fileName, { type: mimeType });
+        },
+        { send: true },
+      )
       .catch(() => setRenderError(gt`The render could not be sent to the chat.`))
       .finally(() => setSending(false));
   };
 
-  // A running render's progress and Cancel take the room Camera Render's label needs.
-  const renderLabelShown =
-    mode === "render" &&
-    !(tight && latestRender !== undefined && !isBlenderJobTerminal(latestRender));
-  const switcher = (compact: boolean) => (
-    <div className="flex items-center gap-0.5 rounded-(--dock-radius) p-0.5">
-      {/* The viewport's dock is full, so both modes are icons there; Camera Render names itself,
-          and on wide panes names Viewport too, while it shows. */}
-      <Toggle
-        size={!compact && mode === "render" ? "dock-label" : "dock"}
-        pressed={mode === "viewport"}
-        onPressedChange={(pressed) => pressed && setMode("viewport")}
-        aria-label={gt({ context: "3D view mode of a Blender scene" })`Viewport`}
-      >
-        <BoxIcon />
-        {!compact && mode === "render"
-          ? gt({ context: "3D view mode of a Blender scene" })`Viewport`
-          : null}
-      </Toggle>
-      <Toggle
-        size={renderLabelShown ? "dock-label" : "dock"}
-        pressed={mode === "render"}
-        onPressedChange={(pressed) => pressed && setMode("render")}
-        aria-label={gt`Camera Render`}
-      >
-        <ApertureIcon />
-        {renderLabelShown ? gt`Camera Render` : null}
-      </Toggle>
+  const viewportLabel = gt({ context: "3D view mode of a Blender scene" })`Viewport`;
+  const cameraRenderLabel = gt`Camera Render`;
+  // Icon-only in both modes so switching between Viewport and Camera Render never shifts the dock.
+  const switcher = (
+    <div className="flex items-center gap-0.5 rounded-(--dock-radius)">
+      <SharedTooltipTrigger
+        label={viewportLabel}
+        render={
+          <Toggle
+            size="dock"
+            pressed={mode === "viewport"}
+            onPressedChange={(pressed) => pressed && setMode("viewport")}
+            aria-label={viewportLabel}
+          >
+            <BoxIcon />
+          </Toggle>
+        }
+      />
+      <SharedTooltipTrigger
+        label={cameraRenderLabel}
+        render={
+          <Toggle
+            size="dock"
+            pressed={mode === "render"}
+            onPressedChange={(pressed) => pressed && setMode("render")}
+            aria-label={cameraRenderLabel}
+          >
+            <ApertureIcon />
+          </Toggle>
+        }
+      />
     </div>
   );
 
   const renderView = (
     <CameraRenderView
       compact={compact}
-      narrow={narrow}
-      job={latestRender}
+      job={activeRenderJob}
+      renderKind={renderKind}
+      hasAnimation={hasAnimation}
+      sceneAnimation={sceneFacts?.animation}
       environmentId={environmentId}
       threadId={threadId}
       name={props.name}
       error={renderError}
       canRun={canRun}
-      canSend={notesTarget !== null && !sending}
-      switcher={narrow ? null : switcher(compact)}
-      onRender={() => void render()}
+      canSend={props.onAttachFile !== undefined && !sending}
+      switcher={switcher}
+      onSelectRenderKind={(next) => {
+        setSelectedRenderKind(next);
+        setRenderError(null);
+      }}
+      onRender={() => void startRender(renderKind)}
       onCancel={cancel}
-      onSend={sendRender}
+      onSend={(job) => sendRender(job, renderKind)}
     />
   );
 
-  const floatingSwitcher = narrow ? (
-    <div className="absolute top-3 left-3 flex rounded-xl border bg-popover/94 p-0.75 shadow-lg/5 [--dock-control:--spacing(7.5)] [--dock-radius:calc(var(--radius-lg)+1px)] [--dock-text:13px]">
-      {switcher(true)}
-    </div>
-  ) : null;
   const updatingPill =
     updating && preview ? (
-      <div
-        className={cn(
-          "pointer-events-none absolute inset-x-0 flex justify-center",
-          narrow ? "top-14" : "top-3",
-        )}
-      >
+      <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
         <p
           role="status"
           className="flex h-7 items-center gap-2 rounded-xl border bg-popover/94 py-1.5 pr-3 pl-2.5 text-xs text-muted-foreground"
@@ -537,6 +549,28 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
         </p>
       </div>
     ) : null;
+
+  const placeholderDock = (
+    <ViewerDockBar
+      compact={compact}
+      label={gt`Blender preview controls`}
+      left={switcher}
+      right={
+        props.onAttachFile ? (
+          <SharedTooltipTrigger
+            label={gt`Add a pin or capture a view first`}
+            render={
+              <span className="inline-flex">
+                <Button variant="ghost" size="icon-dock" aria-label={gt`Send to chat`} disabled>
+                  <SendIcon />
+                </Button>
+              </span>
+            }
+          />
+        ) : null
+      }
+    />
+  );
 
   return (
     <div ref={ref} className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -549,7 +583,18 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
           )
         : null}
       {preview ? (
-        <Suspense fallback={<FileSurfaceLoading />}>
+        <Suspense
+          fallback={
+            mode === "render" ? (
+              <div className="relative flex min-h-0 flex-1">{renderView}</div>
+            ) : (
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <FileSurfaceLoading />
+                {placeholderDock}
+              </div>
+            )
+          }
+        >
           <ModelViewer
             src={preview.url}
             contentRevision={preview.key}
@@ -568,18 +613,14 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
             }}
             onSummary={setSummary}
             onRetry={() => setPreview(null)}
-            {...(narrow ? {} : { dockLead: switcher })}
+            dockLead={() => switcher}
             hideDock={mode === "render"}
             formatStats={(shown) => sceneStatsLabel(sceneFacts, shown, gt, locale)}
             overlay={
               mode === "render" ? (
-                <div className="absolute inset-0 flex bg-background">
-                  {renderView}
-                  {floatingSwitcher}
-                </div>
+                <div className="absolute inset-0 flex bg-background">{renderView}</div>
               ) : (
                 <>
-                  {floatingSwitcher}
                   {updatingPill}
                   {exportFailure ? (
                     <p
@@ -604,10 +645,7 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
           />
         </Suspense>
       ) : mode === "render" ? (
-        <div className="relative flex min-h-0 flex-1">
-          {renderView}
-          {floatingSwitcher}
-        </div>
+        <div className="relative flex min-h-0 flex-1">{renderView}</div>
       ) : (
         <div className="relative flex min-h-0 flex-1 flex-col">
           {exportFailure ? (
@@ -620,39 +658,11 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
               {gt`Exporting from Blender…`}
             </p>
           )}
-          {narrow ? (
-            floatingSwitcher
-          ) : (
-            <ViewerDock compact={compact} label={gt`Blender preview controls`}>
-              {switcher(compact)}
-            </ViewerDock>
-          )}
+          {placeholderDock}
         </div>
       )}
     </div>
   );
-}
-
-/** A finished render as an image the composer can send, decoded so the send never waits on it. */
-async function readRenderImage(url: string | null) {
-  if (url === null) throw new Error("The render has no signed URL.");
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Render request failed (${response.status}).`);
-  const dataUrl = await readFileAsDataUrl(await response.blob());
-  const file = dataUrlToFile(dataUrl, `camera-render-${randomUUID()}.png`, "image/png");
-  await readComposerImageBytes(file);
-  return { dataUrl, file, ...(await imageSize(dataUrl)) };
-}
-
-function imageSize(dataUrl: string) {
-  return new Promise<{ width: number; height: number }>((resolve, reject) => {
-    const image = new Image();
-    image.addEventListener("load", () =>
-      resolve({ width: image.naturalWidth, height: image.naturalHeight }),
-    );
-    image.addEventListener("error", reject);
-    image.src = dataUrl;
-  });
 }
 
 /** Ticks once a second while a render runs, for its elapsed time. */
@@ -669,9 +679,10 @@ function useNow(running: boolean) {
 
 function CameraRenderView(props: {
   readonly compact: boolean;
-  /** Narrower than a phone: the switch floats elsewhere and the dock keeps only icons. */
-  readonly narrow: boolean;
   readonly job: BlenderJob | undefined;
+  readonly renderKind: BlenderRenderOutput;
+  readonly hasAnimation: boolean;
+  readonly sceneAnimation: BlenderSceneAnimation | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ScopedThreadRef["threadId"];
   readonly name: string;
@@ -679,22 +690,37 @@ function CameraRenderView(props: {
   readonly canRun: boolean;
   readonly canSend: boolean;
   readonly switcher: ReactNode;
+  readonly onSelectRenderKind: (kind: BlenderRenderOutput) => void;
   readonly onRender: () => void;
   readonly onCancel: (job: BlenderJob) => void;
   readonly onSend: (job: BlenderJob) => void;
 }) {
   const gt = useGT();
-  const { job, compact } = props;
+  const { job, compact, renderKind, sceneAnimation } = props;
+  const isAnimation = renderKind === "animation";
   const running = job !== undefined && !isBlenderJobTerminal(job);
   const now = useNow(running);
-  const done = job?.status === "succeeded" && job.result?.render !== undefined;
-  const image = useAssetUrlState(
+  const done =
+    job?.status === "succeeded" &&
+    (isAnimation ? job.result?.animation !== undefined : job.result?.render !== undefined);
+  const outputBytes = isAnimation ? job?.result?.animation?.bytes : job?.result?.render?.bytes;
+  const maxSendBytes = isAnimation
+    ? PROVIDER_SEND_TURN_MAX_FILE_BYTES
+    : PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+  const tooLargeToSend = done && outputBytes !== undefined && outputBytes > maxSendBytes;
+  const tooManyFrames =
+    isAnimation &&
+    sceneAnimation !== undefined &&
+    sceneAnimation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
+
+  const asset = useAssetUrlState(
     props.environmentId,
     done
-      ? { _tag: "blender-output", threadId: props.threadId, jobId: job.id, output: "render" }
+      ? { _tag: "blender-output", threadId: props.threadId, jobId: job.id, output: renderKind }
       : null,
   );
   const progress = job?.progress ?? 0;
+  const percent = Math.round(progress * 100);
   const elapsed =
     job?.startedAt === undefined ? null : formatElapsed((job.finishedAt ?? now) - job.startedAt);
   const failure =
@@ -704,90 +730,175 @@ function CameraRenderView(props: {
       : job?.status === "cancelled"
         ? gt`The render was cancelled.`
         : null);
-  const sendLabel = gt`Send render to chat`;
+
+  const stillLabel = gt({ context: "still image camera render mode" })`Still`;
+  const animationLabel = gt({ context: "animated video camera render mode" })`Animation`;
+  const sendLabel = isAnimation ? gt`Send animation to chat` : gt`Send render to chat`;
+  const sendTooltip = !done
+    ? gt`Render the scene first`
+    : tooLargeToSend
+      ? gt`Too large to attach (${{ size: formatBytes(outputBytes) }} exceeds ${{ limit: formatBytes(maxSendBytes) }})`
+      : sendLabel;
   const cancelLabel = gt({ context: "verb, stops a running render" })`Cancel`;
-  const renderLabel =
-    done || failure ? gt`Render again` : gt({ context: "verb, renders a 3D scene" })`Render`;
+  const renderLabel = gt({ context: "verb, renders a 3D scene" })`Render`;
+
+  const idleHint = isAnimation
+    ? tooManyFrames
+      ? gt`This animation has ${{ frames: sceneAnimation.frameCount }} frames, which exceeds the ${{ max: BLENDER_ANIMATION_MAX_FRAMES }}-frame preview limit.`
+      : sceneAnimation !== undefined
+        ? gt`Render a ${{ frames: sceneAnimation.frameCount }}-frame animation (${{ fps: sceneAnimation.fps }} fps) through the scene camera.`
+        : gt`Render the scene's frame range through the scene camera.`
+    : gt`Render the scene's active camera with its own render engine.`;
+
   return (
     <div className="relative flex min-h-0 flex-1 items-center justify-center p-6 pb-24">
       <div className="flex aspect-video max-h-full w-full max-w-[560px] items-center justify-center overflow-hidden border bg-muted/20">
-        {image._tag === "Success" ? (
-          <img
-            src={image.url}
-            alt={gt`Camera render of ${{ name: props.name }}`}
-            className="size-full object-contain"
-          />
-        ) : (
-          <p
-            role={failure ? "alert" : "status"}
-            className="max-w-xs px-4 text-center text-xs text-muted-foreground"
-          >
-            {failure ??
-              (running
-                ? gt`Rendering through the scene camera…`
-                : gt`Render the scene's active camera with its own render engine.`)}
-          </p>
-        )}
-      </div>
-      <ViewerDock compact={compact} label={gt`Camera render controls`}>
-        {props.switcher}
-        {running ? (
-          <>
-            <div className="flex items-center gap-2 px-1.5">
+        {asset._tag === "Success" && !running ? (
+          isAnimation ? (
+            <MediaVideoPlayer
+              src={asset.url}
+              label={gt`Camera animation of ${{ name: props.name }}`}
+              preload="metadata"
+              className="size-full"
+              videoClassName="size-full object-contain"
+            />
+          ) : (
+            <img
+              src={asset.url}
+              alt={gt`Camera render of ${{ name: props.name }}`}
+              className="size-full object-contain"
+            />
+          )
+        ) : running ? (
+          <div className="flex max-w-xs flex-col items-center gap-3 px-4 text-center">
+            <p role="status" className="text-xs text-muted-foreground">
+              {isAnimation
+                ? gt`Rendering animation through the scene camera…`
+                : gt`Rendering through the scene camera…`}
+            </p>
+            <div className="flex items-center gap-2.5">
               <div
                 role="progressbar"
                 aria-label={gt`Render progress`}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={Math.round(progress * 100)}
-                className={cn(
-                  "h-1 overflow-hidden rounded-full bg-input",
-                  props.narrow ? "w-6" : compact ? "w-11" : "w-18",
-                )}
+                aria-valuenow={percent}
+                className="h-1.5 w-32 overflow-hidden rounded-full bg-input"
               >
-                <div
-                  className="h-full bg-primary"
-                  style={{ width: `${Math.round(progress * 100)}%` }}
-                />
+                <div className="h-full bg-primary" style={{ width: `${percent}%` }} />
               </div>
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                {compact || elapsed === null
-                  ? `${Math.round(progress * 100)}%`
-                  : `${Math.round(progress * 100)}% · ${elapsed}`}
+                {elapsed === null ? `${percent}%` : `${percent}% · ${elapsed}`}
               </span>
             </div>
-            <Button
-              variant="outline"
-              size={props.narrow ? "icon-dock" : "dock"}
-              aria-label={cancelLabel}
-              onClick={() => props.onCancel(job)}
-            >
-              {props.narrow ? <XIcon /> : cancelLabel}
-            </Button>
-          </>
+          </div>
         ) : (
-          <Button
-            variant={done ? "ghost" : "default"}
-            size={props.narrow ? "icon-dock" : "dock"}
-            aria-label={renderLabel}
-            disabled={!props.canRun}
-            onClick={props.onRender}
+          <p
+            role={failure ? "alert" : "status"}
+            className="max-w-xs px-4 text-center text-xs text-muted-foreground"
           >
-            <ApertureIcon />
-            {props.narrow ? null : renderLabel}
-          </Button>
+            {failure ?? idleHint}
+          </p>
         )}
-        <Button
-          variant="ghost"
-          size="icon-dock"
-          aria-label={sendLabel}
-          title={sendLabel}
-          disabled={!done || !props.canSend}
-          onClick={() => done && props.onSend(job)}
-        >
-          <SendIcon />
-        </Button>
-      </ViewerDock>
+      </div>
+      <ViewerDockBar
+        compact={compact}
+        label={gt`Camera render controls`}
+        left={
+          <>
+            {props.switcher}
+            {props.hasAnimation ? (
+              <>
+                <div aria-hidden className="mx-0.5 h-4.5 w-px shrink-0 bg-border" />
+                <div className="flex items-center gap-0.5 rounded-(--dock-radius)">
+                  <SharedTooltipTrigger
+                    label={stillLabel}
+                    render={
+                      <Toggle
+                        size="dock"
+                        pressed={renderKind === "render"}
+                        onPressedChange={(pressed) => pressed && props.onSelectRenderKind("render")}
+                        aria-label={stillLabel}
+                      >
+                        <ImageIcon />
+                      </Toggle>
+                    }
+                  />
+                  <SharedTooltipTrigger
+                    label={animationLabel}
+                    render={
+                      <Toggle
+                        size="dock"
+                        pressed={renderKind === "animation"}
+                        onPressedChange={(pressed) =>
+                          pressed && props.onSelectRenderKind("animation")
+                        }
+                        aria-label={animationLabel}
+                      >
+                        <FilmIcon />
+                      </Toggle>
+                    }
+                  />
+                </div>
+              </>
+            ) : null}
+          </>
+        }
+        right={
+          <>
+            {running ? (
+              <SharedTooltipTrigger
+                label={cancelLabel}
+                render={
+                  <Button
+                    variant="outline"
+                    size={compact ? "icon-dock" : "dock"}
+                    aria-label={cancelLabel}
+                    onClick={() => props.onCancel(job)}
+                  >
+                    <XIcon />
+                    {compact ? null : cancelLabel}
+                  </Button>
+                }
+              />
+            ) : (
+              <SharedTooltipTrigger
+                label={renderLabel}
+                render={
+                  <span className="inline-flex">
+                    <Button
+                      variant={done ? "ghost" : "default"}
+                      size={compact ? "icon-dock" : "dock"}
+                      aria-label={renderLabel}
+                      disabled={!props.canRun || tooManyFrames}
+                      onClick={props.onRender}
+                    >
+                      {isAnimation ? <FilmIcon /> : <ApertureIcon />}
+                      {compact ? null : renderLabel}
+                    </Button>
+                  </span>
+                }
+              />
+            )}
+            <SharedTooltipTrigger
+              label={sendTooltip}
+              render={
+                <span className="inline-flex">
+                  <Button
+                    variant={done && !tooLargeToSend ? "default" : "ghost"}
+                    size="icon-dock"
+                    aria-label={sendLabel}
+                    disabled={!done || !props.canSend || tooLargeToSend}
+                    onClick={() => done && props.onSend(job)}
+                  >
+                    <SendIcon />
+                  </Button>
+                </span>
+              }
+            />
+          </>
+        }
+      />
     </div>
   );
 }

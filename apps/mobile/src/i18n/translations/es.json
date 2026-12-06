@@ -13721,7 +13721,6 @@
   "a70a4d999f28752a": "Renderiza la cámara activa de la escena con su propio motor de render.",
   "8a53647ab10f9e62": "Progreso del render",
   "a63a7d2246359eb3": "Cancelar",
-  "2e4b3c6f61b069c8": "Renderizar de nuevo",
   "53e39aa2515b39af": "Renderizar",
   "9107de4f22cd5322": "Enviar render al chat",
   "2495f58faa692508": "Las vistas previas de Blender están desactivadas en este entorno. Actívalas en Ajustes → Experimentos.",
@@ -13833,5 +13832,38 @@
   "339e844206197226": ["No se pudo iniciar ", ["path"], "."],
   "21ab7d1e99850da1": [["path"], " no respondió a tiempo."],
   "56acbcd23c231022": [["path"], " terminó con el código ", ["code"], "."],
-  "a3cf52a3fe2b733e": [["path"], " no indicó una versión de Blender."]
+  "a3cf52a3fe2b733e": [["path"], " no indicó una versión de Blender."],
+  "1551d30392707c7d": "Enviar al chat",
+  "5e9b31b2d00d38e6": [
+    "Esta animación tiene ",
+    ["frames"],
+    " fotogramas, lo que supera el límite de vista previa de ",
+    ["max"],
+    " fotogramas."
+  ],
+  "72281dd72bc44612": [
+    "Renderiza una animación de ",
+    ["frames"],
+    " fotogramas (",
+    ["fps"],
+    " fps) a través de la cámara de la escena."
+  ],
+  "e6f92d260f50c1c0": "Renderiza el rango de fotogramas de la escena a través de la cámara de la escena.",
+  "ac4753ddc1335359": "Enviar animación al chat",
+  "43f98b2530b7ad15": "Renderizando animación a través de la cámara de la escena…",
+  "9114d527b1800565": "Imagen fija",
+  "42259b0d5655760a": "Animación",
+  "11fc8c350ea5543c": [
+    "Esta animación supera el límite de vista previa de ",
+    ["max"],
+    " fotogramas."
+  ],
+  "48ed9d2dee0e12fc": [
+    "El renderizado de la animación tardó más de ",
+    ["minutes"],
+    " minutos y se detuvo."
+  ],
+  "0c2ae23d170c25cb": ["Sombreado: ", ["shading"]],
+  "048158620768c174": ["Preajuste de cámara: ", ["preset"]],
+  "354a873581e7435e": "Ajustar modelo a la vista"
 }

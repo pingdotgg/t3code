@@ -23191,7 +23191,6 @@
   "db27e84aba5088cf": "Commandes du rendu caméra",
   "8a53647ab10f9e62": "Progression du rendu",
   "a63a7d2246359eb3": "Annuler",
-  "2e4b3c6f61b069c8": "Refaire le rendu",
   "53e39aa2515b39af": "Rendre",
   "8b175ea8c647a19d": [
     [
@@ -23239,11 +23238,8 @@
     ". Faites glisser ou utilisez les flèches pour pivoter, + et - pour zoomer, F pour ajuster."
   ],
   "a069a2dc934cec7b": "Commandes de la vue 3D",
-  "65a6346bae293402": "Ombrage",
   "378a6955664085ef": "Grille au sol",
-  "e613cfbad4ce3da7": "Vue prédéfinie",
-  "9e4d3ac9346e8b6a": "Ajuster",
-  "1551d30392707c7d": "Envoyer au chat",
+  "1551d30392707c7d": "Envoyer dans le chat",
   "8ab8c0d77f3f1f17": ["Note obsolète ", ["number"], ": ", ["text"]],
   "31de49a313274e2c": ["Note ", ["number"], ": ", ["text"]],
   "a5a8a3d78484b2fd": "Décrivez la modification ici",
@@ -23281,5 +23277,38 @@
   "56acbcd23c231022": [["path"], " s'est arrêté avec le code ", ["code"], "."],
   "a3cf52a3fe2b733e": [["path"], " n'a indiqué aucune version de Blender."],
   "c239d14dd0ba8137": "Aperçus Blender",
-  "6130e9e2721dbe41": "bêta blender .blend 3d scène rendu caméra exécutable chemin détecter"
+  "6130e9e2721dbe41": "bêta blender .blend 3d scène rendu caméra exécutable chemin détecter",
+  "0a5deb2161c0a2c6": "Terminez d'abord la question ouverte",
+  "781e5a4eacc0ed3c": "Répondez ou ignorez la question active avant d'envoyer un rendu dans le chat.",
+  "5fc181d50a0a1790": "Ajoutez d'abord une épingle ou capturez une vue",
+  "9114d527b1800565": "Image fixe",
+  "42259b0d5655760a": "Animation",
+  "ac4753ddc1335359": "Envoyer l'animation dans le chat",
+  "e83c4548ed6e6564": "Effectuez d'abord le rendu de la scène",
+  "137fc61595b3e39c": ["Trop volumineux pour être joint (", ["size"], " dépasse ", ["limit"], ")"],
+  "5e9b31b2d00d38e6": [
+    "Cette animation compte ",
+    ["frames"],
+    " images, ce qui dépasse la limite d'aperçu de ",
+    ["max"],
+    " images."
+  ],
+  "72281dd72bc44612": [
+    "Rendre une animation de ",
+    ["frames"],
+    " images (",
+    ["fps"],
+    " ips) à travers la caméra de la scène."
+  ],
+  "e6f92d260f50c1c0": "Rendre la plage d'images de la scène à travers la caméra de la scène.",
+  "b4b3f058e6837bca": ["Animation caméra de ", ["name"]],
+  "43f98b2530b7ad15": "Rendu de l'animation à travers la caméra de la scène…",
+  "11fc8c350ea5543c": ["Cette animation dépasse la limite d'aperçu de ", ["max"], " images."],
+  "48ed9d2dee0e12fc": [
+    "Le rendu de l'animation a dépassé ",
+    ["minutes"],
+    " minutes et a été arrêté."
+  ],
+  "0c2ae23d170c25cb": ["Ombrage : ", ["shading"]],
+  "048158620768c174": ["Préréglage caméra : ", ["preset"]]
 }

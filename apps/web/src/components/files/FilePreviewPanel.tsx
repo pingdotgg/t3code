@@ -2042,6 +2042,7 @@ function FilePreviewPanelContent({
               draft={draft}
               workspaceMutationId={workspaceMutationId}
               actionsTarget={showsHeader ? documentActionsSlot : undefined}
+              onAttachFile={onAttachFile}
             />
           ) : relativePath &&
             absolutePath &&

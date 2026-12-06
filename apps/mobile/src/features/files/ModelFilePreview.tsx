@@ -58,6 +58,7 @@ import {
   editModelNoteText,
   modelNotesFile,
   newModelNotesEntry,
+  sendComposerDraft,
   staleModelNotes,
   updateModelNotes,
   writeModelCapture,
@@ -143,7 +144,6 @@ export function DockButton(props: {
   readonly label: string;
   readonly icon?: AppSymbolName;
   readonly text?: string;
-  readonly chevron?: boolean;
   readonly active?: boolean;
   readonly primary?: boolean;
   readonly disabled?: boolean;
@@ -158,8 +158,8 @@ export function DockButton(props: {
       onPress={props.onPress}
       className={cn(
         "h-[30px] flex-row items-center justify-center gap-1",
-        props.text ? "px-2" : "w-[34px]",
-        props.primary ? "rounded-[10px] bg-primary px-3" : "rounded-[9px]",
+        props.text ? (props.primary ? "px-3" : "px-2") : "w-[34px]",
+        props.primary ? "rounded-[10px] bg-primary" : "rounded-[9px]",
         props.active && "bg-grouped-card",
         props.disabled && "opacity-50",
       )}
@@ -180,9 +180,6 @@ export function DockButton(props: {
         >
           {props.text}
         </Text>
-      ) : null}
-      {props.chevron ? (
-        <SymbolView name="chevron.down" size={10} tintColorClassName="accent-foreground-muted" />
       ) : null}
     </Pressable>
   );
@@ -716,92 +713,118 @@ export function ModelFilePreview(props: ModelFilePreviewProps) {
           </View>
         ) : null}
         {props.overlay}
-        {loaded && !props.hideDock ? (
-          <View pointerEvents="box-none" className="absolute inset-x-0 bottom-3 items-center gap-2">
-            {captureFailed ? (
-              <View
-                accessibilityRole="alert"
-                className="max-w-[364px] flex-row items-center gap-2 rounded-xl border border-border bg-card/95 py-1 pe-1 ps-3"
-              >
-                <Text className="min-w-0 shrink text-[13px] text-foreground-muted">
-                  <T>The view could not be captured.</T>
-                </Text>
-                <DockButton
-                  label={gt`Fit the model in view`}
-                  text={messages(PRESET_LABELS.fit)}
-                  onPress={() => changePreset("fit")}
-                />
-                <DockButton
-                  label={gt`Capture again`}
-                  text={gt`Try again`}
-                  primary
-                  onPress={requestCapture}
-                />
+        {!props.hideDock && (loaded || props.dockLead) ? (
+          <View pointerEvents="box-none" className="absolute inset-x-0 bottom-3 gap-2 px-3">
+            {loaded && captureFailed ? (
+              <View className="items-center">
+                <View
+                  accessibilityRole="alert"
+                  className="max-w-[364px] flex-row items-center gap-2 rounded-xl border border-border bg-card/95 py-1 pe-1 ps-3"
+                >
+                  <Text className="min-w-0 shrink text-[13px] text-foreground-muted">
+                    <T>The view could not be captured.</T>
+                  </Text>
+                  <DockButton
+                    label={gt`Fit the model in view`}
+                    text={messages(PRESET_LABELS.fit)}
+                    onPress={() => changePreset("fit")}
+                  />
+                  <DockButton
+                    label={gt`Capture again`}
+                    text={gt`Try again`}
+                    primary
+                    onPress={requestCapture}
+                  />
+                </View>
               </View>
             ) : null}
-            <View
-              className={cn(
-                "flex-row items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1",
-                props.dockLead ? "h-[42px]" : "h-[38px]",
-              )}
-            >
-              {props.dockLead}
-              <Menu
-                title={gt`Shading`}
-                actions={(["shaded", "clay", "wireframe"] as const).map((id) => ({
-                  id,
-                  title: messages(SHADING_LABELS[id]),
-                  state: id === shading ? ("on" as const) : ("off" as const),
-                }))}
-                onPressAction={({ nativeEvent }) => {
-                  const next = nativeEvent.event;
-                  if (next === "shaded" || next === "clay" || next === "wireframe") {
-                    changeShading(next);
-                  }
-                }}
-              >
-                <DockButton label={gt`Shading`} text={messages(SHADING_LABELS[shading])} chevron />
-              </Menu>
-              <DockButton
-                label={gt`Floor grid`}
-                icon="square.grid.3x3"
-                active={grid}
-                onPress={toggleGrid}
-              />
-              <Menu
-                title={gt`Camera`}
-                actions={[...PRESETS, "fit" as const].map((id) => ({
-                  id,
-                  title: messages(PRESET_LABELS[id]),
-                  state: id === preset ? ("on" as const) : ("off" as const),
-                }))}
-                onPressAction={({ nativeEvent }) => {
-                  const next = [...PRESETS, "fit" as const].find((id) => id === nativeEvent.event);
-                  if (next) changePreset(next);
-                }}
-              >
-                <DockButton label={gt`Camera`} text={messages(PRESET_LABELS[preset])} chevron />
-              </Menu>
+            <View pointerEvents="box-none" className="flex-row items-center justify-between gap-2">
+              <View className="h-[38px] flex-row items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1">
+                {props.dockLead}
+                {loaded ? (
+                  <>
+                    {props.dockLead ? <View className="mx-0.5 h-[18px] w-px bg-border" /> : null}
+                    <Menu
+                      title={gt`Shading`}
+                      actions={(["shaded", "clay", "wireframe"] as const).map((id) => ({
+                        id,
+                        title: messages(SHADING_LABELS[id]),
+                        state: id === shading ? ("on" as const) : ("off" as const),
+                      }))}
+                      onPressAction={({ nativeEvent }) => {
+                        const next = nativeEvent.event;
+                        if (next === "shaded" || next === "clay" || next === "wireframe") {
+                          changeShading(next);
+                        }
+                      }}
+                    >
+                      <DockButton
+                        label={gt`Shading: ${{ shading: messages(SHADING_LABELS[shading]) }}`}
+                        icon="circle.lefthalf.filled"
+                      />
+                    </Menu>
+                    <DockButton
+                      label={gt`Floor grid`}
+                      icon="square.grid.3x3"
+                      active={grid}
+                      onPress={toggleGrid}
+                    />
+                    <Menu
+                      title={gt`Camera`}
+                      actions={PRESETS.map((id) => ({
+                        id,
+                        title: messages(PRESET_LABELS[id]),
+                        state: id === preset ? ("on" as const) : ("off" as const),
+                      }))}
+                      onPressAction={({ nativeEvent }) => {
+                        const next = PRESETS.find((id) => id === nativeEvent.event);
+                        if (next) changePreset(next);
+                      }}
+                    >
+                      <DockButton
+                        label={gt`Camera preset: ${{ preset: messages(PRESET_LABELS[preset]) }}`}
+                        icon="rotate.3d"
+                      />
+                    </Menu>
+                    <DockButton
+                      label={gt`Fit model to view`}
+                      icon="arrow.up.left.and.arrow.down.right"
+                      onPress={() => changePreset("fit")}
+                    />
+                  </>
+                ) : null}
+              </View>
               {canNote ? (
-                <>
-                  <View className="mx-1 h-[18px] w-px bg-border" />
-                  <DockButton
-                    label={gt`Annotate`}
-                    icon="mappin"
-                    active={annotating}
-                    onPress={toggleAnnotate}
-                  />
-                  {/* With no pins, Capture view takes the primary emphasis unless the Blender
-                      mode switch needs its room. */}
-                  <DockButton
-                    label={gt`Capture view`}
-                    icon="camera"
-                    {...(notes.length === 0 && !annotating && !props.dockLead
-                      ? { text: gt`Capture view`, primary: true }
-                      : {})}
-                    onPress={captureView}
-                  />
-                </>
+                <View className="h-[38px] flex-row items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1">
+                  {loaded ? (
+                    <>
+                      <DockButton
+                        label={gt`Annotate`}
+                        icon="mappin"
+                        active={annotating}
+                        onPress={toggleAnnotate}
+                      />
+                      <DockButton
+                        label={gt`Capture view`}
+                        icon="camera"
+                        primary={saved === null && !annotating}
+                        onPress={captureView}
+                      />
+                      <DockButton
+                        label={gt`Send to chat`}
+                        icon="paperplane"
+                        primary={saved !== null}
+                        disabled={saved === null}
+                        onPress={() => {
+                          if (!draftKey || saved === null) return;
+                          if (!sendComposerDraft(draftKey)) props.onOpenThread?.();
+                        }}
+                      />
+                    </>
+                  ) : (
+                    <DockButton label={gt`Send to chat`} icon="paperplane" disabled />
+                  )}
+                </View>
               ) : null}
             </View>
           </View>
