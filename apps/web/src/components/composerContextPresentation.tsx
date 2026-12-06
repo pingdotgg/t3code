@@ -2,15 +2,19 @@ import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
+  ChatAttachment,
+  ComposerContextId,
   EnvironmentContextRecord,
+  EnvironmentId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@t3tools/shared/video";
 import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { ComposerContextActionsContext } from "./composerContextActions";
 
@@ -40,6 +44,7 @@ import {
 } from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
+import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
@@ -49,7 +54,6 @@ import {
   type ContextPresentationCapability,
 } from "./contextPresentationRegistry";
 import type { ContextChipKind } from "./ContextChip";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
   ContextChipPopover,
   ContextChipShell,
@@ -59,6 +63,12 @@ import {
   PullRequestChip,
   UnresolvedChip,
 } from "./contextChipParts";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+
+export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
+  readonly file: File | null;
+  readonly uploadedAttachmentId?: string | undefined;
+}
 
 export type ComposerDraftContextRecord =
   | { kind: "terminal"; record: TerminalContextDraft }
@@ -68,8 +78,18 @@ export type ComposerDraftContextRecord =
       record: PreviewAnnotationPayload;
       screenshot?: ComposerImageAttachment | undefined;
     }
-  | { kind: "image"; record: ComposerImageAttachment; upload?: AttachmentUploadState | undefined }
-  | { kind: "file"; record: ComposerFileAttachment; upload?: AttachmentUploadState | undefined }
+  | {
+      kind: "image";
+      record: ComposerImageContextAttachment;
+      upload?: AttachmentUploadState | undefined;
+      contextId?: ComposerContextId | undefined;
+    }
+  | {
+      kind: "file";
+      record: ComposerFileAttachment;
+      upload?: AttachmentUploadState | undefined;
+      contextId?: ComposerContextId | undefined;
+    }
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord };
 
@@ -84,7 +104,7 @@ export const EMPTY_COMPOSER_CONTEXT_RECORDS: ComposerDraftContextRecords = new M
 
 export function uploadedContextRecordFromDraft(entry: ComposerDraftContextRecord) {
   if (entry.kind !== "image" && entry.kind !== "file") return null;
-  return uploadedAttachmentContextRecord(entry.record, entry.upload);
+  return uploadedAttachmentContextRecord(entry.record, entry.upload, entry.contextId);
 }
 
 export const ComposerContextRecordsContext = createContext<ComposerDraftContextRecords>(
@@ -99,9 +119,44 @@ export function composerContextRecordsFromDraft(input: {
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
+  existingAttachments?:
+    | ReadonlyArray<{
+        readonly attachment: ChatAttachment;
+        readonly url: string | null;
+        readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
+      }>
+    | undefined;
+  environmentId?: EnvironmentId | undefined;
   uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
 }): ComposerDraftContextRecords {
   const records = new Map<string, ComposerDraftContextRecord>();
+  for (const entry of input.existingAttachments ?? []) {
+    for (const contextId of entry.contextIds ?? []) {
+      if (isQueuedImageAttachment(entry.attachment)) {
+        records.set(contextId, {
+          kind: "image",
+          contextId,
+          record: {
+            ...entry.attachment,
+            previewUrl: entry.url ?? "",
+            file: null,
+            uploadedAttachmentId: entry.attachment.id,
+          },
+        });
+      } else if (isQueuedFileAttachment(entry.attachment)) {
+        records.set(contextId, {
+          kind: "file",
+          contextId,
+          record: {
+            ...entry.attachment,
+            file: null,
+            uploadedAttachmentId: entry.attachment.id,
+            ...(input.environmentId ? { uploadEnvironmentId: input.environmentId } : {}),
+          },
+        });
+      }
+    }
+  }
   for (const record of input.images ?? []) {
     records.set(imageContextReference(record).contextId, {
       kind: "image",
@@ -178,44 +233,43 @@ function useUploadStatusSuffix(
 ): string | null {
   const gt = useGT();
   const progress = useAttachmentUploadProgress(key, upload);
-  if (upload?.status === "failed") return gt("upload failed");
+  if (upload?.status === "failed") return gt`upload failed`;
   return progress;
 }
 
 function attachmentTooltip(
-  attachment: ComposerImageAttachment | ComposerFileAttachment,
+  attachment: Pick<ComposerImageContextAttachment | ComposerFileAttachment, "name" | "sizeBytes">,
   upload: AttachmentUploadState | undefined,
   resolve: MessageResolver,
+  locale: string | undefined,
 ): string {
-  const lines = [attachment.name, formatAttachmentSize(attachment.sizeBytes, resolve)];
+  const lines = [attachment.name, formatAttachmentSize(attachment.sizeBytes, resolve, locale)];
   if (upload?.status === "failed") lines.push("", attachmentUploadFailureText(upload, resolve));
   return lines.join("\n");
 }
 
 function ImageContextChip(props: {
-  record: ComposerImageAttachment;
+  record: ComposerImageContextAttachment;
   upload: AttachmentUploadState | undefined;
 }) {
   const actions = use(ComposerContextActionsContext);
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const suffix = useUploadStatusSuffix(props.record.id, props.upload);
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <ImageChipButton
-            name={props.record.name}
-            previewUrl={props.record.previewUrl}
-            size={formatAttachmentSize(props.record.sizeBytes, messages)}
-            suffix={suffix}
-            onClick={() => actions.expandImage(props.record.id)}
-          />
-        }
-      />
-      <TooltipPopup side="top" className="whitespace-pre-wrap">
-        {attachmentTooltip(props.record, props.upload, messages)}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <ImageChipButton
+          name={props.record.name}
+          previewUrl={props.record.previewUrl}
+          size={formatAttachmentSize(props.record.sizeBytes, messages, locale)}
+          suffix={suffix}
+          onClick={() => actions.expandImage(props.record.id)}
+        />
+      }
+      label={attachmentTooltip(props.record, props.upload, messages, locale)}
+      className="whitespace-pre-wrap"
+    />
   );
 }
 
@@ -225,12 +279,13 @@ function FileContextChip(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const actions = use(ComposerContextActionsContext);
   const { resolvedTheme } = useTheme();
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
-  const suffix = needsReattach ? gt("attach again") : uploadSuffix;
-  const size = formatAttachmentSize(props.record.sizeBytes, messages);
+  const suffix = needsReattach ? gt`attach again` : uploadSuffix;
+  const size = formatAttachmentSize(props.record.sizeBytes, messages, locale);
   const isVideo = videoMimeType(props.record) !== null;
   return (
     <FileChip
@@ -252,8 +307,8 @@ function FileContextChip(props: {
       suffix={suffix}
       accessibleLabel={
         isVideo && !needsReattach
-          ? gt("Preview video attachment, {name}, {size}", { name: props.record.name, size })
-          : gt("File attachment, {name}, {size}", { name: props.record.name, size })
+          ? gt`Preview video attachment, ${{ name: props.record.name }}, ${{ size }}`
+          : gt`File attachment, ${{ name: props.record.name }}, ${{ size }}`
       }
       onOpen={
         !needsReattach
@@ -263,10 +318,8 @@ function FileContextChip(props: {
       }
       tooltip={
         needsReattach
-          ? gt("{name} was not saved with this draft. Attach it again to send it.", {
-              name: props.record.name,
-            })
-          : attachmentTooltip(props.record, props.upload, messages)
+          ? gt`${{ name: props.record.name }} was not saved with this draft. Attach it again to send it.`
+          : attachmentTooltip(props.record, props.upload, messages, locale)
       }
     />
   );
@@ -323,36 +376,52 @@ function previewAnnotationTooltip(
   if (elements.length > 0) {
     targets.push(
       resolve(
-        msg("{count, plural, one {{count} element} other {{count} elements}}", {
-          count: elements.length,
-        }),
+        msg`${plural(
+          { count: elements.length },
+          {
+            one: part`${{ count: elements.length }} element`,
+            other: part`${{ count: elements.length }} elements`,
+          },
+        )}`,
       ),
     );
   }
   if (regions.length > 0) {
     targets.push(
       resolve(
-        msg("{count, plural, one {{count} region} other {{count} regions}}", {
-          count: regions.length,
-        }),
+        msg`${plural(
+          { count: regions.length },
+          {
+            one: part`${{ count: regions.length }} region`,
+            other: part`${{ count: regions.length }} regions`,
+          },
+        )}`,
       ),
     );
   }
   if (strokes.length > 0) {
     targets.push(
       resolve(
-        msg("{count, plural, one {{count} drawing} other {{count} drawings}}", {
-          count: strokes.length,
-        }),
+        msg`${plural(
+          { count: strokes.length },
+          {
+            one: part`${{ count: strokes.length }} drawing`,
+            other: part`${{ count: strokes.length }} drawings`,
+          },
+        )}`,
       ),
     );
   }
   if (styleChanges.length > 0) {
     targets.push(
       resolve(
-        msg("{count, plural, one {{count} style change} other {{count} style changes}}", {
-          count: styleChanges.length,
-        }),
+        msg`${plural(
+          { count: styleChanges.length },
+          {
+            one: part`${{ count: styleChanges.length }} style change`,
+            other: part`${{ count: styleChanges.length }} style changes`,
+          },
+        )}`,
       ),
     );
   }
@@ -371,7 +440,9 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
           {reviewCommentRangeText(comment.rangeLabel, messages)}
         </div>
       </div>
-      {comment.text.trim() ? <ChatMarkdown text={comment.text.trim()} cwd={undefined} /> : null}
+      {comment.text.trim() ? (
+        <ChatMarkdown text={comment.text.trim()} cwd={undefined} parseRawHtml={false} lineBreaks />
+      ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
           <ReadOnlySourcePreview name="review.diff" text={comment.diff} />
@@ -420,7 +491,7 @@ function ComposerPreviewAnnotationDetails({
       {screenshotUrl ? (
         <img
           src={screenshotUrl}
-          alt={gt("Annotated preview crop")}
+          alt={gt`Annotated preview crop`}
           className="max-h-64 w-full border-border/70 border-b bg-muted object-contain"
         />
       ) : (
@@ -455,7 +526,7 @@ function UnresolvedContextChip(props: { label: string }) {
   return (
     <UnresolvedChip
       label={props.label}
-      tooltip={gt("This context is no longer available. Remove it or attach it again.")}
+      tooltip={gt`This context is no longer available. Remove it or attach it again.`}
     />
   );
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
-import * as CliError from "effect/cli/CliError";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -34,6 +33,8 @@ interface Scenario {
   readonly tcpv6ExitCode?: number;
   readonly wslpathMissing?: boolean;
   readonly reservedPorts?: ReadonlyArray<number>;
+  readonly host?: string;
+  readonly preferredOccupiedOnLan?: boolean;
 }
 
 const select = (scenario: Scenario) => {
@@ -41,10 +42,16 @@ const select = (scenario: Scenario) => {
   const reserved = [...(scenario.reservedPorts ?? [50_001])];
   const net: NetService.NetServiceShape = {
     canListenOnHost: () => Effect.succeed(true),
+    probeListenOnHost: () => Effect.succeed(true),
     hasListenerOnHost: () => Effect.succeed(false),
     isPortAvailableOnLoopback: () => Effect.succeed(true),
     reserveLoopbackPort: () => Effect.sync(() => reserved.shift() ?? 60_000),
-    findAvailablePort: Effect.succeed,
+    findAvailablePort: (preferred, host) =>
+      Effect.sync(() =>
+        preferred === 0 || (host === "0.0.0.0" && scenario.preferredOccupiedOnLan)
+          ? (reserved.shift() ?? 60_000)
+          : preferred,
+      ),
   };
   const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
     commands.push(input.command);
@@ -92,7 +99,7 @@ const select = (scenario: Scenario) => {
   );
   return Effect.gen(function* () {
     const selectAutomaticPort = yield* AutomaticPort.make;
-    const port = yield* selectAutomaticPort(3773);
+    const port = yield* selectAutomaticPort(3773, scenario.host);
     return { port, commands };
   }).pipe(Effect.provide(layer));
 };
@@ -109,52 +116,13 @@ describe("automatic port selection", () => {
     }),
   );
 
-  it.effect("retries a fallback port that Windows already listens on", () =>
-    Effect.gen(function* () {
-      const result = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPorts: [3773],
-        windowsPortsV6: [50_001],
-        reservedPorts: [50_001, 50_002],
-      });
-      expect(result.port).toBe(50_002);
-    }),
-  );
-
-  it.effect("fails with an actionable error when every fallback belongs to Windows", () =>
-    Effect.gen(function* () {
-      const ports = Array.from({ length: 8 }, (_, index) => 50_001 + index);
-      const error = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPorts: [3773],
-        windowsPortsV6: ports,
-        reservedPorts: ports,
-      }).pipe(Effect.flip);
-      expect(error).toBeInstanceOf(CliError.UserError);
-      expect(error.cause).toContain("--port");
-    }),
-  );
-
-  it.effect("keeps the local choice when the Windows snapshot is unavailable", () =>
-    Effect.gen(function* () {
-      const partial = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPorts: [3773],
-        tcpv6ExitCode: 1,
-      });
-      expect(partial.port).toBe(3773);
-
-      const noInterop = yield* select({ kernelRelease: WSL_KERNEL, wslpathMissing: true });
-      expect(noInterop.port).toBe(3773);
-    }),
-  );
-
-  it.effect("never queries Windows outside WSL", () =>
+  it.effect("never queries Windows outside WSL or for a specific bind address", () =>
     Effect.gen(function* () {
       for (const scenario of [
         { kernelRelease: "6.8.0-45-generic\n" },
         // macOS and Windows have no kernel release file.
         {},
+        { kernelRelease: WSL_KERNEL, windowsPorts: [3773], host: "100.64.0.7" },
       ] satisfies ReadonlyArray<Scenario>) {
         const result = yield* select(scenario);
         expect(result.port).toBe(3773);

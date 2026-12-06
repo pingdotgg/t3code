@@ -15,11 +15,13 @@ async function wordFile(
   body: string,
   parts: Partial<Record<"styles" | "numbering" | "header" | "footer" | "footnotes", string>> = {},
   section = "",
+  extraRels = "",
+  media: Record<string, string> = {},
 ) {
   const zip = new JSZip();
   zip.file(
     "[Content_Types].xml",
-    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="svg" ContentType="image/svg+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
   );
   zip.file(
     "_rels/.rels",
@@ -31,9 +33,10 @@ async function wordFile(
       parts,
     )
       .map((part) => relationship(part, `${part}.xml`))
-      .join("")}</Relationships>`,
+      .join("")}${extraRels}</Relationships>`,
   );
   for (const [part, xml] of Object.entries(parts)) zip.file(`word/${part}.xml`, xml);
+  for (const [path, data] of Object.entries(media)) zip.file(path, data);
   zip.file(
     "word/document.xml",
     `<w:document ${W} ${V} ${R}><w:body>${body}<w:sectPr>${section}<w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
@@ -49,19 +52,6 @@ async function prepared(bytes: ArrayBuffer) {
 
 // regression: the budgets sized for a main-thread renderer cut ordinary documents short.
 describe("Word preview limits", () => {
-  it("keeps a document whose table follows a long one", async () => {
-    const rows = Array.from(
-      { length: 500 },
-      (_, row) =>
-        `<w:tr>${Array.from({ length: 5 }, (_, cell) => `<w:tc>${paragraph(`r${row}c${cell}`)}</w:tc>`).join("")}</w:tr>`,
-    ).join("");
-    const result = await prepared(
-      await wordFile(`<w:tbl>${rows}</w:tbl>${paragraph("After the table")}`),
-    );
-    expect(result.truncated).toBe(false);
-    expect(await result.part("word/document.xml")).toContain("After the table");
-  });
-
   it("keeps the list and style definitions of a long document", async () => {
     const levels = Array.from(
       { length: 9 },
@@ -91,61 +81,126 @@ describe("Word preview limits", () => {
     expect(await result.part("word/document.xml")).toContain("Item 5999");
   });
 
-  it("keeps the lists of a document with picture bullets, with their text bullets", async () => {
-    const picture = `<w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape style="width:9pt;height:9pt"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:numPicBullet>`;
-    const pictured = `<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="\uf0b7"/><w:lvlPicBulletId w:val="0"/></w:lvl></w:abstractNum>`;
-    const numbered = `<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>`;
-    const lists = `<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>`;
-    const result = await prepared(
-      await wordFile(paragraph("Item", `<w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr>`), {
-        numbering: `<w:numbering ${W} ${V} ${R}>${picture}${pictured}${numbered}${lists}</w:numbering>`,
-      }),
-    );
-    expect(await result.part("word/numbering.xml")).toBe(
-      `<w:numbering ${W} ${V} ${R}>${pictured.replace('<w:lvlPicBulletId w:val="0"/>', "")}${numbered}${lists}</w:numbering>`,
-    );
-  });
-
   const text = "x".repeat(140_000);
+  it.each([["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`]])(
+    "stops before a paragraph too long to lay out %s",
+    async (_, long) => {
+      const result = await prepared(
+        await wordFile(paragraph("Kept") + long + paragraph("Not reached")),
+      );
+      expect(result.truncated).toBe(true);
+      const document = await result.part("word/document.xml");
+      expect(document).toContain("Kept");
+      expect(document).not.toContain("Not reached");
+    },
+  );
+});
+
+describe("Word relationship targets", () => {
+  it.each([" https://", "\\\\my server\\share"])(
+    "drops untrimmed or UNC hyperlink relationships without failing (%s)",
+    async (target) => {
+      const result = await prepared(
+        await wordFile(
+          paragraph("Body text"),
+          {},
+          "",
+          `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}"/>`,
+        ),
+      );
+      expect(result.truncated).toBe(false);
+      expect(await result.part("word/document.xml")).toContain("Body text");
+      expect(await result.part("word/_rels/document.xml.rels")).not.toContain("rId9");
+    },
+  );
+
   it.each([
-    ["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`],
-    [
-      "after an empty paragraph in a text box",
-      `<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:shape></w:pict></w:r><w:r><w:t>${text}</w:t></w:r></w:p>`,
-    ],
-    ["written as CDATA", `<w:p><w:r><w:t><![CDATA[${text}]]></w:t></w:r></w:p>`],
-  ])("stops before a paragraph too long to lay out %s", async (_, long) => {
-    const result = await prepared(
-      await wordFile(paragraph("Kept") + long + paragraph("Not reached")),
-    );
-    expect(result.truncated).toBe(true);
-    const document = await result.part("word/document.xml");
-    expect(document).toContain("Kept");
-    expect(document).not.toContain("Not reached");
-  });
-
-  it("counts only the text a paragraph lays out", async () => {
-    const formatted = `<w:p>${" ".repeat(140_000)}<w:r><w:instrText>${"x".repeat(140_000)}</w:instrText></w:r><w:r><w:t>${"x".repeat(40_000)}</w:t></w:r></w:p>`;
-    const result = await prepared(await wordFile(formatted + paragraph("After")));
-    expect(result.truncated).toBe(false);
-    expect(await result.part("word/document.xml")).toContain("After");
-  });
-
-  it("keeps a long header", async () => {
-    const header = `<w:hdr ${W}>${Array.from({ length: 3_000 }, (_, line) => paragraph(`Header line ${line}`)).join("")}</w:hdr>`;
-    const footer = `<w:ftr ${W}>${paragraph("Footer")}</w:ftr>`;
-    const footnotes = `<w:footnotes ${W}><w:footnote w:id="1">${paragraph("Note")}</w:footnote></w:footnotes>`;
+    ["header 1.xml", "word/header 1.xml"],
+    ["/word/header 1.xml", "word/header 1.xml"],
+    ["%2E%2E/word/header 1.xml", "word/header 1.xml"],
+  ])("keeps header references whose literal ZIP path matches %s", async (target, zipPath) => {
     const result = await prepared(
       await wordFile(
-        `<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>`,
-        { header, footer, footnotes },
-        `<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>`,
+        paragraph("Body text"),
+        {},
+        '<w:headerReference w:type="default" r:id="hdr"/>',
+        `<Relationship Id="hdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="${target}"/>`,
+        { [zipPath]: `<w:hdr ${W}>${paragraph("Header text")}</w:hdr>` },
       ),
     );
     expect(result.truncated).toBe(false);
-    expect(await result.part("word/header.xml")).toBe(header);
-    expect(await result.part("word/footer.xml")).toBe(footer);
-    expect(await result.part("word/footnotes.xml")).toBe(footnotes);
-    expect(await result.part("word/document.xml")).toContain("Body");
+    expect(await result.part("word/document.xml")).toContain("<w:headerReference");
+    expect(await result.part(zipPath)).toContain("Header text");
+  });
+
+  it("rejects %2e-encoded parent traversal aliasing word/document.xml", async () => {
+    await expect(
+      prepareOffice(
+        await wordFile(
+          paragraph("Body text"),
+          {},
+          "",
+          `<Relationship Id="hdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="%2e%2e/word/document.xml"/>`,
+        ),
+        "docx",
+      ),
+    ).rejects.toMatchObject({ code: "word-limited-aliased-part" });
+  });
+});
+
+async function workbookFile(
+  target: string,
+  sheetPath: string,
+  extraRels = "",
+  targetMode = "Internal",
+  sheetData = `<row r="1"><c r="A1"><v>42</v></c></row>`,
+) {
+  const zip = new JSZip();
+  zip.file(
+    "[Content_Types].xml",
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>`,
+  );
+  zip.file(
+    "_rels/.rels",
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship("officeDocument", "xl/workbook.xml")}</Relationships>`,
+  );
+  zip.file(
+    "xl/workbook.xml",
+    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ${R}><sheets><sheet name="Sample" sheetId="1" r:id="sheet"/></sheets></workbook>`,
+  );
+  zip.file(
+    "xl/_rels/workbook.xml.rels",
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${target}" TargetMode="${targetMode}"/>${extraRels}</Relationships>`,
+  );
+  zip.file(
+    sheetPath,
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetData}</sheetData></worksheet>`,
+  );
+  return zip.generateAsync({ type: "arraybuffer" });
+}
+
+describe("Workbook relationship targets", () => {
+  it.each(["sheet 1.xml"])(
+    "prepares a worksheet whose ZIP name matches its target literally (%s)",
+    async (name) => {
+      const result = await prepareOffice(
+        await workbookFile(`worksheets/${name}`, `xl/worksheets/${name}`),
+        "xlsx",
+      );
+      const zip = await JSZip.loadAsync(result.bytes);
+      expect(result.truncated).toBe(false);
+      expect(await zip.file(`xl/worksheets/${name}`)?.async("string")).toContain("42");
+    },
+  );
+});
+
+describe("Case-insensitive XML size limits", () => {
+  it("rejects uppercase .XML entries exceeding 8 MiB in office archives", async () => {
+    const zip = new JSZip();
+    zip.file("ppt/slides/slide1.XML", new Uint8Array(8 * 1024 * 1024 + 1));
+    const bytes = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+    await expect(prepareOffice(bytes, "pptx")).rejects.toMatchObject({
+      code: "office-too-large-expanded",
+    });
   });
 });

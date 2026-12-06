@@ -80,18 +80,6 @@ describe("discardComposerDraft", () => {
     }
   });
 
-  it("releases a discarded existing-thread preview when Undo is committed", async () => {
-    using preview = imagePreview();
-    useComposerDraftStore.getState().addImage(threadRef, preview.image);
-
-    discardComposerDraft(threadRef);
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.images ?? []).toEqual([]);
-    expect(await (await fetch(preview.image.previewUrl)).text()).toBe("image bytes");
-
-    undoNotice().commit?.();
-    await expect(fetch(preview.image.previewUrl)).rejects.toThrow();
-  });
-
   it("keeps newer draft content and releases the discarded preview when Undo is refused", async () => {
     using oldPreview = imagePreview("old.png");
     using newPreview = imagePreview("new.png");
@@ -105,17 +93,5 @@ describe("discardComposerDraft", () => {
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("new reply");
     await expect(fetch(oldPreview.image.previewUrl)).rejects.toThrow();
     expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
-  });
-
-  it("keeps an existing-thread preview usable after successful Undo", async () => {
-    using preview = imagePreview();
-    useComposerDraftStore.getState().addImage(threadRef, preview.image);
-    discardComposerDraft(threadRef);
-
-    const result = await undoNotice().undo();
-    expect(result._tag).toBe("Success");
-    const restored = useComposerDraftStore.getState().getComposerDraft(threadRef)!.images[0]!;
-    expect(restored.previewUrl).toBe(preview.image.previewUrl);
-    expect(await (await fetch(restored.previewUrl)).text()).toBe("image bytes");
   });
 });

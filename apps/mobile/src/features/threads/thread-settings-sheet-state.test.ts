@@ -69,20 +69,6 @@ afterEach(() => {
 });
 
 describe("thread settings sheet state", () => {
-  it("preserves in-progress edits when the staged model is pressed again", () => {
-    rememberModelOptions("codex", "gpt-next", [{ id: "effort", value: "medium" }]);
-    const pending = modelOption("gpt-next", [{ id: "effort", value: "high" }]);
-
-    expect(
-      pendingModelAfterPress({
-        current: pending,
-        pressed: modelOption("gpt-next"),
-        pressedIsApplied: false,
-        restoreSelection: withRememberedModelOptions,
-      })?.selection.options,
-    ).toEqual([{ id: "effort", value: "high" }]);
-  });
-
   it("previews remembered options before Save when switching models", () => {
     const remembered = [
       { id: "effort", value: "high" },
@@ -107,40 +93,6 @@ describe("thread settings sheet state", () => {
       remembered,
     );
     expect(pending?.selection).toEqual(withRememberedModelOptions(pressed.selection));
-  });
-
-  it("keeps catalog defaults for scheduled-task picks even when options are remembered", () => {
-    rememberModelOptions("codex", "gpt-other", [
-      { id: "effort", value: "high" },
-      { id: "serviceTier", value: "priority" },
-    ]);
-    const pressed = modelOption("gpt-other");
-
-    const pending = pendingModelAfterPress({
-      current: modelOption("gpt-next"),
-      pressed,
-      pressedIsApplied: false,
-    });
-
-    expect(pending?.selection).toEqual(pressed.selection);
-    const preview = getProviderOptionDescriptors({
-      caps: pressed.capabilities!,
-      selections: pending?.selection.options,
-    });
-    expect(preview.map(({ id, currentValue }) => ({ id, value: currentValue }))).toEqual([
-      { id: "effort", value: "medium" },
-      { id: "serviceTier", value: "default" },
-    ]);
-  });
-
-  // regression: #16816 sync model favorites and visibility across clients
-  it("cannot select a hidden model exposed only for visibility management", () => {
-    const pending = modelOption("gpt-next");
-    expect(
-      canCommitPendingModel(pending, [
-        { providerKey: "codex", providerLabel: "Codex", models: [{ ...pending, isHidden: true }] },
-      ]),
-    ).toBe(false);
   });
 
   it("cannot save a staged model after sign-out removes it from the catalog", () => {

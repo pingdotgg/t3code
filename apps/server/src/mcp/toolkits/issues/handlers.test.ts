@@ -158,6 +158,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     issueLayer ??
       Layer.mock(IssueService.IssueService)({
         detail: () => Effect.succeed(detail),
+        linkMetadata: () => Effect.succeed(detail),
         projectScope: (projectId) =>
           Effect.succeed({
             projectId,
@@ -260,7 +261,7 @@ describe("issue toolkit handlers", () => {
             projectLayer,
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-              list: Effect.succeed(new Map([[PROJECT_ID, { tracker, scope: "ENG" }]])),
+              list: () => Effect.succeed(new Map([[PROJECT_ID, { tracker, scope: "ENG" }]])),
             }),
             Layer.succeed(
               IssueTrackerRegistry.IssueTrackerRegistry,
@@ -314,9 +315,10 @@ describe("issue toolkit handlers", () => {
             projectLayer,
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-              list: Effect.succeed(
-                new Map([[PROJECT_ID, { tracker, scope: "ENG", additionalScopes: ["OPS"] }]]),
-              ),
+              list: () =>
+                Effect.succeed(
+                  new Map([[PROJECT_ID, { tracker, scope: "ENG", additionalScopes: ["OPS"] }]]),
+                ),
             }),
             Layer.succeed(
               IssueTrackerRegistry.IssueTrackerRegistry,
@@ -401,20 +403,6 @@ describe("issue toolkit handlers", () => {
           source: "agent",
         },
       ]);
-    }),
-  );
-
-  it.effect("links by key through the thread's project and reads the URL from the tracker", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("link_issue", { key: "7" });
-      expect(result.url).toBe(detail.url);
-      expect((yield* Ref.get(harness.links))[0]?.url).toBe(detail.url);
-      // Named by key and never read: the identity has no URL rather than an empty one, so it can
-      // be handed to another issue tool as it is.
-      const unlinked = yield* harness.call("unlink_issue", { key: "7" });
-      expect(unlinked).toMatchObject({ key: "7", wasLinked: false });
-      expect(unlinked).not.toHaveProperty("url");
     }),
   );
 

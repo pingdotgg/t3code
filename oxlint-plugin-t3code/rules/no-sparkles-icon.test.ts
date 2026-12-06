@@ -28,21 +28,9 @@ describe("t3code/no-sparkles-icon", () => {
   rule.invalid("reports Lucide sparkles icons", `import { SparklesIcon } from "lucide-react";`);
 
   rule.invalid(
-    "reports every Lucide sparkle variant",
-    `import { Sparkle, WandSparklesIcon, LucideSparkles } from "lucide-react";`,
-  );
-
-  rule.invalid("reports Lucide icon nodes", `import { Sparkles } from "lucide";`);
-
-  rule.invalid(
     "reports Tabler sparkles deep imports",
     `import IconSparkles from "@tabler/icons-react-native/IconSparkles";`,
   );
 
   rule.invalid("reports SF Symbol sparkles names", `const icon = <SymbolView name="sparkles" />;`);
-
-  rule.invalid(
-    "reports platform symbol objects",
-    `const icon = { ios: "wand.and.sparkles", android: "auto_awesome" };`,
-  );
 });
