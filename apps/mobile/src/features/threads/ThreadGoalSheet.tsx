@@ -1,13 +1,13 @@
 import type { ProviderGoalPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { useGT } from "gt-react-native";
-import { Platform, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
+import { SheetScrollView } from "../../components/ui/SheetScrollView";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
 export function ThreadGoalSheet(props: {
@@ -18,17 +18,14 @@ export function ThreadGoalSheet(props: {
   readonly actionsDisabled: boolean;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
   const { presentation } = props;
   return (
     <Sheet title={presentation.title} onClose={props.onClose}>
-      <ScrollView
-        contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
+      <SheetScrollView
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 12,
           gap: 20,
-          paddingBottom: Math.max(20, insets.bottom),
         }}
       >
         <ListSection title={gt`Goal objective`}>
@@ -85,7 +82,7 @@ export function ThreadGoalSheet(props: {
             />
           ) : null}
         </ListSection>
-      </ScrollView>
+      </SheetScrollView>
     </Sheet>
   );
 }

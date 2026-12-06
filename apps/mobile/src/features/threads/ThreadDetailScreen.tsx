@@ -79,6 +79,7 @@ import {
   limitRecoveryOwnsSnooze,
   presentPendingBackgroundWork,
   presentProviderGoal,
+  providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
@@ -860,21 +861,25 @@ function ThreadDetailBody(
     props.selectedThread.goal !== null && contentPresentationKind === "ready"
       ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)
       : null;
-  const goalDriver =
-    goalPresentation !== null
-      ? props.serverConfig?.providers.find(
-          (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-        )?.driver
-      : undefined;
+  const goalControls =
+    props.selectedThread.goal !== null
+      ? providerGoalControls({
+          goal: props.selectedThread.goal,
+          driver: props.serverConfig?.providers.find(
+            (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+          )?.driver,
+          busy: props.activeThreadBusy,
+        })
+      : null;
   const goalActionsDisabled = !props.canOperateThread || goalCommandPending;
-  // The server rejects Antigravity goal controls and Claude resume. Resume would stop
-  // unrelated work, so it waits for the thread to go idle.
-  const canClearGoal = goalPresentation !== null && goalDriver !== "antigravity";
-  const canResumeGoal =
-    canClearGoal &&
-    goalPresentation.canResume &&
-    goalDriver !== "claudeAgent" &&
-    !props.activeThreadBusy;
+  const canClearGoal = goalControls?.canClear ?? false;
+  const canResumeGoal = goalControls?.canResume ?? false;
+  if (
+    goalSheetThreadKey !== null &&
+    (goalPresentation === null || goalSheetThreadKey !== selectedThreadKey)
+  ) {
+    setGoalSheetThreadKey(null);
+  }
   const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(

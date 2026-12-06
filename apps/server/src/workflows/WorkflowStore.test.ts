@@ -20,6 +20,7 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -46,6 +47,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
+        Effect.andThen(WorkflowRunResultPreviewsMigration),
       ),
     );
     return yield* Effect.provide(
@@ -779,7 +781,7 @@ const pools = Effect.fnUntraced(function* (runIds: ReadonlyArray<string>) {
     held: Effect.map(
       sql<{ readonly place: string }>`
         SELECT run_id || '/' || name AS place FROM workflow_pool_places
-        WHERE state = 'held' ORDER BY seq
+        WHERE state IN ('held', 'back') ORDER BY seq
       `,
       (rows) => rows.map((row) => row.place),
     ),
