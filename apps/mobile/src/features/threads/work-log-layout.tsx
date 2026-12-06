@@ -43,7 +43,11 @@ export function WorkLogPressable({
   trailing?: ReactNode;
 }) {
   const pressable = (
-    <Pressable {...props} hitSlop={4} className="rounded-md px-0.5 py-0 active:bg-subtle">
+    <Pressable
+      {...props}
+      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+      className="rounded-md px-0.5 py-0 active:bg-subtle"
+    >
       <View
         className="flex-row items-center gap-1.5"
         style={{ minHeight: rowSizing?.estimatedRowHeight ?? THREAD_WORK_ROW_MIN_HEIGHT }}

@@ -44,10 +44,10 @@ export function useVoiceInputController(input: {
     }, [input.hidden, input.ownerKey, session]),
   );
 
-  const start = useCallback(() => {
+  const createTarget = useCallback(() => {
     const captured = latestInput.current;
-    if (!captured.ownerKey || captured.disabled) return;
-    void session.start({
+    if (!captured.ownerKey || captured.disabled) return null;
+    return {
       ...createVoiceInputTarget(
         captured.ownerKey,
         captured.readDraftMessage,
@@ -60,8 +60,19 @@ export function useVoiceInputController(input: {
         captured.selection,
       ),
       label: captured.label,
-    });
-  }, [session]);
+    };
+  }, []);
+
+  const start = useCallback(() => {
+    const target = createTarget();
+    if (!target) return;
+    void session.start(target);
+  }, [createTarget, session]);
+  const retry = useCallback(() => {
+    const target = createTarget();
+    if (!target) return;
+    void session.retry(target);
+  }, [createTarget, session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   return {
@@ -73,6 +84,7 @@ export function useVoiceInputController(input: {
     freezesEditor: isBusy,
     blocksSubmission: isBusy,
     start,
+    retry,
     stop: global.stop,
     cancel: global.cancel,
   };

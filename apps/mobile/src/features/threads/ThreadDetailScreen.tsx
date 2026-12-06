@@ -1555,7 +1555,10 @@ function ThreadDetailBody(
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
+  const feedInteractiveTapRef = useRef(false);
+
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
+    feedInteractiveTapRef.current = false;
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
       pageY: event.nativeEvent.pageY,
@@ -1576,7 +1579,12 @@ function ThreadDetailBody(
 
   const handleFeedTouchEnd = () => {
     if (feedTouchStartRef.current) {
-      collapseComposer();
+      queueMicrotask(() => {
+        if (!feedInteractiveTapRef.current) {
+          collapseComposer();
+        }
+        feedInteractiveTapRef.current = false;
+      });
     }
     feedTouchStartRef.current = null;
   };
@@ -1673,6 +1681,9 @@ function ThreadDetailBody(
                     anchorMessageId={anchorMessageId}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    onInteractiveTap={() => {
+                      feedInteractiveTapRef.current = true;
+                    }}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
                     sendingWithKeyboard={sendingWithKeyboard}
@@ -1823,6 +1834,7 @@ function ThreadDetailBody(
                         : null
                     }
                     showScrollToEnd={showScrollToEndButton}
+                    scrollToEndHasActivity={props.activeThreadBusy}
                     onScrollToEnd={handleScrollToEnd}
                     agents={agentsSegment}
                     onOpenAgents={() => {

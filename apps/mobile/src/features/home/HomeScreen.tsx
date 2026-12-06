@@ -733,8 +733,20 @@ export function HomeScreen(props: HomeScreenProps) {
               <EmptyState
                 title={emptyState.title}
                 detail={emptyState.detail}
-                actionLabel={emptyState.showsAddEnvironment ? gt`Add environment` : undefined}
-                onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
+                actionLabel={
+                  emptyState.showsAddEnvironment
+                    ? gt`Add environment`
+                    : !emptyState.loading && props.projects.length > 0
+                      ? gt`New task`
+                      : undefined
+                }
+                onAction={
+                  emptyState.showsAddEnvironment
+                    ? props.onAddConnection
+                    : !emptyState.loading && props.projects.length > 0
+                      ? props.onStartNewTask
+                      : undefined
+                }
                 action={
                   Platform.OS === "android" && emptyState.showsAddEnvironment ? (
                     <FloatingActionButton
@@ -789,9 +801,14 @@ export function HomeScreen(props: HomeScreenProps) {
     </>
   );
 
-  const v2ListEmpty =
+  const resetHomeFilters = () => {
+    props.onEnvironmentChange(null);
+    props.onProjectChange(null);
+  };
+  const v2ListEmptyContent =
     hasSearchQuery && threadSearch.isPending ? (
       <EmptyState
+        loading
         title={gt`Searching thread messages…`}
         detail={gt`Looking for "${{ query: props.searchQuery }}" in messages.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
@@ -800,32 +817,48 @@ export function HomeScreen(props: HomeScreenProps) {
       <EmptyState
         title={gt`Search failed`}
         detail={gt`Couldn't search messages for "${{ query: props.searchQuery }}". Change the search to try again.`}
+        actionLabel={gt`Clear search`}
+        onAction={() => props.onSearchQueryChange("")}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : hasSearchQuery ? (
       <EmptyState
         title={gt`No results`}
         detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+        actionLabel={gt`Clear search`}
+        onAction={() => props.onSearchQueryChange("")}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : v2ScopedProjectGroup !== null ? (
       <EmptyState
         title={gt`No threads in ${{ name: v2ScopedProjectGroup.title }}`}
         detail={gt`Choose another project or create a new task.`}
+        actionLabel={gt`Reset filters`}
+        onAction={resetHomeFilters}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : selectedEnvironmentLabel ? (
       <EmptyState
         title={gt`No threads in ${{ name: selectedEnvironmentLabel }}`}
         detail={gt`Choose another environment or create a new task.`}
+        actionLabel={gt`Reset filters`}
+        onAction={resetHomeFilters}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : (
       <EmptyState
         title={gt`No threads yet`}
         detail={gt`Create a task to start a new coding session.`}
+        actionLabel={gt`New task`}
+        onAction={props.onStartNewTask}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
+    );
+  const v2ListEmpty =
+    Platform.OS === "android" ? (
+      v2ListEmptyContent
+    ) : (
+      <View className="px-5 pt-4">{v2ListEmptyContent}</View>
     );
 
   if (Platform.OS === "android" && threadListV2Items.length === 0) {

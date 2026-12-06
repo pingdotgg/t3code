@@ -353,7 +353,7 @@ function CloudEnvironmentRowShell(props: {
       <ContentContainer
         className="min-w-0 flex-1 gap-0.5 active:opacity-70"
         accessibilityHint={props.onRemove ? gt`Long press to remove from this device` : undefined}
-        accessibilityRole={props.onOpen ? "button" : undefined}
+        accessibilityRole={props.onOpen || props.onRemove ? "button" : undefined}
         accessibilityLabel={rowActionLabel}
         onPress={props.onOpen}
         onLongPress={props.onRemove}
@@ -443,6 +443,15 @@ function CloudEnvironmentRowShell(props: {
         >
           <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
         </ChevronContainer>
+      ) : !props.onOpen && props.onRemove ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Remove ${{ environment: props.label }} from this device`}
+          onPress={props.onRemove}
+          className="h-11 w-11 items-center justify-center rounded-full active:opacity-60"
+        >
+          <SymbolView name="trash" size={16} tintColorClassName="accent-danger-foreground" />
+        </Pressable>
       ) : null}
     </View>
   );

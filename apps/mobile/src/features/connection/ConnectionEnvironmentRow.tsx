@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -10,7 +10,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { m as resolveMessage } from "../../i18n/messages";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -248,84 +248,33 @@ export function ConnectionEnvironmentRow(props: {
             </>
           )}
 
-          {Platform.OS === "android" ? (
-            <View className="flex-row items-center justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
-                <View className="flex-1">
-                  <Button
-                    label={gt`Save`}
-                    tone="primary"
-                    fullWidth
-                    onPress={() => {
-                      void handleSave();
-                    }}
-                  />
-                </View>
-              )}
-              <IconButton
-                accessibilityLabel={gt`Reconnect environment`}
-                icon="arrow.clockwise"
-                variant="tonal"
-                disabled={!enabled}
-                onPress={() => props.onReconnect(props.environment.environmentId)}
-              />
-              <IconButton
-                accessibilityLabel={gt`Remove environment`}
-                icon="trash"
-                variant="danger"
-                onPress={() => props.onRemove(props.environment.environmentId)}
-              />
-            </View>
-          ) : (
-            <View className="flex-row justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
-                <Pressable
-                  className="min-h-[42px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
-                  onPress={handleSave}
-                >
-                  <SymbolView
-                    name="checkmark"
-                    size={13}
-                    tintColorClassName="accent-primary-foreground"
-                    type="monochrome"
-                  />
-                  <Text className="text-xs font-t3-bold tracking-[0.8px] uppercase text-primary-foreground">
-                    <T>Save</T>
-                  </Text>
-                </Pressable>
-              )}
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Reconnect environment`}
-                accessibilityState={{ disabled: !enabled }}
-                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-input-border bg-input active:opacity-70 disabled:opacity-40"
-                disabled={!enabled}
-                onPress={() => props.onReconnect(props.environment.environmentId)}
-              >
-                <SymbolView
-                  name="arrow.clockwise"
-                  size={14}
-                  tintColorClassName="accent-icon-subtle"
-                  type="monochrome"
+          <View className="flex-row items-center justify-end gap-2">
+            {props.environment.isRelayManaged ? null : (
+              <View className="flex-1">
+                <Button
+                  label={gt`Save`}
+                  tone="primary"
+                  fullWidth
+                  onPress={() => {
+                    void handleSave();
+                  }}
                 />
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Remove environment`}
-                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"
-                onPress={() => props.onRemove(props.environment.environmentId)}
-              >
-                <SymbolView
-                  name="trash"
-                  size={14}
-                  tintColorClassName="accent-danger-foreground"
-                  type="monochrome"
-                />
-              </Pressable>
-            </View>
-          )}
+              </View>
+            )}
+            <IconButton
+              accessibilityLabel={gt`Reconnect environment`}
+              icon="arrow.clockwise"
+              variant="tonal"
+              disabled={!enabled}
+              onPress={() => props.onReconnect(props.environment.environmentId)}
+            />
+            <IconButton
+              accessibilityLabel={gt`Remove environment`}
+              icon="trash"
+              variant="danger"
+              onPress={() => props.onRemove(props.environment.environmentId)}
+            />
+          </View>
         </View>
       ) : null}
     </View>

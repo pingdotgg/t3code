@@ -312,6 +312,7 @@ export function ComposerToolbarScroller(props: {
 export function ComposerActionButton(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
+  readonly accessibilityHint?: string;
   readonly disabled?: boolean;
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly onPress: () => void;
@@ -326,6 +327,7 @@ export function ComposerActionButton(props: {
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
       className="size-[44px] shrink-0 items-center justify-center active:opacity-70"

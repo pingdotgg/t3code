@@ -448,6 +448,7 @@ export interface ThreadFeedProps {
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
   readonly onJumpedToMessage?: () => void;
+  readonly onInteractiveTap?: () => void;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
@@ -582,6 +583,7 @@ function AssistantForkButton(props: {
           })
           .finally(() => setBusy(false));
       }}
+      hitSlop={10}
       className="h-7 w-7 items-center justify-center disabled:opacity-40"
       style={
         Platform.OS === "android"
@@ -622,6 +624,7 @@ function AssistantShareButton(props: {
           console.error("Failed to share response.", cause),
         );
       }}
+      hitSlop={10}
       className="h-7 w-7 items-center justify-center"
       style={
         Platform.OS === "android"
@@ -2625,6 +2628,8 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showsUserMeta }}
               accessibilityHint={m(msg("Tap to show the time and copy button"))}
               onPress={() => props.onToggleWorkRow(metaRowId, entry.id)}
               className="min-w-0 rounded-[20px]"
@@ -4148,7 +4153,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       : feedEntryHistoryEndOrdinal(row),
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
-  const listExtraData = { appearance: listAppearanceData, gapRowsKey };
+  const [highlightedJumpRowId, setHighlightedJumpRowId] = useState<string | null>(null);
+  const jumpHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listExtraData = { appearance: listAppearanceData, gapRowsKey, highlightedJumpRowId };
   const onLoadGap = props.historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
     onLoadGap
@@ -4169,10 +4176,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const list = listRef.current;
     if (!list) return;
     let cancelled = false;
+    const targetRowId = index >= 0 ? (presentedFeed[index]?.id ?? null) : null;
     const positioning =
       index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
     void Promise.resolve(positioning).then(() => {
-      if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
+      if (!cancelled && listRef.current === list) {
+        if (targetRowId !== null) {
+          setHighlightedJumpRowId(targetRowId);
+          if (jumpHighlightTimerRef.current !== null) clearTimeout(jumpHighlightTimerRef.current);
+          jumpHighlightTimerRef.current = setTimeout(() => {
+            setHighlightedJumpRowId((current) => (current === targetRowId ? null : current));
+            jumpHighlightTimerRef.current = null;
+          }, 1500);
+        }
+        props.onJumpedToMessage?.();
+      }
     });
     return () => {
       cancelled = true;
@@ -4221,6 +4239,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   useEffect(
     () => () => {
       if (copyFeedbackTimeoutRef.current) clearTimeout(copyFeedbackTimeoutRef.current);
+      if (jumpHighlightTimerRef.current !== null) clearTimeout(jumpHighlightTimerRef.current);
       if (disclosureMotionTimer.current !== null) clearTimeout(disclosureMotionTimer.current);
       if (disclosureSettleFrameRef.current !== null) {
         cancelAnimationFrame(disclosureSettleFrameRef.current);
@@ -4310,6 +4329,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const onCopyWorkRow = (rowId: string, value: string) => {
+    props.onInteractiveTap?.();
     copyTextWithHaptic(value, {
       target: "thread-work-row",
       feedback: "selection",
@@ -4327,6 +4347,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
+    props.onInteractiveTap?.();
     preserveDisclosurePosition(anchorKey, true);
     setInteractionState((current) => ({
       ...current,
@@ -4352,11 +4373,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const onToggleWorkRow = (rowId: string, anchorKey: string) => {
+    props.onInteractiveTap?.();
     preserveDisclosurePosition(anchorKey);
     toggleWorkRow(rowId);
   };
 
   const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {
+    props.onInteractiveTap?.();
     preserveDisclosurePosition(anchorKey, true);
     toggleWorkRow(rowId, groupId);
   };
@@ -4479,91 +4502,97 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         workspaceRoot={props.workspaceRoot}
       >
         <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
-          {gapControls(info.item.id)}
-          {info.item.type === "message" &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.freshContext ? (
-            <ThreadContextDivider
-              label={gt`New session`}
-              icon="arrow.clockwise"
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {info.item.type === "message" &&
-          !isCompactionCommandFeedEntry(info.item) &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
-            <ThreadModelSwitchDivider
-              environmentId={props.environmentId}
-              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {renderFeedEntry(info, {
-            m,
-            activityPauseLabel,
-            userMessageGrouping: info.item.userMessageGrouping,
-            formatMessageTime,
-            environmentId: props.environmentId,
-            dispatchingMessageId: props.dispatchingMessageId,
-            pendingFoldMessageId,
-            setupFoldRowId,
-            worktreeSetup: props.worktreeSetup,
-            setupDetailsOpen,
-            onOpenSetupDetails: openSetupDetails,
-            onEditPendingMessage: props.onEditPendingMessage,
-            onUseArtifactTemplate: props.onUseArtifactTemplate,
-            onCiteAssistantText: props.onCiteAssistantText,
-            threadId: props.threadId,
-            copiedRowId,
-            expandedWorkRows,
-            workRowSizing,
-            workGroupScrollPositions,
-            terminalAssistantMessageIds,
-            unsettledTurnId,
-            compactionLabelsByEntryId,
-            failedRunIds,
-            onCopyWorkRow,
-            onToggleWorkGroup,
-            onToggleWorkRow,
-            onToggleToolRow,
-            onToggleUserMessage,
-            onToggleTurnFold,
-            preserveDisclosurePosition,
-            onPressPreview,
-            onPlaybackStart: onInlinePlaybackStart,
-            markdownLinkHandlers,
-            renderMarkdownImage,
-            renderViewedImage,
-            renderReasoning,
-            iconSubtleColor,
-            replyActionSize,
-            screenColor,
-            userBubbleColor,
-            markdownStyles,
-            reviewCommentColors,
-            reviewCommentBubbleWidth,
-            themeAppearance,
-            duoColumns,
-            userBubbleMaxWidth,
-            markdownContentWidth,
-            contentWidth,
-            threadTitle: props.threadTitle,
-            skills: props.skills,
-            workspaceRoot: props.workspaceRoot,
-            workflowOpening,
-          })}
-          {props.worktreeSetup && info.index === setupAnchorIndex ? (
-            <WorktreeSetupCard
-              key={props.threadId}
-              {...props.worktreeSetup}
-              chipCarried={setupFoldRowId !== null}
-              detailsOpen={setupDetailsOpen}
-              onOpenDetails={openSetupDetails}
-            />
-          ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
-            <WorktreePreparingHeader />
-          ) : null}
+          <View
+            className={
+              info.item.id === highlightedJumpRowId ? "rounded-xl bg-primary/10" : undefined
+            }
+          >
+            {gapControls(info.item.id)}
+            {info.item.type === "message" &&
+            info.item.message.projectedItem?.item.type === "user_message" &&
+            info.item.message.projectedItem.item.freshContext ? (
+              <ThreadContextDivider
+                label={gt`New session`}
+                icon="arrow.clockwise"
+                iconColor={iconSubtleColor}
+              />
+            ) : null}
+            {info.item.type === "message" &&
+            !isCompactionCommandFeedEntry(info.item) &&
+            info.item.message.projectedItem?.item.type === "user_message" &&
+            info.item.message.projectedItem.item.modelSwitch ? (
+              <ThreadModelSwitchDivider
+                environmentId={props.environmentId}
+                modelSwitch={info.item.message.projectedItem.item.modelSwitch}
+                iconColor={iconSubtleColor}
+              />
+            ) : null}
+            {renderFeedEntry(info, {
+              m,
+              activityPauseLabel,
+              userMessageGrouping: info.item.userMessageGrouping,
+              formatMessageTime,
+              environmentId: props.environmentId,
+              dispatchingMessageId: props.dispatchingMessageId,
+              pendingFoldMessageId,
+              setupFoldRowId,
+              worktreeSetup: props.worktreeSetup,
+              setupDetailsOpen,
+              onOpenSetupDetails: openSetupDetails,
+              onEditPendingMessage: props.onEditPendingMessage,
+              onUseArtifactTemplate: props.onUseArtifactTemplate,
+              onCiteAssistantText: props.onCiteAssistantText,
+              threadId: props.threadId,
+              copiedRowId,
+              expandedWorkRows,
+              workRowSizing,
+              workGroupScrollPositions,
+              terminalAssistantMessageIds,
+              unsettledTurnId,
+              compactionLabelsByEntryId,
+              failedRunIds,
+              onCopyWorkRow,
+              onToggleWorkGroup,
+              onToggleWorkRow,
+              onToggleToolRow,
+              onToggleUserMessage,
+              onToggleTurnFold,
+              preserveDisclosurePosition,
+              onPressPreview,
+              onPlaybackStart: onInlinePlaybackStart,
+              markdownLinkHandlers,
+              renderMarkdownImage,
+              renderViewedImage,
+              renderReasoning,
+              iconSubtleColor,
+              replyActionSize,
+              screenColor,
+              userBubbleColor,
+              markdownStyles,
+              reviewCommentColors,
+              reviewCommentBubbleWidth,
+              themeAppearance,
+              duoColumns,
+              userBubbleMaxWidth,
+              markdownContentWidth,
+              contentWidth,
+              threadTitle: props.threadTitle,
+              skills: props.skills,
+              workspaceRoot: props.workspaceRoot,
+              workflowOpening,
+            })}
+            {props.worktreeSetup && info.index === setupAnchorIndex ? (
+              <WorktreeSetupCard
+                key={props.threadId}
+                {...props.worktreeSetup}
+                chipCarried={setupFoldRowId !== null}
+                detailsOpen={setupDetailsOpen}
+                onOpenDetails={openSetupDetails}
+              />
+            ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
+              <WorktreePreparingHeader />
+            ) : null}
+          </View>
         </ThreadMediaVisibility>
       </MessageImageGalleryScope>
     </DisclosureRow>

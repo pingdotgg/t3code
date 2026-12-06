@@ -248,7 +248,10 @@ function useSettingsIndexSections(connections: readonly SettingsListRow[]): Sett
     extra?: Pick<SettingsListRow, "disabled" | "value">,
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
-    page(target, icon, label, { disabled: noServerTargets });
+    page(target, icon, label, {
+      disabled: noServerTargets,
+      ...(noServerTargets ? { value: gt({ context: "connection status" })`Offline` } : {}),
+    });
   return [
     {
       rows: [

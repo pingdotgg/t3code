@@ -91,7 +91,8 @@ export function ThreadListFilters(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
-          className="h-8 w-8 items-center justify-center"
+          hitSlop={6}
+          className="h-8 w-8 items-center justify-center active:opacity-60"
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);

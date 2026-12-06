@@ -198,6 +198,18 @@ function InlineAudio(
     status.duration > 0 ? Math.min(1, Math.max(0, status.currentTime / status.duration)) : 0;
   const playing = playbackRequested || status.playing;
   const busy = loading || (playbackRequested && status.isBuffering);
+  const [barWidth, setBarWidth] = useState(0);
+  const seekToSeconds = (seconds: number) => {
+    if (!status.isLoaded || status.duration <= 0) return;
+    const clamped = Math.min(status.duration, Math.max(0, seconds));
+    void player.seekTo(clamped);
+  };
+  const seekToOffset = (locationX: number) => {
+    if (barWidth <= 0) return;
+    const ratio = Math.min(1, Math.max(0, locationX / barWidth));
+    seekToSeconds(ratio * status.duration);
+  };
+  const seekStepSeconds = status.duration > 0 ? Math.max(5, Math.round(status.duration * 0.1)) : 5;
   return (
     <>
       <FileCardHeader
@@ -225,14 +237,27 @@ function InlineAudio(
           />
         </Pressable>
         <View className="min-w-0 flex-1 gap-2">
-          <View
-            accessibilityRole="progressbar"
+          <Pressable
+            accessibilityRole="adjustable"
+            accessibilityLabel={gt`Audio progress`}
             accessibilityValue={{ min: 0, max: status.duration || 0, now: status.currentTime }}
-            className="h-1 overflow-hidden rounded-full bg-subtle"
+            accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === "increment") {
+                seekToSeconds(status.currentTime + seekStepSeconds);
+              } else if (event.nativeEvent.actionName === "decrement") {
+                seekToSeconds(status.currentTime - seekStepSeconds);
+              }
+            }}
+            disabled={!status.isLoaded || status.duration <= 0}
+            hitSlop={{ top: 14, bottom: 14, left: 4, right: 4 }}
+            onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
+            onPress={(event) => seekToOffset(event.nativeEvent.locationX)}
+            className="h-1.5 overflow-hidden rounded-full bg-subtle"
           >
-            <View className="h-1 bg-foreground-muted" style={{ width: `${progress * 100}%` }} />
-          </View>
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            <View className="h-1.5 bg-foreground-muted" style={{ width: `${progress * 100}%` }} />
+          </Pressable>
+          <Text className="text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
             {error || status.error
               ? gt`Unavailable · tap play to retry`
               : busy

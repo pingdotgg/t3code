@@ -11,7 +11,11 @@ import {
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
-import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
+import {
+  ThreadCommandOutput,
+  useCommandOutputStreaming,
+  useStreamedCommandOutput,
+} from "./thread-command-output";
 import { LiveActivityDots, LiveActivityLabel } from "./live-activity-dots";
 import {
   getQuestionAnswerPreview,
@@ -622,8 +626,11 @@ function ThreadWorkGroupList(props: {
     listRef.current?.clearCaches({ mode: "sizes" });
   }, [props.rowSizing.textSizeKey]);
   const loadedRef = useRef(false);
+  const maxGroupHeight = props.activities.some((row) => props.expandedRows[row.id] === true)
+    ? 440
+    : WORK_GROUP_MAX_HEIGHT;
   const [contentHeight, setContentHeight] = useState(estimatedRowsHeight);
-  const height = Math.min(contentHeight, WORK_GROUP_MAX_HEIGHT);
+  const height = Math.min(contentHeight, maxGroupHeight);
   const scrollOffset = useSharedValue(initialPosition?.scrollOffset ?? 0);
   const sharedValues = { scrollOffset };
 
@@ -966,6 +973,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";
+  const streamedCommandOutput = useStreamedCommandOutput(
+    expanded && streamsOutput
+      ? {
+          environmentId: props.environmentId,
+          threadId: row.projectedItem.sourceThreadId,
+          itemId: row.projectedItem.sourceItemId,
+        }
+      : null,
+  );
   const fetchedDetail = useTurnItemDetail(
     expanded && row.fetchesDetail && !streamsOutput
       ? { environmentId: props.environmentId, row: row.projectedItem }
@@ -1022,7 +1038,22 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
                 <T>Copied</T>
               </Text>
-            ) : null}
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Copy error`}
+                hitSlop={10}
+                onPress={() => props.onCopyRow(row.id, row.getCopyText())}
+                className="size-7 items-center justify-center rounded-md active:bg-subtle"
+              >
+                <SymbolView
+                  name="doc.on.doc"
+                  size={13}
+                  tintColor={props.iconSubtleColor}
+                  type="monochrome"
+                />
+              </Pressable>
+            )}
             <Text
               accessibilityLabel={timestamp.toLocaleString()}
               className="shrink-0 text-xs text-foreground-muted"
@@ -1160,6 +1191,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
   const icon = reasoning ? "ellipsis" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const streamedText = streamsOutput ? (streamedCommandOutput.data?.output.text ?? "") : null;
+  const copyableText = () => {
+    const detailed = formatItemFullDetail(row.projectedItem, shownItem);
+    const fetchedOutput = streamsOutput ? streamedText : turnItemOutputText(shownItem);
+    const parts = [detailed, fetchedOutput].filter(
+      (part): part is string => typeof part === "string" && part.trim().length > 0,
+    );
+    if (parts.length > 0) return parts.join("\n\n");
+    return row.getCopyText();
+  };
+  const copyDisabled = streamsOutput && (streamedText?.trim().length ?? 0) === 0;
 
   return (
     <Animated.View
@@ -1233,7 +1275,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             props.onToggleRow(row.id, props.anchorKey);
           }
         }}
-        onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
+        onLongPress={() => props.onCopyRow(row.id, copyableText())}
       >
         <WorkLogIconSlot>
           {toolIcon ? (
@@ -1465,14 +1507,36 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           {streamsOutput ? (
             <>
               <ThreadCommandOutput
-                environmentId={props.environmentId}
-                threadId={row.projectedItem.sourceThreadId}
-                itemId={row.projectedItem.sourceItemId}
+                output={streamedCommandOutput}
                 themeAppearance={props.themeAppearance}
               />
               {exitLine}
             </>
           ) : null}
+          <View className="mt-1.5 flex-row justify-end">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={props.copied ? gt`Copied` : gt`Copy output`}
+              accessibilityState={{ disabled: copyDisabled }}
+              disabled={copyDisabled}
+              hitSlop={8}
+              onPress={() => props.onCopyRow(row.id, copyableText())}
+              className={cn(
+                "flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-subtle",
+                copyDisabled && "opacity-40",
+              )}
+            >
+              <SymbolView
+                name={props.copied ? "checkmark" : "doc.on.doc"}
+                size={12}
+                tintColor={props.iconSubtleColor}
+                type="monochrome"
+              />
+              <Text className="text-xs font-t3-medium text-foreground-muted">
+                {props.copied ? gt`Copied` : gt`Copy`}
+              </Text>
+            </Pressable>
+          </View>
         </Animated.View>
       ) : null}
     </Animated.View>

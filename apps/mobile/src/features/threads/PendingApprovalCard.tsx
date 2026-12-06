@@ -2,6 +2,7 @@ import { Button } from "../../components/ui/Button";
 import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
+  ProviderRequestKind,
   RuntimeRequestId,
 } from "@t3tools/contracts";
 import {
@@ -12,12 +13,22 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
+import * as Haptics from "expo-haptics";
+import { msg, T, useGT, useMessages, plural, part as gtPart, type Msg } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { PendingApproval } from "../../lib/threadActivity";
+
+const APPROVAL_KIND_LABELS: Record<ProviderRequestKind, string | Msg> = {
+  command: msg("Command approval"),
+  "file-read": msg("File read approval"),
+  "file-change": msg("File change approval"),
+  "mcp-elicitation": msg("Server request"),
+  permission: msg("Permission request"),
+};
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
@@ -42,22 +53,83 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
-  const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
+  const isResponding = props.respondingApprovalId === props.approval.requestId;
+  const disabled = !canRespond || isResponding;
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [selectedDecision, setSelectedDecision] = useState<ProviderApprovalDecision | null>(null);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+  const title = pushHooks
+    ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+    : (props.approval.appName ?? m(APPROVAL_KIND_LABELS[props.approval.requestKind]));
+
+  if (collapsed) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: false }}
+        accessibilityLabel={gt`Expand approval request: ${{ title }}`}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setCollapsed(false);
+        }}
+        className="min-h-[44px] flex-row items-center justify-between gap-2 rounded-[20px] border border-border bg-card-alt px-4 py-2.5 active:opacity-80"
+      >
+        <View className="min-w-0 flex-1 flex-row items-center gap-2">
+          <SymbolView
+            name="exclamationmark.shield"
+            size={15}
+            tintColorClassName="accent-warning-foreground"
+            type="monochrome"
+          />
+          <Text
+            className="min-w-0 flex-1 font-t3-semibold text-sm text-foreground"
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+        </View>
+        <SymbolView
+          name="chevron.up"
+          size={13}
+          tintColorClassName="accent-foreground-muted"
+          type="monochrome"
+        />
+      </Pressable>
+    );
+  }
+
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
-      </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
-        {pushHooks
-          ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
-      </Text>
+      <View className="flex-row items-start justify-between gap-2">
+        <View className="min-w-0 flex-1 gap-1">
+          <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+            <T>Approval needed</T>
+          </Text>
+          <Text className="font-t3-bold text-lg text-foreground">{title}</Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: true }}
+          accessibilityLabel={gt`Collapse approval request`}
+          hitSlop={10}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setCollapsed(true);
+          }}
+          className="-mr-1 -mt-1 size-8 items-center justify-center rounded-full active:bg-subtle"
+        >
+          <SymbolView
+            name="chevron.down"
+            size={13}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      </View>
       {pushHooks ? (
         <View className="gap-1.5">
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
@@ -101,6 +173,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: explanationOpen }}
+          hitSlop={12}
+          className="py-1.5"
           onPress={() => setExplanationOpen((open) => !open)}
         >
           <Text className="font-t3-bold text-xs text-foreground-secondary underline">
@@ -129,6 +203,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <Button
             key={option.decision}
             label={option.label}
+            loading={isResponding && selectedDecision === option.decision}
             tone={
               option.decision === "accept"
                 ? "primary"
@@ -137,7 +212,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   : "secondary"
             }
             disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+            onPress={() => {
+              setSelectedDecision(option.decision);
+              void props.onRespond(props.approval.requestId, option.decision);
+            }}
             fullWidth
           />
         ))}
@@ -176,7 +254,7 @@ function ApprovalTextScroll(props: {
 
 function ApprovalTextParts(props: { readonly parts: ReadonlyArray<ApprovalTextPart> }) {
   return (
-    <Text className="font-sans text-sm leading-normal text-foreground-secondary">
+    <Text selectable className="font-sans text-sm leading-normal text-foreground-secondary">
       {props.parts.map((part, index) =>
         part.named ? (
           // Tinted only: a second font inside wrapped lines makes Android lay the text out shorter

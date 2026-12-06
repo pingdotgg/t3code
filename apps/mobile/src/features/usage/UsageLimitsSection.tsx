@@ -294,11 +294,12 @@ export function ResetCredits(props: {
               accessibilityRole="button"
               accessibilityState={{ disabled: busy || !canManageProviders }}
               disabled={busy || !canManageProviders}
+              hitSlop={dense ? 10 : undefined}
               onPress={() => confirm(choice)}
               className={
                 dense
-                  ? "rounded-full bg-subtle-strong px-2.5 py-1 disabled:opacity-[0.45]"
-                  : "min-h-[44px] justify-center rounded-full bg-subtle-strong px-3 py-1.5 disabled:opacity-[0.45]"
+                  ? "rounded-full bg-subtle-strong px-2.5 py-1 active:opacity-70 disabled:opacity-[0.45]"
+                  : "min-h-[44px] justify-center rounded-full bg-subtle-strong px-3 py-1.5 active:opacity-70 disabled:opacity-[0.45]"
               }
             >
               <Text

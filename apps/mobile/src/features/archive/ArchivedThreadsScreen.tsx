@@ -24,13 +24,19 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { Menu } from "../../components/ui/Menu";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import {
+  SwipeableScrollGateProvider,
+  ThreadSwipeable,
+  useSwipeableScrollGate,
+} from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
 
@@ -246,7 +252,17 @@ function ArchivedThreadRow(props: {
     borderBottomRightRadius: props.isLast ? 20 : 0,
     overflow: "hidden" as const,
   };
-  if (!canOperateThread) return <View style={containerStyle}>{rowContent}</View>;
+  if (!canOperateThread) {
+    return (
+      <View
+        accessible
+        accessibilityLabel={[props.thread.title, ...subtitle].join(", ")}
+        style={containerStyle}
+      >
+        {rowContent}
+      </View>
+    );
+  }
 
   return (
     <ThreadSwipeable
@@ -267,7 +283,43 @@ function ArchivedThreadRow(props: {
       simultaneousWith={props.simultaneousSwipeGesture}
       threadTitle={props.thread.title}
     >
-      {() => rowContent}
+      {() => (
+        <Menu
+          actions={[
+            {
+              id: "unarchive",
+              title: gt({ context: "verb, swipe action" })`Unarchive`,
+              image: "arrow.uturn.backward",
+            },
+            {
+              id: "delete",
+              title: gt`Delete`,
+              image: "trash",
+              attributes: { destructive: true },
+            },
+          ]}
+          onPressAction={({ nativeEvent }) => {
+            if (nativeEvent.event === "unarchive") props.onUnarchive();
+            if (nativeEvent.event === "delete") props.onDelete();
+          }}
+        >
+          <RowPressable
+            accessibilityRole="button"
+            accessibilityLabel={[props.thread.title, ...subtitle].join(", ")}
+            accessibilityHint={gt`Tap or swipe left to unarchive or delete.`}
+            accessibilityActions={[
+              { name: "unarchive", label: gt`Unarchive ${{ title: props.thread.title }}` },
+              { name: "delete", label: gt`Delete ${{ title: props.thread.title }}` },
+            ]}
+            onAccessibilityAction={({ nativeEvent }) => {
+              if (nativeEvent.actionName === "unarchive") props.onUnarchive();
+              if (nativeEvent.actionName === "delete") props.onDelete();
+            }}
+          >
+            {rowContent}
+          </RowPressable>
+        </Menu>
+      )}
     </ThreadSwipeable>
   );
 }
@@ -405,6 +457,10 @@ export function ArchivedThreadsScreen(props: {
     );
   }, [gt, isFiltered, isInitialLoad]);
 
+  const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
+    onScrollBeginDrag: () => openSwipeableRef.current?.close(),
+  });
+
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.
     <View collapsable={false} className="flex-1 bg-sheet">
@@ -420,38 +476,42 @@ export function ArchivedThreadsScreen(props: {
       />
 
       <SettingsScreenContent>
-        <GestureDetector gesture={archiveScrollGesture}>
-          <LegendList
-            renderScrollComponent={NativeScrollView}
-            className="flex-1"
-            contentContainerStyle={{
-              paddingBottom: 32,
-              paddingHorizontal: 16,
-              paddingTop: 4,
-            }}
-            contentInsetAdjustmentBehavior="automatic"
-            data={listItems}
-            estimatedItemSize={62}
-            getItemType={(item) => item.kind}
-            keyboardDismissMode="on-drag"
-            keyboardShouldPersistTaps="handled"
-            keyExtractor={(item) => item.key}
-            ListEmptyComponent={listEmptyComponent}
-            ListHeaderComponent={
-              props.error ? <ArchiveError message={props.error} onRetry={props.onRefresh} /> : null
-            }
-            onScrollBeginDrag={() => openSwipeableRef.current?.close()}
-            refreshControl={
-              <RefreshControl
-                onRefresh={props.onRefresh}
-                refreshing={props.isLoading && !isInitialLoad}
-                tintColorClassName={String("accent-icon")}
-              />
-            }
-            renderItem={renderListItem}
-            showsVerticalScrollIndicator={false}
-          />
-        </GestureDetector>
+        <SwipeableScrollGateProvider enabled={swipeEnabled}>
+          <GestureDetector gesture={archiveScrollGesture}>
+            <LegendList
+              renderScrollComponent={NativeScrollView}
+              className="flex-1"
+              contentContainerStyle={{
+                paddingBottom: 32,
+                paddingHorizontal: 16,
+                paddingTop: 4,
+              }}
+              contentInsetAdjustmentBehavior="automatic"
+              data={listItems}
+              estimatedItemSize={62}
+              getItemType={(item) => item.kind}
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
+              keyExtractor={(item) => item.key}
+              ListEmptyComponent={listEmptyComponent}
+              ListHeaderComponent={
+                props.error ? (
+                  <ArchiveError message={props.error} onRetry={props.onRefresh} />
+                ) : null
+              }
+              {...scrollGateHandlers}
+              refreshControl={
+                <RefreshControl
+                  onRefresh={props.onRefresh}
+                  refreshing={props.isLoading && !isInitialLoad}
+                  tintColorClassName={String("accent-icon")}
+                />
+              }
+              renderItem={renderListItem}
+              showsVerticalScrollIndicator={false}
+            />
+          </GestureDetector>
+        </SwipeableScrollGateProvider>
       </SettingsScreenContent>
     </View>
   );

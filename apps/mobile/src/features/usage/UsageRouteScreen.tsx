@@ -6,6 +6,7 @@ import {
   type RouteProp,
   type StaticScreenProps,
   useIsFocused,
+  useNavigation,
   useRoute,
 } from "@react-navigation/native";
 import {
@@ -46,6 +47,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { EmptyState } from "../../components/ui/EmptyState";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -54,6 +56,8 @@ import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { openSettings } from "../settings/settings-navigation";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -172,6 +176,8 @@ function UsageScreen(props: {
     !headerOnly,
   );
   const isFocused = useIsFocused();
+  const navigation = useNavigation();
+  const retryEnvironment = useRetryEnvironment();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
@@ -183,6 +189,9 @@ function UsageScreen(props: {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const disconnectedEnvironmentIds = selectedEnvironments
+    .filter((environment) => !environment.isConnected)
+    .map((environment) => environment.environmentId);
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map((request) => ({
       ...request,
@@ -371,27 +380,61 @@ function UsageScreen(props: {
                     </Text>
                   ) : null}
                   {isPending ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      <T>Scanning provider transcripts…</T>
-                    </Text>
+                    <EmptyState
+                      variant="plain"
+                      loading
+                      title={gt`Loading usage`}
+                      detail={gt`Scanning provider transcripts…`}
+                    />
                   ) : selectedEnvironments.length === 0 ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      {environments.length === 0
-                        ? gt`Connect an environment to see usage.`
-                        : gt`Select an environment to see usage.`}
-                    </Text>
+                    <EmptyState
+                      variant="plain"
+                      title={
+                        environments.length === 0
+                          ? gt`No environments connected`
+                          : gt`No environment selected`
+                      }
+                      detail={
+                        environments.length === 0
+                          ? gt`Connect an environment to see usage.`
+                          : gt`Select an environment to see usage.`
+                      }
+                      actionLabel={
+                        environments.length === 0 ? gt`Add environment` : gt`Show all environments`
+                      }
+                      onAction={
+                        environments.length === 0
+                          ? () => openSettings(navigation, "SettingsEnvironmentNew")
+                          : () => setSelectedEnvironmentIds(null)
+                      }
+                    />
                   ) : !canReadDiagnostics ? (
-                    <View className="gap-2 py-16">
-                      {selectedEnvironments.map((environment) => (
-                        <Text
-                          key={environment.environmentId}
-                          className="text-center text-base text-foreground-muted"
-                        >
-                          {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
-                          {environment.error}
-                        </Text>
-                      ))}
-                    </View>
+                    <EmptyState
+                      variant="plain"
+                      title={gt`Usage unavailable`}
+                      detail={selectedEnvironments
+                        .map((environment) =>
+                          selectedEnvironments.length > 1
+                            ? `${environment.label}: ${environment.error ?? ""}`
+                            : (environment.error ?? ""),
+                        )
+                        .filter(Boolean)
+                        .join("\n")}
+                      actionLabel={
+                        disconnectedEnvironmentIds.length > 0
+                          ? gt`Reconnect`
+                          : gt`Manage environments`
+                      }
+                      onAction={
+                        disconnectedEnvironmentIds.length > 0
+                          ? () => {
+                              for (const environmentId of disconnectedEnvironmentIds) {
+                                retryEnvironment(environmentId);
+                              }
+                            }
+                          : () => openSettings(navigation, "SettingsEnvironments")
+                      }
+                    />
                   ) : (
                     <>
                       {sourceMessages.map((message) => (

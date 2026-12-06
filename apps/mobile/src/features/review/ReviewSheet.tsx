@@ -36,6 +36,7 @@ import {
 } from "../../components/ui/ContentBand";
 import { PaneListItem } from "../../components/ui/PaneListItem";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { Sheet } from "../../components/ui/Sheet";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadDraftForThread } from "../../state/use-thread-composer-state";
@@ -81,6 +82,10 @@ function ReviewHeader(
     readonly sectionMenu: ReturnType<typeof buildReviewSectionMenu>;
     readonly showSectionToolbar: boolean;
     readonly showChangedFilesToggle: boolean;
+    readonly showChangedFilesSheetButton?: boolean;
+    readonly onOpenChangedFilesSheet?: () => void;
+    readonly codeWordBreak: boolean;
+    readonly onToggleCodeWordBreak: () => void;
     readonly selectedRepositoryKey: string | null;
     readonly onSelectRepository: (key: string | null) => void;
     readonly fileFilter: ReturnType<typeof useHideTestFilesPreference>;
@@ -120,7 +125,15 @@ function ReviewHeader(
                 onPress: toggleAuxiliaryPane,
               },
             ]
-          : undefined
+          : props.showChangedFilesSheetButton && props.onOpenChangedFilesSheet
+            ? [
+                {
+                  accessibilityLabel: gt`Changed files`,
+                  icon: "sidebar.right",
+                  onPress: props.onOpenChangedFilesSheet,
+                },
+              ]
+            : undefined
       }
       menus={[
         ...(presentation.gitMenu ? [presentation.gitMenu] : []),
@@ -155,6 +168,13 @@ function ReviewHeader(
                         icon: "line.3.horizontal.decrease",
                         selected: props.fileFilter.hideTestFiles,
                         onPress: props.fileFilter.toggle,
+                      },
+                      {
+                        id: "word-wrap",
+                        title: gt`Word wrap`,
+                        icon: "text.alignleft",
+                        selected: props.codeWordBreak,
+                        onPress: props.onToggleCodeWordBreak,
                       },
                     ],
                   },
@@ -225,6 +245,7 @@ function ReviewSelectionActionBar(props: {
   readonly onOpenComment: (() => void) | null;
   readonly onClear: () => void;
 }) {
+  const gt = useGT();
   if (!props.title) {
     return null;
   }
@@ -256,7 +277,9 @@ function ReviewSelectionActionBar(props: {
     >
       {props.onOpenComment ? (
         <Pressable
-          className="h-12 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-primary px-5"
+          accessibilityRole="button"
+          accessibilityLabel={props.title}
+          className="h-12 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-primary px-5 active:opacity-80"
           onPress={props.onOpenComment}
         >
           {content}
@@ -268,7 +291,9 @@ function ReviewSelectionActionBar(props: {
       )}
 
       <Pressable
-        className="h-12 w-12 items-center justify-center rounded-full bg-primary"
+        accessibilityRole="button"
+        accessibilityLabel={gt`Clear line selection`}
+        className="h-12 w-12 items-center justify-center rounded-full bg-primary active:opacity-80"
         onPress={props.onClear}
       >
         <SymbolView
@@ -340,7 +365,12 @@ interface ReviewFileNavigatorProps {
   readonly ref?: Ref<ReviewFileNavigatorHandle>;
 }
 
-function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFileNavigatorProps) {
+function ReviewFileNavigatorList({
+  files,
+  sectionId,
+  onSelectFile,
+  ref,
+}: ReviewFileNavigatorProps) {
   const [fileSelection, setFileSelection] = useState<{
     readonly sectionId: string | null;
     readonly fileId: string | null;
@@ -374,7 +404,6 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
     setFileSelection({ sectionId, fileId });
     onSelectFile(fileId);
   };
-  const gt = useGT();
 
   const renderFile = ({ item }: { readonly item: ReviewNavigatorFile }) => (
     <ReviewFileNavigatorRow
@@ -383,6 +412,25 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
       onSelectFile={handleSelectFile}
     />
   );
+
+  return (
+    <LegendList
+      renderScrollComponent={NativeScrollView}
+      data={files}
+      // Rows keep their callback until extraData changes; it reads collapsed files.
+      extraData={[selectedFileId, handleSelectFile]}
+      keyExtractor={(file) => file.id}
+      estimatedItemSize={64}
+      recycleItems
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 8 }}
+      renderItem={renderFile}
+    />
+  );
+}
+
+function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFileNavigatorProps) {
+  const gt = useGT();
 
   return (
     <SheetPane>
@@ -398,17 +446,11 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
         hideBottomBorder
       />
       <ScreenContent insetHorizontal>
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          data={files}
-          // Rows keep their callback until extraData changes; it reads collapsed files.
-          extraData={[selectedFileId, handleSelectFile]}
-          keyExtractor={(file) => file.id}
-          estimatedItemSize={64}
-          recycleItems
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 8 }}
-          renderItem={renderFile}
+        <ReviewFileNavigatorList
+          ref={ref}
+          files={files}
+          sectionId={sectionId}
+          onSelectFile={onSelectFile}
         />
       </ScreenContent>
     </SheetPane>
@@ -430,7 +472,12 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const insets = useSafeAreaInsets();
-  const { themeAppearance: selectedTheme } = useAppearancePreferences();
+  const {
+    themeAppearance: selectedTheme,
+    appearance: appearancePreferences,
+    setCodeWordBreak,
+  } = useAppearancePreferences();
+  const [filesSheetOpen, setFilesSheetOpen] = useState(false);
   const { environmentId, threadId } = props.route.params;
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
@@ -863,6 +910,12 @@ export function ReviewSheet(props: ReviewSheetProps) {
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}
         showChangedFilesToggle={showChangedFilesToggle}
+        showChangedFilesSheetButton={
+          !panes.supportsAuxiliaryPane && showChangedFilesPane && reviewFiles.length > 0
+        }
+        onOpenChangedFilesSheet={() => setFilesSheetOpen(true)}
+        codeWordBreak={appearancePreferences.codeWordBreak}
+        onToggleCodeWordBreak={() => setCodeWordBreak(!appearancePreferences.codeWordBreak)}
         selectedRepositoryKey={selectedRepository?.key ?? null}
         onSelectRepository={handleSelectRepository}
         fileFilter={reviewFileFilter}
@@ -1020,6 +1073,18 @@ export function ReviewSheet(props: ReviewSheetProps) {
           />
         </View>
       </ScreenContent>
+      {filesSheetOpen && !panes.supportsAuxiliaryPane && showChangedFilesPane ? (
+        <Sheet title={gt`Changed files`} onClose={() => setFilesSheetOpen(false)}>
+          <ReviewFileNavigatorList
+            files={nativeReviewDiffData.files}
+            sectionId={selectedSection?.id ?? null}
+            onSelectFile={(fileId) => {
+              setFilesSheetOpen(false);
+              void handleSelectFile(fileId);
+            }}
+          />
+        </Sheet>
+      ) : null}
     </>
   );
 }

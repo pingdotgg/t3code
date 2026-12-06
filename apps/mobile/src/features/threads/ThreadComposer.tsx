@@ -58,6 +58,7 @@ import {
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
   composerAttachmentUploadsAtom,
+  retryComposerAttachmentUpload,
 } from "../../state/composer-attachment-uploads";
 import Animated, {
   FadeIn,
@@ -263,9 +264,12 @@ function SendActionButton(props: {
   const { presentation } = props;
   const gt = useGT();
   const m = useMessages();
+  const offersMenu =
+    presentation.offersFollowUpChoice && presentation.action !== null && !props.disabled;
   const button = (
     <ComposerActionButton
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={offersMenu ? gt`Long press to choose how to send` : undefined}
       size={props.size}
       icon={presentation.icon}
       variant="primary"
@@ -273,7 +277,7 @@ function SendActionButton(props: {
       onPress={() => props.onSend()}
     />
   );
-  if (!presentation.offersFollowUpChoice || presentation.action === null || props.disabled) {
+  if (!offersMenu || presentation.action === null) {
     return button;
   }
   const actions = [presentation.action, presentation.alternate].filter(
@@ -528,6 +532,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       deliveryDeferred:
         !draftRunsLocally &&
         (props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading),
+      redirectsApproval: props.redirectsApproval,
     },
     messages,
   );
@@ -643,6 +648,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
+  const failedAttachmentIds = draftAttachments
+    .filter(
+      (attachment) =>
+        uploadStates[composerAttachmentUploadKey(props.environmentId, attachment.id)]?.status ===
+        "failed",
+    )
+    .map((attachment) => attachment.id);
+  const visibleSendBlockedReason =
+    sendBlockedReason !== null &&
+    (attachmentBlockReason !== null ||
+      pendingPastedTextAttachmentCount > 0 ||
+      hasContent ||
+      queuedEdit?.saving === true)
+      ? sendBlockedReason
+      : null;
   const canSend =
     (props.canOperateThread || props.connectionState !== "connected") &&
     hasContent &&
@@ -1045,6 +1065,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       stops={stops}
       onApply={applyModelPreset}
       onDismiss={() => props.onModelSwitcherOpenChange(false)}
+      onOpenSettings={openSettings}
     />
   ) : null;
 
@@ -1144,10 +1165,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           >
             <ComposerDictationError
               error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
+              errorAction={voiceInput.state.phase === "error" ? voiceInput.state.errorAction : null}
+              onRetry={voiceInput.retry}
               onDismiss={voiceInput.cancel}
             />
-            {isExpanded ? editingAttachments : null}
-            {attachmentBlockReason !== null ? (
+            {isExpanded || queuedEditAttachments.length > 0 ? editingAttachments : null}
+            {visibleSendBlockedReason !== null ? (
               <View className="flex-row items-center gap-1.5 px-4 py-1.5">
                 <SymbolView
                   name="exclamationmark.triangle"
@@ -1159,8 +1182,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   accessibilityRole="alert"
                   className="min-w-0 flex-1 text-xs text-warning-foreground"
                 >
-                  {attachmentBlockReason}
+                  {visibleSendBlockedReason}
                 </Text>
+                {failedAttachmentIds.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Retry upload`}
+                    hitSlop={8}
+                    onPress={() => {
+                      for (const id of failedAttachmentIds) {
+                        retryComposerAttachmentUpload(props.environmentId, id);
+                      }
+                    }}
+                    className="min-h-7 shrink-0 items-center justify-center rounded-full bg-subtle px-2.5 active:opacity-70"
+                  >
+                    <Text className="text-xs font-t3-semibold text-foreground">{gt`Retry`}</Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
             <View
@@ -1357,7 +1395,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }}
                   />
                 </Animated.View>
-                {!isExpanded && stripAttachments.length > 0 ? (
+                {!isExpanded &&
+                queuedEditAttachments.length === 0 &&
+                stripAttachments.length > 0 ? (
                   <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
                     {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (
                       <ComposerAttachmentThumbnail
@@ -1369,14 +1409,31 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         compact
                         onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
                         onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
+                        onPressDocument={
+                          isSubmissionLocked
+                            ? undefined
+                            : (file) =>
+                                openDraftDocument({
+                                  attachmentId: file.id,
+                                  name: file.name,
+                                  mimeType: file.mimeType,
+                                  sizeBytes: file.sizeBytes,
+                                })
+                        }
                       />
                     ))}
                     {stripAttachments.length > compactAttachmentLimit ? (
-                      <View className="size-[30px] items-center justify-center rounded-lg bg-subtle-strong">
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={gt`Show all ${{ count: stripAttachments.length }} attachments`}
+                        hitSlop={7}
+                        onPress={() => inputRef.current?.focus()}
+                        className="size-[30px] items-center justify-center rounded-lg bg-subtle-strong active:opacity-70"
+                      >
                         <Text className="text-foreground-muted text-2xs font-t3-bold">
                           +{stripAttachments.length - compactAttachmentLimit}
                         </Text>
-                      </View>
+                      </Pressable>
                     ) : null}
                   </View>
                 ) : null}

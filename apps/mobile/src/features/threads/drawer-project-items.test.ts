@@ -19,11 +19,19 @@ const project = (key: string, refs: string[], pinned = false): HomeProjectScope 
     pinned,
     projectRefs: refs.map((ref) => ({ environmentId, projectId: ProjectId.make(ref) })),
   }) as unknown as HomeProjectScope;
-const thread = (key: string, projectId: string, updatedAt = "2026-12-05T12:00:00.000Z") =>
+const thread = (
+  key: string,
+  projectId: string,
+  updatedAt = "2026-12-05T12:00:00.000Z",
+  pinned = false,
+) =>
   ({
     type: "v2-thread",
     key,
-    item: { thread: { environmentId, projectId: ProjectId.make(projectId), updatedAt } },
+    item: {
+      pinned,
+      thread: { environmentId, projectId: ProjectId.make(projectId), updatedAt },
+    },
   }) as ThreadListV2ListItem;
 const pending = (key: string, projectId: string): ThreadListV2ListItem =>
   ({
@@ -77,14 +85,40 @@ describe("drawer project groups", () => {
       "drawer-project",
     ]);
     expect(rows[2]).toMatchObject({
-      key: "drawer-project-thread:group:chat-a",
-      item: { key: "chat-a" },
-    });
-    expect(rows[3]).toMatchObject({
       key: "drawer-project-thread:group:draft-b",
       item: { key: "draft-b" },
     });
+    expect(rows[3]).toMatchObject({
+      key: "drawer-project-thread:group:chat-a",
+      item: { key: "chat-a" },
+    });
     expect(rows[4]).toMatchObject({ title: "other", expanded: false, count: 1 });
+  });
+
+  it("sorts project chats with drafts first, pinned next, then newest activity first", () => {
+    const rows = drawerProjectItems(
+      [project("halo", ["a"])],
+      [
+        thread("pinned-older", "a", "2026-12-01T10:00:00.000Z", true),
+        thread("active-older", "a", "2026-12-05T10:00:00.000Z"),
+        thread("active-middle", "a", "2026-12-05T11:00:00.000Z"),
+        thread("working-newest", "a", "2026-12-05T12:50:00.000Z"),
+        pending("draft-new", "a"),
+      ],
+      new Set(["halo"]),
+    );
+    expect(
+      rows.flatMap((row) => (row.type === "drawer-project-thread" ? [row.item.key] : [])),
+    ).toEqual(["draft-new", "pinned-older", "working-newest", "active-middle", "active-older"]);
+  });
+
+  it("shows an empty placeholder row when an expanded project has no chats", () => {
+    const rows = drawerProjectItems([project("empty", ["a"])], [], new Set(["empty"]));
+    expect(rows.map((row) => row.type)).toEqual([
+      "drawer-section-label",
+      "drawer-project",
+      "drawer-project-empty",
+    ]);
   });
 
   it("shows five chats per open project with a row to reveal the rest", () => {

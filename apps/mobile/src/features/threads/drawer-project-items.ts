@@ -41,6 +41,7 @@ export type DrawerProjectItem =
       readonly count: number;
     }
   | { readonly type: "drawer-project-thread"; readonly key: string; readonly item: ProjectThread }
+  | { readonly type: "drawer-project-empty"; readonly key: string; readonly projectKey: string }
   | {
       readonly type: "drawer-project-more";
       readonly key: string;
@@ -63,6 +64,36 @@ function threadOf(item: ThreadListV2ListItem) {
       : null;
 }
 
+function threadActivityTimestamp(item: Extract<ProjectThread, { readonly type: "v2-thread" }>) {
+  return (
+    toSortableTimestamp(resolveThreadActivityTimestamp(item.item.thread) ?? undefined) ??
+    toSortableTimestamp(item.item.thread.createdAt) ??
+    Number.NEGATIVE_INFINITY
+  );
+}
+
+/** Pending drafts lead, then pinned chats in pin order, then unpinned chats newest first. */
+function sortProjectThreads(items: ReadonlyArray<ProjectThread>): ProjectThread[] {
+  const pending: ProjectThread[] = [];
+  const pinned: ProjectThread[] = [];
+  const unpinned: { readonly item: ProjectThread; readonly at: number; readonly index: number }[] =
+    [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]!;
+    if (item.type === "v2-pending") {
+      pending.push(item);
+      continue;
+    }
+    if (item.item.pinned) {
+      pinned.push(item);
+      continue;
+    }
+    unpinned.push({ item, at: threadActivityTimestamp(item), index });
+  }
+  unpinned.sort((left, right) => right.at - left.at || left.index - right.index);
+  return [...pending, ...pinned, ...unpinned.map((entry) => entry.item)];
+}
+
 export const DRAWER_PROJECT_CHAT_LIMIT = 5;
 
 /** The first chats an open project shows, plus any chat that must stay visible (the open one). */
@@ -83,6 +114,7 @@ export function drawerProjectItems(
   expanded: ReadonlySet<string>,
   showAll: ReadonlySet<string> = new Set(),
   keepVisible: (item: ProjectThread) => boolean = () => false,
+  countsByScope?: ReadonlyMap<string, number>,
 ): DrawerProjectItem[] {
   if (scopes.length === 0) return [];
   const scopeByProject = new Map(
@@ -109,7 +141,7 @@ export function drawerProjectItems(
     if (group.length === 0) return;
     rows.push({ type: "drawer-section-label", key: `drawer-section:${name}`, section: name });
     for (const scope of group) {
-      const items = threadsByScope.get(scope.key) ?? [];
+      const items = sortProjectThreads(threadsByScope.get(scope.key) ?? []);
       const open = expanded.has(scope.key);
       rows.push({
         type: "drawer-project",
@@ -118,9 +150,17 @@ export function drawerProjectItems(
         title: scope.title,
         pinned: scope.pinned,
         expanded: open,
-        count: items.length,
+        count: open ? items.length : (countsByScope?.get(scope.key) ?? items.length),
       });
       if (open) {
+        if (items.length === 0) {
+          rows.push({
+            type: "drawer-project-empty",
+            key: `drawer-project-empty:${scope.key}`,
+            projectKey: scope.key,
+          });
+          continue;
+        }
         const all = showAll.has(scope.key);
         const { visible, hiddenCount } = all
           ? { visible: items, hiddenCount: 0 }

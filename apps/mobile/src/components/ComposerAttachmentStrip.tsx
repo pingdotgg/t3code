@@ -72,40 +72,45 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
     <View style={{ width: props.size, height: props.size }}>
       <ComposerAttachmentContent {...props} />
       {upload?.status === "failed" ? (
-        <View
-          pointerEvents="none"
-          className="absolute inset-0 border-2 border-danger-foreground"
-          style={{ borderRadius: props.borderRadius }}
-        />
-      ) : null}
-      {upload && upload.status !== "ready" ? (
         <Pressable
-          accessibilityRole={upload.status === "failed" ? "button" : "text"}
-          accessibilityLabel={
-            upload.status === "failed"
-              ? gt`Retry uploading ${{ name: props.attachment.name }}`
-              : gt`Uploading ${{ name: props.attachment.name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
-          }
-          accessibilityHint={upload.status === "failed" ? upload.reason : undefined}
-          disabled={upload.status !== "failed"}
+          accessibilityRole="button"
+          accessibilityLabel={gt`Retry uploading ${{ name: props.attachment.name }}`}
+          accessibilityHint={upload.reason}
           onPress={() =>
             props.environmentId &&
             retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
           }
+          className="absolute inset-0 items-center justify-center border-2 border-danger-foreground bg-black/55 active:opacity-80"
+          style={{ borderRadius: props.borderRadius }}
+        >
+          <SymbolView
+            name="arrow.clockwise"
+            size={props.compact ? 13 : 16}
+            tintColor="#ffffff"
+            type="monochrome"
+          />
+          {!props.compact ? (
+            <Text className="mt-0.5 text-2xs font-t3-semibold text-white">{gt`Retry`}</Text>
+          ) : null}
+        </Pressable>
+      ) : upload && upload.status !== "ready" ? (
+        <View
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel={gt`Uploading ${{ name: props.attachment.name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`}
+          pointerEvents="none"
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
         >
           <SymbolView
-            name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
+            name="arrow.up"
             size={props.compact ? 8 : 10}
             tintColor="#ffffff"
             type="monochrome"
           />
           {!props.compact ? (
-            <Text className="text-2xs text-white">
-              {upload.status === "failed" ? gt`Retry` : `${wholeUploadPercent(upload.progress)}%`}
-            </Text>
+            <Text className="text-2xs text-white">{`${wholeUploadPercent(upload.progress)}%`}</Text>
           ) : null}
-        </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -342,7 +347,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
                   top: removeButtonPlacement === "gutter" ? 0 : 4,
                   right: removeButtonPlacement === "gutter" ? 0 : 4,
                 }}
-                hitSlop={6}
+                hitSlop={11}
                 onPress={() => props.onRemove(attachment.id)}
               >
                 <SymbolView

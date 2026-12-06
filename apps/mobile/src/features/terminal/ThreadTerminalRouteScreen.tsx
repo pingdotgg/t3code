@@ -213,6 +213,18 @@ function TerminalHeader(props: {
                       : gt`Start another shell in this workspace`,
                     onPress: props.onOpenNewTerminal,
                   },
+                  ...(Platform.OS !== "android"
+                    ? [
+                        {
+                          id: "terminal-close",
+                          disabled: !props.canOperateTerminal,
+                          destructive: true,
+                          title: gt`Close terminal`,
+                          icon: "trash",
+                          onPress: props.onCloseTerminal,
+                        },
+                      ]
+                    : []),
                 ],
               },
             ]
@@ -1040,24 +1052,68 @@ function ThreadTerminal(props: {
                     onPress={handleShowKeyboard}
                   />
                 </View>
-              ) : Platform.OS !== "android" && !isKeyboardVisible && hasNativeTerminalSurface() ? (
+              ) : Platform.OS !== "android" &&
+                !isKeyboardVisible &&
+                !isAccessoryVisible &&
+                (hasNativeTerminalSurface() || canOperateTerminal) ? (
                 // Under the keyboard this row is unreachable, and the surface's keyboard inset
                 // already reserves that space, so keeping it would leave a gap above the toolbar.
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    KeyboardController.dismiss();
-                    requestCapture();
-                  }}
-                  className="min-h-[44px] justify-center px-4 pt-2"
+                <View
+                  className="flex-row items-center justify-between gap-2 px-4 pt-2"
                   style={{
                     paddingBottom: 8 + (nativeColumnMetrics?.safeArea.bottom ?? insets.bottom),
                   }}
                 >
-                  <Text style={{ color: terminalTheme.foreground }}>
-                    <T>Attach visible output</T>
-                  </Text>
-                </Pressable>
+                  {hasNativeTerminalSurface() ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        KeyboardController.dismiss();
+                        requestCapture();
+                      }}
+                      className="min-h-[44px] justify-center active:opacity-70"
+                    >
+                      <Text style={{ color: terminalTheme.foreground }}>
+                        <T>Attach visible output</T>
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <View className="flex-1" />
+                  )}
+                  {canOperateTerminal ? (
+                    <Pressable
+                      accessibilityLabel={gt`Show keyboard`}
+                      accessibilityRole="button"
+                      onPress={handleShowKeyboard}
+                      style={({ pressed }) => ({
+                        borderRadius: 24,
+                        opacity: pressed ? 0.72 : 1,
+                      })}
+                    >
+                      <GlassSurface
+                        chrome="none"
+                        fallbackColor={terminalTheme.background}
+                        glassEffectStyle="regular"
+                        tintColor="transparent"
+                        style={{
+                          alignItems: "center",
+                          borderRadius: 24,
+                          height: 44,
+                          justifyContent: "center",
+                          width: 44,
+                        }}
+                        pointerEvents="none"
+                      >
+                        <SymbolView
+                          name={{ ios: "keyboard", android: "keyboard" }}
+                          size={20}
+                          tintColor={terminalTheme.foreground}
+                          type="monochrome"
+                        />
+                      </GlassSurface>
+                    </Pressable>
+                  ) : null}
+                </View>
               ) : null}
               {isAccessoryVisible ? (
                 <KeyboardStickyView
@@ -1119,41 +1175,6 @@ function ThreadTerminal(props: {
                     </ComposerToolbarRow>
                   </View>
                 </KeyboardStickyView>
-              ) : canOperateTerminal && !isKeyboardVisible && Platform.OS !== "android" ? (
-                <Pressable
-                  accessibilityLabel={gt`Show keyboard`}
-                  accessibilityRole="button"
-                  onPress={handleShowKeyboard}
-                  style={({ pressed }) => ({
-                    bottom: 16,
-                    borderRadius: 28,
-                    opacity: pressed ? 0.72 : 1,
-                    position: "absolute",
-                    right: 16,
-                  })}
-                >
-                  <GlassSurface
-                    chrome="none"
-                    fallbackColor={terminalTheme.background}
-                    glassEffectStyle="regular"
-                    tintColor="transparent"
-                    style={{
-                      alignItems: "center",
-                      borderRadius: 24,
-                      height: 48,
-                      justifyContent: "center",
-                      width: 48,
-                    }}
-                    pointerEvents="none"
-                  >
-                    <SymbolView
-                      name={{ ios: "keyboard", android: "keyboard" }}
-                      size={20}
-                      tintColor={terminalTheme.foreground}
-                      type="monochrome"
-                    />
-                  </GlassSurface>
-                </Pressable>
               ) : null}
             </>
           )}

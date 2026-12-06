@@ -1,6 +1,7 @@
 import { useState, type RefObject } from "react";
 import { Pressable, TextInput, type TextInputInstance, View } from "react-native";
 
+import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
@@ -12,8 +13,11 @@ export interface SearchFieldProps {
   readonly placeholder: string;
   readonly value: string;
   readonly onChangeText: (value: string) => void;
+  readonly onFocus?: () => void;
+  readonly onBlur?: () => void;
   readonly onSubmit?: () => void;
   readonly onClear?: () => void;
+  readonly containerClassName?: string;
 }
 
 export function SearchField({
@@ -24,8 +28,11 @@ export function SearchField({
   placeholder,
   value,
   onChangeText,
+  onFocus,
+  onBlur,
   onSubmit,
   onClear,
+  containerClassName,
 }: SearchFieldProps) {
   const { scale, mediumIconSize } = useAndroidControlSizing();
   // The owner's query can reach this field several commits after a keystroke. Show the native
@@ -45,7 +52,10 @@ export function SearchField({
   };
   return (
     <View
-      className="min-w-0 flex-1 flex-row items-center rounded-full border border-input-border bg-input"
+      className={cn(
+        "min-w-0 flex-1 flex-row items-center rounded-full border border-input-border bg-input",
+        containerClassName,
+      )}
       style={{
         minHeight: Math.max(48, 42 * scale),
         gap: 7 * scale,
@@ -73,6 +83,8 @@ export function SearchField({
         style={{ minHeight: Math.max(48, 42 * scale), paddingVertical: 7 * scale }}
         value={field.text}
         onChangeText={changeText}
+        onFocus={onFocus}
+        onBlur={onBlur}
         onSubmitEditing={onSubmit}
       />
       {field.text.length > 0 ? (

@@ -29,13 +29,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
 
 import { HALO_ICON_SOURCE } from "../../../components/brandAssets";
-import { AppText, AppTextInput } from "../../../components/ui/AppText";
+import { AppText } from "../../../components/ui/AppText";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { ControlPill } from "../../../components/ui/ControlPill";
 import { Menu } from "../../../components/ui/Menu";
+import { SearchField } from "../../../components/ui/SearchField";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { dispatchRootStackReset, rootStackState } from "../../../lib/root-stack-reset";
-import { settingsOpenIn } from "../../settings/settings-navigation";
+import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
+import { openSettings, settingsOpenIn } from "../../settings/settings-navigation";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
@@ -143,6 +145,9 @@ export function PhoneWorkspaceDrawer(props: {
     searchInputRef.current?.blur();
     dismissKeyboardIfVisible();
     setSearchFocused(false);
+    if (primarySidebarSearchQuery.length > 0) {
+      setPrimarySidebarSearchQuery("");
+    }
     setVisible(false);
   };
   const pendingUsageReturnRef = useRef<{
@@ -465,13 +470,25 @@ export function PhoneWorkspaceDrawer(props: {
               >
                 <View style={styles.navigation}>
                   <View style={styles.header}>
-                    <View className="flex-1 flex-row items-center gap-2.5 px-3">
-                      <Image
-                        source={HALO_ICON_SOURCE}
-                        accessibilityIgnoresInvertColors
-                        style={styles.logo}
+                    <View className="flex-1 flex-row items-center px-3">
+                      <WorkspaceConnectionTitle
+                        grow
+                        size="pageTitle"
+                        onPress={() => {
+                          close();
+                          openSettings(navigation, "SettingsEnvironments");
+                        }}
+                        brand={
+                          <View className="flex-row items-center gap-2.5">
+                            <Image
+                              source={HALO_ICON_SOURCE}
+                              accessibilityIgnoresInvertColors
+                              style={styles.logo}
+                            />
+                            <AppText className="text-xl font-semibold">Halo</AppText>
+                          </View>
+                        }
                       />
-                      <AppText className="text-xl font-semibold">Halo</AppText>
                     </View>
                     <View className="flex-row items-center gap-2">
                       <ControlPill
@@ -493,19 +510,24 @@ export function PhoneWorkspaceDrawer(props: {
                       </Menu>
                     </View>
                   </View>
-                  <AppTextInput
-                    ref={searchInputRef}
-                    accessibilityLabel={gt`Search threads`}
-                    placeholder={gt({ context: "search field placeholder" })`Search`}
-                    value={primarySidebarSearchQuery}
-                    onChangeText={setPrimarySidebarSearchQuery}
-                    onFocus={() => setSearchFocused(true)}
-                    onBlur={() => setSearchFocused(false)}
-                    autoCapitalize="none"
-                    returnKeyType="search"
-                    className="mb-1"
-                  />
-                  {!searchFocused ? (
+                  <View className="mb-1 flex-row">
+                    <SearchField
+                      inputRef={searchInputRef}
+                      autoFocus={false}
+                      accessibilityLabel={gt`Search threads`}
+                      clearAccessibilityLabel={gt`Clear search`}
+                      placeholder={gt({ context: "search field placeholder" })`Search`}
+                      value={primarySidebarSearchQuery}
+                      onChangeText={setPrimarySidebarSearchQuery}
+                      onFocus={() => setSearchFocused(true)}
+                      onBlur={() => setSearchFocused(false)}
+                      onSubmit={() => {
+                        searchInputRef.current?.blur();
+                        dismissKeyboardIfVisible();
+                      }}
+                    />
+                  </View>
+                  {!searchFocused && primarySidebarSearchQuery.trim().length === 0 ? (
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={gt`New chat`}
@@ -513,7 +535,7 @@ export function PhoneWorkspaceDrawer(props: {
                         close();
                         startNewTask();
                       }}
-                      style={styles.row}
+                      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
                     >
                       <SymbolView
                         name="square.and.pencil"
@@ -523,7 +545,7 @@ export function PhoneWorkspaceDrawer(props: {
                       <AppText className="ml-3 text-lg">{gt`New chat`}</AppText>
                     </Pressable>
                   ) : null}
-                  {!searchFocused
+                  {!searchFocused && primarySidebarSearchQuery.trim().length === 0
                     ? shortcuts.map((shortcut) => (
                         <Pressable
                           key={shortcut.id}
@@ -533,7 +555,7 @@ export function PhoneWorkspaceDrawer(props: {
                             close();
                             shortcut.open();
                           }}
-                          style={styles.row}
+                          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
                         >
                           <SymbolView
                             name={shortcut.image}
@@ -577,4 +599,5 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", paddingBottom: 8 },
   logo: { width: 30, height: 30, borderRadius: 8 },
   row: { minHeight: 52, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" },
+  rowPressed: { opacity: 0.6 },
 });

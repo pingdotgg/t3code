@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigationState } from "@react-navigation/native";
+import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect } from "react";
 import { View } from "react-native";
 
@@ -10,6 +10,8 @@ import { useProjects } from "../../../state/entities";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import { shellCachesReadAtom, useEnvironmentShellReadiness } from "../../../state/shell";
 import { useWorkspaceState } from "../../../state/workspace";
+import { deriveHomeEmptyState } from "../../home/home-empty-state";
+import { openSettings } from "../../settings/settings-navigation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { shouldLaunchPhoneChat } from "./phone-chat-launch";
 
@@ -19,6 +21,8 @@ let launched = false;
 /** Takes the thread list's place on iPhone, where the app opens on a new chat. */
 export function PhoneChatLauncher() {
   const gt = useGT();
+  const messages = useMessages();
+  const navigation = useNavigation();
   const { startNewTask } = useAdaptiveWorkspaceLayout();
   const homeOnly = useNavigationState((state) => state.routes.length === 1);
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -58,6 +62,36 @@ export function PhoneChatLauncher() {
     launched = true;
     startNewTask();
   }, [homeOnly, ready, startNewTask]);
+
+  const emptyState = deriveHomeEmptyState(state, projects.length, messages);
+  const initialPending =
+    !launched &&
+    (state.isLoadingConnections ||
+      !shellCachesRead ||
+      (lastEnvironmentId !== null && rememberedShellPending) ||
+      emptyState.loading);
+
+  if (initialPending) {
+    return (
+      <View className="flex-1 justify-center">
+        <EmptyState variant="plain" loading title={emptyState.title} detail={emptyState.detail} />
+      </View>
+    );
+  }
+
+  if (emptyState.showsAddEnvironment) {
+    return (
+      <View className="flex-1 justify-center">
+        <EmptyState
+          variant="plain"
+          title={emptyState.title}
+          detail={emptyState.detail}
+          actionLabel={gt`Add environment`}
+          onAction={() => openSettings(navigation, "SettingsEnvironmentNew")}
+        />
+      </View>
+    );
+  }
 
   return (
     <View className="flex-1 justify-center">
