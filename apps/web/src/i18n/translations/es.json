@@ -11673,6 +11673,7 @@
     " de este dispositivo?"
   ],
   "e4881cc289fa945c": "Esto olvida aquí su emparejamiento, sus credenciales y sus hilos en caché.",
+  "6abeecd83b2e1113": "Sigue en tu cuenta de T3 Connect a menos que también lo quites de allí. Eso revoca el acceso a T3 Connect para todos los dispositivos, quita su túnel gestionado y libera su plaza de host.",
   "eb464eca3db75e1b": [
     "Sigue en tu cuenta de T3 Connect y conserva su plaza de host. Dalo de baja en",
     " ",
@@ -17247,6 +17248,7 @@
   "dffcdfb797dc8a95": ["Opciones de ", ["name"]],
   "0a50dcfccedd6ac3": "Conéctate a un entorno para borrar los datos del perfil",
   "f0d321812ac7d718": "Quitando…",
+  "bc608ba80275bea0": "Quitar también de T3 Connect",
   "f49e36698fbde6b1": "Quitar perfil",
   "f63f7adfba08c279": "No se pudo abrir Ajustes del Sistema",
   "973682dea38b30bc": "Abre manualmente Privacidad y seguridad → Acceso total al disco.",
@@ -18572,6 +18574,7 @@
   "257f2edb4e1d924d": "Encender",
   "587680cf8c576047": ["Más acciones para ", ["label"]],
   "72d9ee76f49fdc3f": "Ocultar rutas",
+  "7ae3ec88115a1043": "Quitar…",
   "ef20582ba8216c2d": "Quitar de este dispositivo…",
   "aaa7548f8f1caed4": [
     "Túnel conectado. Dale esta URL a un agente alojado, como ChatGPT: ",
@@ -21379,7 +21382,6 @@
   "23b240d81cffd878": ["Fondo de pantalla de ", ["label"]],
   "0d98ae0a78d98165": [["count"], " en ejecución · ", ["title"]],
   "0f6f4bd8e69f1375": ["Último hilo · ", ["title"]],
-  "b82067c8b97e68e9": "Conectado",
   "f2b0f60c5e5f9a05": "Muestra este equipo primero en todas las listas.",
   "a290fb60ed00bb0c": "Muestra «Inaccesible» cuando este equipo se desconecta.",
   "c49a17fe2c9e1346": "Descartar aviso",

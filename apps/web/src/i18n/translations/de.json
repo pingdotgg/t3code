@@ -11805,6 +11805,7 @@
     " von diesem Gerät entfernen?"
   ],
   "e4881cc289fa945c": "Dadurch werden Kopplung, Anmeldedaten und zwischengespeicherte Threads hier vergessen.",
+  "6abeecd83b2e1113": "Es bleibt in deinem T3-Connect-Konto, außer du entfernst es auch dort. Das widerruft den T3-Connect-Zugriff für jedes Gerät, entfernt den verwalteten Tunnel und gibt den Host-Platz frei.",
   "eb464eca3db75e1b": [
     "Es bleibt in deinem T3-Connect-Konto und belegt weiter seinen Host-Platz. Melde es unter",
     " ",
@@ -17338,6 +17339,7 @@
   "dffcdfb797dc8a95": ["Optionen für ", ["name"]],
   "0a50dcfccedd6ac3": "Verbinde dich mit einer Umgebung, um Profildaten zu löschen",
   "f0d321812ac7d718": "Wird entfernt…",
+  "bc608ba80275bea0": "Auch aus T3 Connect entfernen",
   "f49e36698fbde6b1": "Profil entfernen",
   "f63f7adfba08c279": "Systemeinstellungen konnten nicht geöffnet werden",
   "973682dea38b30bc": "Öffne „Datenschutz & Sicherheit → Festplattenvollzugriff“ manuell.",
@@ -18638,6 +18640,7 @@
   "257f2edb4e1d924d": "Einschalten",
   "587680cf8c576047": ["Weitere Aktionen für ", ["label"]],
   "72d9ee76f49fdc3f": "Routen ausblenden",
+  "7ae3ec88115a1043": "Entfernen…",
   "ef20582ba8216c2d": "Von diesem Gerät entfernen…",
   "aaa7548f8f1caed4": [
     "Tunnel verbunden. Gib diese URL einem gehosteten Agenten, z. B. ChatGPT: ",
@@ -21467,7 +21470,6 @@
   "23b240d81cffd878": ["Hintergrundbild von ", ["label"]],
   "0d98ae0a78d98165": [["count"], " laufen · ", ["title"]],
   "0f6f4bd8e69f1375": ["Letzter Thread · ", ["title"]],
-  "b82067c8b97e68e9": "Verbunden",
   "f2b0f60c5e5f9a05": "Diesen Rechner in jeder Liste zuerst anzeigen.",
   "a290fb60ed00bb0c": "„Nicht erreichbar“ anzeigen, wenn dieser Rechner die Verbindung verliert.",
   "c49a17fe2c9e1346": "Hinweis ausblenden",

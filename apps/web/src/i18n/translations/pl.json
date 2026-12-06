@@ -12728,6 +12728,7 @@
     " z tego urządzenia?"
   ],
   "e4881cc289fa945c": "To usuwa tutaj jego parowanie, poświadczenia i zbuforowane wątki.",
+  "6abeecd83b2e1113": "Pozostaje na Twoim koncie T3 Connect, chyba że usuniesz go także stamtąd. To cofa dostęp T3 Connect na wszystkich urządzeniach, usuwa jego zarządzany tunel i zwalnia jego miejsce hosta.",
   "eb464eca3db75e1b": [
     "Pozostaje na Twoim koncie T3 Connect i zachowuje swoje miejsce hosta. Wyrejestruj go w",
     " ",
@@ -18674,6 +18675,7 @@
   "dffcdfb797dc8a95": ["Opcje ", ["name"]],
   "0a50dcfccedd6ac3": "Połącz się ze środowiskiem, aby wyczyścić dane profilu",
   "f0d321812ac7d718": "Usuwanie…",
+  "bc608ba80275bea0": "Usuń też z T3 Connect",
   "f49e36698fbde6b1": "Usuń profil",
   "f63f7adfba08c279": "Nie udało się otworzyć ustawień systemowych",
   "973682dea38b30bc": "Otwórz ręcznie sekcję Prywatność i bezpieczeństwo → Pełny dostęp do dysku.",
@@ -20007,6 +20009,7 @@
   "257f2edb4e1d924d": "Włącz",
   "587680cf8c576047": ["Więcej akcji dla ", ["label"]],
   "72d9ee76f49fdc3f": "Ukryj trasy",
+  "7ae3ec88115a1043": "Usuń…",
   "ef20582ba8216c2d": "Usuń z tego urządzenia…",
   "aaa7548f8f1caed4": [
     "Tunel połączony. Przekaż ten URL hostowanemu agentowi, np. ChatGPT: ",
@@ -22951,7 +22954,6 @@
   "23b240d81cffd878": ["Tapeta: ", ["label"]],
   "0d98ae0a78d98165": ["Uruchomione: ", ["count"], " · ", ["title"]],
   "0f6f4bd8e69f1375": ["Ostatni wątek · ", ["title"]],
-  "b82067c8b97e68e9": "Połączono",
   "f2b0f60c5e5f9a05": "Pokazuj tę maszynę jako pierwszą na każdej liście.",
   "a290fb60ed00bb0c": "Pokazuj „Nieosiągalna”, gdy ta maszyna się rozłączy.",
   "c49a17fe2c9e1346": "Odrzuć powiadomienie",

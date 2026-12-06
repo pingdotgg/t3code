@@ -11629,6 +11629,7 @@
     " från den här enheten?"
   ],
   "e4881cc289fa945c": "Det här glömmer dess parkoppling, autentiseringsuppgifter och cachade trådar här.",
+  "6abeecd83b2e1113": "Den finns kvar på ditt T3 Connect-konto om du inte tar bort den där också. Det återkallar åtkomsten till T3 Connect för alla enheter, tar bort den hanterade tunneln och frigör värdplatsen.",
   "eb464eca3db75e1b": [
     "Den finns kvar på ditt T3 Connect-konto och behåller sin värdplats. Avregistrera den under",
     " ",
@@ -17163,6 +17164,7 @@
   "dffcdfb797dc8a95": ["Alternativ för ", ["name"]],
   "0a50dcfccedd6ac3": "Anslut till en miljö för att rensa profildata",
   "f0d321812ac7d718": "Tar bort…",
+  "bc608ba80275bea0": "Ta bort från T3 Connect också",
   "f49e36698fbde6b1": "Ta bort profil",
   "f63f7adfba08c279": "Kunde inte öppna Systeminställningar",
   "973682dea38b30bc": "Öppna Integritet och säkerhet → Full skivåtkomst manuellt.",
@@ -18467,6 +18469,7 @@
   "257f2edb4e1d924d": "Slå på",
   "587680cf8c576047": ["Fler åtgärder för ", ["label"]],
   "72d9ee76f49fdc3f": "Dölj rutter",
+  "7ae3ec88115a1043": "Ta bort…",
   "ef20582ba8216c2d": "Ta bort från den här enheten…",
   "aaa7548f8f1caed4": [
     "Tunneln är ansluten. Ge denna URL till en molnbaserad agent, till exempel ChatGPT: ",
@@ -21275,7 +21278,6 @@
   "23b240d81cffd878": ["Bakgrundsbild för ", ["label"]],
   "0d98ae0a78d98165": [["count"], " körs · ", ["title"]],
   "0f6f4bd8e69f1375": ["Senaste tråden · ", ["title"]],
-  "b82067c8b97e68e9": "Ansluten",
   "f2b0f60c5e5f9a05": "Visa den här datorn först i alla listor.",
   "a290fb60ed00bb0c": "Visa ”Onåbar” när den här datorn kopplas från.",
   "c49a17fe2c9e1346": "Avfärda meddelandet",

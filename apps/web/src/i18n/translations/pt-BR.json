@@ -11713,6 +11713,7 @@
     " deste dispositivo?"
   ],
   "e4881cc289fa945c": "Isso esquece o pareamento, as credenciais e as threads em cache dele aqui.",
+  "6abeecd83b2e1113": "Ele continua na sua conta do T3 Connect, a menos que você o remova de lá também. Isso revoga o acesso ao T3 Connect em todos os dispositivos, remove o túnel gerenciado e libera o espaço de host.",
   "eb464eca3db75e1b": [
     "Ele continua na sua conta do T3 Connect e mantém o espaço de host. Cancele o registro em",
     " ",
@@ -17290,6 +17291,7 @@
   "dffcdfb797dc8a95": ["Opções de ", ["name"]],
   "0a50dcfccedd6ac3": "Conecte-se a um ambiente para limpar os dados do perfil",
   "f0d321812ac7d718": "Removendo…",
+  "bc608ba80275bea0": "Remover também do T3 Connect",
   "f49e36698fbde6b1": "Remover perfil",
   "f63f7adfba08c279": "Não foi possível abrir os Ajustes do Sistema",
   "973682dea38b30bc": "Abra Privacidade e Segurança → Acesso Total ao Disco manualmente.",
@@ -18602,6 +18604,7 @@
   "257f2edb4e1d924d": "Ligar",
   "587680cf8c576047": ["Mais ações para ", ["label"]],
   "72d9ee76f49fdc3f": "Ocultar rotas",
+  "7ae3ec88115a1043": "Remover…",
   "ef20582ba8216c2d": "Remover deste dispositivo…",
   "aaa7548f8f1caed4": [
     "Túnel conectado. Forneça esta URL a um agente hospedado, como o ChatGPT: ",
@@ -21407,7 +21410,6 @@
   "23b240d81cffd878": ["Papel de parede de ", ["label"]],
   "0d98ae0a78d98165": [["count"], " em execução · ", ["title"]],
   "0f6f4bd8e69f1375": ["Última thread · ", ["title"]],
-  "b82067c8b97e68e9": "Conectado",
   "f2b0f60c5e5f9a05": "Mostra esta máquina primeiro em todas as listas.",
   "a290fb60ed00bb0c": "Mostra “Inacessível” quando esta máquina se desconecta.",
   "c49a17fe2c9e1346": "Dispensar aviso",

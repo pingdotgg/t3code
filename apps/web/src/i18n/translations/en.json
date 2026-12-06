@@ -11491,6 +11491,7 @@
     " from this device?"
   ],
   "e4881cc289fa945c": "This forgets its pairing, credentials, and cached threads here.",
+  "6abeecd83b2e1113": "It stays on your T3 Connect account unless you remove it there too. That revokes T3 Connect access for every device, removes its managed tunnel, and frees its host space.",
   "eb464eca3db75e1b": [
     "It stays on your T3 Connect account and keeps its host space. Deregister it in",
     " ",
@@ -17051,6 +17052,7 @@
   "dffcdfb797dc8a95": [["name"], " options"],
   "0a50dcfccedd6ac3": "Connect to an environment to clear profile data",
   "f0d321812ac7d718": "Removing…",
+  "bc608ba80275bea0": "Remove from T3 Connect too",
   "f49e36698fbde6b1": "Remove profile",
   "f63f7adfba08c279": "Could not open System Settings",
   "973682dea38b30bc": "Open Privacy & Security → Full Disk Access manually.",
@@ -18352,6 +18354,7 @@
   "257f2edb4e1d924d": "Switch on",
   "587680cf8c576047": ["More actions for ", ["label"]],
   "72d9ee76f49fdc3f": "Hide routes",
+  "7ae3ec88115a1043": "Remove…",
   "ef20582ba8216c2d": "Remove from this device…",
   "aaa7548f8f1caed4": [
     "Tunnel connected. Give this URL to a hosted agent, such as ChatGPT: ",
@@ -21118,7 +21121,6 @@
   "23b240d81cffd878": [["label"], " wallpaper"],
   "0d98ae0a78d98165": [["count"], " running · ", ["title"]],
   "0f6f4bd8e69f1375": ["Last thread · ", ["title"]],
-  "b82067c8b97e68e9": "Connected",
   "f2b0f60c5e5f9a05": "Show this machine first in every list.",
   "a290fb60ed00bb0c": "Show Unreachable when this machine disconnects.",
   "c49a17fe2c9e1346": "Dismiss notice",
