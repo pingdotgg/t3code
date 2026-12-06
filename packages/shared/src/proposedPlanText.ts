@@ -4,24 +4,32 @@ import { unified } from "unified";
 const planParser = unified().use(remarkParse).freeze();
 
 function headingText(line: string): string | null {
-  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/);
+  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/s);
   if (!heading) return null;
   const text = heading[1] ?? "";
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
-function findPlanTitle(lines: readonly string[]) {
+function* planHeadings(lines: readonly string[]) {
   for (const node of planParser.parse(lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
-    const heading = headingText(lines[index] ?? "");
-    if (heading) return { index, text: heading };
+    const end = node.position.end.line - 1;
+    const heading =
+      end > index
+        ? lines
+            .slice(index, end)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .join(" ")
+        : headingText(lines[index] ?? "");
+    if (heading) yield { index, end, text: heading };
   }
-  return null;
 }
 
 export function proposedPlanTitle(planMarkdown: string): string | null {
-  return findPlanTitle(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/))?.text ?? null;
+  const [title] = planHeadings(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/));
+  return title?.text ?? null;
 }
 
 /** The separator line is a zero-based index into the returned Markdown. */
@@ -29,11 +37,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   markdown: string;
   separatorLine?: number;
 } {
-  const lines = planMarkdown
-    .replace(/^\uFEFF/, "")
-    .trimEnd()
-    .split(/\r\n?|\n/);
-  const title = findPlanTitle(lines);
+  const source = planMarkdown.replace(/^\uFEFF/, "");
+  const lines = source.trimEnd().split(/\r\n?|\n/);
+  const [title, nextHeading] = planHeadings(source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -54,22 +60,23 @@ export function displayedPlanMarkdown(planMarkdown: string): {
     return { markdown: lines.slice(firstPreambleBlock.start).join("\n") };
   }
   const contentStart = start;
-  if (title) start = title.index + 1;
+  if (title) start = title.end + 1;
   while (lines[start]?.trim().length === 0) {
     start += 1;
   }
   if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
     start += 1;
-    while (lines[start]?.trim().length === 0) {
-      start += 1;
-    }
+  } else if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+    start = nextHeading.end + 1;
+  }
+  while (lines[start]?.trim().length === 0) {
+    start += 1;
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {
-    const before = lines
-      .slice(firstPreambleBlock?.start ?? contentStart, title.index)
-      .join("\n")
-      .trimEnd();
+    const beforeLines = lines.slice(firstPreambleBlock?.start ?? contentStart, title.index);
+    while (beforeLines.at(-1)?.trim() === "") beforeLines.pop();
+    const before = beforeLines.join("\n");
     if (!body) return { markdown: before };
     // A link definition keeps adjacent lists separate even when mobile strips HTML comments.
     // Use a label absent from the plan so the definition cannot resolve an authored reference.

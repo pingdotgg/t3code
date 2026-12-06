@@ -25,6 +25,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
+  PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
   rankMessageMatches,
@@ -35,24 +36,34 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
-  foldedMessageSearchText,
+  unaccentedMessageSearchText,
   indexedMessageCondition,
+  MARKDOWN_LINK,
   messageSearchText,
   nonPlaceholderMessageCondition,
+  searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
 // When the user last wrote in the thread aliased `threads`, as the clients
-// rank recency; agent notices in the user role do not count.
+// rank recency; agent notices and scheduled task prompts in the user role do not count.
 const latestUserMessageAt = (sql: SqlClient.SqlClient) => sql`(
   SELECT messages.updated_at
   FROM orchestration_v2_projection_messages AS messages
   WHERE messages.thread_id = threads.thread_id
     AND messages.role = 'user'
     AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
+    AND json_extract(messages.payload_json, '$.scheduledTaskId') IS NULL
   ORDER BY messages.updated_at DESC, messages.message_id DESC
   LIMIT 1
+)`;
+
+const hasAnyUserRoleMessage = (sql: SqlClient.SqlClient) => sql`EXISTS (
+  SELECT 1
+  FROM orchestration_v2_projection_messages AS messages
+  WHERE messages.thread_id = threads.thread_id
+    AND messages.role = 'user'
 )`;
 
 export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
@@ -74,18 +85,23 @@ const SearchRequest = Schema.Struct({
   match: Schema.NullOr(Schema.String),
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
   substrings: Schema.fromJsonString(
-    Schema.Array(Schema.Struct({ token: Schema.String, accentInsensitive: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        token: Schema.String,
+        accentInsensitive: Schema.String,
+        accented: Schema.Boolean,
+      }),
+    ),
   ),
   /** For each short word outside ASCII, the spellings a hit must contain one of. */
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
-  projectId: Schema.NullOr(ProjectId),
+  projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
 });
 const SearchRow = Schema.Struct({
-  messageRowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -97,7 +113,12 @@ const SearchRow = Schema.Struct({
 const ThreadOpensRow = Schema.Struct({
   threadId: ThreadId,
   opens: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
+  hasAnyUserRoleMessage: Schema.Number,
+  createdBy: Schema.NullOr(Schema.String),
+  settledOverride: Schema.NullOr(Schema.String),
+  pinnedAt: Schema.NullOr(Schema.String),
 });
 const decodeThreadOpens = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2ThreadOpens),
@@ -136,12 +157,11 @@ const accentedForms = Map.groupBy(
   ].filter((char) => /^[a-z]$/.test(foldSearchQuery(char))),
   (char) => foldSearchQuery(char),
 );
-// Only text that may hold one of those letters (by UTF-8 lead byte) needs the GLOB:
-// lower() already folds ASCII case.
+const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
+// Only an accented token, or text that may hold one of those letters (by UTF-8
+// lead byte), needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
-  ...new Set(
-    [...accentedForms.values()].flat().map((char) => Buffer.from(char).toString("hex", 0, 1)),
-  ),
+  ...new Set(Array.from(ACCENTED_LATIN, (char) => Buffer.from(char).toString("hex", 0, 1))),
 ]
   .map((lead) => `instr(CAST(message.text AS BLOB), x'${lead}') > 0`)
   .join(" OR ");
@@ -167,7 +187,7 @@ function accentInsensitiveGlob(token: string): string {
 function buildMessageSearch(
   query: string,
   hasIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectId" | "excludedThreadIds"> | null {
+): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
@@ -178,7 +198,7 @@ function buildMessageSearch(
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
-      ? words.join(" ").length + (words.length - 1) * EXACT_PHRASE_GAP
+      ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
@@ -188,19 +208,27 @@ function buildMessageSearch(
     substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
+      accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
     })),
     shortSpellings: short.filter((token) => NON_ASCII.test(token)).map(shortTokenSpellings),
   };
 }
 
-// A thread shows a link as its text, so in-thread find cannot reach a match
-// in the address; messages are matched as they read.
-const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^)\s]*\)/g;
-
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
+const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+// Marks, joiners, presentation selectors and skin tones draw on the character before them.
+const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
+
+// ASCII, the Katakana block, and basic Han break between one another, except for CRLF.
+const isSimpleGrapheme = (code: number) =>
+  code < 0x80 || (code >= 0x30a0 && code <= 0x30ff) || (code >= 0x4e00 && code <= 0x9fff);
+
+function hasSimpleGraphemesAround(text: string, index: number): boolean {
+  return isSimpleGrapheme(text.charCodeAt(index - 1)) && isSimpleGrapheme(text.charCodeAt(index));
+}
 
 /**
  * Up to 240 characters starting a few words before the match at `matchStart`,
@@ -211,19 +239,55 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
-  // Cut between characters, not inside an emoji's surrogate pair.
-  if (isLowSurrogate(text.charCodeAt(start))) start++;
+  // Cut between characters, not inside an emoji's surrogate pair or before a detached mark.
+  while (
+    start < matchStart &&
+    (isLowSurrogate(text.charCodeAt(start)) || ATTACHED.test(text.slice(start, start + 2)))
+  )
+    start++;
+  if (start > 0 && start < text.length && !hasSimpleGraphemesAround(text, start)) {
+    // Start at a pair that resets flag pairing. Starting at LF also resets it.
+    let segmentStart = start;
+    while (segmentStart > 0 && !hasSimpleGraphemesAround(text, segmentStart)) {
+      segmentStart--;
+    }
+    const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
+    const grapheme = snippetGraphemes
+      .segment(text.slice(segmentStart, segmentEnd))
+      .containing(start - segmentStart);
+    if (grapheme && grapheme.index < start - segmentStart) {
+      const graphemeStart = segmentStart + grapheme.index;
+      const afterGrapheme = graphemeStart + grapheme.segment.length;
+      if (afterGrapheme <= matchStart) {
+        start = afterGrapheme;
+      } else if (matchStart - graphemeStart <= SNIPPET_LEAD) {
+        start = graphemeStart;
+      }
+    }
+  }
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-  if (isLowSurrogate(text.charCodeAt(rawEnd))) rawEnd++;
+  if (rawEnd < text.length) {
+    if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
+      rawEnd++;
+    } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
+      const lastRaw = snippetGraphemes
+        .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
+        .containing(rawEnd - start - 1);
+      if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
+    }
+  }
   // Emphasis and code marks do not show in a thread either.
   const shown = text
     .slice(start, rawEnd)
     .replace(/\*\*|`+/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
-  if (isLowSurrogate(shown.charCodeAt(end))) end--;
+  if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
+    end = snippetGraphemes.segment(shown).containing(end)?.index ?? end;
+  }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
@@ -239,7 +303,7 @@ export const messageHitsQuery = (
     substrings,
     shortSpellings,
     hitLimit,
-    projectId,
+    projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
 ) => sql`
@@ -248,20 +312,16 @@ export const messageHitsQuery = (
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        AND (${projectIds} IS NULL
+          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
     )
     ${
       match === null
         ? sql`
           SELECT
-            messages.rowid AS "messageRowid",
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -278,7 +338,6 @@ export const messageHitsQuery = (
         `
         : sql`
           SELECT
-            orchestration_v2_message_search.rowid AS "messageRowid",
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -330,31 +389,37 @@ export const messageHitsQuery = (
       )
       AND NOT EXISTS (
         -- The text read once, not once per check.
-        SELECT 1 FROM (SELECT ${foldedMessageSearchText(sql)} AS text) AS message,
+        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
           json_each(${substrings}) AS substring
         WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
           AND NOT (
-            (${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+            (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
             AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
           )
       )
       AND NOT EXISTS (
-        SELECT 1 FROM json_each(${shortSpellings}) AS token
+        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+          json_each(${shortSpellings}) AS token
         WHERE NOT EXISTS (
           SELECT 1 FROM json_each(token.value) AS spelling
-          WHERE instr(${foldedMessageSearchText(sql)}, spelling.value) > 0
+          WHERE instr(message.text, spelling.value) > 0
         )
       )
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY "messageRowid" DESC
+    ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
     LIMIT ${hitLimit}
   `;
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
   projectTitle: Schema.String,
+});
+
+const LatestUserMessageRow = Schema.Struct({
+  threadId: ThreadId,
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
+  hasAnyUserRoleMessage: Schema.Number,
 });
 
 export interface ThreadSearchHit {
@@ -371,7 +436,8 @@ export class ThreadSearch extends Context.Service<
   {
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
-      input: OrchestrationSearchThreadsInput,
+      input: OrchestrationSearchThreadsInput &
+        Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -396,9 +462,9 @@ export class ThreadSearch extends Context.Service<
   }
 >()("t3/orchestration-v2/ThreadSearch") {}
 
-// Rows a client gets per search: enough for the shown results without sending every match.
+// Title rows a client gets per search: the best ones, since a common word can match every thread.
+// Each message hit gets its row: lists show every hit, and the search already caps the hits.
 const OLDER_SETTLED_TITLE_ROWS = 15;
-const OLDER_SETTLED_MESSAGE_ROWS = 5;
 
 // Only the fields the palette scorer reads, so an interactive search does not decode payloads.
 const OlderSettledTitleRow = Schema.Struct({
@@ -410,9 +476,21 @@ const OlderSettledTitleRow = Schema.Struct({
   branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   opens: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
+  createdBy: Schema.NullOr(Schema.String),
+  pinnedAt: Schema.NullOr(Schema.String),
   projectTitle: Schema.String,
-  latestUserMessageAt: Schema.NullOr(IsoDateTime),
 });
+
+const isUntouchedAutomated = (
+  createdBy: string | null | undefined,
+  latestUserMessageAt: string | null,
+  hasAnyUserRoleMessage: number,
+  opens: ThreadSearchSubject["opens"],
+): boolean =>
+  latestUserMessageAt === null &&
+  opens === null &&
+  ((createdBy !== null && createdBy !== undefined && createdBy !== "user") ||
+    hasAnyUserRoleMessage > 0);
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -431,7 +509,25 @@ export const make = Effect.gen(function* () {
       SELECT
         threads.thread_id AS "threadId",
         json_extract(threads.payload_json, '$.opens') AS opens,
-        ${latestUserMessageAt(sql)} AS "latestUserMessageAt"
+        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
+        ${latestUserMessageAt(sql)} AS "latestUserMessageAt",
+        ${hasAnyUserRoleMessage(sql)} AS "hasAnyUserRoleMessage",
+        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+        json_extract(threads.payload_json, '$.settledOverride') AS "settledOverride",
+        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt"
+      FROM orchestration_v2_projection_threads AS threads
+      WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
+    `,
+  });
+
+  const latestUserMessagesByThread = SqlSchema.findAll({
+    Request: Schema.Struct({ threadIds: TokenList }),
+    Result: LatestUserMessageRow,
+    execute: ({ threadIds }) => sql`
+      SELECT
+        threads.thread_id AS "threadId",
+        ${latestUserMessageAt(sql)} AS "latestUserMessageAt",
+        ${hasAnyUserRoleMessage(sql)} AS "hasAnyUserRoleMessage"
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
     `,
@@ -443,17 +539,12 @@ export const make = Effect.gen(function* () {
     execute: ({ projectId }) => sql`
       SELECT
         threads.payload_json AS thread,
-        projects.title AS "projectTitle",
-        ${latestUserMessageAt(sql)} AS "latestUserMessageAt"
+        projects.title AS "projectTitle"
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
     `,
   });
@@ -474,17 +565,14 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
         json_extract(threads.payload_json, '$.opens') AS opens,
         json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-        projects.title AS "projectTitle",
-        ${latestUserMessageAt(sql)} AS "latestUserMessageAt"
+        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
+        projects.title AS "projectTitle"
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
         AND (${projectIds} IS NULL
@@ -503,11 +591,7 @@ export const make = Effect.gen(function* () {
       SELECT threads.thread_id AS id
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
-        AND threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
+        AND ${searchableThreadCondition(sql, "threads")}
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
         AND (${projectIds} IS NULL
@@ -531,7 +615,7 @@ export const make = Effect.gen(function* () {
   // cannot use up the limit.
   const searchMessages = Effect.fn("ThreadSearch.search")(function* (
     input: OrchestrationSearchThreadsInput & {
-      readonly projectId: ProjectId | null;
+      readonly projectIds: ReadonlyArray<ProjectId> | null;
       /** Threads the caller already lists, which must not use up the limit. */
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
@@ -541,7 +625,6 @@ export const make = Effect.gen(function* () {
     // One message per thread: the best word match, then what the user wrote,
     // since that is what they remember asking, then the newest by when it was
     // written. Row order is not age: imported histories arrive in one batch.
-    // Text relevance (bm25) would cost a pass over every hit in history.
     type Hit = {
       readonly row: typeof SearchRow.Type;
       /** The message as it reads, links as their text. */
@@ -555,19 +638,19 @@ export const make = Effect.gen(function* () {
       right.quality - left.quality ||
       Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
       newer(left, right);
+    const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
         const index = yield* sql`
           SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
         `;
         const messageSearch = buildMessageSearch(input.query, index.length > 0);
-        return messageSearch === null
-          ? []
-          : yield* searchRows({
-              ...messageSearch,
-              projectId: input.projectId,
-              excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-            });
+        if (messageSearch === null) return [];
+        return yield* searchRows({
+          ...messageSearch,
+          projectIds: input.projectIds,
+          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+        });
       }),
     );
     const best = new Map<ThreadId, Hit>();
@@ -578,11 +661,12 @@ export const make = Effect.gen(function* () {
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
     const matchMessage = messageMatcher(input.query);
     for (const row of rows) {
-      // Webhook URL tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$1"));
+      // A thread shows a link as its text, so messages are matched as they read. Webhook URL
+      // tokens are withheld before matching, so a snippet cut inside the URL has none.
+      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$2"));
       const match = matchMessage(text);
       if (match === null) continue;
-      const hit = { row, text, ...match };
+      const hit = { row, text, quality: match.quality, offset: match.offset };
       const current = best.get(row.threadId);
       if (current === undefined || hit.quality > current.quality) {
         hitCounts.set(row.threadId, 1);
@@ -596,19 +680,31 @@ export const make = Effect.gen(function* () {
     // matches in a few old messages.
     const opens = best.size === 0 ? [] : yield* read(threadOpens({ threadIds: [...best.keys()] }));
     const subjectById = new Map(
-      opens.map((row) => [
-        row.threadId,
-        {
-          title: "",
-          activityAt: row.latestUserMessageAt === null ? null : Date.parse(row.latestUserMessageAt),
-          opens: Option.getOrNull(decodeThreadOpens(row.opens)),
-        },
-      ]),
+      opens.map((row): [ThreadId, ThreadSearchSubject] => {
+        const decodedOpens = Option.getOrNull(decodeThreadOpens(row.opens));
+        return [
+          row.threadId,
+          {
+            title: "",
+            activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
+            opens: decodedOpens,
+            untouchedAutomated: isUntouchedAutomated(
+              row.createdBy,
+              row.latestUserMessageAt,
+              row.hasAnyUserRoleMessage,
+              decodedOpens,
+            ),
+            settled: row.settledOverride === "settled",
+            pinned: row.pinnedAt !== null,
+          },
+        ];
+      }),
     );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const ranked = rankMessageMatches(
       [...best.values()].map((hit) => ({
         ...hit,
+        source: hit.row.source,
         hits: hitCount(hit.row.threadId),
         messageCreatedAt: hit.row.messageCreatedAt,
       })),
@@ -618,7 +714,7 @@ export const make = Effect.gen(function* () {
       { picks: input.picks ?? true },
     );
     return {
-      matches: ranked.slice(0, input.limit ?? 50).map(({ row, text, quality, offset }) => ({
+      matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => ({
         hits: hitCount(row.threadId),
         threadId: row.threadId,
         messageId: row.messageId,
@@ -632,7 +728,46 @@ export const make = Effect.gen(function* () {
   });
 
   const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectId: null });
+    searchMessages({ ...input, projectIds: input.projectIds ?? null });
+
+  const emptyLatest = { latestUserMessageAt: null, hasAnyUserRoleMessage: 0 } as const;
+  const rankTitles = Effect.fn("ThreadSearch.rankTitles")(function* <Row>(input: {
+    readonly candidates: ReadonlyArray<Row>;
+    readonly idOf: (row: Row) => ThreadId;
+    readonly subjectOf: (
+      row: Row,
+      latest: {
+        readonly latestUserMessageAt: string | null;
+        readonly hasAnyUserRoleMessage: number;
+      },
+    ) => ThreadSearchSubject;
+    readonly normalizedQuery: string;
+    readonly now: number;
+    readonly picks: boolean;
+  }) {
+    // Filter matches first so latestUserMessageAt only scans matched threads, not all history.
+    const matched = rankSearchItems(input.candidates, (row, options) =>
+      scoreThreadSearch(input.normalizedQuery, input.subjectOf(row, emptyLatest), input.now, {
+        ...options,
+        picks: input.picks,
+      }),
+    );
+    if (matched.length <= 1) return matched;
+    const latestRows = yield* read(
+      latestUserMessagesByThread({ threadIds: matched.map(({ item }) => input.idOf(item)) }),
+    );
+    const latestById = new Map(latestRows.map((row) => [row.threadId, row] as const));
+    return rankSearchItems(
+      matched.map(({ item }) => item),
+      (row, options) =>
+        scoreThreadSearch(
+          input.normalizedQuery,
+          input.subjectOf(row, latestById.get(input.idOf(row)) ?? emptyLatest),
+          input.now,
+          { ...options, picks: input.picks },
+        ),
+    );
+  });
 
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
@@ -643,10 +778,13 @@ export const make = Effect.gen(function* () {
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
     const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
-    const subjectById = new Map(
-      candidates.map((row): [ThreadId, ThreadSearchSubject] => [
-        row.thread.id,
-        {
+    const titleById = new Map(candidates.map((row) => [row.thread.id, row.thread.title] as const));
+    const titleRanked = yield* rankTitles({
+      candidates,
+      idOf: (row) => row.thread.id,
+      subjectOf: (row, latest) => {
+        const opens = row.thread.opens ?? null;
+        return {
           id: row.thread.id,
           title: row.thread.title,
           branch: row.thread.branch,
@@ -654,19 +792,24 @@ export const make = Effect.gen(function* () {
           pullRequests: threadSearchPullRequests(row.thread),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
-            row.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
+            latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
           ),
-          opens: row.thread.opens ?? null,
-        },
-      ]),
-    );
-    const titleRanked = rankSearchItems(candidates, (row, options) =>
+          opens,
+          untouchedAutomated: isUntouchedAutomated(
+            row.thread.createdBy,
+            latest.latestUserMessageAt,
+            latest.hasAnyUserRoleMessage,
+            opens,
+          ),
+          settled: row.thread.settledOverride === "settled",
+          pinned: row.thread.pinnedAt != null,
+        };
+      },
+      normalizedQuery,
+      now,
       // An agent's search has no use for the user's palette picks.
-      scoreThreadSearch(normalizedQuery, subjectById.get(row.thread.id)!, now, {
-        ...options,
-        picks: false,
-      }),
-    );
+      picks: false,
+    });
     const titleHits: ThreadSearchHit[] = titleRanked.slice(0, limit).map(({ item }) => ({
       threadId: item.thread.id,
       projectId: item.thread.projectId,
@@ -679,15 +822,15 @@ export const make = Effect.gen(function* () {
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,
-      projectId: input.projectId ?? null,
+      projectIds: input.projectId === undefined ? null : [input.projectId],
       excludedThreadIds: shown,
       picks: false,
     });
     const messageHits = matches
-      .filter((match) => subjectById.has(match.threadId))
+      .filter((match) => titleById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
         ...match,
-        title: subjectById.get(match.threadId)!.title,
+        title: titleById.get(match.threadId)!,
       }));
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
@@ -705,27 +848,40 @@ export const make = Effect.gen(function* () {
     const candidates = yield* read(
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
     );
-    const subjectOf = (row: typeof OlderSettledTitleRow.Type): ThreadSearchSubject => ({
-      id: row.id,
-      title: row.title,
-      branch: row.branch,
-      projectTitle: row.projectTitle,
-      environmentLabel: environmentLabel ?? null,
-      pullRequests: threadSearchPullRequests({
-        pullRequests: row.pullRequests ?? undefined,
-        linkedPullRequest: row.linkedPullRequest,
-        branchPullRequest: row.branchPullRequest,
-      }),
-      // Like the clients: what the user last wrote, else when the thread began.
-      activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
-      opens: Option.getOrNull(decodeThreadOpens(row.opens)),
+    const ranked = yield* rankTitles({
+      candidates,
+      idOf: (row) => row.id,
+      subjectOf: (row, latest) => {
+        const opens = Option.getOrNull(decodeThreadOpens(row.opens));
+        return {
+          id: row.id,
+          title: row.title,
+          branch: row.branch,
+          projectTitle: row.projectTitle,
+          environmentLabel: environmentLabel ?? null,
+          pullRequests: threadSearchPullRequests({
+            pullRequests: row.pullRequests ?? undefined,
+            linkedPullRequest: row.linkedPullRequest,
+            branchPullRequest: row.branchPullRequest,
+          }),
+          // Like the clients: what the user last wrote, else when the thread began.
+          activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
+          opens,
+          untouchedAutomated: isUntouchedAutomated(
+            row.createdBy,
+            latest.latestUserMessageAt,
+            latest.hasAnyUserRoleMessage,
+            opens,
+          ),
+          settled: true,
+          pinned: row.pinnedAt !== null,
+        };
+      },
+      normalizedQuery,
+      now,
+      picks: true,
     });
-    // Picks on, as in the command palette: a thread picked for this query must make the cut.
-    const titleIds = rankSearchItems(candidates, (row, options) =>
-      scoreThreadSearch(normalizedQuery, subjectOf(row), now, { ...options, picks: true }),
-    )
-      .slice(0, OLDER_SETTLED_TITLE_ROWS)
-      .map(({ item }) => item.id);
+    const titleIds = ranked.slice(0, OLDER_SETTLED_TITLE_ROWS).map(({ item }) => item.id);
     const shown = new Set(titleIds);
     const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
     const older =
@@ -740,10 +896,7 @@ export const make = Effect.gen(function* () {
               }),
             )).map((row) => row.id),
           );
-    return [
-      ...titleIds,
-      ...messageCandidates.filter((id) => older.has(id)).slice(0, OLDER_SETTLED_MESSAGE_ROWS),
-    ];
+    return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
   });
 
   return ThreadSearch.of({ search, searchThreads, searchOlderSettled });
@@ -760,7 +913,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
 )(function* <E1, E2, E3, E4, E5>(input: {
   readonly request: OrchestrationV2SearchThreadsInput;
   readonly search: (
-    input: OrchestrationSearchThreadsInput,
+    input: Parameters<ThreadSearch["Service"]["search"]>[0],
   ) => Effect.Effect<OrchestrationSearchThreadsResult, E1>;
   readonly searchOlderSettled: (
     input: Parameters<ThreadSearch["Service"]["searchOlderSettled"]>[0],
@@ -771,8 +924,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E4>, E3>;
   readonly latestSequence: Effect.Effect<number, E5>;
 }) {
-  const { olderSettledBefore, projectIds, environmentLabel, titlesOnly, ...request } =
-    input.request;
+  const { olderSettledBefore, environmentLabel, titlesOnly, ...request } = input.request;
   const messages: OrchestrationV2SearchThreadsResult =
     titlesOnly === true ? { matches: [] } : yield* input.search(request);
   if (olderSettledBefore === undefined) return messages;
@@ -780,7 +932,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   const threadIds = yield* input.searchOlderSettled({
     query: request.query,
     before: olderSettledBefore,
-    projectIds,
+    projectIds: request.projectIds,
     environmentLabel,
     messageThreadIds: messages.matches.map((match) => match.threadId),
   });

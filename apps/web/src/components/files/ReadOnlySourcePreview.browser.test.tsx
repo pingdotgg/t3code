@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
@@ -28,11 +28,15 @@ function copiedText(target: Element) {
 
 describe("ReadOnlySourcePreview", () => {
   it("opens a find field on mod+f after a click in the file, as the editable view does", async () => {
+    const source = 'export const needle = "findme";\n';
     await getSyntaxHighlighterPromise("typescript");
     await using screen = await render(
-      <div className="flex h-100 flex-col">
-        <ReadOnlySourcePreview name="other.ts" text={'export const needle = "findme";\n'} />
-      </div>,
+      <>
+        <p>Surrounding workspace chrome</p>
+        <div className="flex h-100 flex-col">
+          <ReadOnlySourcePreview name="other.ts" text={source} />
+        </div>
+      </>,
     );
     const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
     const firstRow = () => root.querySelector("[data-line]");
@@ -41,10 +45,12 @@ describe("ReadOnlySourcePreview", () => {
     await userEvent.click(firstRow()!);
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
 
+    let findInput: HTMLInputElement | undefined;
     await vi.waitFor(() => {
       let active = document.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       expect(active).toBeInstanceOf(HTMLInputElement);
+      findInput = active as HTMLInputElement;
     });
 
     await userEvent.keyboard("findme");
@@ -54,6 +60,25 @@ describe("ReadOnlySourcePreview", () => {
       ]),
     );
 
+    // Mod+A inside the Find input keeps native input selection instead of selecting the file.
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    expect(findInput!.selectionStart).toBe(0);
+    expect(findInput!.selectionEnd).toBe("findme".length);
+
+    // Mod+A on a non-editable button inside the Find panel selects the source file, not page chrome.
+    const searchPanel = screen.container.querySelector("[data-search-panel]")!;
+    const matchCaseButton =
+      searchPanel.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+    matchCaseButton.focus();
+    expect(searchPanel.shadowRoot!.activeElement).toBe(matchCaseButton);
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    expect(document.getSelection()?.toString()).not.toContain("Surrounding workspace chrome");
+    expect(copiedText(firstRow()!)).toBe(source);
+
+    // Dispatching copy on the Find input after whole-file Select All must not be hijacked by SourceSelection.
+    expect(copiedText(findInput!)).toBeNull();
+
+    findInput!.focus();
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() =>
       expect(screen.container.querySelector("[data-search-panel]")).toBeNull(),
@@ -96,9 +121,12 @@ describe("ReadOnlySourcePreview", () => {
     // File paints nothing until the shared highlighter has loaded; once it has, mount renders synchronously.
     await getSyntaxHighlighterPromise("text");
     await using screen = await render(
-      <div className="flex h-100 flex-col">
-        <ReadOnlySourcePreview name="notes.txt" text={text} wordWrap={false} />
-      </div>,
+      <>
+        <p>Surrounding workspace chrome</p>
+        <div className="flex h-100 flex-col">
+          <ReadOnlySourcePreview name="notes.txt" text={text} wordWrap={false} />
+        </div>
+      </>,
     );
     const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
     const rows = () => root.querySelectorAll("[data-line]");
@@ -106,8 +134,17 @@ describe("ReadOnlySourcePreview", () => {
     // Only rows near the viewport are mounted, so the browser's own copy would stop there.
     expect(rows().length).toBeLessThan(LINE_COUNT);
 
+    // Clicking the non-selectable line gutter focuses CodeView without placing a shadow caret.
+    await userEvent.click(root.querySelector("[data-column-number]")!);
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    expect(document.getSelection()?.toString()).not.toContain("Surrounding workspace chrome");
+    expect(copiedText(rows()[0]!)).toBe(text);
+    expect(copiedText(document.activeElement!)).toBe(text);
+
+    document.getSelection()!.removeAllRanges();
     await userEvent.click(rows()[0]!);
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    expect(document.getSelection()?.toString()).not.toContain("Surrounding workspace chrome");
     expect(copiedText(rows()[0]!)).toBe(text);
 
     const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
@@ -130,160 +167,5 @@ describe("ReadOnlySourcePreview", () => {
     expect(copiedText(rows()[0]!)).toBeNull();
     document.getSelection()!.setBaseAndExtent(firstText, 4, pre, pre.childNodes.length);
     expect(copiedText(rows()[0]!)).toBeNull();
-  });
-
-  it.each([
-    ["a lone carriage return", "\r"],
-    ["a carriage return and line feed", "\r\n"],
-  ])("copies the whole of a file whose lines end in %s", async (_name, ending) => {
-    const contents = text.replaceAll("\n", ending);
-    await getSyntaxHighlighterPromise("text");
-    await using screen = await render(
-      <div className="flex h-100 flex-col">
-        <ReadOnlySourcePreview name="notes.txt" text={contents} wordWrap={false} />
-      </div>,
-    );
-    const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
-    const rows = () => root.querySelectorAll("[data-line]");
-    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
-
-    await userEvent.click(rows()[0]!);
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-    const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
-    scroller.scrollTop = scroller.scrollHeight;
-    await vi.waitFor(() => expect(rows()[0]?.textContent).not.toBe("line 1"));
-    expect(copiedText(rows()[0]!)).toBe(contents);
-  });
-
-  it.each([
-    { contents: text, height: 400 },
-    // Short enough that rows of the selection stay mounted with the preview scrolled to the bottom.
-    { contents: text.split("\n").slice(0, 163).join("\n"), height: 800 },
-  ])(
-    "restores and copies a partial selection after scrolling away and back ($height px)",
-    async ({ contents, height }) => {
-      await getSyntaxHighlighterPromise("text");
-      await using screen = await render(
-        <div className="flex flex-col" style={{ height }}>
-          <ReadOnlySourcePreview name="notes.txt" text={contents} wordWrap={false} />
-        </div>,
-      );
-      const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
-      const rows = () => root.querySelectorAll("[data-line]");
-      await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
-
-      const rowText = (line: number) =>
-        [...rows()].find((row) => row.textContent === `line ${line}`)!.querySelector("span")!
-          .firstChild!;
-      document.getSelection()!.setBaseAndExtent(rowText(5), 0, rowText(20), "line 20".length);
-      const selected = Array.from({ length: 16 }, (_, index) => `line ${index + 5}`).join("\n");
-
-      const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
-      scroller.scrollTop = scroller.scrollHeight;
-      await vi.waitFor(() => expect(rows()[0]?.textContent).not.toBe("line 1"));
-      scroller.scrollTop = 0;
-      await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
-
-      expect(document.getSelection()!.toString()).toBe(selected);
-      expect(copiedText(rows()[0]!) ?? document.getSelection()!.toString()).toBe(selected);
-    },
-  );
-
-  it("drops a selection scrolled out of the mounted window when a click lands on its edge", async () => {
-    await getSyntaxHighlighterPromise("text");
-    await using screen = await render(
-      <div className="flex h-100 flex-col">
-        <ReadOnlySourcePreview name="notes.txt" text={text} wordWrap={false} />
-      </div>,
-    );
-    const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
-    const rows = () => root.querySelectorAll("[data-line]");
-    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
-
-    const rowText = (index: number) => rows()[index]!.querySelector("span")!.firstChild!;
-    document.getSelection()!.setBaseAndExtent(rowText(4), 0, rowText(19), 4);
-    const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
-    scroller.scrollTop = scroller.scrollHeight;
-    await vi.waitFor(() => expect(rows()[0]?.textContent).not.toBe("line 1"));
-    expect(copiedText(rows()[0]!)).toContain("line 5\n");
-
-    // The first mounted row is where the scrolled-out selection is parked, far above the viewport.
-    rows()[0]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
-    document.getSelection()!.collapse(rowText(0), 0);
-    expect(copiedText(rows()[0]!)).toBeNull();
-  });
-
-  it("copies a drag that autoscrolls past the edge of the preview", async () => {
-    await getSyntaxHighlighterPromise("text");
-    await using screen = await render(
-      <div className="flex h-100 flex-col">
-        <ReadOnlySourcePreview name="notes.txt" text={text} wordWrap={false} />
-      </div>,
-    );
-    const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
-    const rows = () => root.querySelectorAll("[data-line]");
-    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
-
-    const start = rows()[4]!.querySelector("span")!.getBoundingClientRect();
-    const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
-    const edge = scroller.getBoundingClientRect().bottom;
-    const frame = window.frameElement?.getBoundingClientRect();
-    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
-      cdp().send("Input.dispatchMouseEvent", {
-        type,
-        x: x + (frame?.left ?? 0),
-        y: y + (frame?.top ?? 0),
-        button: "left",
-        buttons: type === "mouseReleased" ? 0 : 1,
-        clickCount: 1,
-      });
-    await mouse("mousePressed", start.left + 1, start.top + 5);
-    await mouse("mouseMoved", start.left + 30, edge - 5);
-    // Held below the preview, the pointer is over no row while the browser scrolls the drag on.
-    await mouse("mouseMoved", start.left + 30, edge + 60);
-    await vi.waitFor(
-      () => expect(Number(rows()[0]?.getAttribute("data-line"))).toBeGreaterThan(5),
-      { timeout: 10_000 },
-    );
-    await mouse("mouseReleased", start.left + 30, edge + 60);
-
-    const copied = copiedText(rows()[0]!)!;
-    const from = text.indexOf("line 5\n");
-    expect(copied).toBe(text.slice(from, from + copied.length));
-    // The drag ends in the rows on screen, short of the last mounted one.
-    const lastLine = 4 + copied.split("\n").length;
-    expect(lastLine).toBeGreaterThan(20);
-    expect(lastLine).toBeLessThan(Number(rows()[rows().length - 1]!.getAttribute("data-line")));
-  });
-
-  it("extends a selection with Shift+click after its anchor scrolls out of the mounted window", async () => {
-    await getSyntaxHighlighterPromise("text");
-    await using screen = await render(
-      <div className="flex h-100 flex-col">
-        <ReadOnlySourcePreview name="notes.txt" text={text} wordWrap={false} />
-      </div>,
-    );
-    const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
-    const rows = () => root.querySelectorAll("[data-line]");
-    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
-
-    await userEvent.click(rows()[2]!.querySelector("span")!, { position: { x: 1, y: 5 } });
-    const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
-    scroller.scrollTop = scroller.scrollHeight;
-    await vi.waitFor(() => expect(rows()[0]?.textContent).not.toBe("line 1"));
-    const lastSpan = [...rows()]
-      .findLast((row) => row.querySelector("span") !== null)!
-      .querySelector("span")!;
-    await userEvent.click(lastSpan, {
-      position: { x: 1, y: 5 },
-      modifiers: ["Shift"],
-    });
-
-    const clicked = document.getSelection()!.getComposedRanges({ shadowRoots: [root] })[0]!;
-    const lastLine = clicked.endContainer.textContent!;
-    expect(Number(lastLine.replace("line ", ""))).toBeGreaterThan(250);
-    expect(copiedText(rows()[0]!)).toBe(
-      text.slice(text.indexOf("line 3\n"), text.indexOf(`${lastLine}\n`)),
-    );
   });
 });

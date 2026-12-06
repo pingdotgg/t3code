@@ -16,7 +16,7 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, plural, part, select } from "gt-react-native";
 import { use, useEffect, useState } from "react";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
@@ -149,22 +149,29 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         ? // A task folder's plain project folder has no branch; its repositories are on the thread's.
           ((taskFolder === null ? null : selectedThread?.branch) ??
           selectedThreadProject?.title ??
-          gt("Repositories"))
-        : (gitStatus.data?.refName ?? selectedThread?.branch ?? gt("Detached HEAD"));
+          gt`Repositories`)
+        : (gitStatus.data?.refName ?? selectedThread?.branch ?? gt`Detached HEAD`);
   const currentStatusSummary =
     repository !== undefined
       ? gitStatus.data?.isRepo
-        ? `${gitStatus.data.refName ?? gt("Detached HEAD")} · ${statusSummary(gitStatus.data, m)}`
+        ? `${gitStatus.data.refName ?? gt`Detached HEAD`} · ${statusSummary(gitStatus.data, m)}`
         : statusSummary(gitStatus.data, m)
       : taskFolder !== null && trackedRepositoryCount > 0
-        ? gt(
-            "{count, plural, one {{count} repository worktree} other {{count} repository worktrees}}",
+        ? gt`${plural(
             { count: taskFolder.repositories.length },
-          )
+            {
+              one: part`${{ count: taskFolder.repositories.length }} repository worktree`,
+              other: part`${{ count: taskFolder.repositories.length }} repository worktrees`,
+            },
+          )}`
         : trackedRepositoryCount > 0
-          ? gt("{count, plural, one {{count} repository} other {{count} repositories}}", {
-              count: trackedRepositoryCount,
-            })
+          ? gt`${plural(
+              { count: trackedRepositoryCount },
+              {
+                one: part`${{ count: trackedRepositoryCount }} repository`,
+                other: part`${{ count: trackedRepositoryCount }} repositories`,
+              },
+            )}`
           : statusSummary(gitStatus.data, m);
   const currentWorktreePath = repository === undefined ? selectedThreadWorktreePath : null;
   const gitOperationLabel = gitState.gitOperationLabel;
@@ -181,7 +188,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     },
     disabledReason:
       !canWriteSourceControl && item.kind !== "open_pr"
-        ? gt("This connection cannot change source control.")
+        ? gt`This connection cannot change source control.`
         : getGitActionDisabledReason(
             {
               item,
@@ -201,26 +208,43 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     const prUrl = gitStatus.data?.pr?.state === "open" ? gitStatus.data.pr.url : null;
     if (!prUrl) {
       Dialog.alert(
-        gt("{term, select, mr {No open MR} cr {No open change request} other {No open PR}}", {
-          term,
-        }),
-        gt(
-          "{term, select, mr {This branch does not have an open merge request.} cr {This branch does not have an open change request.} other {This branch does not have an open pull request.}}",
+        gt`${select(
           { term },
-        ),
+          {
+            mr: "No open MR",
+            cr: "No open change request",
+            other: "No open PR",
+          },
+        )}`,
+        gt`${select(
+          { term },
+          {
+            mr: "This branch does not have an open merge request.",
+            cr: "This branch does not have an open change request.",
+            other: "This branch does not have an open pull request.",
+          },
+        )}`,
       );
       return;
     }
     if (!(await openPullRequest(prUrl))) {
       Dialog.alert(
-        gt(
-          "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
+        gt`${select(
           { term },
-        ),
-        gt(
-          "{term, select, mr {The merge request could not be opened.} cr {The change request could not be opened.} other {The pull request could not be opened.}}",
+          {
+            mr: "Unable to open MR",
+            cr: "Unable to open change request",
+            other: "Unable to open PR",
+          },
+        )}`,
+        gt`${select(
           { term },
-        ),
+          {
+            mr: "The merge request could not be opened.",
+            cr: "The change request could not be opened.",
+            other: "The pull request could not be opened.",
+          },
+        )}`,
       );
     }
   };
@@ -290,26 +314,58 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       return undefined;
     }
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
-      const fileCount = status.workingTree?.files.length ?? 0;
-      return gt("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-        count: fileCount,
-      });
+      const fileCount = status.workingTree?.fileCount ?? status.workingTree?.files.length ?? 0;
+      return gt`${plural(
+        { count: fileCount },
+        {
+          one: part`${{ count: fileCount }} file changed`,
+          other: part`${{ count: fileCount }} files changed`,
+        },
+      )}`;
     }
     if (item.dialogAction === "push" && (status.aheadCount ?? 0) > 0) {
       const ahead = status.aheadCount ?? 0;
-      return gt("{count, plural, one {{count} commit ahead} other {{count} commits ahead}}", {
-        count: ahead,
-      });
+      return gt`${plural(
+        { count: ahead },
+        {
+          one: part`${{ count: ahead }} commit ahead`,
+          other: part`${{ count: ahead }} commits ahead`,
+        },
+      )}`;
     }
     if (item.kind === "open_pr" && status.pr?.number != null) {
-      return gt(
-        "{term, select, mr {MR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} cr {change request #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} other {PR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}}}",
+      return gt`${select(
+        { term },
         {
-          term,
-          number: status.pr.number,
-          state: status.pr.state ?? "open",
+          mr: part`MR #${{ number: status.pr.number }} ${select(
+            { state: status.pr.state ?? "open" },
+            {
+              open: "open",
+              closed: "closed",
+              merged: "merged",
+              other: part`${{ state: status.pr.state ?? "open" }}`,
+            },
+          )}`,
+          cr: part`change request #${{ number: status.pr.number }} ${select(
+            { state: status.pr.state ?? "open" },
+            {
+              open: "open",
+              closed: "closed",
+              merged: "merged",
+              other: part`${{ state: status.pr.state ?? "open" }}`,
+            },
+          )}`,
+          other: part`PR #${{ number: status.pr.number }} ${select(
+            { state: status.pr.state ?? "open" },
+            {
+              open: "open",
+              closed: "closed",
+              merged: "merged",
+              other: part`${{ state: status.pr.state ?? "open" }}`,
+            },
+          )}`,
         },
-      );
+      )}`;
     }
     return undefined;
   };
@@ -370,14 +426,17 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           {behindCount > 0 ? (
             <ListRow
               icon="arrow.down.circle"
-              label={gt("Pull latest")}
+              label={gt`Pull latest`}
               description={
                 canWriteSourceControl
-                  ? gt(
-                      "{count, plural, one {{count} commit behind upstream} other {{count} commits behind upstream}}",
+                  ? gt`${plural(
                       { count: behindCount },
-                    )
-                  : gt("This connection cannot change source control.")
+                      {
+                        one: part`${{ count: behindCount }} commit behind upstream`,
+                        other: part`${{ count: behindCount }} commits behind upstream`,
+                      },
+                    )}`
+                  : gt`This connection cannot change source control.`
               }
               disabled={!canWriteSourceControl || busy || !isRepo}
               onPress={() => void gitActions.onPullSelectedThreadBranch()}
@@ -405,11 +464,11 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
             <>
               <ListRow
                 icon="text.bubble"
-                label={gt("Review changes")}
+                label={gt`Review changes`}
                 description={
                   trackedRepositoryCount > 0
-                    ? gt("Inspect turn diffs")
-                    : gt("Inspect changes, uncommitted edits, and turn diffs")
+                    ? gt`Inspect turn diffs`
+                    : gt`Inspect changes, uncommitted edits, and turn diffs`
                 }
                 disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
                 onPress={() => {
@@ -425,11 +484,11 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               />
               <ListRow
                 icon="point.topleft.down.curvedto.point.bottomright.up"
-                label={gt("Branches & worktrees")}
+                label={gt`Branches & worktrees`}
                 description={
                   canChangeThreadBranch
-                    ? gt("Switch branch, create branch, or move to a worktree")
-                    : gt("View branches and worktrees")
+                    ? gt`Switch branch, create branch, or move to a worktree`
+                    : gt`View branches and worktrees`
                 }
                 disabled={busy || !isRepo}
                 onPress={() =>
@@ -444,14 +503,22 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               {linkedPrActions.canLink ? (
                 <ListRow
                   icon="link"
-                  label={gt(
-                    "{term, select, mr {Link merge request} cr {Link change request} other {Link pull request}}",
+                  label={gt`${select(
                     { term: changeRequestTermKind(linkedPrActions.terminology) },
-                  )}
-                  description={gt(
-                    "{term, select, mr {Attach a merge request by URL or number} cr {Attach a change request by URL or number} other {Attach a pull request by URL or number}}",
+                    {
+                      mr: "Link merge request",
+                      cr: "Link change request",
+                      other: "Link pull request",
+                    },
+                  )}`}
+                  description={gt`${select(
                     { term: changeRequestTermKind(linkedPrActions.terminology) },
-                  )}
+                    {
+                      mr: "Attach a merge request by URL or number",
+                      cr: "Attach a change request by URL or number",
+                      other: "Attach a pull request by URL or number",
+                    },
+                  )}`}
                   onPress={linkedPrActions.promptLink}
                 />
               ) : null}
@@ -459,8 +526,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           ) : isPinnedRepository ? (
             <ListRow
               icon="pin.slash"
-              label={gt("Remove from this thread")}
-              description={gt("The repository stays tracked by the project")}
+              label={gt`Remove from this thread`}
+              description={gt`The repository stays tracked by the project`}
               disabled={busy}
               onPress={() => {
                 unpinRepositoryFromThread(threadRef, repository.key);
@@ -472,7 +539,16 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       ) : null}
 
       {repository === undefined && linkedPrLines.length > 0 ? (
-        <ListSection title={gt("Linked {terms}", { terms: linkedPrActions.terminology.plural })}>
+        <ListSection
+          title={gt`${select(
+            { term: changeRequestTermKind(linkedPrActions.terminology) },
+            {
+              mr: "Linked merge requests",
+              cr: "Linked change requests",
+              other: "Linked pull requests",
+            },
+          )}`}
+        >
           {linkedPrLines.map((line, index) => (
             <LinkedPullRequestRow
               key={linkedPullRequestKey(line)}
@@ -487,7 +563,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       ) : null}
 
       {currentWorktreePath ? (
-        <ListSection title={gt("Worktree")}>
+        <ListSection title={gt`Worktree`}>
           <Text selectable textRole="footnote" className="p-4 text-foreground-muted">
             {currentWorktreePath}
           </Text>
@@ -497,7 +573,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   );
 
   const refresh = {
-    accessibilityLabel: gt("Refresh repository status"),
+    accessibilityLabel: gt`Refresh repository status`,
     disabled: busy || isRefreshing,
     onPress: () => void handleRefresh(),
   };
