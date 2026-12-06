@@ -56,7 +56,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
-import { buildModelOptions } from "../modelPicker/modelOptions.ts";
+import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
@@ -501,11 +501,7 @@ function ScheduledTaskEditor(props: {
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
   const modelOptions = buildModelOptions(config, shownSelection, draft.projectId);
   const modelLabel =
-    modelOptions.find(
-      (option) =>
-        option.selection.instanceId === shownSelection?.instanceId &&
-        option.selection.model === shownSelection?.model,
-    )?.label ??
+    findModelOption(config, modelOptions, shownSelection)?.label ??
     shownSelection?.model ??
     (modelOptions.length > 0 ? m(msg("Choose model")) : m(msg("No models available")));
 
