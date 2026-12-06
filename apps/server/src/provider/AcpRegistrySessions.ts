@@ -35,7 +35,7 @@ interface NativeSessionKey {
   readonly sessionId: string;
 }
 
-export const importedThreadId = (input: NativeSessionKey) =>
+const importedThreadId = (input: NativeSessionKey) =>
   IdAllocator.deriveThreadFromProviderThread({
     driver: input.driver,
     providerInstanceId: input.instanceId,
@@ -53,9 +53,6 @@ export class AcpRegistrySessions extends Context.Service<
       },
       AcpRegistryOperationError
     >;
-    readonly findOwner: (
-      input: NativeSessionKey,
-    ) => Effect.Effect<ThreadId | null, AcpRegistryOperationError>;
     readonly getOwnership: (
       input: AcpRegistrySessionOwnerInput,
       driver?: ProviderDriverKind,
@@ -106,31 +103,42 @@ const make = Effect.gen(function* () {
     return rows[0] ? ThreadId.make(rows[0].thread_id) : null;
   });
 
-  const getOwnership = Effect.fn("AcpRegistrySessions.getOwnership")(function* (
-    input: AcpRegistrySessionOwnerInput,
-    driver?: ProviderDriverKind,
+  const resolveLocalThread = Effect.fn("AcpRegistrySessions.resolveLocalThread")(function* (
+    key: NativeSessionKey,
   ) {
-    const key = {
-      ...input,
-      driver: driver ?? (yield* sessionManager(input.instanceId)).instance.driverKind,
-    };
-    const threadId = (yield* findOwner(key)) ?? importedThreadId(key);
+    const owner = yield* findOwner(key);
+    const threadId = owner ?? importedThreadId(key);
     const thread = yield* threadManagement.getThreadShell(threadId).pipe(
       Effect.mapError(
         (cause) =>
           new AcpRegistryOperationError({
             reason: "session_import_failed",
-            message: "Could not inspect existing imported ACP sessions.",
+            message: "Could not inspect the imported ACP session mapping.",
             cause,
           }),
       ),
     );
-    if (thread === null) return { importedThreadId: null };
-    const pending = AgentSessionImporter.isNativeHistoryPending({
-      historyOrigin: thread.historyOrigin,
-      hasRun: thread.latestRunId !== null,
+    const historyPending =
+      thread !== null &&
+      AgentSessionImporter.isNativeHistoryPending({
+        historyOrigin: thread.historyOrigin,
+        hasRun: thread.latestRunId !== null,
+      });
+    return { owner, threadId, thread, historyPending };
+  });
+
+  const getOwnership = Effect.fn("AcpRegistrySessions.getOwnership")(function* (
+    input: AcpRegistrySessionOwnerInput,
+    driver?: ProviderDriverKind,
+  ) {
+    const { thread, threadId, historyPending } = yield* resolveLocalThread({
+      ...input,
+      driver: driver ?? (yield* sessionManager(input.instanceId)).instance.driverKind,
     });
-    return { importedThreadId: threadId, ...(pending ? { nativeHistoryPending: true } : {}) };
+    return {
+      importedThreadId: thread === null ? null : threadId,
+      ...(historyPending ? { nativeHistoryPending: true } : {}),
+    };
   });
 
   const project = Effect.fn("AcpRegistrySessions.project")(function* (projectId: ProjectId) {
@@ -193,27 +201,17 @@ const make = Effect.gen(function* () {
       instanceId: input.instanceId,
       sessionId: input.sessionId,
     };
-    const owner = yield* findOwner(sessionKey);
-    const threadId = owner ?? importedThreadId(sessionKey);
-    const existing = yield* threadManagement.getThreadShell(threadId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new AcpRegistryOperationError({
-            reason: "session_import_failed",
-            message: "Could not inspect the imported ACP session mapping.",
-            cause,
-          }),
-      ),
-    );
+    const {
+      owner,
+      threadId,
+      thread: existing,
+      historyPending,
+    } = yield* resolveLocalThread(sessionKey);
     if (existing !== null) {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
         return { threadId, imported: false } as const;
-      const repairing = AgentSessionImporter.isNativeHistoryPending({
-        historyOrigin: existing.historyOrigin,
-        hasRun: existing.latestRunId !== null,
-      });
-      if (!repairing) return { threadId, imported: false } as const;
+      if (!historyPending) return { threadId, imported: false } as const;
       yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
         Effect.mapError(
           (cause) =>
@@ -302,7 +300,6 @@ const make = Effect.gen(function* () {
   return AcpRegistrySessions.of({
     project,
     sessionManager,
-    findOwner,
     getOwnership,
     importSession,
   });

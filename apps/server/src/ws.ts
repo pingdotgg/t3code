@@ -1804,25 +1804,19 @@ export const layerWsRpc = (
                 message: "The ACP agent does not advertise session deletion.",
               });
             }
-            const idInput = {
-              driver: instance.driverKind,
-              instanceId: input.instanceId,
-              sessionId: input.sessionId,
-            };
-            const threadId =
-              (yield* acpRegistrySessions.findOwner(idInput)) ??
-              AcpRegistrySessions.importedThreadId(idInput);
-            const importedThread = yield* threadManagement.getThreadShell(threadId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryOperationError({
-                    reason: "session_delete_failed",
-                    message: "Could not inspect the imported ACP session mapping.",
-                    cause,
-                  }),
-              ),
-            );
-            if (importedThread !== null) {
+            const ownership = yield* acpRegistrySessions
+              .getOwnership(input, instance.driverKind)
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AcpRegistryOperationError({
+                      reason: "session_delete_failed",
+                      message: "Could not inspect the imported ACP session mapping.",
+                      cause,
+                    }),
+                ),
+              );
+            if (ownership.importedThreadId !== null) {
               return yield* new AcpRegistryOperationError({
                 reason: "session_delete_failed",
                 message: "Delete the imported T3 thread before deleting its native ACP session.",
