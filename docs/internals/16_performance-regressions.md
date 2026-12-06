@@ -53,8 +53,9 @@ Core wire invariants:
   fetch full data on demand).
 - **Live command output bypasses orchestration events.** Adapters stream raw command output to
   [`CommandOutputHub`](../../apps/server/src/orchestration-v2/CommandOutputHub.ts) ahead of event
-  ingestion, and clients subscribe only while a command row is expanded. Never route output deltas
-  through `turn_item.updated`—a busy command would flood the event store and stall every thread.
+  ingestion, and clients subscribe only while a command row is expanded or its background work is
+  shown. Never route output deltas through `turn_item.updated`—a busy command would flood the event
+  store and stall every thread.
 - **Incremental shell sync.** Initial shells send active navigation rows only (omitting archived
   rows, idle subagents, and older settled threads), and resumes send deltas rather than full
   snapshots.
