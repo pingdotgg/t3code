@@ -32,6 +32,8 @@ import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 // Subscribe to every environment's themes; primary can change without reconnecting or updating the subscription.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  keybindingsOverridesOnly: true,
+  sparseSettings: true,
   environmentThemes: true,
   usageLimitSources: true,
   hostPressure: true,
