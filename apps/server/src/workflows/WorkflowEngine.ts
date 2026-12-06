@@ -303,16 +303,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   // hand-off in flight, and a run being cancelled or ended since its row was read is not handed
   // over. Checked and marked with no yield between, as `cancelRun` marks and checks.
   const handOver = <E, R>(runId: string, execute: Effect.Effect<unknown, E, R>) =>
-    Effect.suspend(() => {
+    Effect.uninterruptibleMask((restore) => {
       if (cancelling.has(runId) || handingOver.has(runId)) return Effect.succeed(false);
       const handedOver = Deferred.makeUnsafe<void>();
       handingOver.set(runId, handedOver);
-      return Effect.gen(function* () {
-        const now = yield* store.run(runId);
-        if (now === undefined || now.ended_at !== null) return false;
-        yield* execute;
-        return true;
-      }).pipe(
+      return restore(
+        Effect.gen(function* () {
+          const now = yield* store.run(runId);
+          if (now === undefined || now.ended_at !== null) return false;
+          yield* execute;
+          return true;
+        }),
+      ).pipe(
         Effect.ensuring(
           Effect.suspend(() => {
             handingOver.delete(runId);
