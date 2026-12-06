@@ -23704,7 +23704,6 @@
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
-  "48fd5559566d388a": "Odrzuć powiadomienie",
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
   "c153f5c952ec25fd": [
     [
@@ -25724,21 +25723,5 @@
   "1b308e4857934eaf": "Niepowodzenie",
   "e7e4a4d89b62114b": "Przerwano",
   "5a6dccf26aa79b2b": "Anulowano",
-  "785964287bb2bb17": ["Powtórzono ", ["count"], " razy"],
-  "7de5e681d2cb7dc4": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " komputery"],
-        "many": [["count"], " komputerów"],
-        "one": [["count"], " komputer"],
-        "other": [["count"], " komputera"]
-      }
-    ]
-  ],
-  "7d8b2932ec87f090": "Wysokie użycie pamięci",
-  "676ccd5d97f3bdfc": "Mało miejsca na dysku",
-  "7dc250688f771cd6": "Wysokie obciążenie",
-  "e9257be85e7c50a6": "Obciążenie systemu"
+  "785964287bb2bb17": ["Powtórzono ", ["count"], " razy"]
 }

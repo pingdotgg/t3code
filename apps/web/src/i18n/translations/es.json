@@ -22161,7 +22161,6 @@
   "975137f883225ea8": "Solo se pueden añadir carpetas como proyectos",
   "b1334089f58d4000": "Suelta archivos en un hilo para adjuntarlos.",
   "ba96aa0a018ba351": "Suelta carpetas para añadir proyectos",
-  "48fd5559566d388a": "Descartar aviso",
   "8331636ba4228be0": [["agent"], " (compartido)"],
   "c153f5c952ec25fd": [["count"], " máquinas necesitan atención"],
   "3525064e6cf55976": ["La memoria está ralentizando los agentes en ", ["count"], " máquinas"],
@@ -24046,19 +24045,5 @@
   "1b308e4857934eaf": "Falló",
   "e7e4a4d89b62114b": "Interrumpido",
   "5a6dccf26aa79b2b": "Cancelado",
-  "785964287bb2bb17": ["Repetido ", ["count"], " veces"],
-  "7de5e681d2cb7dc4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " máquina"],
-        "other": [["count"], " máquinas"]
-      }
-    ]
-  ],
-  "7d8b2932ec87f090": "Memoria alta",
-  "676ccd5d97f3bdfc": "Poco espacio en disco",
-  "7dc250688f771cd6": "Carga alta",
-  "e9257be85e7c50a6": "Presión del sistema"
+  "785964287bb2bb17": ["Repetido ", ["count"], " veces"]
 }

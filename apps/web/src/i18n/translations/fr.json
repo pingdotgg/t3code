@@ -22251,7 +22251,6 @@
   "975137f883225ea8": "Seuls des dossiers peuvent être ajoutés comme projets",
   "b1334089f58d4000": "Déposez des fichiers sur un fil pour les joindre.",
   "ba96aa0a018ba351": "Déposez des dossiers pour ajouter des projets",
-  "48fd5559566d388a": "Masquer l’avis",
   "8331636ba4228be0": [["agent"], " (partagé)"],
   "c153f5c952ec25fd": [["count"], " machines demandent votre attention"],
   "3525064e6cf55976": ["La mémoire ralentit les agents sur ", ["count"], " machines"],
@@ -24133,19 +24132,5 @@
   "1b308e4857934eaf": "Échec",
   "e7e4a4d89b62114b": "Interrompu",
   "5a6dccf26aa79b2b": "Annulé",
-  "785964287bb2bb17": ["Répété ", ["count"], " fois"],
-  "7de5e681d2cb7dc4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine"],
-        "other": [["count"], " machines"]
-      }
-    ]
-  ],
-  "7d8b2932ec87f090": "Mémoire élevée",
-  "676ccd5d97f3bdfc": "Espace disque faible",
-  "7dc250688f771cd6": "Charge élevée",
-  "e9257be85e7c50a6": "Pression système"
+  "785964287bb2bb17": ["Répété ", ["count"], " fois"]
 }

@@ -21842,7 +21842,6 @@
   "975137f883225ea8": "Only folders can be added as projects",
   "b1334089f58d4000": "Drop files on a thread to attach them.",
   "ba96aa0a018ba351": "Drop folders to add projects",
-  "48fd5559566d388a": "Dismiss notice",
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c153f5c952ec25fd": [["count"], " machines need attention"],
   "3525064e6cf55976": ["Memory is slowing agents on ", ["count"], " machines"],
@@ -23697,19 +23696,5 @@
   "1b308e4857934eaf": "Failed",
   "e7e4a4d89b62114b": "Interrupted",
   "5a6dccf26aa79b2b": "Cancelled",
-  "785964287bb2bb17": ["Repeated ", ["count"], " times"],
-  "7de5e681d2cb7dc4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine"],
-        "other": [["count"], " machines"]
-      }
-    ]
-  ],
-  "7d8b2932ec87f090": "High memory",
-  "676ccd5d97f3bdfc": "Low disk space",
-  "7dc250688f771cd6": "High load",
-  "e9257be85e7c50a6": "System pressure"
+  "785964287bb2bb17": ["Repeated ", ["count"], " times"]
 }

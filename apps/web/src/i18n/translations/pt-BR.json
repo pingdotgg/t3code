@@ -22135,7 +22135,6 @@
   "975137f883225ea8": "Só pastas podem ser adicionadas como projetos",
   "b1334089f58d4000": "Solte arquivos em uma thread para anexá-los.",
   "ba96aa0a018ba351": "Solte pastas para adicionar projetos",
-  "48fd5559566d388a": "Dispensar aviso",
   "8331636ba4228be0": [["agent"], " (compartilhado)"],
   "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
   "3525064e6cf55976": ["A memória está deixando os agentes lentos em ", ["count"], " máquinas"],
@@ -24010,19 +24009,5 @@
   "1b308e4857934eaf": "Falhou",
   "e7e4a4d89b62114b": "Interrompido",
   "5a6dccf26aa79b2b": "Cancelado",
-  "785964287bb2bb17": ["Repetido ", ["count"], " vezes"],
-  "7de5e681d2cb7dc4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " máquina"],
-        "other": [["count"], " máquinas"]
-      }
-    ]
-  ],
-  "7d8b2932ec87f090": "Memória alta",
-  "676ccd5d97f3bdfc": "Pouco espaço em disco",
-  "7dc250688f771cd6": "Carga alta",
-  "e9257be85e7c50a6": "Pressão do sistema"
+  "785964287bb2bb17": ["Repetido ", ["count"], " vezes"]
 }

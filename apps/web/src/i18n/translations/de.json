@@ -22234,7 +22234,6 @@
   "975137f883225ea8": "Nur Ordner können als Projekte hinzugefügt werden",
   "b1334089f58d4000": "Lege Dateien auf einem Thread ab, um sie anzuhängen.",
   "ba96aa0a018ba351": "Ordner ablegen, um Projekte hinzuzufügen",
-  "48fd5559566d388a": "Hinweis ausblenden",
   "8331636ba4228be0": [["agent"], " (geteilt)"],
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
   "3525064e6cf55976": ["Arbeitsspeicher bremst Agents auf ", ["count"], " Rechnern aus"],
@@ -24112,19 +24111,5 @@
   "1b308e4857934eaf": "Fehlgeschlagen",
   "e7e4a4d89b62114b": "Unterbrochen",
   "5a6dccf26aa79b2b": "Abgebrochen",
-  "785964287bb2bb17": [["count"], " Mal wiederholt"],
-  "7de5e681d2cb7dc4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Rechner"],
-        "other": [["count"], " Rechner"]
-      }
-    ]
-  ],
-  "7d8b2932ec87f090": "Hohe Speicherauslastung",
-  "676ccd5d97f3bdfc": "Wenig Speicherplatz",
-  "7dc250688f771cd6": "Hohe Auslastung",
-  "e9257be85e7c50a6": "Systembelastung"
+  "785964287bb2bb17": [["count"], " Mal wiederholt"]
 }
