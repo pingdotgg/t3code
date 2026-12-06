@@ -10,7 +10,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-const MAX_DELTA_INTERVAL_MS = 30_000;
+export const MAX_DELTA_INTERVAL_MS = 30_000;
 const ELECTRON_IDENTITY_TOLERANCE_MS = 2_000;
 const SCRIPT_RUNTIME = /^(?:node|bun|deno)(?:\.exe)?$/;
 const PROVIDER_GROUPS = [
