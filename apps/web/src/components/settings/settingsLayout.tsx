@@ -364,7 +364,8 @@ export function SettingsRow({
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
   // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [...settingKeys, ...managedPaths];
+  // Rows that edit only part of a setting name those parts, so a lock on a sibling part passes.
+  const lockablePaths = managedPaths.length > 0 ? managedPaths : settingKeys;
   const managedBy =
     lockablePaths.length === 0
       ? undefined
