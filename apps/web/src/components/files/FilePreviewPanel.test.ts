@@ -153,6 +153,30 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows display(Markdown(...)) output as saved by IPython, not its object label", () => {
+    // IPython saves this bundle for `display(Markdown("**md**"))`.
+    const bundle = {
+      "text/markdown": ["**md**"],
+      "text/plain": ["<IPython.core.display.Markdown object>"],
+    };
+    const result = openNotebook(
+      bytes(
+        JSON.stringify({
+          nbformat: 4,
+          metadata: {},
+          cells: [
+            {
+              cell_type: "code",
+              source: 'display(Markdown("**md**"))',
+              outputs: [{ output_type: "display_data", data: bundle, metadata: {} }],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ cells: [{ outputs: [{ kind: "text", text: "**md**" }] }] });
+  });
+
   it("reads saved notebook cells and preferred outputs without executing code", () => {
     const result = openNotebook(
       bytes(
