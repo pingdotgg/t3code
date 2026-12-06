@@ -31,9 +31,9 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
+import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request, requestInSession } from "../rpc/client.ts";
@@ -478,10 +478,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (confirmGitLabState && input.tracker === "gitlab") owe(registry, atom);
         registry.refresh(atom);
       });
-  const linkedThreadSignals = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-    label: "environment-data:issues:linked-thread-refreshes",
-    tag: WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
-  });
+  const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
@@ -513,7 +510,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       label: "environment-data:issues:linked-threads",
       tag: WS_METHODS.issuesLinkedThreads,
       staleTimeMs: 0,
-      refreshTrigger: ({ environmentId }) => linkedThreadSignals({ environmentId, input: {} }),
+      refreshTrigger: ({ environmentId }) => linkedThreadSignals(environmentId),
     }),
     list,
     refreshList(
