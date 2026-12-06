@@ -1013,7 +1013,10 @@ export const make = Effect.gen(function* () {
       }
       if (command.value.type === "wanted") {
         const { threadId, tabId } = command.value;
-        if (!tabs.has(keyOf(command.value))) runFork(PubSub.publish(wanted, { threadId, tabId }));
+        if (tabs.has(keyOf(command.value))) return;
+        runFork(PubSub.publish(wanted, { threadId, tabId }));
+        // Starts the idle countdown in case the tab never attaches.
+        publishHostedTabs();
         return;
       }
       const tab = tabs.get(keyOf(command.value));

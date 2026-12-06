@@ -363,7 +363,7 @@ describe("DesktopBrowserHost", () => {
       yield* Effect.yieldNow;
 
       expect(wanted).toEqual([key.tabId]);
-      expect(counts).toEqual([1, 0]);
+      expect(counts).toEqual([0, 1, 0]);
     }),
   );
 
