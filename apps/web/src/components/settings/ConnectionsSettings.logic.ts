@@ -415,6 +415,29 @@ export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean 
   return endpoint.id.startsWith("tailscale-magicdns:");
 }
 
+/**
+ * Desktop checks its Serve URL only when Settings loads, often before Tailscale has issued the
+ * certificate. The server keeps checking and reports the URL once it answers as this backend.
+ */
+export function withServedTailscaleEndpoint(
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+  directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined,
+): ReadonlyArray<AdvertisedEndpoint> {
+  const withoutSlash = (url: string) => url.replace(/\/+$/, "");
+  const served = new Set((directEndpoints ?? []).map((direct) => withoutSlash(direct.httpBaseUrl)));
+  return endpoints.map((endpoint) =>
+    isTailscaleHttpsEndpoint(endpoint) &&
+    endpoint.status !== "available" &&
+    served.has(withoutSlash(endpoint.httpBaseUrl))
+      ? {
+          ...endpoint,
+          status: "available",
+          compatibility: { ...endpoint.compatibility, hostedHttpsApp: "compatible" },
+        }
+      : endpoint,
+  );
+}
+
 export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {
   if (endpoint.id.startsWith("desktop-loopback:")) {
     return "desktop-core:loopback:http";

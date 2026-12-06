@@ -1,9 +1,12 @@
+import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isServerNetworkAccessible,
   resolveCurrentOriginPairingUrl,
+  selectPairingEndpoint,
   selectQrEndpointOption,
   togglePairingScopeSelection,
+  withServedTailscaleEndpoint,
 } from "./ConnectionsSettings.logic";
 
 describe("togglePairingScopeSelection", () => {
@@ -83,5 +86,27 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: "loopback-browser", directEndpoints: served, expected: true },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("withServedTailscaleEndpoint", () => {
+  const endpoint = createAdvertisedEndpoint({
+    id: "tailscale-magicdns:https://host.example.ts.net/",
+    label: "Tailscale HTTPS",
+    provider: { id: "tailscale", label: "Tailscale", kind: "private-network", isAddon: true },
+    httpBaseUrl: "https://host.example.ts.net/",
+    reachability: "private-network",
+    hostedHttpsCompatibility: "requires-configuration",
+    source: "desktop-addon",
+    status: "unavailable",
+  });
+  const served = [{ kind: "tailnet", httpBaseUrl: "https://host.example.ts.net/" }] as const;
+
+  it("marks Serve usable once the server reports it answering after the desktop checked", () => {
+    expect(withServedTailscaleEndpoint([endpoint], [])).toEqual([endpoint]);
+    const endpoints = withServedTailscaleEndpoint([endpoint], served);
+    expect(endpoints[0]?.status).toBe("available");
+    expect(endpoints[0]?.compatibility.hostedHttpsApp).toBe("compatible");
+    expect(selectPairingEndpoint(endpoints)).toBe(endpoints[0]);
   });
 });
