@@ -226,6 +226,9 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { boardWaitingCount } from "@t3tools/client-runtime/context-agent-board-presentation";
+import { useGoalBoard } from "./contextAgent/goalBoardTarget";
+import { ThreadCardAgentsRow } from "./contextAgent/ThreadCardAgentsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -754,6 +757,20 @@ function ThreadDetailBody(
       );
     }
   };
+  // Only a context-agent Goal has a board, with card agents and what it waits on.
+  const goalBoardTarget =
+    !props.draftMode &&
+    props.serverConfig?.providers.find(
+      (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+    )?.driver === "contextAgent"
+      ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
+      : null;
+  const goalBoardWaiting = boardWaitingCount(useGoalBoard(goalBoardTarget).data);
+  const openGoalBoard = () => {
+    if (goalBoardTarget === null) return;
+    Keyboard.dismiss();
+    navigation.navigate("ContextAgentBoard", goalBoardTarget);
+  };
   const [goalCommandPending, setGoalCommandPending] = useState(false);
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
@@ -940,11 +957,29 @@ function ThreadDetailBody(
                 : []),
               goalAction(gt("Clear"), gt("Clear goal"), "/goal clear"),
             ];
+      const boardActions: ReadonlyArray<FloatingStatusAction> =
+        goalBoardTarget === null
+          ? []
+          : [
+              {
+                label:
+                  goalBoardWaiting === 0
+                    ? gt("Board", { $context: "opens a context-agent Goal's board" })
+                    : gt("Board · {count} waiting", {
+                        count: goalBoardWaiting,
+                        $context:
+                          "opens a context-agent Goal's board; how many things it asks a person about",
+                      }),
+                accessibilityLabel: gt("Open the Goal board"),
+                disabled: false,
+                onPress: openGoalBoard,
+              },
+            ];
       return {
         kind: "goal",
         label: goal.title,
         accessibilityLabel: `${goal.title}: ${goal.objective}`,
-        actions: goalActions,
+        actions: [...boardActions, ...goalActions],
       };
     }
     if (extensionStatus !== null && contentPresentationKind === "ready") {
@@ -1797,6 +1832,7 @@ function ThreadDetailBody(
                         threadId={props.selectedThread.id}
                       />
                     )}
+                    {goalBoardTarget === null ? null : <ThreadCardAgentsRow {...goalBoardTarget} />}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback
                         key={submission.id}
