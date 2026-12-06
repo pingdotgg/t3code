@@ -12858,5 +12858,61 @@
       "v": "v"
     },
     "% 已用"
+  ],
+  "38d68ba0b865e92e": ["分段 ", ["index"], "，", ["account"], "，已用 ", ["used"], "%"],
+  "97ae0f5d60afd341": [
+    "分段 ",
+    ["index"],
+    "，",
+    ["account"],
+    "，已用 ",
+    ["used"],
+    "%，窗口剩余 ",
+    ["timeLeft"],
+    "%"
+  ],
+  "9bf9b364249a5911": [
+    "分段 ",
+    ["index"],
+    "，",
+    ["account"],
+    "，已用 ",
+    ["used"],
+    "%，",
+    ["resetsIn"],
+    "，",
+    [
+      "credits",
+      "plural",
+      {
+        "other": ["已存有 ", ["credits"], " 个重置额度"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "分段 ",
+    ["index"],
+    "，",
+    ["account"],
+    "，已用 ",
+    ["used"],
+    "%，",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "分段 ",
+    ["index"],
+    "，",
+    ["account"],
+    "，已用 ",
+    ["used"],
+    "%，",
+    [
+      "credits",
+      "plural",
+      {
+        "other": ["已存有 ", ["credits"], " 个重置额度"]
+      }
+    ]
   ]
 }

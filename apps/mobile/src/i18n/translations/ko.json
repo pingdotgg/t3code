@@ -13165,5 +13165,61 @@
       "v": "v"
     },
     "% 사용"
+  ],
+  "38d68ba0b865e92e": ["구간 ", ["index"], ", ", ["account"], ", ", ["used"], "% 사용"],
+  "97ae0f5d60afd341": [
+    "구간 ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% 사용, 기간 ",
+    ["timeLeft"],
+    "% 남음"
+  ],
+  "9bf9b364249a5911": [
+    "구간 ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% 사용, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "other": ["적립된 초기화 크레딧 ", ["credits"], "개"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "구간 ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% 사용, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "구간 ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% 사용, ",
+    [
+      "credits",
+      "plural",
+      {
+        "other": ["적립된 초기화 크레딧 ", ["credits"], "개"]
+      }
+    ]
   ]
 }

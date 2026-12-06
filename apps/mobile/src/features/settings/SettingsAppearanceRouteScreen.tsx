@@ -44,7 +44,8 @@ export function SettingsAppearanceRouteScreen() {
           <SettingsSwitchRow
             label={gt`Show usage consumed`}
             subtitle={gt`Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.`}
-            value={showUsed}
+            disabled={showUsed === null}
+            value={showUsed === true}
             onValueChange={(value) => void savePreferences({ usageLimitsShowUsed: value })}
           />
           <SettingsRow icon="text.alignleft" label={gt`Thread rows`} target="SettingsThreadRows" />
