@@ -1,4 +1,6 @@
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { isImportedNativeBinding } from "@t3tools/provider-core/server/IdAllocator";
+import type { ProviderThreadId, ThreadId, ProviderDriverKind } from "@t3tools/contracts";
 import { ProviderCredentialError } from "@t3tools/provider-core/server/errors";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -50,8 +52,15 @@ export const layer = Layer.effect(
                 const ids = viewers.value.viewedThreadIds();
                 if (!ids.length) return [];
                 const sql = database.value;
-                return yield* sql<{ readonly nativeId: string; readonly cwd: string }>`
+                const rows = yield* sql<{
+                  readonly nativeId: string;
+                  readonly cwd: string;
+                  readonly threadId: ThreadId;
+                  readonly bindingId: ProviderThreadId;
+                  readonly driver: ProviderDriverKind;
+                }>`
           SELECT json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') AS nativeId,
+            thread.thread_id AS threadId, binding.provider_thread_id AS bindingId, json_extract(binding.payload_json,'$.driver') AS driver,
             coalesce(json_extract(thread.payload_json,'$.worktreePath'), project.workspace_root) AS cwd
           FROM orchestration_v2_projection_threads AS thread
           JOIN orchestration_v2_projection_provider_threads AS binding ON binding.provider_thread_id = thread.active_provider_thread_id
@@ -60,6 +69,15 @@ export const layer = Layer.effect(
             AND binding.provider_instance_id = ${instanceId} AND nativeId IS NOT NULL
             AND json_extract(thread.payload_json,'$.historyOrigin') = 'v1_import'
         `.pipe(Effect.orElseSucceed(() => []));
+                return rows.filter((row) =>
+                  isImportedNativeBinding(
+                    row.bindingId,
+                    row.threadId,
+                    row.driver,
+                    instanceId,
+                    row.nativeId,
+                  ),
+                );
               },
             ),
           }

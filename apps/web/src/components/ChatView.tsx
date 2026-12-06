@@ -139,10 +139,7 @@ import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/mod
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
-import {
-  disconnectedSessionMessage,
-  orchestrationV2WorktreePending,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
@@ -4154,7 +4151,7 @@ export default function ChatView(props: ChatViewProps) {
                                     : isProviderSessionDisconnected(
                                           activeThreadShell?.runtime ?? null,
                                         )
-                                      ? disconnectedSessionMessage
+                                      ? gt`Reconnect`
                                       : ((missingWorkspace && !queuedRunEdit.isEditing
                                           ? gt`Workspace folder missing`
                                           : null) ??

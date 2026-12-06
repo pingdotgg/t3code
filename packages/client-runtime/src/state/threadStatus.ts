@@ -38,9 +38,7 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function isProviderSessionDisconnected(runtime: EnvironmentThreadShell["runtime"]): boolean {
-  return (
-    runtime?.status === "failed" && runtime.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
-  );
+  return runtime?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE;
 }
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {

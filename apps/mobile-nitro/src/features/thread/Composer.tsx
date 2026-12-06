@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
@@ -598,6 +599,10 @@ export function Composer(props: {
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const operateDenied = connected && !canOperate;
+  const disconnected = useAtomValue(
+    environmentThreadShells.threadShellAtom(props.threadRef),
+    (shell) => isProviderSessionDisconnected(shell?.runtime ?? null),
+  );
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(composerKey);
@@ -650,6 +655,7 @@ export function Composer(props: {
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
+    !disconnected &&
     !modelUnavailable &&
     !capturing &&
     !transcribing &&
@@ -1426,9 +1432,11 @@ export function Composer(props: {
           </View>
         </View>
       </View>
-      {operateDenied ? (
+      {operateDenied || disconnected ? (
         <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          {m(msg("This connection cannot control this task. You can still edit your draft."))}
+          {disconnected
+            ? m(msg("Reconnect"))
+            : m(msg("This connection cannot control this task. You can still edit your draft."))}
         </Text>
       ) : null}
     </View>

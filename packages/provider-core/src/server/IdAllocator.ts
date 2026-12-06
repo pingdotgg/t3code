@@ -258,6 +258,24 @@ export function deriveReimportedProviderThread(
   return ProviderThreadId.make(joinId("provider-thread", "reimport", threadId, providerThreadId));
 }
 
+export function isImportedNativeBinding(
+  bindingId: ProviderThreadId,
+  threadId: ThreadId,
+  driver: ProviderDriverKind,
+  instanceId: ProviderInstanceId,
+  nativeId: string | null | undefined,
+) {
+  if (!nativeId) return false;
+  const importedId = deriveProviderThread({
+    driver,
+    providerInstanceId: instanceId,
+    nativeThreadId: nativeId,
+  });
+  return (
+    bindingId === importedId || bindingId === deriveReimportedProviderThread(importedId, threadId)
+  );
+}
+
 const randomId =
   <Id, Input>(input: {
     readonly kind: IdAllocatorV2Kind;

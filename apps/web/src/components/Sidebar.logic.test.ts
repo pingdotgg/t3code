@@ -250,9 +250,10 @@ describe("resolveThreadStatusPill", () => {
     const thread = {
       ...baseThread,
       pendingGuestMessageCount: 1,
+      hasPendingApprovals: true,
       runtime: {
         ...baseThread.runtime,
-        status: "failed" as const,
+        status: "waiting" as const,
         lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
       },
     };

@@ -870,12 +870,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     ) {
       const recovering = new Set(yield* confirmedAuthentication.recoverySessionIds);
       const viewed = (yield* host.viewedNativeSessions?.(instanceId) ?? Effect.succeed([])).filter(
-        (session) => !recovering.has(session.nativeId),
+        (session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId),
       );
       for (const session of viewed.slice(1)) {
-        yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(Effect.ignore);
+        const readable = yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(
+          Effect.orElseSucceed(() => false),
+        );
         if (
-          confirmedAuthentication.isSessionAccessDenied(session.nativeId) &&
+          (confirmedAuthentication.isSessionAccessDenied(session.nativeId) ||
+            (readable && recovering.has(session.nativeId))) &&
           Option.isSome(runtimeCoordinator)
         ) {
           yield* runtimeCoordinator.value.publishSessionAccessChange(instanceId, session.nativeId);
@@ -962,10 +965,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     if (error === undefined || isAcpSessionAccessDenied(error)) {
                       const deniedBefore =
                         confirmedAuthentication.isSessionAccessDenied(existingSessionId);
-                      yield* recordProbeRead(error === undefined);
+                      const readable = yield* recordProbeRead(error === undefined);
                       if (
-                        deniedBefore !==
-                          confirmedAuthentication.isSessionAccessDenied(existingSessionId) &&
+                        (deniedBefore !==
+                          confirmedAuthentication.isSessionAccessDenied(existingSessionId) ||
+                          (readable && recovering.has(existingSessionId))) &&
                         Option.isSome(runtimeCoordinator)
                       )
                         yield* runtimeCoordinator.value.publishSessionAccessChange(

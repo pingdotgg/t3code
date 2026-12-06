@@ -307,20 +307,6 @@ function withoutDeniedRuns(history: ReadonlyArray<OrchestrationV2TurnItem>) {
   return history.filter((item) => !denied.has(item.runId));
 }
 
-function isImportedNativeBinding(thread: OrchestrationV2ProviderThread, threadId: ThreadId) {
-  const nativeId = thread.nativeThreadRef?.nativeId;
-  if (!nativeId) return false;
-  const importedId = IdAllocator.deriveProviderThread({
-    driver: thread.driver,
-    providerInstanceId: thread.providerInstanceId,
-    nativeThreadId: nativeId,
-  });
-  return (
-    thread.id === importedId ||
-    thread.id === IdAllocator.deriveReimportedProviderThread(importedId, threadId)
-  );
-}
-
 // A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
 const ACP_CONNECTION_LOST_TAGS = [
   "AcpTransportError",
@@ -737,7 +723,13 @@ export const layer: Layer.Layer<
       const isUserImportedConversation =
         projection.thread.createdBy === "user" &&
         providerThread !== undefined &&
-        isImportedNativeBinding(providerThread, projection.thread.id);
+        IdAllocator.isImportedNativeBinding(
+          providerThread.id,
+          projection.thread.id,
+          providerThread.driver,
+          providerThread.providerInstanceId,
+          providerThread.nativeThreadRef?.nativeId,
+        );
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
