@@ -279,20 +279,12 @@ export class VcsCheckpointSizeLimitError extends Schema.TaggedError<VcsCheckpoin
   {
     operation: Schema.String,
     cwd: Schema.String,
-    limitKind: Schema.Literals(["untracked-bytes", "untracked-files", "object-bytes"]),
     limit: Schema.Number,
     observed: Schema.Number,
   },
 ) {
   override get message(): string {
-    switch (this.limitKind) {
-      case "untracked-files":
-        return `Skipped checkpoint capture: untracked files (${this.observed}) exceed the limit of ${this.limit}. Add large build or cache directories to .gitignore or .git/info/exclude.`;
-      case "untracked-bytes":
-        return `Skipped checkpoint capture: untracked files (${this.observed} bytes) exceed the limit of ${this.limit} bytes. Add large build or cache directories to .gitignore or .git/info/exclude.`;
-      case "object-bytes":
-        return `Skipped checkpoint capture: new checkpoint objects (${this.observed} bytes) exceed the limit of ${this.limit} bytes. Add large build or cache directories to .gitignore or .git/info/exclude.`;
-    }
+    return `Skipped checkpoint capture: it would add ${this.observed} bytes of new data, over the limit of ${this.limit} bytes. Add large build or cache directories to .gitignore or .git/info/exclude.`;
   }
 }
 
