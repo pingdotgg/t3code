@@ -30,6 +30,7 @@ export interface CaseContext {
   readonly device: Device;
   readonly fixtures: Fixtures;
   readonly round: number;
+  readonly platform: "ios" | "android";
   /** Threads opened so far in this app launch, for first visit versus revisit. */
   readonly visited: Set<string>;
 }
@@ -197,10 +198,124 @@ const openThread = Effect.fn("metrics.openThread")(function* (
 });
 
 const TYPED = "check the helpers";
+export const SCROLL_HOME_THREAD_COUNT = 60;
 
 type CaseRun = (
   ctx: CaseContext,
 ) => Effect.Effect<ReadonlyArray<Step>, { readonly message: string }, SecureRandom.SecureRandom>;
+
+const NativeFrameSample = Schema.fromJsonString(
+  Schema.Struct({
+    data: Schema.Struct({
+      metrics: Schema.Struct({
+        fps: Schema.Struct({
+          available: Schema.Literal(true),
+          droppedFramePercent: Schema.Number,
+          totalFrameCount: Schema.Number,
+        }),
+      }),
+    }),
+  }),
+);
+const decodeNativeFrameSample = Schema.decodeEffect(NativeFrameSample);
+
+/** Exercises recycling with spaced swipes or a single burst without command round trips. */
+const scrollHome = (name: "scroll-home" | "fling-home") =>
+  Effect.fn(`metrics.${name}`)(function* (ctx: CaseContext) {
+    yield* toHome(ctx);
+    yield* ctx.device.waitFor(
+      "the populated chat list",
+      (state) =>
+        (state.homeList?.filter((item) => item.type === "v2-thread").length ?? 0) >=
+        SCROLL_HOME_THREAD_COUNT,
+      15_000,
+    );
+    const nodes = yield* ctx.device.nodes;
+    const viewport =
+      ctx.platform === "android"
+        ? nodes.reduce<AxNode["rect"]>(
+            (largest, { rect }) =>
+              rect && (!largest || rect.width * rect.height > largest.width * largest.height)
+                ? rect
+                : largest,
+            undefined,
+          )
+        : nodes[0]?.rect;
+    if (!viewport)
+      return yield* new CaseFailure({ message: "Could not locate the inbox viewport." });
+    const root = viewport;
+    const x = Math.round(root.x + root.width / 2);
+    const top = Math.round(root.y + root.height * 0.3);
+    const bottom = Math.round(root.y + root.height * 0.8);
+    const scroll = Effect.fn("metrics.scrollHome.drag")(function* (from: number, to: number) {
+      if (name === "fling-home") {
+        yield* ctx.device.run([
+          "swipe",
+          String(x),
+          String(from),
+          String(x),
+          String(to),
+          "--count",
+          "4",
+          "--pause-ms",
+          "300",
+        ]);
+        return;
+      }
+      for (let index = 0; index < 4; index++) yield* ctx.device.swipe(x, from, to);
+    });
+    const measureNativeFrames = name === "fling-home" && ctx.platform === "android";
+    const readNativeFrames = ctx.device.run(["perf", "frames", "--json"]);
+    // Reading Android frame stats resets the counters. Read again before scrolling back.
+    if (measureNativeFrames) yield* readNativeFrames;
+    const step = yield* measure(
+      ctx,
+      { case: name, step: "drag-down", visit: "step" },
+      scroll(bottom, top),
+    );
+    const nativeFrames = measureNativeFrames
+      ? (yield* readNativeFrames.pipe(
+          Effect.flatMap(decodeNativeFrameSample),
+          Effect.mapError(
+            () => new CaseFailure({ message: "Android native frame metrics were unavailable." }),
+          ),
+        )).data.metrics.fps
+      : undefined;
+    if (nativeFrames?.totalFrameCount === 0)
+      return yield* new CaseFailure({
+        message: "Android recorded no rendered frames for the fling.",
+      });
+    if (name === "fling-home") {
+      const firstInboxRow = (entries: ReadonlyArray<AxNode>) =>
+        entries
+          .find(
+            ({ label, rect }) =>
+              label?.startsWith("Bench inbox thread ") &&
+              rect !== undefined &&
+              rect.x < root.x + root.width &&
+              rect.x + rect.width > root.x &&
+              rect.y < root.y + root.height &&
+              rect.y + rect.height > root.y,
+          )
+          ?.label?.split(",")[0];
+      const before = firstInboxRow(nodes);
+      const after = firstInboxRow(yield* ctx.device.nodes);
+      if (!before || !after || before === after)
+        return yield* new CaseFailure({
+          message: "The fling did not advance the visible inbox rows.",
+        });
+    }
+    yield* scroll(top, bottom);
+    return [
+      nativeFrames
+        ? {
+            ...step,
+            nativeDroppedPct: nativeFrames.droppedFramePercent,
+            nativeFrameCount: nativeFrames.totalFrameCount,
+          }
+        : step,
+    ];
+  });
 
 export const CASES = {
   "switch-short": switchTo("short"),
@@ -214,7 +329,10 @@ export const CASES = {
     const id = yield* ctx.session.env.launch(title, "Write the report. [[eval:stream:3000:120]]");
     const thread = { id, title };
     return yield* Effect.gen(function* () {
-      yield* waitForRow(ctx, `${title}, Working`).pipe(Effect.ignore);
+      yield* ctx.device.waitFor(
+        "the scripted reply to start",
+        (state) => state.threads[id] === "working",
+      );
       return [
         yield* openFromHome(ctx, "switch-working", thread),
         yield* openFromHome(ctx, "switch-working", thread),
@@ -359,6 +477,9 @@ export const CASES = {
     });
     return [yield* measure(ctx, { case: "scroll-long", step: "drag-up", visit: "step" }, drag)];
   }),
+
+  "scroll-home": scrollHome("scroll-home"),
+  "fling-home": scrollHome("fling-home"),
 } satisfies Record<string, CaseRun>;
 
 export type CaseName = keyof typeof CASES;

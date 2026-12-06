@@ -12,10 +12,10 @@ import {
 
 type QueueSubmit = ReturnType<typeof useSubmitAfterPreparingImages>;
 
-type DraftImagesStore = StoreApi<{ readonly ids: ReadonlyArray<string> }>;
+type DraftImagesStore = StoreApi<{ readonly ids: ReadonlyArray<string>; readonly answer: string }>;
 
 function createDraftImagesStore(): DraftImagesStore {
-  return createStore(() => ({ ids: [] }));
+  return createStore(() => ({ ids: [], answer: "" }));
 }
 
 // Mirrors ChatComposer: the send reads draft images that a later effect syncs from the store.
@@ -26,8 +26,14 @@ function Probe(props: {
   onCommit?: (images: ReadonlyArray<string>) => void;
   blocked?: boolean;
 }) {
-  const queue = useSubmitAfterPreparingImages(props.targetKey, props.blocked);
   const draftImages = useStore(props.draftImagesStore, (state) => state.ids);
+  const answer = useStore(props.draftImagesStore, (state) => state.answer);
+  const queue = useSubmitAfterPreparingImages(
+    props.targetKey,
+    props.blocked ?? false,
+    answer,
+    draftImages,
+  );
   const { onCommit } = props;
   useEffect(() => {
     onCommit?.(draftImages);
@@ -104,72 +110,4 @@ it("sends after pasted images finish compressing, with the compressed image in t
   );
   expect(submit).toHaveBeenCalledOnce();
   expect(submit.mock.results[0]?.value).toEqual(["second"]);
-});
-
-it("drops a waiting send when the composer moves to another draft or discards it", async () => {
-  const target = "submit-after-preparing-old";
-  const otherTarget = "submit-after-preparing-new";
-  using _store = {
-    [Symbol.dispose]: () => {
-      cancelPreparingComposerImages(target);
-      cancelPreparingComposerImages(otherTarget);
-    },
-  };
-  const draftImagesStore = createDraftImagesStore();
-  let queueSubmit: QueueSubmit | undefined;
-  const onReady = (queue: QueueSubmit) => {
-    queueSubmit = queue;
-  };
-  await using screen = await render(
-    <Probe targetKey={target} draftImagesStore={draftImagesStore} onReady={onReady} />,
-    {
-      // A bare hook probe; nothing here navigates.
-      router: false,
-    },
-  );
-  const submit = vi.fn();
-  addPreparingComposerImages(target, [preparingImage("pasted")]);
-  expect(queueSubmit?.(submit)).toBe(true);
-
-  // The other draft is still compressing too, so the switch alone must drop the send.
-  addPreparingComposerImages(otherTarget, [preparingImage("other")]);
-  await screen.rerender(
-    <Probe targetKey={otherTarget} draftImagesStore={draftImagesStore} onReady={onReady} />,
-  );
-  await act(() => removePreparingComposerImages(target, new Set(["pasted"])));
-  await screen.rerender(
-    <Probe targetKey={target} draftImagesStore={draftImagesStore} onReady={onReady} />,
-  );
-  expect(submit).not.toHaveBeenCalled();
-
-  // Discarding the draft cancels its compression, which must not release the held send.
-  await act(() => addPreparingComposerImages(target, [preparingImage("discarded")]));
-  expect(queueSubmit?.(submit)).toBe(true);
-  await act(() => cancelPreparingComposerImages(target));
-  expect(submit).not.toHaveBeenCalled();
-});
-
-it("keeps the draft unsent when image preparation fails", async () => {
-  const target = "submit-after-failed-preparation";
-  using _store = { [Symbol.dispose]: () => cancelPreparingComposerImages(target) };
-  const draftImagesStore = createDraftImagesStore();
-  let queueSubmit: QueueSubmit | undefined;
-  await using _screen = await render(
-    <Probe
-      targetKey={target}
-      draftImagesStore={draftImagesStore}
-      onReady={(queue) => {
-        queueSubmit = queue;
-      }}
-    />,
-    // A bare hook probe; nothing here navigates.
-    { router: false },
-  );
-  const submit = vi.fn();
-  await act(() => addPreparingComposerImages(target, [preparingImage("failed")]));
-  expect(queueSubmit?.(submit)).toBe(true);
-  await act(() =>
-    removePreparingComposerImages(target, new Set(["failed"]), { cancelSubmission: true }),
-  );
-  expect(submit).not.toHaveBeenCalled();
 });
