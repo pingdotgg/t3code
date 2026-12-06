@@ -1663,8 +1663,10 @@ function FilePreviewPanelContent({
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
   const downloadFile = useFileDownload(environmentId);
-  // PDFs, large text, and binary or document files render their own Save button.
-  const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
+  // PDFs, large text, and binary or document files render their own Save button; a workspace
+  // .blend preview only adds its stats.
+  const rendersOwnSave =
+    isPdf || showsLargeText || (rendersDocumentPreview && !(isBlend && !isHostFile));
   const handleSave =
     downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
       ? () => downloadFile(cwd, absolutePath)
@@ -1869,13 +1871,13 @@ function FilePreviewPanelContent({
               <Globe2 className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {/* Document previews render their actions here instead of a second header row. */}
+          <div ref={setDocumentActionsSlot} className="contents" />
           {handleSave ? (
             <FileSurfaceAction label={gt`Save file`} onPress={handleSave}>
               <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {/* Document previews render their actions here instead of a second header row. */}
-          <div ref={setDocumentActionsSlot} className="contents" />
           {!isHostFile && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}

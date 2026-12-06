@@ -107,6 +107,9 @@ const COMPACT_DOCK_MAX_WIDTH = 480;
 /** Narrower than the web's phone-width panel, as beside an open file tree, Capture view keeps
  * only its camera icon. */
 const NARROW_DOCK_MAX_WIDTH = 340;
+/** Below this, as in the default split pane, Send to chat leaves room only for icon-only
+ * Annotate and Capture view on one row. */
+const ROOMY_DOCK_MIN_WIDTH = 640;
 const ORBIT_STEP = Math.PI / 12;
 /** A press that moves farther than this is an orbit, not a pin. */
 const CLICK_SLOP = 4;
@@ -172,6 +175,7 @@ export default function ModelViewer(props: {
   const [preset, setPreset] = useState<ModelViewPreset>("iso");
   const [compact, setCompact] = useState(false);
   const [narrow, setNarrow] = useState(false);
+  const [roomy, setRoomy] = useState(true);
   const [revision, setRevision] = useState<string | null>(null);
   const [annotating, setAnnotating] = useState(false);
   const [editor, setEditor] = useState<NoteEditor | null>(null);
@@ -320,6 +324,7 @@ export default function ModelViewer(props: {
       if (!entry) return;
       setCompact(entry.contentRect.width < COMPACT_DOCK_MAX_WIDTH);
       setNarrow(entry.contentRect.width < NARROW_DOCK_MAX_WIDTH);
+      setRoomy(entry.contentRect.width >= ROOMY_DOCK_MIN_WIDTH);
     });
   }, []);
 
@@ -488,7 +493,10 @@ export default function ModelViewer(props: {
   })`Annotate`;
   const captureLabel = gt`Capture view`;
   // The Blender mode switch takes the room Capture view's label needs on a phone.
-  const captureIconOnly = compact && (entry !== null || narrow || props.dockLead !== undefined);
+  const captureIconOnly =
+    (compact && (entry !== null || narrow || props.dockLead !== undefined)) ||
+    (entry !== null && !roomy);
+  const annotateIconOnly = compact || (entry !== null && !roomy);
   return (
     <div
       ref={rootRef}
@@ -648,7 +656,7 @@ export default function ModelViewer(props: {
               <>
                 <div aria-hidden className="mx-0.5 h-4.5 w-px shrink-0 bg-border" />
                 <Toggle
-                  size={compact ? "dock" : "dock-label"}
+                  size={annotateIconOnly ? "dock" : "dock-label"}
                   pressed={annotating}
                   onPressedChange={(pressed) => {
                     setAnnotating(pressed);
@@ -657,7 +665,7 @@ export default function ModelViewer(props: {
                   aria-label={annotateLabel}
                 >
                   <MapPinIcon />
-                  {compact ? null : annotateLabel}
+                  {annotateIconOnly ? null : annotateLabel}
                 </Toggle>
                 <Button
                   variant={entry || (compact && props.dockLead) ? "ghost" : "default"}
