@@ -12523,6 +12523,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           startTurn,
           ...(compactsContext
             ? {
+                canCompactThread: Effect.fn("AcpAdapterV2.canCompactThread")(function* (
+                  thread: OrchestrationV2ProviderThread,
+                ) {
+                  const sessionId = thread.nativeThreadRef?.nativeId;
+                  if (!sessionId || (yield* Ref.get(activeSessionId)) !== sessionId) return false;
+                  if (flavor.compactViaAdvertisedCommand === true)
+                    return (
+                      (yield* SubscriptionRef.get(advertisedCommandNames))
+                        .get(sessionId)
+                        ?.has("compact") === true
+                    );
+                  const setup = yield* Ref.get(activeSessionSetup);
+                  return (
+                    !flavor.compactSession ||
+                    (setup !== null && flavor.compactSession.supported(setup.initializeResult))
+                  );
+                }),
                 compactThread: Effect.fn("AcpAdapterV2.compactThread")(function* (
                   turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
                 ) {

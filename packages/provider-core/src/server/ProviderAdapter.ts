@@ -79,6 +79,7 @@ export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePoli
 
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
   messageId: MessageId,
+  originalText: Schema.optional(Schema.String),
   text: Schema.String,
   attachments: Schema.Array(ChatAttachment),
   createdBy: OrchestrationV2ConversationMessage.fields.createdBy,
@@ -839,6 +840,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly resumeTurn?: (
     input: ProviderAdapterV2ResumeTurnInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  readonly exposesT3Mcp?: boolean;
+  readonly canCompactThread?: (thread: OrchestrationV2ProviderThread) => Effect.Effect<boolean>;
   readonly compactThread?: (
     input: ProviderAdapterV2TurnInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

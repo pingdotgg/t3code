@@ -562,7 +562,28 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
+const AgentCompactionOwner = {
+  requestId: Schema.optional(TrimmedNonEmptyString),
+  delegatedTaskId: Schema.optional(NodeId),
+  ownerRunId: RunId,
+  providerThreadId: ProviderThreadId,
+  providerInstanceId: ProviderInstanceId,
+  modelSelection: ModelSelection,
+  continuationPrompt: Schema.optional(Schema.String),
+};
+const PendingAgentCompaction = Schema.Union([
+  Schema.Struct({ ...AgentCompactionOwner, stage: Schema.Literal("awaiting_owner_end") }),
+  Schema.Struct({
+    ...AgentCompactionOwner,
+    stage: Schema.Literal("compacting"),
+    compactionRunId: RunId,
+    continuationRunId: Schema.optional(RunId),
+  }),
+]);
+
 export const OrchestrationV2AppThread = Schema.Struct({
+  pendingAgentCompaction: Schema.optional(PendingAgentCompaction),
+  agentCompactionContinuations: Schema.optional(NonNegativeInt),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -895,6 +916,9 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
+  agentCompactionContinuationDropped: Schema.optional(Schema.Literal(true)),
+  agentCompactionOwnerRunId: Schema.optional(RunId),
+  agentCompactionPhase: Schema.optional(Schema.Literals(["compact", "continue"])),
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,
@@ -4178,6 +4202,14 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.agent-compaction.set"),
+    threadId: ThreadId,
+    commandId: CommandId,
+    ownerRunId: RunId,
+    pending: Schema.optional(PendingAgentCompaction),
+    phase: Schema.optional(Schema.Literals(["compact", "continue"])),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

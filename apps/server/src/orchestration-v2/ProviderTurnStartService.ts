@@ -58,7 +58,11 @@ import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
+import {
+  canForkBusySourceNatively,
+  isActiveRun,
+  matchesPendingAgentCompactionRun,
+} from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -78,6 +82,8 @@ import {
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { formatTokens } from "@t3tools/shared/usageFormat";
+import { isHumanPrompt, canStartPhase } from "./AgentCompactionService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -427,6 +433,7 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const settings = yield* ServerSettings.ServerSettingsService;
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -579,7 +586,7 @@ export const layer: Layer.Layer<
         readonly attempt: OrchestrationV2RunAttempt;
         readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly signal: string;
-        readonly status: "completed" | "failed";
+        readonly status: "completed" | "failed" | "cancelled";
         readonly now: DateTime.Utc;
         readonly startedAt?: DateTime.Utc;
         readonly providerInstanceId: OrchestrationV2Run["providerInstanceId"];
@@ -890,6 +897,7 @@ export const layer: Layer.Layer<
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
+          readonly status?: "cancelled";
           readonly title: string;
           readonly error: Error;
           readonly message?: string;
@@ -901,7 +909,7 @@ export const layer: Layer.Layer<
             attempt,
             turnItems: projection.turnItems,
             signal: failed.signal,
-            status: "failed",
+            status: failed.status ?? "failed",
             now: yield* DateTime.now,
             providerInstanceId: run.providerInstanceId,
             itemProviderThreadId: providerThread.id,
@@ -918,6 +926,18 @@ export const layer: Layer.Layer<
           });
         },
       );
+      if (
+        run.agentCompactionPhase &&
+        !(yield* canStartPhase(projectionStore, settings, projection, run))
+      ) {
+        yield* settleStartFailure({
+          signal: "superseded-compaction",
+          status: "cancelled",
+          title: "Agent compaction superseded",
+          error: new RunExecutionService.AgentCompactionSuperseded(),
+        });
+        return;
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1637,6 +1657,7 @@ export const layer: Layer.Layer<
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
         return {
           sameNativeThread,
+          usageReportedAt: measuredContext?.reportedAt,
           handoffUsage,
           deliveredItemIds,
           coveredItemIds,
@@ -2620,6 +2641,39 @@ export const layer: Layer.Layer<
         deliveredItemIds,
         retryHandoff,
       };
+      const contextFooter = () => {
+        if (
+          resumeFellBack ||
+          opensFreshSession ||
+          slashCommand ||
+          !sameNativeThread ||
+          !providerThread.nativeThreadRef ||
+          !session.compactThread ||
+          !session.exposesT3Mcp ||
+          !isHumanPrompt(providerMessage) ||
+          providerMessage.workflowScript ||
+          !handoffUsage?.maxTokens ||
+          handoffUsage.usedTokens / handoffUsage.maxTokens < 0.5
+        )
+          return "";
+        const sampledAt = handoffContext.usageReportedAt
+          ? Date.parse(handoffContext.usageReportedAt)
+          : 0;
+        if (
+          projection.turnItems.some(
+            (item) =>
+              item.providerThreadId === providerThread.id &&
+              item.type === "compaction" &&
+              item.status === "completed" &&
+              DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) >= sampledAt,
+          ) ||
+          (projection.lastCompactionAt !== undefined &&
+            Date.parse(projection.lastCompactionAt) >= sampledAt)
+        )
+          return "";
+        const { usedTokens, maxTokens } = handoffUsage;
+        return `\n\n[T3 context: ${Math.round((100 * usedTokens) / maxTokens)}% (${formatTokens(usedTokens).toLowerCase()}/${formatTokens(maxTokens).toLowerCase()}). Call t3_thread_compact when ready to compact.]`;
+      };
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
@@ -2678,6 +2732,31 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const footer = compact || (turnInput.resume && !prompted) ? "" : contextFooter();
+          if (run.agentCompactionPhase) {
+            const latestThread = yield* projectionStore.getThread(run.threadId);
+            const pending = latestThread.pendingAgentCompaction;
+            if (
+              !matchesPendingAgentCompactionRun(latestThread, run) ||
+              (pending?.stage === "compacting" &&
+                (yield* projectionStore.hasActiveSubagent(
+                  run.threadId,
+                  pending.ownerRunId,
+                  pending.providerThreadId,
+                  run.agentCompactionPhase === "continue"
+                    ? pending.compactionRunId
+                    : pending.ownerRunId,
+                )))
+            ) {
+              yield* delivery.unsent.pipe(
+                Effect.ignoreCause({
+                  log: true,
+                  message: "Failed to restore superseded compaction handoffs",
+                }),
+              );
+              return yield* new RunExecutionService.AgentCompactionSuperseded();
+            }
+          }
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -2691,14 +2770,17 @@ export const layer: Layer.Layer<
                   ...(prompted ? contextInput : startInput),
                   message: {
                     ...turnInput.message,
-                    text,
+                    text: text + footer,
                     ...(missedAttachments.length === 0
                       ? {}
-                      : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
+                      : {
+                          originalText: providerMessage.text,
+                          attachments: [...missedAttachments, ...turnInput.message.attachments],
+                        }),
                   },
-                  ...(text === userText
+                  ...(text === requestText
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                    : { inlineContextLength: text.length - requestText.length }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -2879,9 +2961,10 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      const deliverySession =
+        carriesPendingContext || run.agentCompactionPhase
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2930,7 +3013,12 @@ export const layer: Layer.Layer<
         loadUnsettledWork: runControls.loadUnsettledWork,
         message: {
           messageId: message.id,
-          text: userText,
+          ...(providerMessage.attachments.length > 0 && { originalText: providerMessage.text }),
+          text:
+            userText +
+            (carriesPendingContext || (manualResume && unsentResumeMessage === undefined)
+              ? ""
+              : contextFooter()),
           attachments: providerMessage.attachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,

@@ -2680,6 +2680,20 @@ const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
 `;
 
+const compactionToolName = "mcp__t3-code__t3_thread_compact";
+const guardSubagentCompaction: HookCallback = async (input) =>
+  input.hook_event_name === "PreToolUse" &&
+  input.tool_name === compactionToolName &&
+  input.agent_id !== undefined
+    ? {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: "Only the thread's own agent can compact it.",
+        },
+      }
+    : {};
+
 // Native subagents start from their task, not this session's system prompt.
 const subagentDeviceInstructions: HookCallback = () =>
   Promise.resolve({
@@ -2881,9 +2895,12 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined
+    ...(input.mcpServers?.[CLAUDE_T3_MCP_SERVER] || deviceInstructions || input.onStop !== undefined
       ? {
           hooks: {
+            ...(input.mcpServers?.[CLAUDE_T3_MCP_SERVER] && {
+              PreToolUse: [{ matcher: compactionToolName, hooks: [guardSubagentCompaction] }],
+            }),
             ...(deviceInstructions
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),

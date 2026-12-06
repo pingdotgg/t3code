@@ -8414,6 +8414,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
       }
 
+      const { statements, tracer } = traceSqlStatements();
+      yield* projectionStore
+        .getRecoveryThreadIds("agent-compactions")
+        .pipe(Effect.withTracer(tracer));
+      const plan = yield* queryPlan(
+        statements.find((query) => query.includes("$.pendingAgentCompaction")),
+      );
+      assert.isTrue(
+        plan.some((detail) =>
+          detail.includes("orchestration_v2_projection_threads_agent_compaction_idx"),
+        ),
+        plan.join("\n"),
+      );
       const recoveryThreadIds = yield* projectionStore.getRecoveryThreadIds("runtime");
       assert.include(recoveryThreadIds, runningThreadId);
       assert.include(recoveryThreadIds, orphanedThreadId);

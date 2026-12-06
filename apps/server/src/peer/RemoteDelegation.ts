@@ -975,14 +975,26 @@ const make = Effect.gen(function* () {
     const resultRun =
       waited.resultRun !== undefined && !sharedThread
         ? waited.resultRun
-        : { runId: waited.runId, status: waited.status };
-    const result = yield* lastReply(
+        : { runId: waited.runId, status: waited.status, reportRunIds: undefined };
+    let result = yield* lastReply(
       scope,
       remote,
       resultRun.runId,
       resultRun.status === "failed",
       resultRun.status === "completed",
     );
+    if (!result.text?.trim() && resultRun.status === "completed") {
+      for (const fallbackRunId of resultRun.reportRunIds ?? []) {
+        const fallback = yield* lastReply(scope, remote, fallbackRunId, false, true);
+        if (fallback.text?.trim()) {
+          result = {
+            text: fallback.text,
+            executedModel: result.executedModel ?? fallback.executedModel,
+          };
+          break;
+        }
+      }
+    }
     yield* complete(
       parentThreadId,
       taskId,

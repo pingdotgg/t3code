@@ -582,7 +582,7 @@ export function layerWithRegistry<Error>(
         getThreadProjection: orchestrator.getThreadProjection,
         recoverDelegatedTask: orchestrator.recoverDelegatedTask,
         cancelDelegatedTask: orchestrator.cancelDelegatedTask,
-        delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
+        checkDelegatedTaskResult: orchestrator.checkDelegatedTaskResult,
         streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
       });
     }),

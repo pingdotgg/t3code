@@ -132,6 +132,8 @@ interface BoxThread {
   readonly nestedWaiting: Deferred.Deferred<void>;
   /** That task settled and the run it woke answered, with `laterReply`. */
   readonly nestedSettled: Deferred.Deferred<void>;
+  /** Fallback report ancestry for the settled nested resultRun. */
+  readonly nestedReportRunIds: Ref.Ref<ReadonlyArray<RunId> | undefined>;
   /** Waiting there fails with this, as a thread deleted there does. */
   readonly gone: Ref.Ref<boolean>;
   readonly interrupted: Ref.Ref<number>;
@@ -186,6 +188,7 @@ const makeBoxThread = Effect.gen(function* () {
     nested: yield* Ref.make(false),
     nestedWaiting: yield* Deferred.make<void>(),
     nestedSettled: yield* Deferred.make<void>(),
+    nestedReportRunIds: yield* Ref.make<ReadonlyArray<RunId> | undefined>(undefined),
     gone: yield* Ref.make(false),
     interrupted: yield* Ref.make(0),
     stops: yield* Ref.make<ReadonlyArray<"interrupt" | "thread.stop" | "delegated-tasks">>([]),
@@ -408,12 +411,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
           const settled = yield* Deferred.await(thread.nestedSettled).pipe(
             Effect.timeoutOption(input.timeoutMs),
           );
+          const resultReportRunIds = yield* Ref.get(thread.nestedReportRunIds);
           return {
             threadId: input.threadId,
             run: { id: runId, status: yield* Ref.get(thread.status) } as OrchestrationV2Run,
             timedOut: Option.isNone(settled),
             ...(Option.isSome(settled)
-              ? { resultRun: { id: boxLaterRunId, status: "completed" } as OrchestrationV2Run }
+              ? {
+                  resultRun: { id: boxLaterRunId, status: "completed" } as OrchestrationV2Run,
+                  ...(resultReportRunIds ? { resultReportRunIds } : {}),
+                }
               : {}),
           };
         }
@@ -1659,6 +1666,35 @@ it.effect("a task whose thread there waits on its own task ends with the answer 
       expect(status.structuredContent).toMatchObject({
         status: "completed",
         executedModel: null,
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a silent remote compaction continuation preserves its owner's report", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const delegated = yield* delegateToBox(a);
+
+      yield* Ref.set(thread.nested, true);
+      yield* Ref.set(thread.nestedReportRunIds, [boxRunId]);
+      yield* Ref.set(thread.reply, "Owner report before compaction.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* Deferred.await(thread.nestedWaiting);
+      yield* Deferred.succeed(thread.nestedSettled, undefined);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
+        status: "completed",
+        result: "Owner report before compaction.",
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

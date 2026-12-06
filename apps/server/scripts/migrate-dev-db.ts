@@ -204,6 +204,7 @@ const ensureNotInUse = Effect.fn("ensureDevDbNotInUse")(function* (databasePath:
 // Every kind startup recovery resumes, so a copied family never starts work by itself. The record
 // fails typecheck when a kind is added and not listed here.
 const RECOVERY_KIND_SET = {
+  "agent-compactions": true,
   "queued-runs": true,
   runtime: true,
   "restart-continuations": true,

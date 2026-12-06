@@ -163,6 +163,7 @@ function layerProjectionStore(
       getRuntimeRecoveryProjection: () => Effect.die("unused getRuntimeRecoveryProjection"),
       getPlan: () => Effect.die("unused"),
       hasUnpairedRunInterruptRequest: () => Effect.die("unused interrupt read"),
+      hasActiveSubagent: () => Effect.die("unused active subagent read"),
       hasRunInterruptRequest: () => Effect.die("unused stop read"),
       getRunProviderRecords: () => Effect.die("unused run provider read"),
       getRunCardRecords: () => Effect.die("unused run card read"),

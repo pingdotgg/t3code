@@ -63,7 +63,12 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents.
-  const { delegatedFrom: _delegatedFrom, ...inherited } = input.parentThread;
+  const {
+    delegatedFrom: _delegatedFrom,
+    pendingAgentCompaction: _pending,
+    agentCompactionContinuations: _count,
+    ...inherited
+  } = input.parentThread;
   return {
     ...inherited,
     createdBy: input.createdBy,
@@ -269,6 +274,7 @@ export function monitorUpdateRunIds(
  */
 export function delegatedTaskReportRuns(
   projection: {
+    readonly thread?: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">;
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
     readonly messages: ReadonlyArray<MonitorNotice>;
   },
@@ -280,15 +286,32 @@ export function delegatedTaskReportRuns(
     .filter(
       (candidate) =>
         candidate.id !== run.id &&
+        candidate.agentCompactionPhase !== "compact" &&
         candidate.startedAt !== null &&
         candidate.status !== "rolled_back" &&
         !monitorRuns.has(candidate.id) &&
         runRanAfter(run, candidate),
     )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1));
+  const original =
+    projection.thread?.forkedFrom?.type === "node" &&
+    projection.thread.lineage.relationshipToParent === "subagent"
+      ? projection.thread.forkedFrom.nodeId
+      : undefined;
+  const compactionOwners = new Set<string>();
+  let ownerRunId =
+    run.agentCompactionPhase === "continue" ? run.agentCompactionOwnerRunId : undefined;
+  while (ownerRunId !== undefined && !compactionOwners.has(ownerRunId)) {
+    compactionOwners.add(ownerRunId);
+    const owner = projection.runs.find((candidate) => candidate.id === ownerRunId);
+    ownerRunId =
+      owner?.agentCompactionPhase === "continue" ? owner.agentCompactionOwnerRunId : undefined;
+  }
   const end = earlier.findIndex(
     (candidate) =>
-      candidate.status !== "completed" || candidate.delegatedTaskId !== run.delegatedTaskId,
+      candidate.status !== "completed" ||
+      (!compactionOwners.has(candidate.id) &&
+        (candidate.delegatedTaskId ?? original) !== (run.delegatedTaskId ?? original)),
   );
   return end === -1 ? earlier : earlier.slice(0, end);
 }
@@ -300,6 +323,7 @@ export function delegatedTaskReportRuns(
 export function subagentResultForRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns"> & {
     readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+    readonly thread?: OrchestrationV2AppThread;
   },
   run: OrchestrationV2Run,
 ) {
@@ -312,7 +336,7 @@ export function subagentResultForRun(
   )
     return result;
   for (const earlier of delegatedTaskReportRuns(
-    { runs: projection.runs ?? [], messages: projection.messages },
+    { ...projection, runs: projection.runs ?? [] },
     run,
   )) {
     const report = resultOfRun(projection, earlier);
@@ -436,9 +460,13 @@ export function delegatedTaskProgress(
       : projection.runs,
   );
   const workRuns = projection.runs.filter(
-    (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
+    (run) =>
+      run.agentCompactionPhase !== "compact" &&
+      !monitorRuns.has(run.id) &&
+      run.status !== "rolled_back",
   );
-  const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
+  const held = (run: OrchestrationV2Run) =>
+    run.status === "queued" && run.queueHeld === true && run.agentCompactionPhase !== "continue";
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
@@ -455,7 +483,13 @@ export function delegatedTaskProgress(
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
   const resultRun = workRuns
-    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
+    .filter(
+      (run) =>
+        terminal(run.status) &&
+        (run.startedAt !== null ||
+          run.ordinal === 1 ||
+          (run.agentCompactionPhase === "continue" && run.status === "failed")),
+    )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
   return {
     state:

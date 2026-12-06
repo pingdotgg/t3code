@@ -7,7 +7,8 @@ export function repeatsAttachmentPrompt(
 ): boolean {
   return (
     turn.message.attachments.length > 0 &&
-    turn.message.text.slice(turn.inlineContextLength).trim().toLowerCase() ===
-      suggestion.toLowerCase()
+    (turn.message.originalText ?? turn.message.text.slice(turn.inlineContextLength))
+      .trim()
+      .toLowerCase() === suggestion.toLowerCase()
   );
 }

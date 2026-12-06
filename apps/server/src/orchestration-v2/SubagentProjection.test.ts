@@ -168,6 +168,27 @@ it("waits for nested work and retains the report across monitor acknowledgements
   });
   assert.equal(held.state, "result_available");
   assert.equal(held.resultRun?.id, cancelled.id);
+  const heldContinuation = delegatedTaskProgress({
+    ...projection,
+    runs: [run, { ...pending, queueHeld: true, agentCompactionPhase: "continue" as const }],
+  });
+  assert.equal(heldContinuation.state, "working");
+  const failedBeforeStart = delegatedTaskProgress({
+    ...projection,
+    runs: [
+      run,
+      {
+        ...pending,
+        status: "failed" as const,
+        completedAt: DateTime.makeUnsafe("2026-07-24T10:00:02.000Z"),
+        agentCompactionPhase: "continue" as const,
+        agentCompactionOwnerRunId: run.id,
+      },
+    ],
+  });
+  assert.equal(failedBeforeStart.state, "result_available");
+  assert.equal(failedBeforeStart.resultRun?.id, pending.id);
+  assert.equal(failedBeforeStart.resultRun?.status, "failed");
   const report = { ...pending, status: "completed" as const, startedAt: parentCreatedAt };
   const monitor = { ...report, id: RunId.make("monitor"), ordinal: 3 };
   const artifacts = makeSubagentConversationArtifacts({
@@ -316,6 +337,17 @@ it("keeps the report when a run queued behind it ends without assistant text", (
         "REPORT-OK",
       );
     }
+    // A tagged follow-up's silent compaction continuation keeps its untagged wake owner's report.
+    const followUpContinue = {
+      ...queued,
+      delegatedTaskId: NodeId.make("follow-up"),
+      agentCompactionPhase: "continue" as const,
+      agentCompactionOwnerRunId: run.id,
+    };
+    assert.equal(
+      subagentResultForRun({ ...child, runs: [run, followUpContinue] }, followUpContinue).text,
+      "REPORT-OK",
+    );
   }
 });
 

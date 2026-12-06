@@ -1,4 +1,5 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
@@ -54,4 +55,36 @@ export function turnItemsSinceContextBoundary(
     boundary,
     turnItems: projection.turnItems.filter((item) => item.runId !== null && kept.has(item.runId)),
   };
+}
+
+/**
+ * A turn that ended without its requested output still owes it while the agent's conversation
+ * still reaches it. Only the newest started run asked for one can owe it.
+ */
+export function owedOutputRun<E, R>(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  loadBoundaryProjection: () => Effect.Effect<
+    Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+    E,
+    R
+  >,
+): Effect.Effect<OrchestrationV2Run | undefined, E, R> {
+  const asked = runs
+    .filter(
+      (candidate) =>
+        candidate.outputSchema !== undefined &&
+        candidate.status !== "queued" &&
+        !cancelledBeforeStart(candidate),
+    )
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+  const owing = asked?.status === "completed" && asked.output === undefined ? asked : undefined;
+  if (owing === undefined) return Effect.undefined;
+  if (!runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal)) {
+    return Effect.succeed(owing);
+  }
+  return loadBoundaryProjection().pipe(
+    Effect.map((projection) =>
+      contextBoundaryOrdinal(projection) > owing.ordinal ? undefined : owing,
+    ),
+  );
 }

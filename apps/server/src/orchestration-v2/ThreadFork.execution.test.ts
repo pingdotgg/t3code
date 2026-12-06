@@ -1199,6 +1199,17 @@ it.effect("merge-back rejects a second fork's context until the first is consume
       creationSource: "web",
     });
 
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("merge-back-guard-compact"),
+      threadId: parentId,
+      messageId: MessageId.make("merge-back-guard-compact"),
+      text: "/compact",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
     const parent = yield* orchestrator.getThreadProjection(parentId);
     assert.deepEqual(
       parent.contextTransfers

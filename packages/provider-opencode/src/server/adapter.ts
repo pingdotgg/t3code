@@ -3752,6 +3752,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         });
 
         const runtimeSession: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+          exposesT3Mcp: hasT3Mcp,
           instanceId: options.instanceId,
           driver: OPENCODE_PROVIDER,
           providerSessionId: input.providerSessionId,

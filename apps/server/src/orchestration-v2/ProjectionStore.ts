@@ -213,6 +213,7 @@ export const ProjectionStoreV2Error = Schema.Union([
 export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
 export type ProjectionRecoveryKind =
+  | "agent-compactions"
   | "queued-runs"
   | "runtime"
   | "restart-continuations"
@@ -856,6 +857,7 @@ export interface ProjectionStoreV2Shape {
       | "contextTransfers"
       | "turnItems"
     > & {
+      readonly lastCompactionAt?: string;
       readonly hasConversation: boolean;
       readonly routableSubagents: ReadonlyArray<ProjectionRoutableSubagent>;
     },
@@ -892,6 +894,12 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     requestId: TurnItemId,
     resultId: TurnItemId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly hasActiveSubagent: (
+    threadId: ThreadId,
+    runId: RunId,
+    providerThreadId: ProviderThreadId,
+    targetRunId?: RunId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Whether Stop reached the run. Reads one index entry, however long the thread is. */
   readonly hasRunInterruptRequest: (
@@ -3543,6 +3551,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
             `;
+              if (
+                event.payload.type === "compaction" &&
+                event.payload.status === "completed" &&
+                event.payload.providerThreadId !== null
+              ) {
+                const compactedAt = DateTime.formatIso(
+                  event.payload.completedAt ?? event.payload.updatedAt,
+                );
+                yield* sql`UPDATE orchestration_v2_projection_provider_threads SET last_compaction_at = ${compactedAt}
+                  WHERE provider_thread_id = ${event.payload.providerThreadId}
+                    AND (last_compaction_at IS NULL OR last_compaction_at < ${compactedAt})`;
+              }
               break;
             }
             case "checkpoint-scope.created": {
@@ -6173,6 +6193,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) {
         const candidates = (() => {
           switch (kind) {
+            case "agent-compactions":
+              return sql`SELECT thread_id FROM orchestration_v2_projection_threads
+                WHERE CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pendingAgentCompaction') END = 'object'`;
             case "queued-runs":
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_runs
@@ -6359,7 +6382,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
           }
         })();
-        const rows = yield* sql<{ readonly thread_id: string }>`
+        // Pending metadata must also be cleared on deleted threads. The unfiltered startup scan reads the sparse index alone.
+        const rows = yield* kind === "agent-compactions" && projects === undefined
+          ? sql<{ readonly thread_id: string }>`${candidates}`
+          : sql<{ readonly thread_id: string }>`
           SELECT thread_id FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL
             AND thread_id IN (${candidates})
@@ -6560,10 +6586,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE thread_id = ${threadId} AND origin = 'provider_native' AND status = 'completed'
               ORDER BY subagent_id ASC
             `.pipe(Effect.flatMap(decodeRoutableSubagents));
-            const providerThreads = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_provider_threads
+            const providerRows = yield* sql<
+              PayloadRow & { provider_thread_id: string; last_compaction_at: string | null }
+            >`
+              SELECT payload_json, provider_thread_id, last_compaction_at FROM orchestration_v2_projection_provider_threads
               WHERE thread_id = ${threadId} ORDER BY COALESCE(first_run_ordinal, 0), provider_thread_id ASC
-            `.pipe(Effect.flatMap(decodeRows(decodeProviderThreadPayload, threadId)));
+            `;
+            const providerThreads = yield* decodeRows(
+              decodeProviderThreadPayload,
+              threadId,
+            )(providerRows);
             const providerTurns = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_provider_turns
               WHERE thread_id = ${threadId} ORDER BY provider_thread_id ASC, ordinal ASC
@@ -6626,7 +6658,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR json_array_length(payload_json, '$.attachments') > 0)
               ) AS present
             `;
+            const lastCompactionAt = providerRows.find(
+              (row) => row.provider_thread_id === run?.providerThreadId,
+            )?.last_compaction_at;
             return {
+              ...(lastCompactionAt && { lastCompactionAt }),
               hasConversation:
                 conversation[0]?.present === 1 ||
                 inheritsForkConversation({ thread, contextTransfers, contextHandoffs }),
@@ -7265,6 +7301,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         },
         (effect, threadId, _requestId, _resultId) =>
           effect.pipe(Effect.mapError(controlReadError(threadId))),
+      );
+
+    // Native providers emit the parent node, task and item separately.
+    const hasActiveSubagent: ProjectionStoreV2Shape["hasActiveSubagent"] = (
+      threadId,
+      runId,
+      providerThreadId,
+      targetRunId = runId,
+    ) =>
+      sql`
+        SELECT 1 FROM orchestration_v2_projection_subagents
+        WHERE thread_id = ${threadId} AND status IN ('pending','running','waiting')
+        UNION ALL
+        SELECT 1 FROM orchestration_v2_projection_nodes
+        WHERE thread_id = ${threadId} AND run_id IN (${runId}, ${targetRunId}) AND kind = 'subagent'
+          AND status IN ('pending','running','waiting')
+          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents AS task
+            WHERE task.subagent_id = orchestration_v2_projection_nodes.node_id)
+        UNION ALL
+        SELECT 1 FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND run_id IN (${runId}, ${targetRunId}) AND type = 'subagent'
+          AND status IN ('pending','running','waiting')
+        UNION ALL
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider
+        CROSS JOIN json_each(provider.payload_json, '$.pendingBackgroundTasks') AS task
+        WHERE provider.provider_thread_id = ${providerThreadId}
+          AND task.value ->> 'kind' = 'subagent' AND task.value ->> 'taskId' <> ''
+        LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(threadId)),
       );
 
     const hasRunInterruptRequest: ProjectionStoreV2Shape["hasRunInterruptRequest"] = Effect.fn(
@@ -12188,6 +12254,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
+      hasActiveSubagent: readOnReader(hasActiveSubagent),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
       getRunCardRecords: readOnReader(getRunCardRecords),

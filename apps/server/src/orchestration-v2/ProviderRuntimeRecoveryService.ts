@@ -30,6 +30,7 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import { canStartPhase } from "./AgentCompactionService.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
@@ -460,6 +461,22 @@ export const make = Effect.gen(function* () {
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of unattendedRuns) {
+        if (run.agentCompactionPhase) {
+          const eligible = yield* projections
+            .getThreadRecords(projection.thread.id, ["runs", "providerThreads"])
+            .pipe(
+              Effect.flatMap((records) => canStartPhase(projections, settings, records, run)),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+              ),
+            );
+          if (!eligible) continue;
+        }
         if (
           restartContinuationBlocked(projection, run, now, false) ||
           (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(

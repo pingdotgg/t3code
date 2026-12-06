@@ -692,6 +692,16 @@ type RunBaselineInput = Pick<
   "appThread" | "run" | "checkpointScope"
 > & { readonly sourceOrdinalWithinScope?: number | undefined };
 
+export class AgentCompactionSuperseded extends Schema.TaggedError<AgentCompactionSuperseded>()(
+  "AgentCompactionSuperseded",
+  {},
+) {
+  override get message() {
+    return "The pending compaction no longer owns this thread.";
+  }
+}
+const isAgentCompactionSuperseded = Schema.is(AgentCompactionSuperseded);
+
 export interface RunExecutionServiceV2Shape {
   readonly startRootRun: (
     input: RunExecutionServiceV2StartRootRunInput,
@@ -1149,8 +1159,8 @@ export const layer: Layer.Layer<
             driver: input.providerThread.driver,
             nativeTurnId: `failed:${input.attempt.id}`,
           });
-        const makeFailedTerminalEvent = (
-          failure: OrchestrationV2ProviderFailure,
+        const makeTerminalEvent = (
+          failure: OrchestrationV2ProviderFailure | null,
           failureItemOrdinal: number,
         ): ProviderTerminalEvent => ({
           type: "turn.terminal",
@@ -1158,9 +1168,9 @@ export const layer: Layer.Layer<
           providerThreadId: input.providerThread.id,
           providerTurnId: failedProviderTurnId,
           runOrdinal: input.run.ordinal,
-          failureItemOrdinal,
-          status: "failed",
-          failure,
+          ...(failure === null
+            ? { status: "cancelled", failure }
+            : { status: "failed", failure, failureItemOrdinal }),
           threadDisposition: "reusable",
         });
         const responseStreamingMode = yield* Effect.gen(function* () {
@@ -1195,7 +1205,7 @@ export const layer: Layer.Layer<
                 checkpointScope: input.checkpointScope,
                 providerThread: input.providerThread,
                 attempt: input.attempt,
-                terminal: makeFailedTerminalEvent(
+                terminal: makeTerminalEvent(
                   makeProviderFailure({
                     cause: Cause.squash(cause),
                     message: "Run preparation failed.",
@@ -2227,7 +2237,7 @@ export const layer: Layer.Layer<
                     lostToolCalls,
                     completedAt,
                     terminal: {
-                      ...makeFailedTerminalEvent(
+                      ...makeTerminalEvent(
                         makeProviderFailure({
                           cause: squashed,
                           message:
@@ -2389,11 +2399,17 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
-              runId: input.run.id,
-              cause,
-            }).pipe(
+          Effect.catchCause((cause) => {
+            const error = Cause.squash(cause);
+            const superseded = error instanceof Error && isAgentCompactionSuperseded(error.cause);
+            return (
+              superseded
+                ? Effect.void
+                : Effect.logError("orchestration V2 provider turn start failed", {
+                    runId: input.run.id,
+                    cause,
+                  })
+            ).pipe(
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
@@ -2412,11 +2428,13 @@ export const layer: Layer.Layer<
                             expectedStatus: "running",
                           },
                           openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
+                          terminal: makeTerminalEvent(
+                            superseded
+                              ? null
+                              : makeProviderFailure({
+                                  cause: error,
+                                  class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                                }),
                             latestItemOrdinal + 1,
                           ),
                           failureItemPersisted: false,
@@ -2435,8 +2453,8 @@ export const layer: Layer.Layer<
                     cause: { start: cause, write: writeCause },
                   }),
               ),
-            ),
-          ),
+            );
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

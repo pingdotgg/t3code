@@ -610,7 +610,7 @@ export const validateModelOptions = (
 };
 
 function taskStatusForRun(
-  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
+  run: Parameters<typeof runOutcome>[0] | undefined,
 ): OrchestratorMcpDelegateTaskResult["status"] {
   switch (run === undefined ? undefined : runOutcome(run)) {
     case "queued":
@@ -870,6 +870,7 @@ function latestTerminalResultRun(
     .filter(
       (run) =>
         ThreadManagementService.isTerminalRunStatus(run.status) &&
+        run.agentCompactionPhase !== "compact" &&
         !monitorRunIds.has(run.id) &&
         !supersededRunIds.has(run.id) &&
         run.status !== "rolled_back" &&
@@ -2052,8 +2053,13 @@ const make = Effect.gen(function* () {
     const progress = delegatedTaskProgress(childControls, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
     });
-    const followupRuns =
-      childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
+    const followupRuns = (
+      childControls.thread.forkedFrom?.type === "node"
+        ? task.id !== childControls.thread.forkedFrom.nodeId
+        : childRun?.delegatedTaskId === task.id
+    )
+      ? delegatedTaskRuns(childControls, task.id)
+      : undefined;
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
     const taskWorkState =
@@ -2064,12 +2070,25 @@ const make = Effect.gen(function* () {
           : delegatedTaskAwaitsWork(followupRuns, childControls)
             ? "waiting_for_children"
             : "result_available";
-    const heldForRestart =
-      task.result === null &&
-      taskWorkState === "result_available" &&
-      (yield* threadManagement
-        .delegatedTaskResultPending(task.childThreadId, childRun?.delegatedTaskId)
-        .pipe(Effect.mapError(threadManagementFailure)));
+    const readiness =
+      task.result === null && taskWorkState === "result_available" && taskResultRun
+        ? yield* threadManagement
+            .checkDelegatedTaskResult(task.childThreadId, task.id, {
+              runId: taskResultRun.id,
+              status: runOutcome(taskResultRun),
+              unsettled: task.cancelledRunId === undefined,
+            })
+            .pipe(Effect.mapError(threadManagementFailure))
+        : undefined;
+    if (readiness === "changed")
+      return yield* readTask(
+        scope,
+        taskId,
+        waitTimedOut,
+        acknowledgeTerminal,
+        acknowledgementOperation,
+      );
+    const heldForRestart = readiness === "pending";
     const terminalRun = latestTerminalResultRun(
       childControls,
       childRun,
@@ -2130,12 +2149,13 @@ const make = Effect.gen(function* () {
     const resultText = (run: OrchestrationV2Run) =>
       subagentResultForRun(
         {
+          thread: childControls.thread,
           providerTurns: childControls.providerTurns,
           messages: [...childControls.messages, ...resultRecords.messages],
           turnItems: resultRecords.turnItems,
           runs: run.id === taskResultRun?.id ? reportRuns : [],
         },
-        run,
+        { ...run, status: runOutcome(run) },
       ).text;
     const derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
     const latestTerminalSummary =
@@ -4062,7 +4082,13 @@ const make = Effect.gen(function* () {
         ...(result.resultRun === undefined
           ? {}
           : {
-              resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
+              resultRun: {
+                runId: result.resultRun.id,
+                status: runOutcome(result.resultRun),
+                ...(result.resultReportRunIds?.length
+                  ? { reportRunIds: result.resultReportRunIds }
+                  : {}),
+              },
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
       } satisfies OrchestratorMcpThreadWaitResult;

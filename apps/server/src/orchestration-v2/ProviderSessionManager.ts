@@ -2983,6 +2983,9 @@ export const layerWithOptions = (
           );
         return {
           ...runtime,
+          exposesT3Mcp:
+            options.configureMcp !== false &&
+            (runtime.exposesT3Mcp ?? runtime.providerSession.capabilities.tools.supportsMcpTools),
           // Pi replaces its session snapshot as metadata changes.
           get providerSession() {
             return runtime.providerSession;

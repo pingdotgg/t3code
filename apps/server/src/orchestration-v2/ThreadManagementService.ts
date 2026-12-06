@@ -72,8 +72,12 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
-import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgroundNote.ts";
-import { contextBoundaryOrdinal } from "./contextBoundary.ts";
+import {
+  cancelledBeforeStart,
+  latestRestartContinuation,
+  runOutcome,
+} from "./RestartBackgroundNote.ts";
+import { owedOutputRun } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
@@ -207,6 +211,8 @@ export interface ThreadManagementWaitResult {
   readonly timedOut: boolean;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
+  /** Completed compaction-continuation owner runs to fall back to when `resultRun` has no reply. */
+  readonly resultReportRunIds?: ReadonlyArray<RunId>;
 }
 
 export interface ThreadManagementInterruptInput {
@@ -544,6 +550,7 @@ export interface ThreadManagementServiceShape {
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
+  readonly agentCompact: Orchestrator.OrchestratorV2Shape["agentCompact"];
   readonly awaitBackgroundTasks: (input: {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
@@ -564,7 +571,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
-  readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
+  readonly checkDelegatedTaskResult: Orchestrator.OrchestratorV2["Service"]["checkDelegatedTaskResult"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
@@ -1060,22 +1067,9 @@ const make = Effect.gen(function* () {
     // A turn that ended without its result still owes it: the agent may have ended it to wait
     // for something, and answer from the turn that woke it. Only the newest started run asked for
     // one can owe it, and only while the agent's conversation still reaches it.
-    const asked = records.runs
-      .filter(
-        (candidate) =>
-          candidate.outputSchema !== undefined &&
-          candidate.status !== "queued" &&
-          !cancelledBeforeStart(candidate),
-      )
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-    const owing = asked?.status === "completed" && asked.output === undefined ? asked : undefined;
-    const forgotten =
-      owing !== undefined &&
-      records.runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
-      contextBoundaryOrdinal(
-        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"]),
-      ) > owing.ordinal;
-    const owed = forgotten ? undefined : owing;
+    const owed = yield* owedOutputRun(records.runs, () =>
+      orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"]),
+    );
     const run = active?.outputSchema !== undefined ? active : owed;
     if (active === undefined || run?.outputSchema === undefined) {
       return yield* new ThreadManagementRunOutputRejectedError({
@@ -1191,6 +1185,10 @@ const make = Effect.gen(function* () {
           if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
           continue;
         }
+        if (run.agentCompactionPhase !== undefined && run.agentCompactionOwnerRunId !== undefined) {
+          if (dropped.has(run.agentCompactionOwnerRunId)) dropped.add(run.id);
+          continue;
+        }
         const own = laterMessages.filter((message) => message.runId === run.id);
         const wakes = own.flatMap((message) =>
           message.delegatedCompletion === undefined
@@ -1212,40 +1210,113 @@ const make = Effect.gen(function* () {
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
         })),
       };
+      const compactionReportRunIds = Effect.fnUntraced(function* (resultRun: OrchestrationV2Run) {
+        if (
+          resultRun.status !== "completed" ||
+          !records.runs.some((run) => run.agentCompactionPhase === "continue")
+        ) {
+          return undefined;
+        }
+        const wakeMessages = (yield* getProjectThreadRecords(input, ["messages"], {
+          messageRoles: ["user"],
+          messageRunIds: records.runs.map((run) => run.id),
+          delegatedTaskMessagesOnly: true,
+        })).messages;
+        const runsById = new Map(records.runs.map((run) => [run.id, run]));
+        const queue: Array<OrchestrationV2Run> = [resultRun];
+        const visited = new Set<RunId>([resultRun.id]);
+        const ancestors: Array<OrchestrationV2Run> = [];
+        let sawCompaction = resultRun.agentCompactionPhase === "continue";
+        for (let index = 0; index < queue.length; index++) {
+          const run = queue[index]!;
+          const parentIds: Array<RunId> = [
+            ...(run.agentCompactionPhase === "continue" &&
+            run.agentCompactionOwnerRunId !== undefined
+              ? [run.agentCompactionOwnerRunId]
+              : []),
+            ...(run.restartContinuationOfRunId === undefined
+              ? []
+              : [run.restartContinuationOfRunId]),
+            ...wakeMessages.flatMap((message) =>
+              message.runId === run.id && message.delegatedCompletion !== undefined
+                ? [message.delegatedCompletion.parentRunId]
+                : [],
+            ),
+          ];
+          for (const parentId of parentIds) {
+            if (visited.has(parentId)) continue;
+            const parent = runsById.get(parentId);
+            if (parent === undefined) continue;
+            visited.add(parentId);
+            if (parent.agentCompactionPhase === "continue") sawCompaction = true;
+            if (parent.status === "completed" && parent.agentCompactionPhase !== "compact") {
+              ancestors.push(parent);
+            }
+            queue.push(parent);
+          }
+        }
+        if (!sawCompaction || ancestors.length === 0) return undefined;
+        return ancestors.toSorted((a, b) => b.ordinal - a.ordinal).map((run) => run.id);
+      });
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
         progress.resultRun === undefined &&
         records.runs.every((run) => isTerminalRunStatus(run.status))
       ) {
-        return latestRun(records);
+        const resultRun = latestRun(records);
+        return resultRun === undefined ? undefined : { resultRun, reportRunIds: undefined };
       }
       if (progress.state !== "result_available" || progress.resultRun === undefined)
         return undefined;
       // The thread-wide check would count the runs left out above.
+      const pendingCompactionContinue =
+        all.thread.pendingAgentCompaction?.continuationPrompt !== undefined &&
+        all.thread.pendingAgentCompaction.ownerRunId === progress.resultRun.id;
       const pending =
-        dropped.size === 0
+        pendingCompactionContinue ||
+        (dropped.size === 0
           ? yield* orchestrator
-              .delegatedTaskResultPending(input.threadId)
-              .pipe(Effect.mapError(loadError))
-          : yield* orchestrator.restartContinuationPending(progress.resultRun);
-      return pending ? undefined : progress.resultRun;
+              .checkDelegatedTaskResult(input.threadId, undefined, {
+                runId: progress.resultRun.id,
+                status: runOutcome(progress.resultRun),
+                unsettled: false,
+              })
+              .pipe(
+                Effect.map((state) => state !== "ready"),
+                Effect.mapError(loadError),
+              )
+          : yield* orchestrator.restartContinuationPending(progress.resultRun));
+      return pending
+        ? undefined
+        : {
+            resultRun: progress.resultRun,
+            reportRunIds: yield* compactionReportRunIds(progress.resultRun),
+          };
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const current = yield* outcome(runs);
       if (!current.settled || !untilDelegatedWorkSettled) {
-        return { ...current, resultRun: undefined };
+        return { ...current, resultRun: undefined, resultReportRunIds: undefined };
       }
-      const resultRun = yield* delegatedWorkResult;
-      return { ...current, settled: resultRun !== undefined, resultRun };
+      const delegated = yield* delegatedWorkResult;
+      return {
+        ...current,
+        settled: delegated !== undefined,
+        resultRun: delegated?.resultRun,
+        resultReportRunIds: delegated?.reportRunIds,
+      };
     });
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
       threadId: input.threadId,
       run: current.run,
       timedOut: !current.settled,
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
+      ...(current.resultReportRunIds === undefined
+        ? {}
+        : { resultReportRunIds: current.resultReportRunIds }),
     });
     const initial = yield* evaluate(runs);
     if (initial.settled) return settledResult(initial);
@@ -1262,7 +1333,11 @@ const make = Effect.gen(function* () {
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.
             ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
+              ? ([
+                  "subagent.updated",
+                  "provider-thread.updated",
+                  "thread.metadata-updated",
+                ] as const)
               : []),
           ] as const
         ).map((eventType) =>
@@ -2121,11 +2196,12 @@ const make = Effect.gen(function* () {
     stopDelegatedTasks,
     stopWorkflow,
     forceStopThread,
+    agentCompact: orchestrator.agentCompact,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
-    delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
+    checkDelegatedTaskResult: orchestrator.checkDelegatedTaskResult,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,

@@ -3422,9 +3422,9 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       assert.equal(task(backgrounded.taskId)?.status, "running");
       assert.isNull(task(backgrounded.taskId)?.result ?? null);
       assert.equal(task(recut.taskId)?.status, "running");
-      assert.isTrue(yield* orchestrator.delegatedTaskResultPending(recut.childThreadId));
-      assert.isTrue(yield* orchestrator.delegatedTaskResultPending(resumed.childThreadId));
-      assert.isFalse(yield* orchestrator.delegatedTaskResultPending(stopped.childThreadId));
+      assert.equal(yield* orchestrator.checkDelegatedTaskResult(recut.childThreadId), "pending");
+      assert.equal(yield* orchestrator.checkDelegatedTaskResult(resumed.childThreadId), "pending");
+      assert.equal(yield* orchestrator.checkDelegatedTaskResult(stopped.childThreadId), "ready");
       yield* orchestrator.recoverDelegatedTask(recut.childThreadId, {
         sourceRunId: recut.childRunId,
       });
@@ -3442,7 +3442,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           }),
         ],
       });
-      assert.isTrue(yield* orchestrator.delegatedTaskResultPending(stopped.childThreadId));
+      assert.equal(yield* orchestrator.checkDelegatedTaskResult(stopped.childThreadId), "pending");
       assert.isFalse(
         recovered.contextTransfers.some(
           (transfer) => transfer.sourceThreadId === resumed.childThreadId,

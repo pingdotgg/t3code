@@ -192,7 +192,7 @@ describe("OrchestratorMcpService", () => {
               }
               return snapshot;
             }),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          checkDelegatedTaskResult: () => Effect.succeed("ready" as const),
           findAppOwnedTaskThreadId: () => Effect.succeed(null),
           dispatch: (command) =>
             Ref.update(acknowledgementCommandIds, (commandIds) => [
@@ -325,10 +325,10 @@ describe("OrchestratorMcpService", () => {
                 ? parentProjection
                 : { ...childProjection, runs: childRuns },
             ),
-          delegatedTaskResultPending: () =>
+          checkDelegatedTaskResult: () =>
             readFails
               ? Effect.fail(new OrchestratorProjectionError({ threadId: childThreadId }))
-              : Effect.succeed(awaitsRestart),
+              : Effect.succeed(awaitsRestart ? ("pending" as const) : ("ready" as const)),
           dispatch: () => Ref.update(dispatched, (count) => count + 1).pipe(Effect.as({} as never)),
         }),
         ServerSettings.layerTest(),
@@ -457,6 +457,7 @@ describe("OrchestratorMcpService", () => {
         completedAt: DateTime.makeUnsafe(`2026-10-24T10:0${ordinal}:30Z`),
       });
       const runs = [run(1, taskA), run(2, taskA), run(3, taskB)];
+      let finishContinuation = false;
       let reports: ReadonlyArray<readonly [number, string]> = [];
       // The mock ignores run filters, so every report is loaded whichever runs are asked for.
       const childProjection = () =>
@@ -484,7 +485,17 @@ describe("OrchestratorMcpService", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection()),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          checkDelegatedTaskResult: (_childId, _taskId, selected) =>
+            Effect.sync(() => {
+              if (finishContinuation) {
+                finishContinuation = false;
+                assert.equal(selected?.runId, runs[2]!.id);
+                runs.push(run(4, taskB));
+                reports = [...reports, [4, "Continuation report"]];
+                return "changed" as const;
+              }
+              return "ready" as const;
+            }),
           dispatch: () => Effect.succeed({} as never),
         }),
         ServerSettings.layerTest(),
@@ -527,6 +538,11 @@ describe("OrchestratorMcpService", () => {
         assert.equal(quiet.summary, silent);
         assert.equal(quiet.latestTerminalSummary, "REPORT-B");
         assert.equal((yield* service.taskStatus(scope, taskB)).summary, "REPORT-B");
+
+        finishContinuation = true;
+        const continued = yield* service.taskStatus(scope, taskB);
+        assert.equal(continued.summary, "Continuation report");
+        assert.equal(continued.latestTerminalRunId, runs[3]!.id);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
@@ -727,7 +743,7 @@ describe("OrchestratorMcpService", () => {
                 : Effect.succeed(childProjection),
             getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
             listAppOwnedChildThreadIds: () => Effect.succeed([]),
-            delegatedTaskResultPending: () => Effect.succeed(false),
+            checkDelegatedTaskResult: () => Effect.succeed("ready" as const),
             stopDelegatedTasks: () => Effect.void,
             cancelDelegatedTask: ({ command }) =>
               Ref.update(dispatched, (commands) => [...commands, command]),
@@ -1395,7 +1411,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           getThreadRecords: (threadId) =>
             Effect.sync(() => (threadId === parentThreadId ? parentProjection([task()]) : child())),
           getThreadEventSequence: () => Effect.succeed(0),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          checkDelegatedTaskResult: () => Effect.succeed("ready" as const),
           streamStoredEventsFrom: (input) =>
             input?.threadId === eventThreadId && input.eventType === eventType
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -1520,7 +1536,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               threadId === parentThreadId ? parentProjection([task]) : childProjection,
             ),
           getThreadEventSequence: () => Effect.succeed(0),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          checkDelegatedTaskResult: () => Effect.succeed("ready" as const),
           streamStoredEventsFrom: () =>
             Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
               Stream.drain,

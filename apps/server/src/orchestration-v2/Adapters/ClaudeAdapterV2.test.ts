@@ -763,6 +763,35 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     assert.include(text, "Use `delegate_task`");
   });
 
+  it("denies native Agent children the parent thread compaction tool before execution", async () => {
+    const name = "mcp__t3-code__t3_thread_compact";
+    const hook = options({ mcp: true, deviceToolsAvailable: false }).hooks?.PreToolUse?.find(
+      (entry) => entry.matcher === name,
+    )?.hooks[0];
+    assert.isDefined(hook);
+    const call = (agentId?: string) =>
+      hook!(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name: name,
+          tool_input: {},
+          tool_use_id: "tool",
+          session_id: "parent",
+          transcript_path: "/transcript",
+          cwd: "/workspace",
+          ...(agentId && { agent_id: agentId }),
+        },
+        "tool",
+        { signal: new AbortController().signal },
+      );
+    assert.deepEqual(await call(), {});
+    assert.nestedPropertyVal(
+      await call("native-child"),
+      "hookSpecificOutput.permissionDecision",
+      "deny",
+    );
+  });
+
   it("gives native subagents the device block only in a session with device access", async () => {
     // Subagents start from their task prompt, not the parent's system prompt.
     const subagentContext = (input: Parameters<typeof options>[0]) =>
