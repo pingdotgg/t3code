@@ -46,10 +46,18 @@ describe("composerSubmissionIntentForKey", () => {
     isSoftwareKeyboardOpen: false,
     isDraftThread: false,
   };
-  const enter = { key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+  const enter = {
+    key: "Enter",
+    code: "Enter",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+  };
 
   it.each([
     ["enter", "one line", false, "foreground"],
+    ["enter", "one line", true, "next"],
     ["mod-enter-multiline", "one line", false, "foreground"],
     ["mod-enter-multiline", "two\nlines", false, null],
     ["mod-enter-multiline", "two\nlines", true, "foreground"],
@@ -150,9 +158,7 @@ describe("composerSubmissionIntentForKey", () => {
         ctrlKey: platform !== "MacIntel",
       };
       const keyboardOpen = { ...input, platform, isSoftwareKeyboardOpen: true };
-      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe(
-        "foreground",
-      );
+      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe("next");
       expect(
         composerSubmissionIntentForKey({ ...keyboardOpen, isRunning: true, event: modEnter }),
       ).toBe("alternate");
@@ -164,6 +170,7 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     { isSoftwareKeyboardOpen: true },
+    { event: { ...enter, code: "" } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },
