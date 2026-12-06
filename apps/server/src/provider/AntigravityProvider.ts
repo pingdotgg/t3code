@@ -332,6 +332,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const scope = yield* Effect.scope;
   let lastUsageReadAt: number | undefined;
+  let usageReadSignedIn: boolean | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
     const now = yield* Clock.currentTimeMillis;
@@ -345,6 +346,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     lastUsageReadAt = now;
     const sessionSignedIn =
       (yield* SubscriptionRef.get(metadata)).draft.auth.status === "authenticated";
+    const supersedesRead = usageReadSignedIn !== sessionSignedIn;
+    usageReadSignedIn = sessionSignedIn;
     yield* FiberHandle.run(
       usageRead,
       options.probeUsage(sessionSignedIn).pipe(
@@ -371,11 +374,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
-      { onlyIfMissing: true, startImmediately: false },
+      { onlyIfMissing: !supersedesRead, startImmediately: false },
     );
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
+    usageReadSignedIn = undefined;
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
   });
