@@ -105,6 +105,7 @@
 "Allowed for this session" = "このセッションで許可済み";
 "Allowed once" = "今回のみ許可済み";
 "Always allowed" = "常に許可済み";
+"An agent is working in this checkout." = "このチェックアウトでエージェントが作業中です。";
 "Android Emulator" = "Android エミュレータ";
 "another machine" = "別のマシン";
 "Answer questions" = "質問に回答";
@@ -212,6 +213,7 @@
 "Choose a current line" = "現在の行を選択";
 "Choose a line in the same block of changes." = "同じ変更ブロック内の行を選択してください。";
 "Choose a model" = "モデルを選択";
+"Choose a new name in this folder. The original file and your draft will stay unchanged." = "このフォルダー内で新しい名前を指定してください。元のファイルと下書きは変更されません。";
 "Choose a project" = "プロジェクトを選択";
 "Choose a project or thread" = "プロジェクトまたはスレッドを選択";
 "Choose a response in the approval request before sending." = "送信する前に承認リクエストの回答を選んでください。";
@@ -306,6 +308,7 @@
 "Copy line" = "行をコピー";
 "Copy link" = "リンクをコピー";
 "Copy message" = "メッセージをコピー";
+"Copy not confirmed. Check the folder before trying again." = "コピーの作成を確認できませんでした。再試行する前にフォルダーを確認してください。";
 "Copy Path" = "パスをコピー";
 "Copy path" = "パスをコピー";
 "Copy plan" = "プランをコピー";
@@ -476,6 +479,7 @@
 "Enabled" = "有効";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "1～1440分で入力してください。空欄なら無制限です。";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10～3600秒で入力してください。空欄なら120秒です。";
+"Enter a file name without a path." = "パスを含めずにファイル名を入力してください。";
 "Enter a name for this view." = "このビューの名前を入力してください。";
 "Enter a path on the host. This connection cannot list folders." = "ホスト上のパスを入力してください。この接続ではフォルダを一覧表示できません。";
 "Enter a path relative to the workspace. Saving replaces any file at that path." = "ワークスペースからの相対パスを入力してください。保存先にファイルがある場合は上書きします。";
@@ -522,6 +526,7 @@
 "File access is disabled" = "ファイルアクセスは無効です";
 "File access is required to review the working tree." = "作業ツリーの確認にはファイルアクセスが必要です。";
 "File change" = "ファイルの変更";
+"File name" = "ファイル名";
 "File path" = "ファイルパス";
 "Files" = "ファイル";
 "Files confirmed %lld of %lld" = "「ファイル」で%2$lld件中%1$lld件を確認しました";
@@ -905,6 +910,7 @@
 "Project" = "プロジェクト";
 "Project name" = "プロジェクト名";
 "Project settings" = "プロジェクトの設定";
+"Project unavailable. Copy your draft to another project." = "プロジェクトを利用できません。下書きを別のプロジェクトにコピーしてください。";
 "Prompt" = "プロンプト";
 "Proposed plan" = "提案されたプラン";
 "Provider" = "プロバイダー";
@@ -947,6 +953,7 @@
 "Recently updated" = "更新日が新しい順";
 "Reconnect" = "再接続";
 "Reconnect %@" = "%@ に再接続";
+"Reconnect to load messages" = "再接続してメッセージを読み込む";
 "Reconnecting…" = "再接続しています…";
 "Recovered unsaved edits" = "未保存の変更を復元しました";
 "Recovery copies stay on this device after repair." = "修復後もバックアップはこのデバイスに残ります。";
@@ -1091,6 +1098,8 @@
 "Same repository" = "同じリポジトリ";
 "Same repository path" = "同じリポジトリパス";
 "Save" = "保存";
+"Save a Copy" = "コピーを保存";
+"Save a Copy…" = "コピーを保存…";
 "Save all copies to Files" = "すべてのコピーを「ファイル」に保存";
 "Save Anyway" = "そのまま保存";
 "Save current view" = "現在のビューを保存";
@@ -1113,6 +1122,8 @@
 "Saved %@" = "%@ を保存しました";
 "Saved address" = "保存済みのアドレス";
 "Saved on the server. Recovery copies are on this device." = "サーバーに保存しました。バックアップはこのデバイスにあります。";
+"Saved on this device" = "このデバイスに保存済み";
+"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "ここに保存すると、ほかの変更を上書きする可能性があります。両方のバージョンを残すには、コピーを保存してください。";
 "Saving…" = "保存しています…";
 "Schedule" = "スケジュール";
 "Scheduled task" = "スケジュールタスク";
@@ -1150,6 +1161,7 @@
 "Send to agent" = "エージェントに送信";
 "Send to the running agent. If steering is unavailable, the message waits." = "実行中のエージェントに送信します。軌道修正ができない場合、メッセージは送信待ちになります。";
 "Send to the T3 team" = "T3 チームに送信";
+"Send was not confirmed. Check the original thread before sending again." = "送信を確認できませんでした。再送する前に元のスレッドを確認してください。";
 "Send was not confirmed. Tap Send to check and retry." = "送信を確認できませんでした。「送信」をタップすると、送信状況を確認して再試行します。";
 "Sending…" = "送信しています…";
 "Sent by T3 Code" = "T3 Code から送信";
@@ -1308,6 +1320,7 @@
 "Text" = "テキスト";
 "Text and code also follow the system text size." = "テキストとコードにはシステムの文字サイズも反映されます。";
 "Text size" = "文字サイズ";
+"That name is taken. Choose a different name." = "この名前はすでに使われています。別の名前を指定してください。";
 "The agent can no longer receive this response. Restart the run to continue." = "エージェントはこの回答を受け取れません。続けるには実行を再開してください。";
 "The agent requires approval for this action even with full access." = "フルアクセスでも、この操作には承認が必要です。";
 "The app can save previews again as you use it." = "アプリの使用中にプレビューが再び保存されることがあります。";
@@ -1326,6 +1339,8 @@
 "The guest loses access. Waiting messages and their attachments will be removed." = "ゲストのアクセスを取り消します。保留中のメッセージと添付ファイルは削除されます。";
 "The host no longer has progress for this clone. Check the project folder." = "ホストにこのクローンの進捗情報がありません。プロジェクトフォルダを確認してください。";
 "The message left the queue. Your edits and new attachments are in the draft." = "メッセージは送信待ちではなくなりました。編集内容と新しい添付ファイルは下書きにあります。";
+"The model or its settings changed. Check the model before sending." = "モデルまたはその設定が変更されました。送信前にモデルを確認してください。";
+"The original destination is unavailable. Copy the message or open an attachment to save it." = "元の送信先は利用できません。メッセージをコピーするか、添付ファイルを開いて保存してください。";
 "The page closed its file picker. Choose the files again." = "ページがファイル選択を閉じました。もう一度選択してください。";
 "The preview closed." = "プレビューが閉じました。";
 "The previous message was sent. Check the new workspace before sending again." = "前のメッセージは送信済みです。再度送信する前に、新しいワークスペースを確認してください。";

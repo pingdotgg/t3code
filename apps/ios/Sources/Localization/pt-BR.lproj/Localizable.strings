@@ -105,6 +105,7 @@
 "Allowed for this session" = "Permitido nesta sessão";
 "Allowed once" = "Permitido uma vez";
 "Always allowed" = "Sempre permitido";
+"An agent is working in this checkout." = "Um agente está trabalhando neste checkout.";
 "Android Emulator" = "Emulador do Android";
 "another machine" = "outra máquina";
 "Answer questions" = "Responder perguntas";
@@ -212,6 +213,7 @@
 "Choose a current line" = "Escolher uma linha atual";
 "Choose a line in the same block of changes." = "Escolha uma linha do mesmo bloco de alterações.";
 "Choose a model" = "Escolha um modelo";
+"Choose a new name in this folder. The original file and your draft will stay unchanged." = "Escolha um novo nome nesta pasta. O arquivo original e seu rascunho não serão alterados.";
 "Choose a project" = "Escolha um projeto";
 "Choose a project or thread" = "Escolha um projeto ou uma thread";
 "Choose a response in the approval request before sending." = "Escolha uma resposta na solicitação de aprovação antes de enviar.";
@@ -306,6 +308,7 @@
 "Copy line" = "Copiar linha";
 "Copy link" = "Copiar link";
 "Copy message" = "Copiar mensagem";
+"Copy not confirmed. Check the folder before trying again." = "Não foi possível confirmar a criação da cópia. Confira a pasta antes de tentar de novo.";
 "Copy Path" = "Copiar caminho";
 "Copy path" = "Copiar caminho";
 "Copy plan" = "Copiar plano";
@@ -476,6 +479,7 @@
 "Enabled" = "Ativada";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Digite de 1 a 1440 minutos. Deixe em branco para não limitar.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Digite de 10 a 3600 segundos. Deixe em branco para usar 120.";
+"Enter a file name without a path." = "Digite o nome do arquivo sem o caminho.";
 "Enter a name for this view." = "Digite um nome para esta visualização.";
 "Enter a path on the host. This connection cannot list folders." = "Digite um caminho no host. Esta conexão não pode listar pastas.";
 "Enter a path relative to the workspace. Saving replaces any file at that path." = "Digite um caminho relativo ao workspace. Ao salvar, qualquer arquivo nesse caminho será substituído.";
@@ -522,6 +526,7 @@
 "File access is disabled" = "O acesso a arquivos está desativado";
 "File access is required to review the working tree." = "É preciso acesso aos arquivos para revisar a árvore de trabalho.";
 "File change" = "Alteração de arquivo";
+"File name" = "Nome do arquivo";
 "File path" = "Caminho do arquivo";
 "Files" = "Arquivos";
 "Files confirmed %lld of %lld" = "O app Arquivos confirmou %lld de %lld";
@@ -905,6 +910,7 @@
 "Project" = "Projeto";
 "Project name" = "Nome do projeto";
 "Project settings" = "Configurações do projeto";
+"Project unavailable. Copy your draft to another project." = "O projeto não está disponível. Copie seu rascunho para outro projeto.";
 "Prompt" = "Prompt";
 "Proposed plan" = "Plano proposto";
 "Provider" = "Provedor";
@@ -947,6 +953,7 @@
 "Recently updated" = "Atualizadas recentemente";
 "Reconnect" = "Reconectar";
 "Reconnect %@" = "Reconectar a %@";
+"Reconnect to load messages" = "Reconecte-se para carregar as mensagens";
 "Reconnecting…" = "Reconectando…";
 "Recovered unsaved edits" = "Alterações não salvas recuperadas";
 "Recovery copies stay on this device after repair." = "As cópias de recuperação ficam neste dispositivo após o reparo.";
@@ -1091,6 +1098,8 @@
 "Same repository" = "Mesmo repositório";
 "Same repository path" = "Mesmo caminho do repositório";
 "Save" = "Salvar";
+"Save a Copy" = "Salvar uma cópia";
+"Save a Copy…" = "Salvar uma cópia…";
 "Save all copies to Files" = "Salvar todas as cópias em Arquivos";
 "Save Anyway" = "Salvar mesmo assim";
 "Save current view" = "Salvar visualização atual";
@@ -1113,6 +1122,8 @@
 "Saved %@" = "%@ salvo";
 "Saved address" = "Endereço salvo";
 "Saved on the server. Recovery copies are on this device." = "Salvo no servidor. As cópias de recuperação estão neste dispositivo.";
+"Saved on this device" = "Salvo neste dispositivo";
+"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Salvar aqui pode sobrescrever outras alterações. Salve uma cópia separada para manter as duas versões.";
 "Saving…" = "Salvando…";
 "Schedule" = "Agendamento";
 "Scheduled task" = "Tarefa agendada";
@@ -1150,6 +1161,7 @@
 "Send to agent" = "Enviar ao agente";
 "Send to the running agent. If steering is unavailable, the message waits." = "Enviar ao agente em execução. Se não for possível redirecioná-lo, a mensagem fica na fila.";
 "Send to the T3 team" = "Enviar à equipe do T3";
+"Send was not confirmed. Check the original thread before sending again." = "O envio não foi confirmado. Confira a thread original antes de enviar de novo.";
 "Send was not confirmed. Tap Send to check and retry." = "O envio não foi confirmado. Toque em “Enviar” para verificar e tentar novamente.";
 "Sending…" = "Enviando…";
 "Sent by T3 Code" = "Enviado pelo T3 Code";
@@ -1308,6 +1320,7 @@
 "Text" = "Texto";
 "Text and code also follow the system text size." = "O texto e o código também acompanham o tamanho do texto do sistema.";
 "Text size" = "Tamanho do texto";
+"That name is taken. Choose a different name." = "Esse nome já está em uso. Escolha outro.";
 "The agent can no longer receive this response. Restart the run to continue." = "O agente não pode mais receber esta resposta. Reinicie a execução para continuar.";
 "The agent requires approval for this action even with full access." = "O agente exige aprovação para esta ação mesmo com acesso total.";
 "The app can save previews again as you use it." = "O app pode voltar a salvar pré-visualizações conforme você o usa.";
@@ -1326,6 +1339,8 @@
 "The guest loses access. Waiting messages and their attachments will be removed." = "O convidado perderá o acesso. As mensagens pendentes e seus anexos serão removidos.";
 "The host no longer has progress for this clone. Check the project folder." = "O host não tem mais dados de progresso desta clonagem. Verifique a pasta do projeto.";
 "The message left the queue. Your edits and new attachments are in the draft." = "A mensagem saiu da fila. As alterações e os novos anexos estão no rascunho.";
+"The model or its settings changed. Check the model before sending." = "O modelo ou suas configurações mudaram. Confira o modelo antes de enviar.";
+"The original destination is unavailable. Copy the message or open an attachment to save it." = "O destino original não está disponível. Copie a mensagem ou abra um anexo para salvá-lo.";
 "The page closed its file picker. Choose the files again." = "A página fechou o seletor. Escolha os arquivos de novo.";
 "The preview closed." = "A prévia foi fechada.";
 "The previous message was sent. Check the new workspace before sending again." = "A mensagem anterior foi enviada. Confira o novo workspace antes de enviar novamente.";

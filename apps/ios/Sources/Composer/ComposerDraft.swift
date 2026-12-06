@@ -20,12 +20,25 @@ struct DraftMessage: Codable, Equatable, Sendable {
     let freshContext: Bool
 }
 
+// Remember what the user saw without freezing the host's default permissions or model options.
+struct DraftModel: Codable, Equatable {
+    let instanceId: String
+    let model: String
+    let name: String
+    let providerName: String
+
+    func matches(_ choice: ChatSelection) -> Bool {
+        instanceId == choice.instanceId && model == choice.model
+    }
+}
+
 struct ComposerDraft: Codable, Equatable {
     static let maxInputLength = 120_000
 
     var text = ""
     var attachments: [ComposerAttachment] = []
     var choice: ChatSelection?
+    var modelHint: DraftModel?
     var freshContext: Bool?
     var edit: QueuedEdit?
     var workspace: JSON?
@@ -137,14 +150,32 @@ struct ComposerDraft: Codable, Equatable {
         NotificationCenter.default.post(name: didPersist, object: saved)
     }
 
+    // Another draft or an unconfirmed send can still reference the same local file.
+    static func unusedFiles(_ files: [ComposerAttachment], excluding key: String? = nil) -> [ComposerAttachment]? {
+        guard !files.isEmpty else { return [] }
+        var unused = Set(files.map(\.id))
+        for id in keys(startingWith: "") where id != key {
+            guard let saved = readIfValid(id) else { return nil }
+            unused.subtract(saved.attachments.map(\.id))
+            unused.subtract(saved.pendingSend?.message.attachments.map(\.id) ?? [])
+            if unused.isEmpty { return [] }
+        }
+        return files.filter { unused.contains($0.id) }
+    }
+
+    static func removeUnused(_ files: [ComposerAttachment]) {
+        unusedFiles(files)?.forEach { $0.remove() }
+    }
+
     static func remove(environmentID: String) {
-        persist()
-        let defaults = UserDefaults.standard
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix + environmentID + "/") {
-            let id = String(key.dropFirst(prefix.count))
-            read(id).attachments.forEach { $0.remove() }
+        var files: [ComposerAttachment] = []
+        for id in keys(startingWith: environmentID + "/") {
+            let draft = read(id)
+            files += draft.attachments
+            files += draft.pendingSend?.message.attachments ?? []
             changes[id] = .init()
         }
         persist()
+        removeUnused(files)
     }
 }

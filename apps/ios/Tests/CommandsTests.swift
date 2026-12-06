@@ -2,6 +2,21 @@ import XCTest
 @testable import T3Code
 
 final class CommandsTests: XCTestCase {
+    func testAutomaticModelWaitsForACPDiscoveryEvenWithCachedModels() {
+        var provider: JSON = [
+            "instanceId": "work", "driver": "acpRegistry", "status": "ready",
+            "models": [["slug": "default", "isDefault": true], ["slug": "swift"]]
+        ]
+        func catalog() -> ProviderCatalog { ProviderCatalog(config: ["providers": [provider]]) }
+        XCTAssertNil(catalog().defaultSelection)
+        XCTAssertEqual(catalog().selection(modelSelection: ["instanceId": "work", "model": "swift"])?.model, "swift")
+        provider["nativeSessions"] = ["canList": false, "canLoad": false, "canResume": false]
+        provider["models"] = [["slug": "swift"]]
+        XCTAssertEqual(catalog().defaultSelection?.model, "swift")
+        provider["models"] = [["slug": "default", "isDefault": true]]
+        XCTAssertEqual(catalog().defaultSelection?.model, "default")
+    }
+
     func testProjectDefaultsRespectMigrationAndOverrides() {
         let project = Project(id: "p", title: "Project", defaultModelSelection: ["instanceId": "a", "model": "legacy"],
                               raw: ["defaultThreadEnvMode": "worktree"])
@@ -24,7 +39,9 @@ final class CommandsTests: XCTestCase {
         XCTAssertEqual(overridden.defaultSelection?.model, "project")
         XCTAssertFalse(overridden.prefersWorktree(for: project))
         config["settings"]["providerModelPreferences"] = ["a": ["hiddenModels": ["project"]]]
-        XCTAssertEqual(ProviderCatalog(config: config).forProject(project).defaultSelection?.model, "global")
+        let hidden = ProviderCatalog(config: config).forProject(project)
+        XCTAssertEqual(hidden.defaultSelection?.model, "global")
+        XCTAssertFalse(hidden.matchesConfiguredModel(ChatSelection(instanceId: "a", model: "global")))
     }
 
     func testCatalogHonorsAccountProjectAndManagedLimits() throws {

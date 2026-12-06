@@ -53,7 +53,7 @@ describe("project RPC errors", () => {
     }
   });
 
-  it("keeps repairs separate from writes that an older host can accept", () => {
+  it("keeps repairs and create-only requests separate from ordinary writes", () => {
     const path = { cwd: "/workspace", relativePath: "main.swift" };
     const read = { ...path, includeInvalidUtf8: true };
     expect(decodeProjectReadFileInput(read)).toEqual(read);
@@ -64,6 +64,7 @@ describe("project RPC errors", () => {
       truncated: false,
       readOnly: true,
       supportsConditionalWrite: true,
+      supportsCreateOnly: true,
       invalidUtf8Base64: "/w==",
     };
     expect(encodeProjectReadFileResult(result)).toEqual(result);
@@ -78,7 +79,16 @@ describe("project RPC errors", () => {
       contents: Schema.String,
     });
     expect(() => Schema.decodeUnknownSync(legacyWrite)(encoded)).toThrow();
+    const create = { contents: "\uFEFFdraft" };
+    const copy = { ...path, create };
+    const encodedCopy = encodeProjectWriteFileInput(decodeProjectWriteFileInput(copy));
+    expect(encodedCopy).toEqual(copy);
+    expect(() => Schema.decodeUnknownSync(legacyWrite)(encodedCopy)).toThrow();
     for (const mixed of [
+      { ...copy, contents: "" },
+      { ...copy, expectedContentSha256: repair.expectedBytesSha256 },
+      { ...copy, repair },
+      { ...path, contents: "ordinary", create: null },
       { ...request, contents: "" },
       { ...request, expectedContentSha256: repair.expectedBytesSha256 },
       { ...path, contents: "ordinary", repair: null },

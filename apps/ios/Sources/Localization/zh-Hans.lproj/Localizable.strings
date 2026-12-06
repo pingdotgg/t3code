@@ -105,6 +105,7 @@
 "Allowed for this session" = "本次会话已允许";
 "Allowed once" = "已允许一次";
 "Always allowed" = "始终允许";
+"An agent is working in this checkout." = "智能体正在使用此工作副本。";
 "Android Emulator" = "Android 模拟器";
 "another machine" = "另一台机器";
 "Answer questions" = "回答问题";
@@ -212,6 +213,7 @@
 "Choose a current line" = "选择现有行";
 "Choose a line in the same block of changes." = "请选择同一差异块中的一行。";
 "Choose a model" = "选择模型";
+"Choose a new name in this folder. The original file and your draft will stay unchanged." = "请在此文件夹中选择新名称。原文件和草稿将保持不变。";
 "Choose a project" = "选择项目";
 "Choose a project or thread" = "选择项目或会话";
 "Choose a response in the approval request before sending." = "请先在审批请求中选择答复，再发送。";
@@ -306,6 +308,7 @@
 "Copy line" = "复制行";
 "Copy link" = "复制链接";
 "Copy message" = "复制消息";
+"Copy not confirmed. Check the folder before trying again." = "无法确认是否已创建副本。请先检查文件夹，再重试。";
 "Copy Path" = "复制路径";
 "Copy path" = "复制路径";
 "Copy plan" = "复制计划";
@@ -476,6 +479,7 @@
 "Enabled" = "启用";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "输入 1 到 1440 分钟。留空表示不限。";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "输入 10 到 3600 秒。留空则为 120 秒。";
+"Enter a file name without a path." = "请输入不含路径的文件名。";
 "Enter a name for this view." = "请输入此视图的名称。";
 "Enter a path on the host. This connection cannot list folders." = "输入主机上的路径。此连接无法列出文件夹。";
 "Enter a path relative to the workspace. Saving replaces any file at that path." = "请输入相对于工作区的路径。保存时将覆盖该路径下的现有文件。";
@@ -522,6 +526,7 @@
 "File access is disabled" = "文件访问已停用";
 "File access is required to review the working tree." = "查看工作树需要文件访问权限。";
 "File change" = "文件修改";
+"File name" = "文件名";
 "File path" = "文件路径";
 "Files" = "文件";
 "Files confirmed %lld of %lld" = "“文件”已确认 %1$lld 项，共 %2$lld 项";
@@ -905,6 +910,7 @@
 "Project" = "项目";
 "Project name" = "项目名称";
 "Project settings" = "项目设置";
+"Project unavailable. Copy your draft to another project." = "项目不可用。请将草稿复制到其他项目。";
 "Prompt" = "提示词";
 "Proposed plan" = "拟定计划";
 "Provider" = "提供方";
@@ -947,6 +953,7 @@
 "Recently updated" = "按更新时间从晚到早";
 "Reconnect" = "重新连接";
 "Reconnect %@" = "重新连接到 %@";
+"Reconnect to load messages" = "重新连接以加载消息";
 "Reconnecting…" = "正在重新连接…";
 "Recovered unsaved edits" = "已恢复未保存的更改";
 "Recovery copies stay on this device after repair." = "修复后，恢复副本会保留在此设备上。";
@@ -1091,6 +1098,8 @@
 "Same repository" = "同一仓库";
 "Same repository path" = "相同的仓库路径";
 "Save" = "保存";
+"Save a Copy" = "保存副本";
+"Save a Copy…" = "保存副本…";
 "Save all copies to Files" = "将所有副本保存到“文件”";
 "Save Anyway" = "仍然保存";
 "Save current view" = "保存当前视图";
@@ -1113,6 +1122,8 @@
 "Saved %@" = "已保存 %@";
 "Saved address" = "已保存的地址";
 "Saved on the server. Recovery copies are on this device." = "已保存到服务器。恢复副本保存在此设备上。";
+"Saved on this device" = "已保存在此设备上";
+"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "保存在此处可能会覆盖其他更改。如需保留两个版本，请另存一份副本。";
 "Saving…" = "正在保存…";
 "Schedule" = "定时规则";
 "Scheduled task" = "定时任务";
@@ -1150,6 +1161,7 @@
 "Send to agent" = "发送给智能体";
 "Send to the running agent. If steering is unavailable, the message waits." = "发送给正在运行的智能体。如果无法引导，消息会进入队列等待。";
 "Send to the T3 team" = "发送给 T3 团队";
+"Send was not confirmed. Check the original thread before sending again." = "无法确认是否已发送。请先检查原会话，再决定是否重新发送。";
 "Send was not confirmed. Tap Send to check and retry." = "无法确认是否已发送。轻点“发送”即可检查并重试。";
 "Sending…" = "正在发送…";
 "Sent by T3 Code" = "由 T3 Code 发送";
@@ -1308,6 +1320,7 @@
 "Text" = "文字";
 "Text and code also follow the system text size." = "文字和代码也会随系统文字大小调整。";
 "Text size" = "文字大小";
+"That name is taken. Choose a different name." = "该名称已被占用。请选择其他名称。";
 "The agent can no longer receive this response. Restart the run to continue." = "智能体已无法接收此回复。请重新运行以继续。";
 "The agent requires approval for this action even with full access." = "即使拥有完全访问权限，智能体仍需获得批准才能执行此操作。";
 "The app can save previews again as you use it." = "继续使用 App 时，可能会再次保存预览。";
@@ -1326,6 +1339,8 @@
 "The guest loses access. Waiting messages and their attachments will be removed." = "访客将失去访问权限。待处理的消息及其附件将被移除。";
 "The host no longer has progress for this clone. Check the project folder." = "主机已没有此次克隆的进度信息。请检查项目文件夹。";
 "The message left the queue. Your edits and new attachments are in the draft." = "消息已离开队列。你的更改和新附件已保存在草稿中。";
+"The model or its settings changed. Check the model before sending." = "模型或其设置已更改。请在发送前检查模型。";
+"The original destination is unavailable. Copy the message or open an attachment to save it." = "原发送目标不可用。你可以复制消息，或打开附件进行保存。";
 "The page closed its file picker. Choose the files again." = "页面已关闭文件选择器。请重新选择文件。";
 "The preview closed." = "预览已关闭。";
 "The previous message was sent. Check the new workspace before sending again." = "上一条消息已发送。再次发送前，请检查新工作区。";

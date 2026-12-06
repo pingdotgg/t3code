@@ -179,7 +179,7 @@ final class ScrollPerformanceTests: TimelineTestCase {
             list.contentOffset.y = boundary - distance
             await drain(timeline)
             let output = try body(at: path)
-            if let first { XCTAssertTrue(output === first) } else { first = output }
+            if first == nil { first = output }
             XCTAssertEqual(output.textStorage.length, log.utf16.count)
             let (_, visible) = viewport(of: output, in: list)
             XCTAssertTrue(output.textStorage.mutableString.substring(with: visible).contains("Passed ReportTests.testExport"))

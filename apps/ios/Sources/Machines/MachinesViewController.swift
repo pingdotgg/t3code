@@ -58,12 +58,12 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
                 return cell
             }
             var create: (() -> Void)?
-            if heading.canCreate, let workspace = feeds[machine]?.workspace, MachineFeed.canEdit(workspace) {
+            if heading.canCreate, let workspace = feeds[machine]?.workspace, workspace.sidebar.canDraft {
                 create = { [weak self, weak workspace] in
                     self?.search.resignFirstResponder()
                     self?.active?.sessions?.select(machine) { target in
-                        guard target === workspace, MachineFeed.canEdit(target), let project = target.project(id),
-                              project.raw["archivedAt"] == .null, !project.isScratch(root: target.catalog?.scratchWorkspaceRoot) else { return }
+                        guard target === workspace, target.sidebar.canDraft, let project = target.project(id),
+                              project.raw["archivedAt"] == .null, !project.isScratch(root: target.sidebar.scratchWorkspaceRoot) else { return }
                         target.startFreshDraft(project)
                     }
                 }
@@ -414,8 +414,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             guard let draft = display.drafts[id] else { return }
             search.resignFirstResponder()
             active?.sessions?.select(draft.machine) { workspace in
-                guard let project = workspace.project(draft.preview.projectID) else { return }
-                workspace.resumeDraft(project, key: draft.preview.key)
+                workspace.openDraft(id)
             }
         case .thread(let id): open(id)
         case .notice(let id):

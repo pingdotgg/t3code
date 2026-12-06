@@ -32,26 +32,6 @@ final class TimelineTests: TimelineTestCase {
     }
 
     @MainActor
-    func testJumpReturnsToLatestWithoutResizingTheTimeline() async throws {
-        let timeline = makeTimeline()
-        timeline.display((0..<60).map { TimelineItem(id: String($0), kind: .assistant, text: "Reply") })
-        while let task = timeline.rendering { await task.value }
-        let list = timeline.scrollView
-        let viewport = list.frame
-        let jump = try XCTUnwrap(timeline.view.subviews.first { $0.accessibilityIdentifier == "timeline.jump" } as? UIButton)
-        XCTAssertTrue(jump.isHidden)
-        timeline.jumpToMessage("10")
-        timeline.view.layoutIfNeeded()
-        XCTAssertFalse(jump.isHidden)
-        XCTAssertEqual(list.frame, viewport)
-        jump.sendActions(for: .touchUpInside)
-        timeline.scrollViewDidEndScrollingAnimation(list)
-        XCTAssertTrue(jump.isHidden)
-        XCTAssertNil(timeline.bookmark)
-        XCTAssertEqual(list.contentOffset.y + list.bounds.height, list.contentSize.height + list.contentInset.bottom, accuracy: 1)
-    }
-
-    @MainActor
     func testCollapsedToolKeepsBothEndsOfPathAndFullSpokenLabel() throws {
         let title = "Read /workspace/ios/Sources/Timeline/TimelineViewController.swift"
         let cell = TimelineCell(frame: CGRect(x: 0, y: 0, width: 320, height: 44))

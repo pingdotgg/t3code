@@ -6,7 +6,8 @@ struct WorkspaceDocument {
     let editable: Bool
     let truncated: Bool
     private let hasBOM: Bool
-    private let supportsConditionalWrite: Bool
+    let supportsConditionalWrite: Bool
+    let supportsCreateOnly: Bool
     var source: String { hasBOM ? "\u{feff}" + text : text }
     var bytes: Data { Data(source.utf8) }
     static let formattingLimit = 256 * 1024
@@ -18,6 +19,7 @@ struct WorkspaceDocument {
         self.text = text
         truncated = json["truncated"].bool != false
         editable = !truncated && json["readOnly"].bool != true
+        supportsCreateOnly = json["supportsCreateOnly"] == true
         supportsConditionalWrite = json["supportsConditionalWrite"] == true
         // The host decodes away one UTF-8 BOM but reports the original byte count.
         let length = json["byteLength"].int
@@ -32,6 +34,7 @@ struct WorkspaceDocument {
         editable = true
         truncated = false
         supportsConditionalWrite = false
+        supportsCreateOnly = false
     }
 
     func contains(_ draft: FileEdits.Draft) -> Bool {
@@ -53,7 +56,7 @@ struct WorkspaceDocument {
     }
 
     enum Confirmation: Equatable {
-        case writeOnOlderServer(Data)
+        case overwrite(Data, conditional: Bool)
         case deleteCopies(Data)
     }
 
@@ -61,7 +64,8 @@ struct WorkspaceDocument {
         case current, copies, review, confirm, invalid(String), write(JSON)
     }
 
-    func save(_ draft: FileEdits.Draft, cwd: String, path: String, confirmation: Confirmation? = nil) -> Save {
+    func save(_ draft: FileEdits.Draft, cwd: String, path: String, agentWorking: Bool = false,
+              confirmation: Confirmation? = nil) -> Save {
         // Permission to remove local copies never authorizes a host write.
         if case .deleteCopies(let expected) = confirmation {
             return contains(draft) && bytes == expected ? .current : .review
@@ -72,12 +76,18 @@ struct WorkspaceDocument {
         guard editable, draft.matches(text) else { return .review }
         if let issue = draft.saveIssue(retainingBOM: hasBOM) { return .invalid(issue) }
         if let confirmation {
-            guard !supportsConditionalWrite, confirmation == .writeOnOlderServer(bytes) else { return .review }
-        } else if !supportsConditionalWrite { return .confirm }
+            guard confirmation == .overwrite(bytes, conditional: supportsConditionalWrite) else { return .review }
+        } else if agentWorking || !supportsConditionalWrite { return .confirm }
         return .write([
             "cwd": .string(cwd), "relativePath": .string(path), "contents": .string(draft.text),
             "expectedContentSha256": .string(draft.baseline),
         ])
+    }
+
+    func copy(_ draft: FileEdits.Draft, cwd: String, path: String) -> JSON? {
+        guard supportsCreateOnly, editable, draft.saveIssue(retainingBOM: hasBOM) == nil else { return nil }
+        let contents = Self(saved: draft.text, retainingBOM: hasBOM).source
+        return ["cwd": .string(cwd), "relativePath": .string(path), "create": ["contents": .string(contents)]]
     }
 
     static func saveFailure(_ error: Error, attemptedWrite: Bool) -> String {
@@ -175,6 +185,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private lazy var copyButton = UIBarButtonItem(primaryAction: copyAll)
     var editingFilePath: String? { edit == nil ? nil : path }
     var editingFileID: String? { edit == nil ? nil : editKey.file }
+    weak var visibleKeys: SourceKeys? {
+        didSet {
+            updateHistoryButtons()
+            view.setNeedsLayout()
+        }
+    }
+    var threadPane: ToolPane? {
+        guard let pane = navigationController?.parent as? ToolPane, pane.showsThread else { return nil }
+        return pane
+    }
 
     // A recovered draft can be edited offline. Save always checks a fresh server copy.
     private var canEditDraft: Bool {
@@ -304,8 +324,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        placeHistoryButtons()
         text.updateKeyboard()
+        placeHistoryButtons()
         let available = floor(text.bounds.width - text.textContainerInset.left - text.textContainerInset.right - 10)
         if available > 0, width != available {
             width = available
@@ -423,8 +443,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                    attributes: undo.canRedo ? [] : .disabled) { [weak self] _ in self?.redoEdit() }
             let history = UIMenu(options: .displayInline, children: [back, forward])
             history.preferredElementSize = .medium
-            // On the cover the arrows are already visible. Keep Replace above the keyboard.
-            items.insert(history, at: navigationItem.trailingItemGroups.isEmpty ? 0 : 1)
+            let visible = !navigationItem.trailingItemGroups.isEmpty || visibleKeys != nil
+            items.insert(history, at: visible ? 1 : 0)
         }
         return UIMenu(title: "\(machine) · \(checkoutName)", children: items)
     }
@@ -682,6 +702,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func configureEditorButtons() {
         saveButton.accessibilityIdentifier = "file.save"
+        saveButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.copyActions ?? [])
+        }])
         copiesButton.accessibilityIdentifier = "file.copies"
         navigationItem.titleMenuProvider = { [weak self] _ in
             guard let self, !saving else { return nil }
@@ -705,7 +728,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 edit.exportAll(path: path, from: self)
             })
         }
-        actions.append(exportDraft)
+        actions += copyActions
         for copy in edit.backupExports {
             actions.append(UIAction(title: copy.title, subtitle: copy.detail,
                                     image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
@@ -743,12 +766,51 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
+    private var copyActions: [UIAction] {
+        guard let edit, !saving else { return [] }
+        guard document?.supportsCreateOnly == true, canEditDraft else { return [exportDraft] }
+        let copy = UIAction(title: String(localized: "Save a Copy…"), image: UIImage(systemName: "plus.square.on.square")) {
+            [weak self] _ in self?.saveCopy(edit)
+        }
+        return [copy, exportDraft]
+    }
+
     private var exportDraft: UIAction {
         UIAction(title: String(localized: "Save to Files"), image: UIImage(systemName: "square.and.arrow.down")) {
             [weak self] _ in
             guard let self, let edit else { return }
             edit.exportDraft(path: path, from: self)
         }
+    }
+
+    private func saveCopy(_ draft: FileEdits.Draft) {
+        guard stillEditing(draft), canEditDraft, let document, document.supportsCreateOnly,
+              let navigationController, navigationController.topViewController === self else { return }
+        let directory = (displayPath as NSString).deletingLastPathComponent
+        let folder = directory.isEmpty ? files.cwd : (files.cwd as NSString).appendingPathComponent(directory)
+        let page = FileCopyViewController(filename: (displayPath as NSString).lastPathComponent, folder: "\(machine)\n\(folder)") {
+            [weak self] name in
+            guard let self, stillEditing(draft), canEditDraft else { return String(localized: "Couldn’t save") }
+            let target = directory.isEmpty ? name : directory + "/" + name
+            guard let payload = document.copy(draft, cwd: files.cwd, path: target) else {
+                return draft.saveIssue(retainingBOM: document.bytes.starts(with: WorkspaceDocument.bom))
+                    ?? String(localized: "Couldn’t save")
+            }
+            let unknown = String(localized: "Copy not confirmed. Check the folder before trying again.")
+            exportResult.text = nil
+            do {
+                let result = try await files.rpc.call("projects.writeFile", payload)
+                guard let created = result["relativePath"].string else { return unknown }
+                guard stillEditing(draft) else { return nil }
+                let message = String(localized: "Saved \(created)")
+                exportResult.text = message
+                UIAccessibility.post(notification: .announcement, argument: message)
+                return nil
+            } catch {
+                return FileEditConflict.matches(error) ? String(localized: "That name is taken. Choose a different name.") : unknown
+            }
+        }
+        navigationController.pushViewController(page, animated: true)
     }
 
     private func viewServerFile() {
@@ -950,18 +1012,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     // Always target the file, even while the replacement field has the keyboard.
-    @objc private func undoEdit() {
+    @objc func undoEdit() {
         guard edit != nil, !saving, text.isEditable, let undo = text.undoManager, undo.canUndo else { return }
         undo.undo()
     }
 
-    @objc private func redoEdit() {
+    @objc func redoEdit() {
         guard edit != nil, !saving, text.isEditable, let undo = text.undoManager, undo.canRedo else { return }
         undo.redo()
     }
 
     private func placeHistoryButtons() {
-        let show = edit != nil && canEditDraft && view.bounds.width >= 560
+        let show = edit != nil && canEditDraft && view.bounds.width >= 560 && visibleKeys == nil
         let visible = !navigationItem.trailingItemGroups.isEmpty
         guard show != visible else { return }
         navigationItem.trailingItemGroups = show
@@ -975,8 +1037,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func updateHistoryButtons() {
-        guard !navigationItem.trailingItemGroups.isEmpty else { return }
         let undo = text.isEditable && !saving ? text.undoManager : nil
+        visibleKeys?.updateHistory(undo)
+        guard !navigationItem.trailingItemGroups.isEmpty else { return }
         undoButton.isEnabled = undo?.canUndo == true
         redoButton.isEnabled = undo?.canRedo == true
     }
@@ -1133,17 +1196,23 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private func confirmWrite(_ draft: FileEdits.Draft, original: Data) {
+    private func confirmWrite(_ draft: FileEdits.Draft, latest: WorkspaceDocument) {
+        document = latest
+        let original = latest.bytes
         saving = false
         updateControls()
         if draft.needsBackupSpace(for: original, repairing: false) {
             confirmSpace(draft, from: self)
             return
         }
-        confirm(draft, from: self, question: String(localized: "Save on this older server?"),
-                warning: String(localized: "This save could overwrite changes made after the file check."),
-                action: String(localized: "Save Anyway")) {
-            $0.saveDraft(confirmation: .writeOnOlderServer(original))
+        let question = latest.supportsConditionalWrite ? String(localized: "An agent is working in this checkout.")
+            : String(localized: "Save on this older server?")
+        let warning = latest.supportsConditionalWrite
+            ? String(localized: "Saving here can overwrite another edit. Save a separate copy to keep both versions.")
+            : String(localized: "This save could overwrite changes made after the file check.")
+        confirm(draft, from: self, question: question, warning: warning, action: String(localized: "Save Anyway"),
+                offerCopy: latest.supportsCreateOnly) {
+            $0.saveDraft(confirmation: .overwrite(original, conditional: latest.supportsConditionalWrite))
         }
     }
 
@@ -1179,7 +1248,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     // on the file stack so each Files export returns to the same list.
     private func confirm(_ draft: FileEdits.Draft, from source: UIViewController, question: String, warning: String?,
                          action: String, damage: DamagedFile? = nil, intent: ConfirmationIntent = .write,
-                         proceed: @escaping (SourceFileViewController) -> Void) {
+                         offerCopy: Bool = false, proceed: @escaping (SourceFileViewController) -> Void) {
         guard let navigationController, navigationController.topViewController === source,
               source.viewIfLoaded?.window != nil, stillEditing(draft) else { return }
         let page = SettingsList(style: .plain)
@@ -1197,7 +1266,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             navigation.popToViewController(self, animated: false)
             proceed(self)
         }
-        if intent == .write { rows.append(decision) }
+        if offerCopy {
+            rows.append(.init(String(localized: "Save a Copy…"), symbol: "plus.square.on.square", color: .systemBlue) {
+                [weak self, weak page] in
+                guard let self, let page, let navigation = self.navigationController,
+                      navigation.topViewController === page, stillEditing(draft) else { return }
+                navigation.popToViewController(self, animated: false)
+                saveCopy(draft)
+            })
+        }
         let copies = damage.map(draft.repairExports) ?? draft.backupExports
         if !copies.isEmpty {
             rows.append(.init(String(localized: "Save all copies to Files"), symbol: "square.and.arrow.down",
@@ -1219,7 +1296,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
             draft.exportDraft(path: path, from: page, recovering: damage != nil)
         })
-        if intent != .write { rows.append(decision) }
+        rows.append(decision)
         page.sections = [.init(nil, rows)]
         navigationController.pushViewController(page, animated: true)
     }
@@ -1257,15 +1334,17 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         draft.position = restoredPosition ?? text.sourcePosition ?? draft.position
         saving = true
         updateControls()
+        let workspace = (navigationController as? ThreadTools)?.source?.workspace
         writing = Task {
             let kept = await keepLocal(draft)
             writing = nil
             guard kept else { return }
-            await send(draft, repair: repair, confirmation: confirmation)
+            await send(draft, repair: repair, confirmation: confirmation, workspace: workspace)
         }
     }
 
-    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, confirmation: WorkspaceDocument.Confirmation?) async {
+    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, confirmation: WorkspaceDocument.Confirmation?,
+                      workspace: WorkspaceController?) async {
         // Catch invalid drafts even offline. A normal save also checks the BOM on the fresh read.
         if let issue = draft.saveIssue(retainingBOM: repair?.bytes.starts(with: WorkspaceDocument.bom) == true) {
             showInvalidDraft(issue)
@@ -1280,7 +1359,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 original = repair.bytes
             } else {
                 let latest = try await files.read(path, forDraft: true)
-                switch latest.save(draft, cwd: files.cwd, path: path, confirmation: confirmation) {
+                switch latest.save(draft, cwd: files.cwd, path: path, agentWorking: workspace?.isWorking(in: files.cwd) == true,
+                                   confirmation: confirmation) {
                 case .current:
                     finish(latest)
                     return
@@ -1294,7 +1374,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     else { review(draft, against: latest) }
                     return
                 case .confirm:
-                    confirmWrite(draft, original: latest.bytes)
+                    confirmWrite(draft, latest: latest)
                     return
                 case .invalid(let issue):
                     showInvalidDraft(issue)

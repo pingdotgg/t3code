@@ -42,18 +42,17 @@ final class NewConversationTests: XCTestCase {
         ComposerDrafts.save(original, for: ordinary)
 
         let root: JSON = ["type": "root"]
-        let key = try XCTUnwrap(ProjectDraft.start(environmentID: environment, projectID: project.id, checkout: root, open: []))
-        let saved = ProjectDraft.saved(environmentID: environment, projects: [project])
-        XCTAssertEqual(saved.map(\.title), ["Keep this"])
-        let resumed = try XCTUnwrap(saved.first)
-        XCTAssertNil(resumed.key)
-        XCTAssertEqual(resumed.id, ordinary)
+        let key = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: project.id, checkout: root, open: []))
+        let resumed = try XCTUnwrap(SavedDraft.read(ordinary, environmentID: environment))
+        XCTAssertEqual(resumed.preview.title, "Keep this")
+        XCTAssertEqual(resumed.preview.target, .project(project.id, key: nil))
+        XCTAssertNil(SavedDraft.read(environment + "/" + key, environmentID: environment))
         let changed: JSON = ["type": "existing_worktree", "worktreePath": "/other", "branch": "other"]
         var draft = ComposerDrafts.read(environment + "/" + key)
         XCTAssertEqual(draft.workspace, root)
         draft.workspace = changed
         ComposerDrafts.save(draft, for: environment + "/" + key)
-        let next = try XCTUnwrap(ProjectDraft.start(environmentID: environment, projectID: project.id, open: []))
+        let next = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: project.id, open: []))
         XCTAssertNotEqual(next, key)
         draft.text = "Check this"
         draft.pendingSend = PendingSend(threadID: "pending", workspace: changed, message: draft.message)
@@ -61,16 +60,16 @@ final class NewConversationTests: XCTestCase {
         ComposerDrafts.persist()
 
         ComposerDrafts.save(ComposerDraft(text: "Another draft"), for: environment + "/" + next)
-        let all = ProjectDraft.saved(environmentID: environment, projects: [project])
-        XCTAssertEqual(Set(all.map(\.key)), [nil, key, next])
-        let recovered = try XCTUnwrap(all.first { $0.key == key })
+        let recovered = try XCTUnwrap(SavedDraft.read(environment + "/" + key, environmentID: environment))
+        XCTAssertEqual(recovered.preview.target, .project(project.id, key: key))
+        XCTAssertNotNil(SavedDraft.read(environment + "/" + next, environmentID: environment))
         XCTAssertFalse(recovered.discard(open: []))
-        XCTAssertEqual(ComposerDrafts.read(recovered.id), draft)
+        XCTAssertEqual(ComposerDrafts.read(recovered.preview.id), draft)
         XCTAssertEqual(ComposerDrafts.read(ordinary), original)
     }
 
     @MainActor
-    func testSidebarTracksOnlyThisMachinesNewDraftsThroughPromotion() async {
+    func testSidebarTracksOnlyThisMachinesDraftsThroughPromotion() async {
         let id = UUID().uuidString
         let host = SavedEnvironment(id: id, name: "Desk", baseURL: URL(string: "https://example.invalid")!,
                                     isCloud: true, permissions: ["orchestration:read", "orchestration:operate"])
@@ -87,6 +86,7 @@ final class NewConversationTests: XCTestCase {
         ComposerDrafts.save(.init(text: "Updated"), for: key)
         ComposerDrafts.persist()
         let shell = ShellSnapshot(projects: [project], isCached: true)
+        sidebar.display(shell)
         let result = await SidebarList.build(shell: shell, filter: .init(grouping: .project), matches: [], now: Date(),
                                              drafts: sidebar.drafts)
         XCTAssertEqual(result.rows, [.group(.project("p")), .draft(key)])
@@ -98,7 +98,36 @@ final class NewConversationTests: XCTestCase {
         composer.configure(draftID: key, rpc: workspace.rpc)
         composer.promoteDraft(to: id + "/thread/t")
         sidebar.select(threadID: "t")
-        XCTAssertTrue(sidebar.drafts.isEmpty)
+        XCTAssertEqual(sidebar.drafts.map(\.target), [.reply("t")])
+    }
+
+    @MainActor
+    func testReaddingTheSameFolderCannotRedirectASavedDraftOrItsUnconfirmedSend() async throws {
+        let id = UUID().uuidString
+        let file = try ComposerAttachment.paste("original", name: "notes.txt")
+        defer { ComposerDrafts.remove(environmentID: id); file.remove() }
+        let key = id + "/new/old"
+        let message = DraftMessage(text: "Original", attachments: [file], freshContext: false)
+        let pending = PendingSend(threadID: "attempt", workspace: nil, message: message)
+        ComposerDrafts.save(.init(text: "Edited", pendingSend: pending), for: key)
+        ComposerDrafts.persist()
+
+        let saved = try XCTUnwrap(SavedDraft.read(key, environmentID: id))
+        let original = Project(id: "old", title: "Repo", workspaceRoot: "/repo")
+        let before = await SidebarList.build(shell: .init(projects: [original]), filter: .init(grouping: .project),
+                                             matches: [], now: Date(), drafts: [saved.preview])
+        XCTAssertEqual(before.rows, [.group(.project("old")), .draft(key)])
+        var replacement = original
+        replacement.id = "new"
+        let shell = ShellSnapshot(projects: [replacement])
+        let list = await SidebarList.build(shell: shell, filter: .init(grouping: .project), matches: [], now: Date(),
+                                           drafts: [saved.preview])
+        XCTAssertEqual(list.rows, [.group(.drafts), .draft(key), .group(.project("new"))])
+        XCTAssertEqual(saved.messages.map(\.text), ["Original", "Edited"])
+        XCTAssertEqual(saved.messages.first?.attachments, [file])
+        XCTAssertFalse(saved.discard(open: []))
+        XCTAssertEqual(ComposerDrafts.read(key).pendingSend, pending)
+        XCTAssertEqual(ComposerDrafts.read(id + "/new/new"), ComposerDraft())
     }
 
     @MainActor
@@ -106,13 +135,13 @@ final class NewConversationTests: XCTestCase {
         let environment = UUID().uuidString
         defer { ComposerDrafts.remove(environmentID: environment) }
         let ordinary = environment + "/new/p"
-        XCTAssertNil(ProjectDraft.start(environmentID: environment, projectID: "p", open: []))
-        let key = try XCTUnwrap(ProjectDraft.start(environmentID: environment, projectID: "p",
-                                                   checkout: ["type": "root"], open: []))
+        XCTAssertNil(SavedDraft.start(environmentID: environment, projectID: "p", open: []))
+        let key = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: "p",
+                                                 checkout: ["type": "root"], open: []))
         let id = environment + "/" + key
-        let next = try XCTUnwrap(ProjectDraft.start(environmentID: environment, projectID: "p", open: [ordinary, id]))
+        let next = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: "p", open: [ordinary, id]))
         XCTAssertNotEqual(next, key)
-        XCTAssertEqual(ProjectDraft.start(environmentID: environment, projectID: "p", open: [ordinary]), key)
+        XCTAssertEqual(SavedDraft.start(environmentID: environment, projectID: "p", open: [ordinary]), key)
         XCTAssertEqual(ComposerDrafts.read(id), ComposerDraft())
     }
 
@@ -128,13 +157,12 @@ final class NewConversationTests: XCTestCase {
             ComposerDrafts.remove(environmentID: other)
             [local, shared, pending].forEach { $0.remove() }
         }
-        let project = Project(id: "p", title: "Orbit")
         let id = environment + "/new/p"
         ComposerDrafts.save(ComposerDraft(attachments: [local, shared, pending]), for: id)
         ComposerDrafts.save(ComposerDraft(attachments: [shared]), for: other + "/thread/t/edit")
         ComposerDrafts.persist()
-        let selected = try XCTUnwrap(ProjectDraft.saved(environmentID: environment, projects: [project]).first)
-        XCTAssertEqual(selected.title, local.name)
+        let selected = try XCTUnwrap(SavedDraft.read(id, environmentID: environment))
+        XCTAssertEqual(selected.preview.title, local.name)
         XCTAssertFalse(selected.discard(open: [id]))
         var changed = ComposerDrafts.read(id)
         changed.text = "Added after the picker opened"
@@ -145,9 +173,9 @@ final class NewConversationTests: XCTestCase {
         let message = ComposerDraft(attachments: [pending]).message
         let send = PendingSend(threadID: "t", workspace: nil, message: message)
         ComposerDrafts.save(ComposerDraft(pendingSend: send), for: other + "/thread/t")
-        let current = try XCTUnwrap(ProjectDraft.saved(environmentID: environment, projects: [project]).first)
+        let current = try XCTUnwrap(SavedDraft.read(id, environmentID: environment))
         XCTAssertTrue(current.discard(open: []))
-        XCTAssertTrue(ProjectDraft.saved(environmentID: environment, projects: [project]).isEmpty)
+        XCTAssertNil(SavedDraft.read(id, environmentID: environment))
         XCTAssertFalse(FileManager.default.fileExists(atPath: local.fileURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: shared.fileURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: pending.fileURL.path))
@@ -164,10 +192,9 @@ final class NewConversationTests: XCTestCase {
         let unreadable = "composer.draft." + environment + "/new/p"
         let data = Data("unreadable".utf8)
         UserDefaults.standard.set(data, forKey: unreadable)
-        let key = try XCTUnwrap(ProjectDraft.start(environmentID: environment, projectID: "p", open: []))
+        let key = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: "p", open: []))
         ComposerDrafts.save(ComposerDraft(attachments: [file]), for: environment + "/" + key)
-        let project = Project(id: "p", title: "Orbit")
-        let saved = try XCTUnwrap(ProjectDraft.saved(environmentID: environment, projects: [project]).first)
+        let saved = try XCTUnwrap(SavedDraft.read(environment + "/" + key, environmentID: environment))
         XCTAssertFalse(saved.discard(open: []))
         XCTAssertEqual(UserDefaults.standard.data(forKey: unreadable), data)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.fileURL.path))

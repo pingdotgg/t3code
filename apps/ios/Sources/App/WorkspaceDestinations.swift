@@ -306,7 +306,7 @@ extension WorkspaceController {
         let id = destination.id
         let local = snapshot.threads.first(where: { $0.id == id }) ??
             destination.alternate.flatMap { other in snapshot.threads.first { $0.id == other } }
-        if !receivedShell || (snapshot.isCached && !snapshot.cachedThreadIDs.contains(local?.id ?? id)) {
+        if !receivedShell || (snapshot.isCached && !sidebar.canOpenCachedThread(local?.id ?? id, in: snapshot)) {
             pendingThread = destination
             return
         }

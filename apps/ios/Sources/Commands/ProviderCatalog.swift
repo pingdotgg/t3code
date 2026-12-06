@@ -35,6 +35,10 @@ struct ChatModel: Identifiable, Equatable, Sendable {
     let name: String
     let options: [ChatOption]
     var isDefault = false
+
+    func supports(_ id: String, value: JSON) -> Bool {
+        options.first { $0.id == id }?.choices.contains { $0.value == value } == true
+    }
 }
 
 struct ChatProvider: Identifiable, Equatable, Sendable {
@@ -47,6 +51,16 @@ struct ChatProvider: Identifiable, Equatable, Sendable {
     var machineCommands: JSON = [:]
     var driver: String? { machineCommands["driver"].string }
     var status: String?
+    var checkingModels = false
+
+    func allowsLaunch(_ selection: ChatSelection) -> Bool {
+        guard id == selection.instanceId, status != "error",
+              let model = models.first(where: { $0.id == selection.model }),
+              runtimeModes.contains(selection.runtimeMode),
+              selection.interactionMode == "default" || (supportsPlan && selection.interactionMode == "plan")
+        else { return false }
+        return selection.options.allSatisfy { model.supports($0.key, value: $0.value) }
+    }
 }
 
 struct ProviderCatalog: Equatable, Sendable {
@@ -54,10 +68,12 @@ struct ProviderCatalog: Equatable, Sendable {
     private static let names = ["claudeAgent": "Claude", "codex": "Codex", "opencode": "OpenCode",
                                 "cursor": "Grok Build", "muse": "Muse Code", "fx": "fx"]
 
+    let synchronizedSocketID: Int?
     private(set) var providers: [ChatProvider]
     private let available: [ChatProvider]
     private let disabled: Set<String>
     private var preferredModel: JSON
+    private var requestedProjectModel: JSON?
     private var preferredMode: String
     let overrides: [String: JSON]
     let addProjectBaseDirectory: String?
@@ -76,7 +92,8 @@ struct ProviderCatalog: Equatable, Sendable {
     private let workspaceMode: String?
     private let useRemoteBase: Bool
 
-    init(config: JSON = [:]) {
+    init(config: JSON = [:], synchronizedSocketID: Int? = nil) {
+        self.synchronizedSocketID = synchronizedSocketID
         let settings = config["settings"]
         let limits = config["managedPolicy"]["limits"]
         guestSharingEnabled = settings["guestSharingEnabled"].bool == true && limits["connect"].bool != false
@@ -119,7 +136,14 @@ struct ProviderCatalog: Equatable, Sendable {
             let preferences = settings["providerModelPreferences"][id]
             let hidden = Set((preferences["hiddenModels"].array ?? []).compactMap(\.string))
             let order = (preferences["modelOrder"].array ?? []).compactMap(\.string)
-            var models = (provider["models"].array ?? []).compactMap { raw -> ChatModel? in
+            let inventory = provider["models"].array ?? []
+            // As in ProviderRegistry, even an ACP agent with no session features reports
+            // nativeSessions after discovery. Before then the host can mix a placeholder with cached models.
+            let checkingModels = provider["driver"] == "acpRegistry" && provider["status"] == "ready" &&
+                provider["nativeSessions"].object == nil && inventory.contains {
+                    $0["slug"] == "default" && $0["isDefault"] == true && $0["isCustom"] != true
+                }
+            var models = inventory.compactMap { raw -> ChatModel? in
                 guard let slug = raw["slug"].string,
                       !hidden.contains(slug) || raw["isCustom"].bool == true else { return nil }
                 let descriptors = raw["capabilities"]["optionDescriptors"].array ?? []
@@ -142,7 +166,7 @@ struct ProviderCatalog: Equatable, Sendable {
                 supportsRollback: provider["supportsConversationRollback"].bool,
                 machineCommands: ["slashCommands": provider["slashCommands"], "skills": provider["skills"],
                                   "driver": provider["driver"]],
-                status: provider["status"].string
+                status: provider["status"].string, checkingModels: checkingModels
             )
         }
         providers = disabledIDs.isEmpty ? available : available.filter { !disabledIDs.contains($0.id) }
@@ -164,9 +188,11 @@ struct ProviderCatalog: Equatable, Sendable {
             result.providers = available.filter { instances[$0.id]?["enabled"].bool ?? !disabled.contains($0.id) }
         }
         if let model = overrides.object?["defaultModelSelection"] ?? legacyModel {
+            result.requestedProjectModel = model
             let instance = model["instanceId"].string ?? model["provider"].string
             let provider = result.providers.first { $0.id == instance }
-            if model == .null || provider?.models.contains(where: { $0.id == model["model"].string }) == true {
+            if model == .null || provider?.checkingModels == true ||
+                provider?.models.contains(where: { $0.id == model["model"].string }) == true {
                 result.preferredModel = model
             }
         }
@@ -174,6 +200,14 @@ struct ProviderCatalog: Equatable, Sendable {
     }
 
     var defaultSelection: ChatSelection? { selection(modelSelection: nil) }
+
+    // A picker can suggest a fallback. A first message needs confirmation before switching accounts or models.
+    func matchesConfiguredModel(_ choice: ChatSelection) -> Bool {
+        let requested = requestedProjectModel ?? preferredModel
+        guard requested.object != nil else { return true }
+        return (requested["instanceId"].string ?? requested["provider"].string) == choice.instanceId &&
+            requested["model"].string == choice.model
+    }
 
     func prefersWorktree(for project: Project) -> Bool {
         guard !project.isScratch(root: scratchWorkspaceRoot) else { return false }
@@ -203,6 +237,7 @@ struct ProviderCatalog: Equatable, Sendable {
             guard let fallback = provider?.models.first(where: \.isDefault) ?? provider?.models.first else { return nil }
             raw = ["model": .string(fallback.id)]
         }
+        if supplied == nil, provider?.checkingModels == true { return nil }
         guard let instance = provider?.id ?? id, let slug = raw["model"].string else { return nil }
         let requested = runtimeMode ?? preferredMode
         let mode = provider?.runtimeModes.contains(requested) == false ? "approval-required" : requested

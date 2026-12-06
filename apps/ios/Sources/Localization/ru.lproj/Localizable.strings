@@ -105,6 +105,7 @@
 "Allowed for this session" = "Разрешено на этот сеанс";
 "Allowed once" = "Разрешено один раз";
 "Always allowed" = "Всегда разрешено";
+"An agent is working in this checkout." = "В этой рабочей копии работает агент.";
 "Android Emulator" = "Эмулятор Android";
 "another machine" = "другой компьютер";
 "Answer questions" = "Ответить на вопросы";
@@ -212,6 +213,7 @@
 "Choose a current line" = "Выберите актуальную строку";
 "Choose a line in the same block of changes." = "Выберите строку в том же блоке изменений.";
 "Choose a model" = "Выберите модель";
+"Choose a new name in this folder. The original file and your draft will stay unchanged." = "Выберите новое имя в этой папке. Исходный файл и черновик останутся без изменений.";
 "Choose a project" = "Выберите проект";
 "Choose a project or thread" = "Выберите проект или тред";
 "Choose a response in the approval request before sending." = "Перед отправкой выберите ответ в запросе на одобрение.";
@@ -306,6 +308,7 @@
 "Copy line" = "Копировать строку";
 "Copy link" = "Копировать ссылку";
 "Copy message" = "Копировать сообщение";
+"Copy not confirmed. Check the folder before trying again." = "Не удалось подтвердить создание копии. Проверьте папку перед повторной попыткой.";
 "Copy Path" = "Копировать путь";
 "Copy path" = "Копировать путь";
 "Copy plan" = "Копировать план";
@@ -476,6 +479,7 @@
 "Enabled" = "Включена";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Введите от 1 до 1440 минут. Оставьте поле пустым, чтобы не задавать лимит.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Введите от 10 до 3600 секунд. Оставьте поле пустым для 120.";
+"Enter a file name without a path." = "Введите имя файла без пути.";
 "Enter a name for this view." = "Введите название представления.";
 "Enter a path on the host. This connection cannot list folders." = "Введите путь на хосте. Это подключение не позволяет просматривать список папок.";
 "Enter a path relative to the workspace. Saving replaces any file at that path." = "Введите путь относительно рабочей области. При сохранении файл по этому пути будет заменён.";
@@ -522,6 +526,7 @@
 "File access is disabled" = "Доступ к файлам отключён";
 "File access is required to review the working tree." = "Для просмотра рабочего дерева нужен доступ к файлам.";
 "File change" = "Изменение файла";
+"File name" = "Имя файла";
 "File path" = "Путь к файлу";
 "Files" = "Файлы";
 "Files confirmed %lld of %lld" = "Приложение «Файлы» подтвердило %lld из %lld";
@@ -905,6 +910,7 @@
 "Project" = "Проект";
 "Project name" = "Название проекта";
 "Project settings" = "Настройки проекта";
+"Project unavailable. Copy your draft to another project." = "Проект недоступен. Скопируйте черновик в другой проект.";
 "Prompt" = "Промпт";
 "Proposed plan" = "Предложенный план";
 "Provider" = "Провайдер";
@@ -947,6 +953,7 @@
 "Recently updated" = "Недавно обновлённые";
 "Reconnect" = "Подключиться снова";
 "Reconnect %@" = "Снова подключиться к %@";
+"Reconnect to load messages" = "Подключитесь снова, чтобы загрузить сообщения";
 "Reconnecting…" = "Переподключение…";
 "Recovered unsaved edits" = "Несохранённые правки восстановлены";
 "Recovery copies stay on this device after repair." = "После исправления резервные копии останутся на этом устройстве.";
@@ -1091,6 +1098,8 @@
 "Same repository" = "Тот же репозиторий";
 "Same repository path" = "Тот же путь к репозиторию";
 "Save" = "Сохранить";
+"Save a Copy" = "Сохранить копию";
+"Save a Copy…" = "Сохранить копию…";
 "Save all copies to Files" = "Сохранить все копии в «Файлы»";
 "Save Anyway" = "Всё равно сохранить";
 "Save current view" = "Сохранить текущее представление";
@@ -1113,6 +1122,8 @@
 "Saved %@" = "Сохранено %@";
 "Saved address" = "Сохранённый адрес";
 "Saved on the server. Recovery copies are on this device." = "Файл сохранён на сервере. Резервные копии находятся на этом устройстве.";
+"Saved on this device" = "Сохранено на этом устройстве";
+"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Если сохранить файл здесь, можно затереть другие изменения. Чтобы оставить обе версии, сохраните отдельную копию.";
 "Saving…" = "Сохранение…";
 "Schedule" = "Расписание";
 "Scheduled task" = "Запланированная задача";
@@ -1150,6 +1161,7 @@
 "Send to agent" = "Отправить агенту";
 "Send to the running agent. If steering is unavailable, the message waits." = "Отправить работающему агенту. Если скорректировать его работу нельзя, сообщение останется в очереди.";
 "Send to the T3 team" = "Отправить команде T3";
+"Send was not confirmed. Check the original thread before sending again." = "Нет подтверждения отправки. Перед повторной отправкой проверьте исходный тред.";
 "Send was not confirmed. Tap Send to check and retry." = "Нет подтверждения отправки. Нажмите «Отправить», чтобы проверить статус и при необходимости повторить отправку.";
 "Sending…" = "Отправка…";
 "Sent by T3 Code" = "Отправлено T3 Code";
@@ -1308,6 +1320,7 @@
 "Text" = "Текст";
 "Text and code also follow the system text size." = "Размер текста и кода также зависит от системного размера текста.";
 "Text size" = "Размер текста";
+"That name is taken. Choose a different name." = "Это имя уже занято. Выберите другое.";
 "The agent can no longer receive this response. Restart the run to continue." = "Агент больше не может принять этот ответ. Перезапустите выполнение, чтобы продолжить.";
 "The agent requires approval for this action even with full access." = "Агент требует подтверждения этого действия даже при полном доступе.";
 "The app can save previews again as you use it." = "При дальнейшем использовании приложение может снова сохранить превью.";
@@ -1326,6 +1339,8 @@
 "The guest loses access. Waiting messages and their attachments will be removed." = "Гость потеряет доступ. Ожидающие сообщения и вложения будут удалены.";
 "The host no longer has progress for this clone. Check the project folder." = "На хосте больше нет данных о ходе клонирования. Проверьте папку проекта.";
 "The message left the queue. Your edits and new attachments are in the draft." = "Сообщение вышло из очереди. Правки и новые вложения сохранены в черновике.";
+"The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
+"The original destination is unavailable. Copy the message or open an attachment to save it." = "Исходное место назначения недоступно. Скопируйте сообщение или откройте вложение, чтобы сохранить его.";
 "The page closed its file picker. Choose the files again." = "Страница закрыла окно выбора файлов. Выберите файлы снова.";
 "The preview closed." = "Предпросмотр закрыт.";
 "The previous message was sent. Check the new workspace before sending again." = "Предыдущее сообщение отправлено. Перед следующей отправкой проверьте новую рабочую область.";

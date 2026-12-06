@@ -60,6 +60,10 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func showChat() {
+        if let workspace = splitViewController as? WorkspaceController, workspace.isCollapsed {
+            workspace.parkTool()
+            return
+        }
         prefersChat = true
         display(trailingWidth: width)
     }

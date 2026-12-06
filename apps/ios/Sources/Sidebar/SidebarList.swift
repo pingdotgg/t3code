@@ -143,7 +143,7 @@ extension ThreadSummary {
 
 struct SidebarList: Sendable {
     enum Group: Hashable, Codable, Sendable {
-        case pinned, attention, active, working, snoozed, settled, project(String), repository(String)
+        case drafts, pinned, attention, active, working, snoozed, settled, project(String), repository(String)
     }
 
     enum Row: Hashable, Sendable {
@@ -161,6 +161,7 @@ struct SidebarList: Sendable {
         let state: State
         let unread: Bool
         let wrapTitle: Bool
+        var hasDraft = false
     }
 
     private struct Entry {
@@ -214,7 +215,6 @@ struct SidebarList: Sendable {
         let showProjects = filter.grouping.groupsProjects && words.isEmpty
         let showAll = !filter.archived && filter.scope == .all
         var projectOrder: [Group: Int] = [:]
-        var active = Set<String>()
         var groups: [Group: [Entry]] = [:]
         for project in shell.projects {
             guard projectIDs?.contains(project.id) != false else { continue }
@@ -222,7 +222,6 @@ struct SidebarList: Sendable {
             let title = scratch ? String(localized: "No project") : project.title
             projectNames[project.id] = title
             let available = project.raw["archivedAt"] == .null
-            if available { active.insert(project.id) }
             guard showProjects else { continue }
             let (group, name) = project.sidebarGroup(filter.grouping.projectMatch)
             list.groupNames[group] = scratch ? title : name
@@ -235,19 +234,6 @@ struct SidebarList: Sendable {
             }
         }
 
-        var draftRows: [Group: [Row]] = [:]
-        if showAll {
-            for draft in drafts where active.contains(draft.projectID) {
-                let name = projectNames[draft.projectID]
-                let fields = [draft.title, draft.detail(project: name), String(localized: "Draft")]
-                guard words.allSatisfy({ word in fields.contains { $0.localizedStandardContains(word) } }) else { continue }
-                let group = projectGroups[draft.projectID] ?? .active
-                list.drafts[draft.id] = draft
-                list.draftLabels[draft.id] = draft.label(project: group == .project(draft.projectID) ? nil : name,
-                                                        wrapTitle: filter.wrapTitle)
-                draftRows[group, default: []].append(.draft(draft.id))
-            }
-        }
         let manual = filter.order == .manual && filter.grouping == .status && !filter.archived && words.isEmpty
         let hits = Dictionary(matches.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         // A search response can arrive after a live rename or archive. Keep the live row.
@@ -255,9 +241,35 @@ struct SidebarList: Sendable {
         let all = tags.hidden == nil ? [] : matches.isEmpty ? shell.threads : shell.threads + matches
         let hidden = tags.hiddenIDs(in: all, isCached: shell.isCached)
         list.hasHiddenRows = !hidden.isEmpty
+        var draftRows: [Group: [Row]] = [:]
+        var replies: [String: SidebarDraft] = [:]
+        for (draft, route) in SidebarDraft.routes(drafts, shell: shell, tags: tags, rows: all, hidden: hidden) {
+            let group: Group
+            let name: String?
+            switch route {
+            case .reply(let thread):
+                replies[thread.id] = draft
+                continue
+            case .project(let project, _):
+                guard showAll, let title = projectNames[project.id] else { continue }
+                group = projectGroups[project.id] ?? .active
+                name = group == .project(project.id) ? nil : title
+            case .local:
+                guard showAll, projectIDs == nil else { continue }
+                group = .drafts
+                name = String(localized: "Saved on this device")
+            }
+            let label = draft.label(destination: name, wrapTitle: filter.wrapTitle)
+            let fields = [label.title, label.detail, String(localized: "Draft")]
+            guard words.allSatisfy({ word in fields.contains { $0.localizedStandardContains(word) } }) else { continue }
+            list.drafts[draft.id] = draft
+            list.draftLabels[draft.id] = label
+            draftRows[group, default: []].append(.draft(draft.id))
+        }
         for var thread in all {
             if Task.isCancelled { return Self() }
-            guard !shell.isCached || shell.cachedThreadIDs.contains(thread.id),
+            let reply = replies[thread.id]
+            guard !shell.isCached || shell.cachedThreadIDs.contains(thread.id) || reply != nil,
                   !hidden.contains(thread.id), seen.insert(thread.id).inserted, (thread.archivedAt != nil) == filter.archived,
                   projectIDs?.contains(thread.projectId) != false else { continue }
             let project = projectNames[thread.projectId] ?? String(localized: "Unknown project")
@@ -265,7 +277,8 @@ struct SidebarList: Sendable {
             if words.isEmpty {
                 if thread.isNestedThread && !thread.needsAttention { continue }
             } else {
-                let fields = [thread.title, project, thread.branch ?? ""] + thread.sidebarTags.map { "#\($0)" }
+                var fields = [thread.title, project, thread.branch ?? ""] + thread.sidebarTags.map { "#\($0)" }
+                if let reply { fields += [String(localized: "Draft"), reply.title] }
                 let missing = words.filter { word in !fields.contains { $0.localizedStandardContains(word) } }
                 let preview = thread.preview ?? ""
                 guard hit != nil || missing.allSatisfy({ preview.localizedStandardContains($0) }) else { continue }
@@ -316,12 +329,16 @@ struct SidebarList: Sendable {
             case .status: group
             case .none: .active
             }
+            var detail = filter.detail(thread, project: section == .project(thread.projectId) ? nil : project,
+                                       snippet: hit?.searchSnippet ?? hit?.preview)
+            if let reply {
+                detail = [String(localized: "Draft"), reply.title, detail].filter { !$0.isEmpty }.joined(separator: " · ")
+            }
             list.labels[thread.id] = Label(
                 title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
-                detail: filter.detail(thread, project: section == .project(thread.projectId) ? nil : project,
-                                      snippet: hit?.searchSnippet ?? hit?.preview),
+                detail: detail,
                 date: filter.fields.contains(.time) ? date.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60) } : nil,
-                state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle
+                state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle, hasDraft: reply != nil
             )
             list.threads[thread.id] = thread
             let key: String?
@@ -356,7 +373,7 @@ struct SidebarList: Sendable {
                 groups[group]?.sort(by: Entry.newer)
             }
         }
-        var order: [Group] = [.attention, .pinned, .active, .working, .snoozed, .settled]
+        var order: [Group] = [.drafts, .attention, .pinned, .active, .working, .snoozed, .settled]
         let sections = Set(groups.keys).union(draftRows.keys)
         if showProjects {
             let sorted = sections.filter { group in
@@ -380,7 +397,7 @@ struct SidebarList: Sendable {
                 if left != right { return left < right }
                 return (groups[lhs]?.first?.id ?? "") < (groups[rhs]?.first?.id ?? "")
             }
-            order = [.attention, .pinned, .working] + sorted + [.snoozed, .settled]
+            order = [.drafts, .attention, .pinned, .working] + sorted + [.snoozed, .settled]
         }
         for group in order {
             let ids = groups[group] ?? []

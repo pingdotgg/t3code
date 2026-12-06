@@ -3,6 +3,7 @@ import UIKit
 extension SidebarList {
     func name(for group: Group) -> String {
         switch group {
+        case .drafts: String(localized: "Drafts")
         case .attention: String(localized: "Needs attention")
         case .pinned: String(localized: "Pinned")
         case .active: String(localized: "Threads")
@@ -86,6 +87,15 @@ final class SidebarCell: UITableViewCell {
             timestamp.text = date
             timestamp.sizeToFit()
             accessoryView = date == nil ? nil : timestamp
+        }
+        if label.hasDraft {
+            let pencil = NSTextAttachment()
+            let symbol = UIImage.SymbolConfiguration(textStyle: .footnote)
+            pencil.image = UIImage(systemName: "pencil", withConfiguration: symbol)?
+                .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
+            let detail = NSMutableAttributedString(attachment: pencil)
+            detail.append(NSAttributedString(string: " " + (content.secondaryText ?? "")))
+            content.secondaryAttributedText = detail
         }
         contentConfiguration = content
         accessibilityLabel = [label.title, appearance.label, label.detail, date].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")

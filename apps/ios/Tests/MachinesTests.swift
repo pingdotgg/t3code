@@ -69,7 +69,6 @@ final class MachinesTests: XCTestCase {
             tags: SidebarTags(environmentID: "a", hidden: []), query: "", matches: [])
         let next = await display.replacing(with: [updated, inboxes[1]]).next
         let original = MachineInbox.Section.project(machine: "a", id: project.id)
-        XCTAssertEqual(next.sections[original], [])
         XCTAssertEqual(next.projects[original]?.title, renamed.title)
         XCTAssertEqual(next.sections[.working], [.init(machine: "a", thread: thread.id)])
         XCTAssertEqual(next.order.filter { next.projects[$0] != nil }, display.order.filter { display.projects[$0] != nil })
@@ -126,6 +125,46 @@ final class MachinesTests: XCTestCase {
         let unknown = await MachineInbox.build(machine: machine("a"), shell: shell, tags: SidebarTags(environmentID: "a"),
                                                query: "", matches: [])
         XCTAssertTrue(unknown.entries.isEmpty)
+    }
+
+    @MainActor
+    func testEvictedReplyIsStillOpenableAndSearchableOnlyWhenVisible() async throws {
+        let id = UUID().uuidString
+        let host = SavedEnvironment(id: id, name: "Desk", baseURL: URL(string: "https://example.invalid")!,
+                                    isCloud: true, permissions: ["orchestration:read", "orchestration:operate"])
+        let shell = ShellSnapshot(projects: [Project(id: "p", title: "App")], threads: [
+            ThreadSummary(id: "visible", projectId: "p", title: "Question", needsAttention: true, raw: ["tags": []]),
+            ThreadSummary(id: "hidden", projectId: "p", title: "Private", raw: ["tags": ["quiet"]]),
+            ThreadSummary(id: "unknown", projectId: "p", title: "Old cache"),
+            ThreadSummary(id: "nested", projectId: "p", title: "Child", raw: ["tags": [], "lineage": ["sideChat": true]])
+        ], isCached: true)
+        let key = id + "/thread/visible"
+        for thread in ["visible", "hidden", "unknown", "nested", "missing"] {
+            ComposerDrafts.save(.init(text: "Needle"), for: id + "/thread/" + thread)
+        }
+        let workspace = WorkspaceController(environment: host)
+        defer { workspace.stop(); ComposerDrafts.remove(environmentID: id); SidebarTags.remove(for: id) }
+        let sidebar = workspace.sidebar
+        sidebar.display(shell)
+        XCTAssertTrue(MachineCompose.Source.current(workspace).drafts.isEmpty)
+        sidebar.hiddenTags = ["quiet"]
+
+        let inbox = await MachineInbox.build(machine: host, shell: shell, tags: sidebar.tagVisibility,
+                                             query: "Needle", matches: [], drafts: sidebar.drafts)
+        XCTAssertTrue(inbox.drafts.isEmpty)
+        XCTAssertEqual(inbox.entries.map(\.id.thread), ["visible"])
+        let reply = try XCTUnwrap(inbox.entries.first)
+        XCTAssertEqual(reply.label.state, .attention)
+        XCTAssertTrue(reply.label.hasDraft)
+        XCTAssertNil(reply.query)
+        XCTAssertEqual(MachineCompose.Source.current(workspace).drafts.compactMap(\.target), [.draft(key)])
+        XCTAssertTrue(sidebar.canOpenCachedThread("visible", in: shell))
+        XCTAssertFalse(sidebar.canOpenCachedThread("hidden", in: shell))
+
+        ComposerDrafts.save(.init(freshContext: true), for: key)
+        ComposerDrafts.persist()
+        XCTAssertFalse(sidebar.canOpenCachedThread("visible", in: shell))
+        XCTAssertTrue(MachineCompose.Source.current(workspace).drafts.isEmpty)
     }
 
     func testSearchPassesFindTargetOnlyForMessageHitsAndHonorsLiveTags() async {

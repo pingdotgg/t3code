@@ -131,7 +131,7 @@ final class LinkedAgentViewController: UIViewController {
         }
         navigationItem.rightBarButtonItems = [
             UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.load() }),
-            UIBarButtonItem(primaryAction: messages)
+            UIBarButtonItem(primaryAction: messages), timeline.jumpButton
         ]
         load()
     }

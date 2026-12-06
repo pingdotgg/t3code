@@ -27,7 +27,12 @@ import { vi } from "vite-plus/test";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
+  return {
+    ...actual,
+    realpath: vi.fn(actual.realpath),
+    open: vi.fn(actual.open),
+    link: vi.fn(actual.link),
+  };
 });
 
 const interceptFile = Effect.fn("interceptFile")(function* (
@@ -309,6 +314,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           byteLength: 26,
           truncated: false,
           supportsConditionalWrite: true,
+          supportsCreateOnly: true,
         });
 
         const bomContents = "\uFEFFexport const answer = 42;\n";
@@ -374,6 +380,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           byteLength: Buffer.byteLength(contents),
           truncated: false,
           supportsConditionalWrite: true,
+          supportsCreateOnly: true,
         });
       }),
     );
@@ -503,6 +510,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           })
           .pipe(Effect.flip);
         expect(saveError).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+        for (const [cwd, relativePath] of [
+          [config.stateDir, "copy.sqlite"],
+          [config.secretsDir, "copy"],
+        ] as const) {
+          const error = yield* workspaceFileSystem
+            .writeFile({ cwd, relativePath, create: { contents: "draft" } })
+            .pipe(Effect.flip);
+          expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+        }
         const metadata = yield* workspaceFileSystem.getMetadata({
           paths: [
             path.join(config.secretsDir, "example.bin"),
@@ -779,6 +795,61 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       repair: { contents, expectedBytesSha256: NodeCrypto.hash("sha256", bytes) },
     });
 
+    it.effect("publishes a complete copy and keeps a file another writer creates first", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        const contents = "\uFEFFdraft π\r\n";
+        const create = { contents };
+        yield* files.writeFile({ cwd, relativePath: "copy", create });
+        expect(Buffer.from(yield* fs.readFile(`${cwd}/copy`))).toEqual(Buffer.from(contents));
+
+        const native = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        vi.mocked(NodeFSP.link).mockImplementationOnce(async (stage, target) => {
+          expect(await native.readFile(stage, "utf8")).toBe(contents);
+          await native.writeFile(target, "other writer", { flag: "wx" });
+          await native.link(stage, target);
+        });
+        const error = yield* files
+          .writeFile({ cwd, relativePath: "race", create })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fs.readFileString(`${cwd}/race`)).toBe("other writer");
+        expect((yield* fs.readDirectory(cwd)).toSorted()).toEqual(["copy", "race"]);
+      }),
+    );
+
+    it.effect("leaves no partial copy when the write fails", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        const native = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        const interrupted = new Error("Interrupted write");
+        vi.mocked(NodeFSP.open).mockImplementationOnce(async (...args) => {
+          const handle = await native.open(...args);
+          handle.writeFile = async () => {
+            await handle.write("part");
+            throw interrupted;
+          };
+          return handle;
+        });
+        const error = yield* files
+          .writeFile({ cwd, relativePath: "copy", create: { contents: "partial draft" } })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "WorkspaceFileSystemOperationError",
+          cause: interrupted,
+        });
+        expect(yield* fs.readDirectory(cwd)).toEqual([]);
+      }),
+    );
+
     it.effect(
       "recovers an interrupted save and requires fresh bytes if repair is interrupted too",
       () =>
@@ -816,6 +887,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               truncated: false,
               readOnly: true,
               supportsConditionalWrite: true,
+              supportsCreateOnly: true,
               invalidUtf8Base64: bytes.toString("base64"),
             });
             return bytes;
@@ -846,6 +918,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             byteLength: 5,
             truncated: false,
             supportsConditionalWrite: true,
+            supportsCreateOnly: true,
           });
         }),
     );
@@ -1266,6 +1339,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             WorkspaceFileSystem.WorkspaceFileSystemOperationError,
           );
           expect(danglingError).toMatchObject({ operation: "realpath-target" });
+
+          for (const relativePath of ["linked-file.md", "dangling.md"]) {
+            const error = yield* workspaceFileSystem
+              .writeFile({ cwd, relativePath, create: { contents: "draft" } })
+              .pipe(Effect.flip);
+            expect(error._tag).toBe("WorkspaceFileChangedError");
+          }
+          const outside = yield* workspaceFileSystem
+            .writeFile({ cwd, relativePath: "linked-dir/new.md", create: { contents: "draft" } })
+            .pipe(Effect.flip);
+          expect(outside).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
 
           expect((yield* fileSystem.readDirectory(outsideDir)).toSorted()).toEqual(["existing.md"]);
           expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.md"))).toBe(

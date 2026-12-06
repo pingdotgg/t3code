@@ -360,6 +360,24 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
+    func testChangingCheckoutCannotResumeThePreviousFile() async throws {
+        try await withDraft { workspace, _, chat in
+            let file = UIViewController()
+            workspace.showTool(.files) { file }
+            await layout(workspace)
+            chat.insert("!")
+            await fold(workspace)
+            XCTAssertEqual(workspace.hiddenTool, .files)
+
+            chat.selectedWorkspace = ["type": "existing_worktree", "worktreePath": "/other"]
+            XCTAssertNil(workspace.hiddenTool)
+            await resize(workspace, .regular)
+            XCTAssertNil(file.viewIfLoaded?.window)
+            XCTAssertEqual(chat.cwd, "/other")
+        }
+    }
+
+    @MainActor
     func testWideLinkedThreadsShareOneStackAndKeepSeparateDrafts() async throws {
         try await withDraft { workspace, nav, draft in
             @MainActor func page(_ id: String) -> ChatController {

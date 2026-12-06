@@ -52,11 +52,22 @@ final class ChatController: UIViewController {
         set {
             loadViewIfNeeded()
             composer.selectedWorkspace = newValue
-            composer.cwd = cwd
-            timeline.cwd = cwd
+            updateDirectory()
             updateWorkspaceTitle()
         }
     }
+
+    private func updateDirectory() {
+        let directory = cwd
+        if let previous = composer.cwd, !previous.utf8.elementsEqual(directory.utf8) {
+            workspace?.closeTool(from: self)
+            threadTools = nil
+            git = nil
+        }
+        composer.cwd = directory
+        timeline.cwd = directory
+    }
+
     private var subscription: Task<Void, Never>?
     private var history: Task<Void, Never>?
     private var loadingHistory: TimelineRequest?
@@ -127,8 +138,9 @@ final class ChatController: UIViewController {
         filesButton.accessibilityIdentifier = "thread.files"
         filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             guard let self, let workspace else { done([]); return }
-            done(workspace.menuActions([.files, .changes, .terminal], from: self))
+            done(workspace.menuActions([.files, .changes, .terminal, .browser, .devices], from: self))
         }])
+        resumeButton.menu = filesButton.menu
         addChild(timeline)
         addChild(composer)
         view.addSubview(timeline.view)
@@ -238,6 +250,7 @@ final class ChatController: UIViewController {
             }
             trailing.append(resumeButton)
         } else if showsFilesButton { trailing.append(filesButton) }
+        trailing.append(timeline.jumpButton)
         if navigationItem.rightBarButtonItems != trailing { navigationItem.rightBarButtonItems = trailing }
         let open = threadTools?.showingFiles == true
         if filesButton.isSelected != open { filesButton.isSelected = open }
@@ -450,16 +463,21 @@ final class ChatController: UIViewController {
             }
             // A reopened composer owns the saved draft and can reconcile any earlier attempt.
             if workspace?.hasReplacement(for: self) == true { throw CancellationError() }
+            if thread == nil {
+                refreshComposer()
+                try composer.validateLaunch(submission.selection)
+            }
             attempt = try composer.beginSend(message, threadID: threadID, workspace: target)
             if let thread {
                 try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
                     attachments: uploads, delivery: submission.delivery, freshContext: message.freshContext, messageID: attempt.messageID)
                 created = nil
             } else if let target {
+                updateDirectory()
                 updateWorkspaceTitle()
                 let id = try await commands.launch(projectID: project.id, text: submission.text, selection: submission.selection,
                     attachments: uploads, workspace: target, threadID: attempt.threadID, messageID: attempt.messageID,
-                    generateTitle: submission.selection.instanceId != "devReplay")
+                    generateTitle: submission.selection.instanceId != "devReplay", socketID: workspace?.catalog?.synchronizedSocketID)
                 var summary = ThreadSummary(id: id, projectId: project.id, title: String(submission.text.prefix(70)))
                 summary.modelSelection = submission.selection.modelSelection
                 summary.runtimeMode = submission.selection.runtimeMode
@@ -551,7 +569,6 @@ final class ChatController: UIViewController {
             old?.queuedRuns != next.queuedRuns || old?.queuedItems != next.queuedItems || old?.thread.activeRunId != next.thread.activeRunId {
             updateQueue(queue, detail: next)
         }
-        if old?.thread.worktreePath != next.thread.worktreePath { git?.update(cwd: cwd) }
         if runningChanged { git?.isRunning = next.thread.isRunning }
         if old?.checkpoints != next.checkpoints { git?.update(checkpoints: next.checkpoints) }
         settings?.update(next.thread, sequence: next.sequence)
@@ -559,7 +576,6 @@ final class ChatController: UIViewController {
         goal.update()
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
-        timeline.cwd = cwd
         timeline.display(next, loading: loadingHistory)
         revealSearchIfReady()
     }
@@ -591,6 +607,11 @@ final class ChatController: UIViewController {
     }
 
     private func updateEmptyState() {
+        if thread != nil, detail == nil, workspace?.shellReady != true {
+            empty.isHidden = false
+            empty.text = String(localized: "Reconnect to load messages")
+            return
+        }
         empty.isHidden = bannerMessage != nil || thread == nil || detail?.items.isEmpty == false
         guard !empty.isHidden else { return }
         if let detail {
@@ -698,23 +719,25 @@ final class ChatController: UIViewController {
         let choice = catalog?.selection(modelSelection: thread?.modelSelection,
                                         runtimeMode: thread?.runtimeMode, interactionMode: thread?.interactionMode)
         composer.threadID = threadID
-        composer.cwd = cwd
-        timeline.cwd = cwd
+        updateDirectory()
         composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
-                        canSend: canCompose && canOperate && thread?.archivedAt == nil && (thread == nil || detail != nil),
+                        canSend: canCompose && canOperate && thread?.archivedAt == nil &&
+                            (thread == nil ? workspace?.catalogReady == true : detail != nil),
                         supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)
         updateWorkspaceTitle()
     }
 
     private func updateWorkspaceTitle() {
         fileRecovery.update()
-        start.isHidden = thread != nil || !canWrite || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
+        let missing = workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
+        start.isHidden = thread != nil || !canWrite || (!missing && project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot))
         guard !start.isHidden else { return }
         start.isEnabled = canOperate
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
         var config = UIButton.Configuration.plain()
-        config.title = selectedWorkspace.map(NewWorkspacePicker.title(for:)) ?? (useWorktree ? String(localized: "New worktree") : String(localized: "Current checkout"))
-        config.image = UIImage(named: "t3-git-branch")
+        config.title = missing ? String(localized: "Project unavailable. Copy your draft to another project.")
+            : selectedWorkspace.map(NewWorkspacePicker.title(for:)) ?? (useWorktree ? String(localized: "New worktree") : String(localized: "Current checkout"))
+        config.image = missing ? nil : UIImage(named: "t3-git-branch")
         config.imagePadding = 6
         config.baseForegroundColor = .secondaryLabel
         start.configuration = config

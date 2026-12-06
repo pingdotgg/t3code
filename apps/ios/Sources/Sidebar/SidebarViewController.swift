@@ -62,10 +62,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     var onSelectMessage: ((ThreadSummary, String) -> Void)?
     var onTagVisibilityChange: (() -> Void)?
     var onNewThread: ((Project) -> Void)?
-    var onNewScratch: (() -> Void)?
     var onSameCheckout: ((ThreadSummary) -> Void)?
-    var onResumeDraft: ((Project, String?) -> Void)?
-    var openDraftIDs: () -> Set<String>? = { nil }
     private var receivedCatalog = false
     private var waitingForCatalog: Bool { !environmentID.isEmpty && !receivedCatalog && !tagSettingsUnavailable }
     private var catalogScratchRoot: String?
@@ -105,6 +102,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     private var online = false
     private var previewTask: Task<Void, Never>?
     private var preview: ShellSnapshot?
+    private weak var picker: MachineCompose?
     private var savedDrafts: [String: SidebarDraft] = [:]
     private var selectedDraft: SidebarDraft?
     private var selectedID: String?
@@ -148,9 +146,9 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             switch group {
             case .project(let id):
                 project = true
-                if canWrite, list.composeProjects.contains(id) {
+                if canDraft, list.composeProjects.contains(id) {
                     create = { [weak self] in
-                        guard let self, canWrite, !selecting, !filter.archived,
+                        guard let self, canDraft, !selecting, !filter.archived,
                               let current = activeProjects.first(where: { $0.id == id }),
                               !current.isScratch(root: scratchWorkspaceRoot) else { return }
                         search.resignFirstResponder()
@@ -240,9 +238,9 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     func attach(_ workspace: WorkspaceController) {
         owner = workspace
         canWrite = false
-        guard workspace.canWrite, workspace.environment.permissions.contains("orchestration:read") else { return }
+        guard canDraft else { return }
         for id in ComposerDrafts.keys(startingWith: environmentID + "/") {
-            savedDrafts[id] = ProjectDraft.read(id, environmentID: environmentID)?.preview
+            savedDrafts[id] = SavedDraft.read(id, environmentID: environmentID)?.preview
         }
         NotificationCenter.default.addObserver(self, selector: #selector(draftsChanged), name: ComposerDrafts.didPersist, object: nil)
     }
@@ -258,13 +256,13 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         jumpTask?.cancel()
     }
 
-    // Index only project draft previews. A stream never enumerates defaults, and a flush
+    // Index only draft previews. A stream never enumerates defaults, and a flush
     // only needs to revisit the drafts that changed since the previous flush.
     @objc private func draftsChanged(_ notification: Notification) {
         guard let changes = notification.object as? [String: ComposerDraft] else { return }
         var changed = false
         for (id, value) in changes {
-            let next = ProjectDraft.read(id, environmentID: environmentID, value: value)?.preview
+            let next = SavedDraft.read(id, environmentID: environmentID, value: value)?.preview
             guard savedDrafts[id] != next else { continue }
             savedDrafts[id] = next
             changed = true
@@ -274,17 +272,32 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         if let owner { owner.sessions?.changed(owner) }
     }
 
+    var canDraft: Bool {
+        guard let owner else { return false }
+        return owner.canWrite && owner.environment.permissions.contains("orchestration:read")
+    }
+
+    func canOpenCachedThread(_ id: String, in snapshot: ShellSnapshot) -> Bool {
+        if snapshot.cachedThreadIDs.contains(id) { return true }
+        guard canDraft, let draft = savedDrafts[environmentID + "/thread/" + id],
+              case .reply = SidebarDraft.routes([draft], shell: snapshot, tags: tagVisibility).first?.route else { return false }
+        return true
+    }
+
     var drafts: [SidebarDraft] {
-        guard let owner, owner.canWrite, owner.environment.permissions.contains("orchestration:read") else { return [] }
+        guard canDraft else { return [] }
         var rows = savedDrafts
-        if let selectedDraft, rows[selectedDraft.id] == nil { rows[selectedDraft.id] = selectedDraft }
+        if let selectedDraft, rows[selectedDraft.id] == nil, case .project(let id, _) = selectedDraft.target,
+           activeProjects.contains(where: { $0.id == id }) {
+            rows[selectedDraft.id] = selectedDraft
+        }
         return rows.values.sorted { $0.id < $1.id }
     }
 
     var displayedShell: ShellSnapshot {
         guard let shell else { return ShellSnapshot() }
         if online || shell.isCached { return shell }
-        return preview ?? ShellSnapshot(projects: shell.projects, isCached: true)
+        return preview ?? ShellSnapshot(projects: shell.projects, threads: shell.threads, isCached: true)
     }
 
     func setOnline(_ connected: Bool) {
@@ -374,7 +387,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     func select(threadID: String?, draft: ChatController? = nil) {
         selectedID = threadID
         let previous = selectedDraft
-        selectedDraft = draft.map { SidebarDraft(id: $0.draftID, projectID: $0.project.id, key: $0.newDraftKey) }
+        selectedDraft = draft.map { SidebarDraft(id: $0.draftID, target: .project($0.project.id, key: $0.newDraftKey)) }
         if selectedDraft != previous {
             if let draft {
                 let group = draft.project.sidebarGroup(filter.grouping.projectMatch).group
@@ -427,12 +440,11 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             }])
         )
         options.accessibilityLabel = String(localized: "Filter and organize threads")
-        guard canWrite else {
+        guard canDraft else {
             navigationItem.rightBarButtonItems = [options]
             return
         }
         let compose = WorkspaceBrand.compose { [weak self] in self?.newThread() }
-        compose.isEnabled = !waitingForCatalog
         navigationItem.rightBarButtonItems = [compose, options]
     }
 
@@ -453,9 +465,9 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         jumpTask?.cancel()
         guard !waitingForTags else { return }
         if !visible, shell != nil {
-            jumpTask = Task { [weak self, filter, matches, tagVisibility, shell = displayedShell, scratchWorkspaceRoot] in
+            jumpTask = Task { [weak self, filter, matches, tagVisibility, shell = displayedShell, scratchWorkspaceRoot, drafts] in
                 let latest = await SidebarList.build(shell: shell, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
-                                                     scratchRoot: scratchWorkspaceRoot)
+                                                     drafts: drafts, scratchRoot: scratchWorkspaceRoot)
                 if !Task.isCancelled, let thread = latest.thread(at: index) { self?.open(thread, in: latest) }
             }
         } else if let thread = list.thread(at: index) {
@@ -471,7 +483,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
 
     private func open(_ thread: ThreadSummary, in results: SidebarList) {
         let snapshot = displayedShell
-        guard !snapshot.isCached || snapshot.cachedThreadIDs.contains(thread.id), !visibleThreads([thread]).isEmpty else { return }
+        guard !snapshot.isCached || canOpenCachedThread(thread.id, in: snapshot), !visibleThreads([thread]).isEmpty else { return }
         if let query = results.messageQueries[thread.id], let onSelectMessage { onSelectMessage(thread, query) }
         else { onSelectThread?(thread) }
     }
@@ -528,6 +540,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     }
 
     private func refresh() {
+        if let picker, let owner { picker.configure(machines: [owner]) }
         guard visible else { return }
         renderTask?.cancel()
         renderTask = nil
@@ -647,7 +660,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             }
             empty.image = UIImage(systemName: needsProject ? "folder" : "bubble.left.and.bubble.right")
             empty.text = needsProject ? String(localized: "No projects yet") : String(localized: "No threads yet")
-            if canWrite {
+            if canDraft && (!needsProject || canWrite) {
                 empty.button.title = needsProject ? String(localized: "Add project") : String(localized: "New thread")
                 empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.newThread() }
             }
@@ -666,9 +679,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             }
             return
         case .draft(let id):
-            if let draft = list.drafts[id], let project = activeProjects.first(where: { $0.id == draft.projectID }) {
-                onResumeDraft?(project, draft.key)
-            }
+            owner?.openDraft(id)
             return
         case .group(let group): toggleCollapsed(group)
         case .older: loadPage()
@@ -795,55 +806,43 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     }
 
     func newThread() {
-        guard canWrite, shell != nil, !waitingForCatalog else { return }
+        guard canDraft, let owner else { return }
         let projects = activeProjects
-        let drafts = ProjectDraft.saved(environmentID: environmentID, projects: projects, scratchRoot: scratchWorkspaceRoot)
-        if scratchWorkspaceRoot != nil || !drafts.isEmpty {
-            chooseProject(.compose, drafts: drafts)
-        } else if let project = projects.first(where: { $0.id == filter.projectID }) ?? (projects.count == 1 ? projects.first : nil) {
-            onNewThread?(project)
-        } else if projects.isEmpty {
-            onNewProject?()
-        } else {
-            chooseProject(.compose)
+        if canWrite, !waitingForCatalog, scratchWorkspaceRoot == nil, drafts.isEmpty {
+            if let project = projects.first(where: { $0.id == filter.projectID }) ?? (projects.count == 1 ? projects.first : nil) {
+                onNewThread?(project)
+                return
+            }
+            if projects.isEmpty {
+                onNewProject?()
+                return
+            }
         }
+        let page = MachineCompose(machines: [owner]) { [weak owner] _, action in
+            if let owner { action(owner) }
+        }
+        picker = page
+        let nav = UINavigationController(rootViewController: page)
+        owner.placeSheet(nav)
+        owner.present(nav, animated: true)
     }
 
-    private func chooseProject(_ mode: SidebarProjects.Mode, drafts: [ProjectDraft] = []) {
-        let offersScratch = mode == .compose && scratchWorkspaceRoot != nil
-        var projects = mode == .compose ? activeProjects : shell?.projects ?? []
-        if offersScratch { projects.removeAll { $0.isScratch(root: scratchWorkspaceRoot) } }
-        let picker = SidebarProjects(projects: projects, mode: mode, selectedID: filter.projectID,
-                                     offersScratch: offersScratch, drafts: drafts)
-        picker.openDraftIDs = { [weak self, environmentID] in
-            guard let self, self.environmentID == environmentID, canWrite else { return nil }
-            return openDraftIDs()
-        }
-        picker.onScratch = { [weak self] in
-            guard let self, canWrite else { return }
-            onNewScratch?()
-        }
-        picker.onResumeDraft = { [weak self] project, key in
-            guard let self, canWrite else { return }
-            onResumeDraft?(project, key)
-        }
+    private func chooseProject(_ mode: SidebarProjects.Mode) {
+        let picker = SidebarProjects(projects: shell?.projects ?? [], mode: mode, selectedID: filter.projectID)
         picker.onPick = { [weak self] project in
             guard let self, canWrite || mode == .filter else { return }
-            if let project, mode != .filter, shell?.projects.contains(where: { $0.id == project.id }) != true { return }
             if mode == .settings {
-                if let project { onProjectSettings?(project) }
+                if let project, shell?.projects.contains(where: { $0.id == project.id }) == true { onProjectSettings?(project) }
             } else if mode == .filter {
                 filter.projectID = project?.id
                 saveFilter()
                 restoreTop = true
                 updateButtons()
                 refresh()
-            } else if let project { onNewThread?(project) }
-            else { onNewProject?() }
+            }
         }
         let nav = UINavigationController(rootViewController: picker)
         nav.sheetPresentationController?.detents = [.medium(), .large()]
-        if !drafts.isEmpty { nav.sheetPresentationController?.selectedDetentIdentifier = .large }
         nav.sheetPresentationController?.prefersGrabberVisible = true
         let presenter: UIViewController = splitViewController ?? self
         (presenter as? WorkspaceController)?.placeSheet(nav)

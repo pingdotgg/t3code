@@ -6,27 +6,43 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         let projects: [Project]
         let scratchRoot: String?
         let unavailable: String?
-        let drafts: [SidebarDraft]
+        let drafts: [Row]
 
         @MainActor static func current(_ workspace: WorkspaceController) -> Self {
+            let sidebar = workspace.sidebar
             let unavailable: String?
-            if !workspace.canWrite {
+            if !sidebar.canDraft {
                 unavailable = String(localized: "Read only")
-            } else if !workspace.sidebar.canWrite {
-                unavailable = workspace.sidebar.statusMessage ?? String(localized: "Connecting…")
+            } else if !sidebar.canWrite {
+                unavailable = sidebar.statusMessage ?? String(localized: "Connecting…")
             } else {
                 unavailable = nil
             }
-            return Self(machine: workspace.environment, projects: workspace.projects,
-                        scratchRoot: workspace.sidebar.scratchWorkspaceRoot, unavailable: unavailable, drafts: workspace.sidebar.drafts)
+            let shell = sidebar.displayedShell
+            let scratchRoot = sidebar.scratchWorkspaceRoot
+            let drafts = SidebarDraft.routes(sidebar.drafts, shell: shell, tags: sidebar.tagVisibility).map { draft, route in
+                let name: String
+                switch route {
+                case .project(let project, _):
+                    name = project.isScratch(root: scratchRoot) ? String(localized: "No project") : project.title
+                case .reply(let thread):
+                    name = thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title
+                case .local:
+                    name = String(localized: "Saved on this device")
+                }
+                return Row(title: draft.title, detail: draft.label(destination: name).detail, icon: "square.and.pencil",
+                           target: .draft(draft.id))
+            }
+            return Self(machine: workspace.environment, projects: sidebar.canDraft ? shell.projects : [],
+                        scratchRoot: scratchRoot, unavailable: unavailable, drafts: drafts)
         }
     }
 
     enum Target: Equatable {
-        case scratch, add, project(String), draft(String, key: String?)
+        case scratch, add, project(String), draft(String)
     }
 
-    struct Row {
+    struct Row: Equatable {
         let title: String
         let detail: String?
         let icon: String
@@ -42,21 +58,15 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
             machine = source.machine
             name = MachineInbox.name(machine, among: machines)
             let active = source.projects.filter { $0.raw["archivedAt"] == .null }
-            let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
-            rows = source.drafts.compactMap { draft in
-                guard let project = byID[draft.projectID] else { return nil }
-                let name = project.isScratch(root: source.scratchRoot) ? String(localized: "No project") : project.title
-                return Row(title: draft.title, detail: draft.label(project: name).detail, icon: "square.and.pencil",
-                           target: .draft(project.id, key: draft.key))
-            }
+            rows = source.drafts
             if let reason = source.unavailable {
                 rows.insert(Row(title: reason, detail: nil, icon: "info.circle", target: nil), at: 0)
-                return
+            } else {
+                if source.scratchRoot != nil {
+                    rows.append(Row(title: String(localized: "No project"), detail: nil, icon: "text.bubble", target: .scratch))
+                }
+                rows.append(Row(title: String(localized: "Add project"), detail: nil, icon: "folder.badge.plus", target: .add))
             }
-            if source.scratchRoot != nil {
-                rows.append(Row(title: String(localized: "No project"), detail: nil, icon: "text.bubble", target: .scratch))
-            }
-            rows.append(Row(title: String(localized: "Add project"), detail: nil, icon: "folder.badge.plus", target: .add))
             let projects = active.filter { !$0.isScratch(root: source.scratchRoot) }.sorted { a, b in
                 let pinned = a.raw["pinnedAt"] != .null
                 if pinned != (b.raw["pinnedAt"] != .null) { return pinned }
@@ -82,6 +92,7 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
     }
 
     private let activate: (String, @escaping (WorkspaceController) -> Void) -> Void
+    private var machines: [WorkspaceController] = []
     private var sources: [Source] = []
     private var sections: [Section] = []
     private var visible: [Section] = []
@@ -95,6 +106,7 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(machines: [WorkspaceController]) {
+        self.machines = machines
         let next = machines.map(Source.current)
         guard next != sources else { return }
         sources = next
@@ -177,19 +189,38 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
                     workspace.newScratchThread()
                 case .project(let id):
                     guard let project = workspace.project(id), project.raw["archivedAt"] == .null,
-                          !project.isScratch(root: workspace.catalog?.scratchWorkspaceRoot) else {
+                          !project.isScratch(root: workspace.sidebar.scratchWorkspaceRoot) else {
                         workspace.reportFailure(WorkspaceError.unavailable)
                         return
                     }
                     workspace.startFreshDraft(project)
-                case .draft(let id, let key):
-                    guard let project = workspace.project(id) else {
-                        workspace.reportFailure(WorkspaceError.unavailable)
-                        return
-                    }
-                    workspace.resumeDraft(project, key: key)
+                case .draft(let id):
+                    workspace.openDraft(id)
                 }
             }
         }
+    }
+
+    override func tableView(_ tableView: UITableView, canEditRowAt path: IndexPath) -> Bool {
+        if case .draft = visible[path.section].rows[path.row].target { return true }
+        return false
+    }
+
+    override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
+        let section = visible[path.section]
+        guard case .draft(let id) = section.rows[path.row].target,
+              let workspace = machines.first(where: { $0.environment.id == section.machine.id }),
+              let draft = SavedDraft.read(id, environmentID: section.machine.id),
+              draft.canDiscard(open: workspace.openDraftIDs) else { return nil }
+        let discard = UIContextualAction(style: .normal, title: String(localized: "Discard")) { [weak self, weak workspace] _, _, done in
+            done(true)
+            guard let self, let workspace else { return }
+            draft.confirmDiscard(from: self, workspace: workspace)
+        }
+        discard.image = UIImage(systemName: "trash")
+        discard.backgroundColor = .systemRed
+        let actions = UISwipeActionsConfiguration(actions: [discard])
+        actions.performsFirstActionWithFullSwipe = false
+        return actions
     }
 }

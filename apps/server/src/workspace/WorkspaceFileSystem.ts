@@ -186,6 +186,10 @@ function changedPathAsNull(error: NodeJS.ErrnoException) {
 
 async function stillNamesFile(requestedPath: string, filePath: string, stat: NodeFS.BigIntStats) {
   if ((await NodeFSP.realpath(requestedPath).catch(changedPathAsNull)) !== filePath) return false;
+  return matchesFileVersion(filePath, stat);
+}
+
+async function matchesFileVersion(filePath: string, stat: NodeFS.BigIntStats) {
   const current = await NodeFSP.lstat(filePath, { bigint: true }).catch(changedPathAsNull);
   return (
     current !== null &&
@@ -197,11 +201,22 @@ async function stillNamesFile(requestedPath: string, filePath: string, stat: Nod
   );
 }
 
+function savedTextBytes(output: string) {
+  if (
+    output.includes("\0") ||
+    !output.isWellFormed() ||
+    Buffer.byteLength(output) > PROJECT_READ_FILE_MAX_BYTES
+  ) {
+    throw new RangeError("Saved text must be valid UTF-8 without NUL and fit the read limit.");
+  }
+  return Buffer.from(output);
+}
+
 async function writeExisting(
   handle: NodeFSP.FileHandle,
   filePath: string,
   requestedPath: string,
-  input: ProjectWriteFileInput,
+  input: Exclude<ProjectWriteFileInput, { create: object }>,
 ) {
   // Recheck after taking the lease. The preceding save may have changed the file.
   const stat = await handle.stat({ bigint: true });
@@ -238,14 +253,7 @@ async function writeExisting(
     contents = input.contents;
   }
   const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
-  if (
-    output.includes("\0") ||
-    !output.isWellFormed() ||
-    Buffer.byteLength(output) > PROJECT_READ_FILE_MAX_BYTES
-  ) {
-    throw new RangeError("Saved text must be valid UTF-8 without NUL and fit the read limit.");
-  }
-  const next = Buffer.from(output);
+  const next = savedTextBytes(output);
   const stillMatches = async (expected: Uint8Array, start = 0, fileSize = expected.length) => {
     const current = await handle.stat({ bigint: true });
     if (current.size !== BigInt(fileSize)) return false;
@@ -534,8 +542,9 @@ export const make = Effect.gen(function* () {
   const assertReadable = Effect.fn("WorkspaceFileSystem.assertReadable")(function* (
     input: Pick<ProjectReadFileInput, "cwd" | "relativePath">,
     realTargetPath: string,
+    newFileName?: string,
   ) {
-    if (yield* isServerInternalPath(realTargetPath)) {
+    if (yield* isServerInternalPath(realTargetPath, newFileName)) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
@@ -651,6 +660,7 @@ export const make = Effect.gen(function* () {
               truncated: false,
               readOnly: true,
               supportsConditionalWrite: true,
+              supportsCreateOnly: true,
               invalidUtf8Base64: fileBytes.toString("base64"),
             };
           }
@@ -667,7 +677,7 @@ export const make = Effect.gen(function* () {
             byteLength,
             truncated,
             ...(target.outsideRoot ? { readOnly: true } : {}),
-            ...(savePath ? { supportsConditionalWrite: true } : {}),
+            ...(savePath ? { supportsConditionalWrite: true, supportsCreateOnly: true } : {}),
           };
         }),
       (handle) =>
@@ -691,6 +701,7 @@ export const make = Effect.gen(function* () {
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
     input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
+    createOnly = false,
   ) {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -715,6 +726,11 @@ export const make = Effect.gen(function* () {
     const segments = path.relative(input.cwd, target.absolutePath).split(path.sep);
     const realTargetPath = yield* Effect.tryPromise({
       try: async () => {
+        if (createOnly) {
+          // The sibling folder must exist. Leave the final name untouched for exclusive linking.
+          const parent = await NodeFSP.realpath(path.dirname(target.absolutePath));
+          return path.join(parent, path.basename(target.absolutePath));
+        }
         for (let depth = segments.length; depth > 0; depth--) {
           const candidate = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
           try {
@@ -771,6 +787,50 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
+  const createFile = async (filePath: string, requestedPath: string, contents: string) => {
+    const bytes = savedTextBytes(contents);
+    const parent = path.dirname(filePath);
+    const requestedParent = path.dirname(requestedPath);
+    if ((await NodeFSP.realpath(requestedParent)) !== parent) {
+      throw new Error("The copy location changed.");
+    }
+    if (await NodeFSP.lstat(filePath).catch(changedPathAsNull)) return false;
+    const stage = path.join(parent, `.t3-copy-${NodeCrypto.randomUUID()}.tmp`);
+    await using handle = await NodeFSP.open(stage, "wx+", 0o600);
+    const matchesCopy = async (name: string) => {
+      const stat = await handle.stat({ bigint: true });
+      return (
+        stat.size === BigInt(bytes.length) &&
+        (await readBytes(handle, bytes.length)).equals(bytes) &&
+        (await matchesFileVersion(name, stat))
+      );
+    };
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+      if ((await NodeFSP.realpath(requestedParent)) !== parent || !(await matchesCopy(stage))) {
+        throw new Error("The copy location changed.");
+      }
+      // link publishes all bytes at once and fails if another writer took the name.
+      try {
+        await NodeFSP.link(stage, filePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw error;
+      }
+    } finally {
+      const opened = await handle.stat({ bigint: true });
+      const entry = await NodeFSP.lstat(stage, { bigint: true }).catch(changedPathAsNull);
+      if (entry && entry.dev === opened.dev && entry.ino === opened.ino) {
+        await NodeFSP.unlink(stage);
+      }
+    }
+    if (!(await matchesCopy(requestedPath))) {
+      throw new Error("The published copy changed.");
+    }
+    return true;
+  };
+
   const writeResolved = Effect.fn("WorkspaceFileSystem.writeResolved")(function* (
     input: ProjectWriteFileInput,
     realTargetPath: string,
@@ -784,6 +844,18 @@ export const make = Effect.gen(function* () {
         operation: "write-file",
         cause,
       });
+    const requestedPath = path.resolve(input.cwd, input.relativePath);
+    if (input.create) {
+      yield* assertReadable(input, path.dirname(realTargetPath), path.basename(realTargetPath));
+      const { contents } = input.create;
+      const created = yield* Effect.tryPromise({
+        try: () => createFile(realTargetPath, requestedPath, contents),
+        catch: writeError,
+      }).pipe(Effect.uninterruptible);
+      if (!created) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
+      yield* workspaceEntries.refresh(input.cwd);
+      return;
+    }
     const conditional = input.repair !== undefined || input.expectedContentSha256 !== undefined;
     if (conditional) yield* assertReadable(input, realTargetPath);
     if (
@@ -819,7 +891,6 @@ export const make = Effect.gen(function* () {
       return;
     }
 
-    const requestedPath = path.resolve(input.cwd, input.relativePath);
     // A write-only open of a FIFO waits for a reader before we can check the file type.
     const flags =
       (conditional ? NodeFS.constants.O_RDWR : NodeFS.constants.O_WRONLY) |
@@ -866,7 +937,7 @@ export const make = Effect.gen(function* () {
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
-    const target = yield* resolveWriteTarget(input);
+    const target = yield* resolveWriteTarget(input, input.create !== undefined);
     // Keep creation and subsequent saves in order, including through symlinks.
     // External editors do not take either lease.
     yield* withWorkspaceLease(target.realTargetPath, writeResolved(input, target.realTargetPath));

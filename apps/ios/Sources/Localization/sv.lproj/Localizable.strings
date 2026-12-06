@@ -105,6 +105,7 @@
 "Allowed for this session" = "Tillåtet för den här sessionen";
 "Allowed once" = "Tillåtet en gång";
 "Always allowed" = "Alltid tillåtet";
+"An agent is working in this checkout." = "En agent arbetar i den här utcheckningen.";
 "Android Emulator" = "Android-emulator";
 "another machine" = "en annan dator";
 "Answer questions" = "Svara på frågor";
@@ -212,6 +213,7 @@
 "Choose a current line" = "Välj en aktuell rad";
 "Choose a line in the same block of changes." = "Välj en rad i samma ändringsblock.";
 "Choose a model" = "Välj en modell";
+"Choose a new name in this folder. The original file and your draft will stay unchanged." = "Välj ett nytt namn i den här mappen. Originalfilen och utkastet ändras inte.";
 "Choose a project" = "Välj ett projekt";
 "Choose a project or thread" = "Välj ett projekt eller en tråd";
 "Choose a response in the approval request before sending." = "Välj ett svar i begäran om godkännande innan du skickar.";
@@ -306,6 +308,7 @@
 "Copy line" = "Kopiera rad";
 "Copy link" = "Kopiera länk";
 "Copy message" = "Kopiera meddelande";
+"Copy not confirmed. Check the folder before trying again." = "Det gick inte att bekräfta att kopian skapades. Kontrollera mappen innan du försöker igen.";
 "Copy Path" = "Kopiera sökväg";
 "Copy path" = "Kopiera sökväg";
 "Copy plan" = "Kopiera plan";
@@ -476,6 +479,7 @@
 "Enabled" = "Aktiverad";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Ange 1 till 1440 minuter. Lämna tomt för ingen gräns.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Ange 10 till 3600 sekunder. Lämna tomt för 120.";
+"Enter a file name without a path." = "Ange ett filnamn utan sökväg.";
 "Enter a name for this view." = "Ange ett namn för den här vyn.";
 "Enter a path on the host. This connection cannot list folders." = "Ange en sökväg på värddatorn. Den här anslutningen kan inte lista mappar.";
 "Enter a path relative to the workspace. Saving replaces any file at that path." = "Ange en sökväg relativt arbetsytan. Om det finns en fil där ersätts den när du sparar.";
@@ -522,6 +526,7 @@
 "File access is disabled" = "Filåtkomst är avstängd";
 "File access is required to review the working tree." = "Filåtkomst krävs för att granska arbetsträdet.";
 "File change" = "Filändring";
+"File name" = "Filnamn";
 "File path" = "Filsökväg";
 "Files" = "Filer";
 "Files confirmed %lld of %lld" = "Filer bekräftade %lld av %lld";
@@ -905,6 +910,7 @@
 "Project" = "Projekt";
 "Project name" = "Projektnamn";
 "Project settings" = "Projektinställningar";
+"Project unavailable. Copy your draft to another project." = "Projektet är inte tillgängligt. Kopiera utkastet till ett annat projekt.";
 "Prompt" = "Prompt";
 "Proposed plan" = "Föreslagen plan";
 "Provider" = "Leverantör";
@@ -947,6 +953,7 @@
 "Recently updated" = "Nyligen uppdaterade";
 "Reconnect" = "Anslut igen";
 "Reconnect %@" = "Anslut till %@ igen";
+"Reconnect to load messages" = "Anslut igen för att läsa in meddelanden";
 "Reconnecting…" = "Återansluter…";
 "Recovered unsaved edits" = "Osparade ändringar har återställts";
 "Recovery copies stay on this device after repair." = "Säkerhetskopiorna finns kvar på den här enheten efter reparationen.";
@@ -1091,6 +1098,8 @@
 "Same repository" = "Samma repo";
 "Same repository path" = "Samma sökväg till repo";
 "Save" = "Spara";
+"Save a Copy" = "Spara en kopia";
+"Save a Copy…" = "Spara en kopia…";
 "Save all copies to Files" = "Spara alla kopior i Filer";
 "Save Anyway" = "Spara ändå";
 "Save current view" = "Spara aktuell vy";
@@ -1113,6 +1122,8 @@
 "Saved %@" = "Sparade %@";
 "Saved address" = "Sparad adress";
 "Saved on the server. Recovery copies are on this device." = "Sparat på servern. Säkerhetskopiorna finns på den här enheten.";
+"Saved on this device" = "Sparat på den här enheten";
+"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Om du sparar här kan du skriva över andra ändringar. Spara en separat kopia för att behålla båda versionerna.";
 "Saving…" = "Sparar…";
 "Schedule" = "Schema";
 "Scheduled task" = "Schemalagd uppgift";
@@ -1150,6 +1161,7 @@
 "Send to agent" = "Skicka till agenten";
 "Send to the running agent. If steering is unavailable, the message waits." = "Skicka till den aktiva agenten. Om det inte går att styra om agenten läggs meddelandet i kö.";
 "Send to the T3 team" = "Skicka till T3-teamet";
+"Send was not confirmed. Check the original thread before sending again." = "Det gick inte att bekräfta att meddelandet skickades. Kontrollera den ursprungliga tråden innan du skickar igen.";
 "Send was not confirmed. Tap Send to check and retry." = "Det gick inte att bekräfta att meddelandet skickades. Tryck på ”Skicka” för att kontrollera och försöka igen.";
 "Sending…" = "Skickar…";
 "Sent by T3 Code" = "Skickat av T3 Code";
@@ -1308,6 +1320,7 @@
 "Text" = "Text";
 "Text and code also follow the system text size." = "Text och kod följer också systemets textstorlek.";
 "Text size" = "Textstorlek";
+"That name is taken. Choose a different name." = "Namnet används redan. Välj ett annat namn.";
 "The agent can no longer receive this response. Restart the run to continue." = "Agenten kan inte längre ta emot svaret. Starta om körningen för att fortsätta.";
 "The agent requires approval for this action even with full access." = "Agenten kräver godkännande för åtgärden även med full åtkomst.";
 "The app can save previews again as you use it." = "Appen kan spara förhandsvisningar igen när du använder den.";
@@ -1326,6 +1339,8 @@
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gästen förlorar åtkomsten. Väntande meddelanden och bilagor tas bort.";
 "The host no longer has progress for this clone. Check the project folder." = "Värddatorn har inte längre status för kloningen. Kontrollera projektmappen.";
 "The message left the queue. Your edits and new attachments are in the draft." = "Meddelandet lämnade kön. Dina ändringar och nya bilagor finns i utkastet.";
+"The model or its settings changed. Check the model before sending." = "Modellen eller dess inställningar har ändrats. Kontrollera modellen innan du skickar.";
+"The original destination is unavailable. Copy the message or open an attachment to save it." = "Det ursprungliga målet är inte tillgängligt. Kopiera meddelandet eller öppna en bilaga för att spara den.";
 "The page closed its file picker. Choose the files again." = "Sidan stängde filväljaren. Välj filerna igen.";
 "The preview closed." = "Förhandsvisningen stängdes.";
 "The previous message was sent. Check the new workspace before sending again." = "Det förra meddelandet skickades. Kontrollera den nya arbetsytan innan du skickar igen.";

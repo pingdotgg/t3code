@@ -3,6 +3,11 @@ import UIKit
 final class SourceKeys: UIScrollView {
     private weak var editor: InlineSourceTextView?
     private let resume: UIButton
+    private let thread = UIButton()
+    private let undo = UIButton()
+    private let redo = UIButton()
+    private let brackets = UIButton()
+    private var pairs: [UIButton] = []
     let bottom: NSLayoutConstraint
 
     init(editor: InlineSourceTextView, container: UIView) {
@@ -27,28 +32,58 @@ final class SourceKeys: UIScrollView {
         row.distribution = .fillEqually
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
-        func key(_ label: String, _ value: String, symbol: Bool = true,
-                 action: @escaping (InlineSourceTextView) -> Void) {
-            var config = UIButton.Configuration.plain()
-            config.contentInsets = .zero
-            if symbol { config.image = UIImage(systemName: value) }
-            else { config.title = value }
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak editor] _ in
+        func action(_ run: @escaping (InlineSourceTextView) -> Void) -> UIAction {
+            UIAction { [weak editor] _ in
                 guard let editor, editor.isEditable, editor.isFirstResponder else { return }
                 editor.unmarkText()
-                action(editor)
-            })
+                run(editor)
+            }
+        }
+        func key(_ button: UIButton, _ label: String?, image: UIImage? = nil, title: String? = nil) {
+            var config = UIButton.Configuration.plain()
+            config.contentInsets = .zero
+            config.image = image
+            config.title = title
+            button.configuration = config
             button.accessibilityLabel = label
             button.tintColor = .label
             row.addArrangedSubview(button)
         }
-        key(String(localized: "Indent"), "increase.indent") { $0.indentSelection() }
-        key(String(localized: "Parentheses"), "()", symbol: false) { $0.wrapSelection("(", ")") }
-        key(String(localized: "Square brackets"), "[]", symbol: false) { $0.wrapSelection("[", "]") }
-        key(String(localized: "Braces"), "{}", symbol: false) { $0.wrapSelection("{", "}") }
-        key(String(localized: "Left"), "arrow.left") { $0.moveCaret(.left) }
-        key(String(localized: "Right"), "arrow.right") { $0.moveCaret(.right) }
-        key(String(localized: "Hide keyboard"), "keyboard.chevron.compact.down") { $0.resignFirstResponder() }
+        func symbol(_ label: String?, _ name: String, button: UIButton = UIButton(),
+                    run: @escaping (InlineSourceTextView) -> Void) {
+            key(button, label, image: .workspaceIcon(name))
+            button.addAction(action(run), for: .primaryActionTriggered)
+        }
+        symbol(String(localized: "Thread"), "t3-message-square", button: thread) { editor in
+            guard let pane = editor.file?.threadPane, editor.resignFirstResponder() else { return }
+            pane.showThread()
+        }
+        thread.accessibilityIdentifier = "file.thread"
+        symbol(nil, "arrow.uturn.backward", button: undo) { $0.file?.undoEdit() }
+        symbol(nil, "arrow.uturn.forward", button: redo) { $0.file?.redoEdit() }
+        undo.accessibilityIdentifier = "file.undo"
+        redo.accessibilityIdentifier = "file.redo"
+        symbol(String(localized: "Indent"), "increase.indent") { $0.indentSelection() }
+        let choices = [(String(localized: "Parentheses"), "(", ")"),
+                       (String(localized: "Square brackets"), "[", "]"),
+                       (String(localized: "Braces"), "{", "}")]
+        let names = ListFormatter.localizedString(byJoining: choices.map { $0.0 })
+        key(brackets, names, image: UIImage(systemName: "curlybraces"))
+        var menu: [UIAction] = []
+        for (label, open, close) in choices {
+            let wrap = action { $0.wrapSelection(open, close) }
+            wrap.title = "\(open)\(close)  \(label)"
+            menu.append(wrap)
+            let button = UIButton()
+            key(button, label, title: open + close)
+            button.addAction(wrap, for: .primaryActionTriggered)
+            pairs.append(button)
+        }
+        brackets.menu = UIMenu(children: menu)
+        brackets.showsMenuAsPrimaryAction = true
+        symbol(String(localized: "Left"), "arrow.left") { $0.moveCaret(.left) }
+        symbol(String(localized: "Right"), "arrow.right") { $0.moveCaret(.right) }
+        symbol(String(localized: "Hide keyboard"), "keyboard.chevron.compact.down") { $0.resignFirstResponder() }
 
         let fill = row.widthAnchor.constraint(equalTo: frameLayoutGuide.widthAnchor)
         fill.priority = .defaultHigh
@@ -66,7 +101,7 @@ final class SourceKeys: UIScrollView {
             row.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor),
             row.heightAnchor.constraint(equalTo: frameLayoutGuide.heightAnchor),
-            row.widthAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(row.arrangedSubviews.count) * 44),
+            undo.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             fill,
         ])
         for name in [UITextView.textDidBeginEditingNotification, UITextView.textDidEndEditingNotification] {
@@ -77,6 +112,25 @@ final class SourceKeys: UIScrollView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    func updateHistory(_ history: UndoManager?) {
+        undo.isEnabled = history?.canUndo == true
+        redo.isEnabled = history?.canRedo == true
+        undo.accessibilityLabel = history?.undoMenuItemTitle
+        redo.accessibilityLabel = history?.redoMenuItemTitle
+    }
+
+    private func fitKeys(width: CGFloat, showThread: Bool) {
+        // Undo, indent, both arrows and dismiss stay visible. Group the pairs
+        // only when necessary. Redo also lives in the filename menu.
+        let available = Int(width / 44) - 5 - (showThread ? 1 : 0)
+        let grouped = available < pairs.count
+        let hideRedo = available <= (grouped ? 1 : pairs.count)
+        if thread.isHidden == showThread { thread.isHidden = !showThread }
+        if redo.isHidden != hideRedo { redo.isHidden = hideRedo }
+        if brackets.isHidden == grouped { brackets.isHidden = !grouped }
+        for pair in pairs where pair.isHidden != grouped { pair.isHidden = grouped }
+    }
+
     @objc func update() {
         guard let container = superview, let editor else { return }
         let keyboard = container.keyboardLayoutGuide.layoutFrame
@@ -85,8 +139,12 @@ final class SourceKeys: UIScrollView {
         let keyboardVisible = keyboard.height > 100 && keyboard.minY < container.safeAreaLayoutGuide.layoutFrame.maxY
         let typing = editor.isEditable && editor.isFirstResponder && keyboardVisible
         let canResume = editor.isEditable && !editor.isFirstResponder && !keyboardVisible
-        if isHidden == typing { isHidden = !typing }
+        if isHidden == typing {
+            isHidden = !typing
+            editor.file?.visibleKeys = typing ? self : nil
+        }
         if resume.isHidden == canResume { resume.isHidden = !canResume }
+        if typing { fitKeys(width: editor.bounds.width, showThread: editor.file?.threadPane != nil) }
         let visible = typing || canResume
         var top = keyboard.minY - (visible ? 44 : 0)
         #if canImport(UIKit, _version: 9127.0.85)
@@ -105,6 +163,8 @@ final class SourceKeys: UIScrollView {
 }
 
 extension InlineSourceTextView {
+    fileprivate var file: SourceFileViewController? { delegate as? SourceFileViewController }
+
     var showKeyboard: UIAction {
         UIAction(title: String(localized: "Show keyboard"), image: UIImage(systemName: "keyboard")) { [weak self] _ in
             guard let self, isEditable else { return }

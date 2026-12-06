@@ -7,13 +7,14 @@ struct MachineInbox: Sendable {
     }
 
     enum Section: Hashable, Sendable {
-        case attention, pinned, working, recent, snoozed, settled, machines
+        case drafts, attention, pinned, working, recent, snoozed, settled, machines
 
         case project(machine: String, id: String)
 
         var title: String {
             switch self {
             case .project: ""
+            case .drafts: String(localized: "Drafts")
             case .attention: String(localized: "Needs attention")
             case .pinned: String(localized: "Pinned")
             case .working: String(localized: "Working")
@@ -93,7 +94,7 @@ struct MachineInbox: Sendable {
             if case .project = section { return label }
             let detail = [source, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
             return .init(title: label.title, detail: detail, date: label.date, state: label.state,
-                         unread: label.unread, wrapTitle: label.wrapTitle)
+                         unread: label.unread, wrapTitle: label.wrapTitle, hasDraft: label.hasDraft)
         }
 
         var section = Section.recent
@@ -104,9 +105,10 @@ struct MachineInbox: Sendable {
                 guard let project = projects[id] else { section = .recent; continue }
                 section = .project(machine: machine.id, id: id)
                 let heading = Heading(title: list.groupNames[.project(id)] ?? project.title, machine: name,
-                                      offline: shell.isCached, canCreate: writable && !shell.isCached && list.composeProjects.contains(id),
+                                      offline: shell.isCached, canCreate: writable && list.composeProjects.contains(id),
                                       pinned: project.raw["pinnedAt"] != .null)
                 result.projects.append((section, heading))
+            case .group(.drafts): section = .drafts
             case .group(.attention): section = .attention
             case .group(.pinned): section = .pinned
             case .group(.working): section = .working
@@ -183,7 +185,7 @@ struct MachineInbox: Sendable {
                     if next.sections[draft.section] == nil { next.sections[draft.section] = [] }
                 }
             }
-            next.order = [.attention, .pinned, .working] + pinned + projects + [.recent, .snoozed, .settled]
+            next.order = [.drafts, .attention, .pinned, .working] + pinned + projects + [.recent, .snoozed, .settled]
             let moved = next.sections != sections || next.order != order || next.projects != self.projects ||
                 next.drafts != drafts || next.draftIDs != draftIDs
             return (next, moved, changed)

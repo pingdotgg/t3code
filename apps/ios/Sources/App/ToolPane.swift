@@ -4,11 +4,15 @@ import UIKit
 // switcher in the same pane as the tools and give them the remaining space.
 final class ToolPane: UIViewController {
     private let tools: ThreadTools
-    private let switcher = UIStackView()
+    private let switcher = ToolSwitcher()
     private var needsSwitcher: Bool { switcher.arrangedSubviews.count > 1 }
     private var bottom: NSLayoutConstraint?
     var showsThread = false {
-        didSet { if showsThread != oldValue { tools.updateButtons() } }
+        didSet {
+            guard showsThread != oldValue else { return }
+            tools.updateButtons()
+            tools.topViewController?.viewIfLoaded?.setNeedsLayout()
+        }
     }
 
     init(tools: ThreadTools) {
@@ -32,37 +36,25 @@ final class ToolPane: UIViewController {
             switcher.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
             switcher.heightAnchor.constraint(equalToConstant: 48)
         ])
-        // The keyboard guide can move without a layout pass in this pane.
-        NotificationCenter.default.addObserver(self, selector: #selector(updateSwitcherVisibility),
-            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         attachTools()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        updateSwitcherVisibility()
-    }
-
-    @objc private func updateSwitcherVisibility() {
-        // Hide covered buttons from accessibility. Keep the tool frame steady
-        // so the editor can still measure the keyboard and show its own keys.
-        let keyboard = view.keyboardLayoutGuide.layoutFrame
-        let covered = !keyboard.isEmpty && keyboard.minY <= switcher.frame.minY
-        let hidden = !needsSwitcher || covered
-        if switcher.isHidden != hidden { switcher.isHidden = hidden }
+    func showThread() {
+        guard showsThread else { return }
+        (parent as? ChatColumns)?.showChat()
     }
 
     func showSwitcher(_ items: [WorkspaceAction], selected: WorkspaceAction?, run: @escaping (WorkspaceAction) -> Void) {
         switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if showsThread {
             addButton(String(localized: "Thread"), symbol: "t3-message-square", id: "thread", active: false) { [weak self] in
-                (self?.parent as? ChatColumns)?.showChat()
+                self?.showThread()
             }
         }
         for item in items {
             addButton(item.label.title, symbol: item.label.symbol, id: item.rawValue, active: item == selected) { run(item) }
         }
-        updateSwitcherVisibility()
+        switcher.isHidden = !needsSwitcher
         bottom?.isActive = false
         bottom = tools.view.bottomAnchor.constraint(equalTo: needsSwitcher ? switcher.topAnchor : view.bottomAnchor)
         bottom?.isActive = true
@@ -114,5 +106,14 @@ final class ToolPane: UIViewController {
         super.didMove(toParent: parent)
         if parent == nil { detachTools() }
         else if isViewLoaded { attachTools() }
+    }
+}
+
+// Leave the buttons drawn under the keyboard so they slide into view on
+// dismissal. The cover's guide can change without a layout pass in this pane.
+private final class ToolSwitcher: UIStackView {
+    override var accessibilityElementsHidden: Bool {
+        get { super.accessibilityElementsHidden || superview?.keyboardLayoutGuide.layoutFrame.contains(frame) == true }
+        set { super.accessibilityElementsHidden = newValue }
     }
 }

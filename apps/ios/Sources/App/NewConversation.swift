@@ -62,30 +62,73 @@ private extension ComposerDraft {
 }
 
 struct SidebarDraft: Equatable, Sendable {
+    enum Target: Equatable, Sendable {
+        case project(String, key: String?)
+        case reply(String)
+    }
+
     let id: String
-    let projectID: String
-    let key: String?
+    let target: Target
     var title = String(localized: "Draft")
     var checkout: String?
 
-    func detail(project: String?) -> String {
-        [project, checkout].compactMap { $0 }.joined(separator: " · ")
+    func label(destination: String?, wrapTitle: Bool = true) -> SidebarList.Label {
+        let draft = String(localized: "Draft")
+        let detail = [title == draft ? nil : draft, destination, checkout].compactMap { $0 }.joined(separator: " · ")
+        return .init(title: title, detail: detail, date: nil, state: .draft, unread: false, wrapTitle: wrapTitle)
     }
 
-    func label(project: String?, wrapTitle: Bool = true) -> SidebarList.Label {
-        let draft = String(localized: "Draft")
-        let detail = [title == draft ? "" : draft, detail(project: project)].filter { !$0.isEmpty }.joined(separator: " · ")
-        return .init(title: title, detail: detail, date: nil, state: .draft, unread: false, wrapTitle: wrapTitle)
+    enum Route {
+        case project(Project, key: String?)
+        case reply(ThreadSummary)
+        case local
+    }
+
+    // A missing destination can only open a local copy. Never infer identity from a folder path.
+    static func routes(_ drafts: [Self], shell: ShellSnapshot, tags: SidebarTags, rows: [ThreadSummary]? = nil,
+                       hidden: Set<String>? = nil) -> [(draft: Self, route: Route)] {
+        guard !drafts.isEmpty else { return [] }
+        let projects = Dictionary(shell.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let replies = Set(drafts.compactMap { draft -> String? in
+            guard case .reply(let id) = draft.target else { return nil }
+            return id
+        })
+        let rows = rows ?? shell.threads
+        let hidden = hidden ?? (replies.isEmpty ? [] : tags.hiddenIDs(in: rows, isCached: shell.isCached))
+        var threads: [String: ThreadSummary] = [:]
+        if !replies.isEmpty {
+            for row in rows where replies.contains(row.id) && threads[row.id] == nil { threads[row.id] = row }
+        }
+        return drafts.compactMap { draft in
+            switch draft.target {
+            case .project(let id, let key):
+                guard let project = projects[id], project.raw["archivedAt"] == .null else { return (draft, .local) }
+                return (draft, .project(project, key: key))
+            case .reply(let id):
+                guard tags.hidden != nil, !hidden.contains(id) else { return nil }
+                guard let thread = threads[id] else { return tags.isFiltering ? nil : (draft, .local) }
+                guard thread.archivedAt == nil, !thread.isNestedThread || thread.needsAttention else { return nil }
+                let handoff = thread.raw["handoff"]["state"].string
+                guard projects[thread.projectId]?.raw["archivedAt"] == .null, !thread.isProviderAgent,
+                      handoff != "departing", handoff != "departed" else {
+                    return (draft, .local)
+                }
+                return (draft, .reply(thread))
+            }
+        }
     }
 }
 
-@MainActor struct ProjectDraft {
-    let id: String
-    let project: Project
-    let key: String?
-    let title: String
-    let detail: String
+@MainActor struct SavedDraft {
+    let preview: SidebarDraft
     private let draft: ComposerDraft
+
+    var pending: Bool { draft.pendingSend != nil }
+
+    var messages: [DraftMessage] {
+        guard let sent = draft.pendingSend?.message else { return [draft.message] }
+        return !draft.hasContent || draft.message == sent ? [sent] : [sent, draft.message]
+    }
 
     // Links, reviews and shares target new/<project>. Only use a numbered slot for
     // a specific checkout or when the ordinary draft is already in use.
@@ -106,59 +149,40 @@ struct SidebarDraft: Equatable, Sendable {
         }
     }
 
-    static func read(_ id: String, environmentID: String, value: ComposerDraft? = nil) -> (preview: SidebarDraft, draft: ComposerDraft)? {
+    static func read(_ id: String, environmentID: String, value: ComposerDraft? = nil) -> Self? {
         let prefix = environmentID + "/"
-        guard id.hasPrefix(prefix) else { return nil }
+        guard id.hasPrefix(prefix), let draft = value ?? ComposerDrafts.readIfValid(id), !draft.untouched else { return nil }
         let path = id.dropFirst(prefix.count)
-        let projectID: Substring
-        let key: String?
+        let target: SidebarDraft.Target
         if path.hasPrefix("new/") {
-            projectID = path.dropFirst("new/".count)
-            key = nil
+            target = .project(String(path.dropFirst("new/".count)), key: nil)
         } else if path.hasPrefix("checkout/") {
             let parts = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3, let slot = Int(parts[1]), slot >= 0 else { return nil }
-            projectID = parts[2]
-            key = String(path)
+            target = .project(String(parts[2]), key: String(path))
+        } else if path.hasPrefix("thread/") {
+            // A model preference can survive Send. Queued edits have their own /edit slot.
+            guard draft.edit == nil, !path.hasSuffix("/edit"), draft.hasContent || draft.pendingSend != nil else { return nil }
+            target = .reply(String(path.dropFirst("thread/".count)))
         } else { return nil }
-        guard let draft = value ?? ComposerDrafts.readIfValid(id), !draft.untouched else { return nil }
-        let text = draft.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = text.isEmpty ? draft.attachments.first?.name ?? String(localized: "Draft") : text
-        return (SidebarDraft(id: id, projectID: String(projectID), key: key, title: title,
-                             checkout: draft.workspace.map(NewWorkspacePicker.title(for:))), draft)
-    }
-
-    static func saved(environmentID: String, projects: [Project], scratchRoot: String? = nil) -> [Self] {
-        let byID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
-        return ComposerDrafts.keys(startingWith: environmentID + "/").compactMap { id -> Self? in
-            guard let (preview, draft) = read(id, environmentID: environmentID),
-                  let project = byID[preview.projectID] else { return nil }
-            let name = project.isScratch(root: scratchRoot) ? String(localized: "No project") : project.title
-            return Self(id: id, project: project, key: preview.key, title: preview.title,
-                        detail: preview.detail(project: name), draft: draft)
-        }.sorted { $0.id < $1.id }
+        let message = draft.hasContent ? draft.message : draft.pendingSend?.message ?? draft.message
+        let text = message.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = text.isEmpty ? message.attachments.first?.name ?? String(localized: "Draft") : text
+        return Self(preview: SidebarDraft(id: id, target: target, title: title,
+                                          checkout: draft.workspace.map(NewWorkspacePicker.title(for:))), draft: draft)
     }
 
     func canDiscard(open: Set<String>) -> Bool {
-        draft.pendingSend == nil && !open.contains(id)
+        !pending && !open.contains(preview.id)
     }
 
     func discard(open: Set<String>) -> Bool {
-        guard canDiscard(open: open), ComposerDrafts.readIfValid(id) == draft else { return false }
-        var unused = Set(draft.attachments.map(\.id))
-        if !unused.isEmpty {
-            // Files are shared across environments. A pending send can still own
-            // an attachment that is no longer in the editable message.
-            for other in ComposerDrafts.keys(startingWith: "") where other != id {
-                guard let saved = ComposerDrafts.readIfValid(other) else { return false }
-                unused.subtract(saved.attachments.map(\.id))
-                unused.subtract(saved.pendingSend?.message.attachments.map(\.id) ?? [])
-                if unused.isEmpty { break }
-            }
-        }
+        let id = preview.id
+        guard canDiscard(open: open), ComposerDrafts.readIfValid(id) == draft,
+              let unused = ComposerDrafts.unusedFiles(draft.attachments, excluding: id) else { return false }
         ComposerDrafts.save(.init(), for: id)
         ComposerDrafts.persist()
-        for file in draft.attachments where unused.contains(file.id) { file.remove() }
+        unused.forEach { $0.remove() }
         return true
     }
 }
@@ -205,27 +229,145 @@ extension WorkspaceController {
     }
 
     func startFreshDraft(_ selected: Project, checkout: JSON? = nil) {
-        guard canOperate, let project = project(selected.id), project.raw["archivedAt"] == .null else { return }
+        guard sidebar.canDraft, checkout == nil || canOperate,
+              let project = project(selected.id), project.raw["archivedAt"] == .null else { return }
         openFreshDraft(project, checkout: checkout)
     }
 
     private func openFreshDraft(_ project: Project, checkout: JSON?) {
         cancelOpening()
         let next = ChatController(workspace: self, project: project, thread: nil)
-        next.newDraftKey = ProjectDraft.start(environmentID: environment.id, projectID: project.id,
-                                             checkout: checkout, open: openDraftIDs)
+        next.newDraftKey = SavedDraft.start(environmentID: environment.id, projectID: project.id,
+                                           checkout: checkout, open: openDraftIDs)
         showChat(next, linked: false)
     }
 
-    func resumeDraft(_ selected: Project, key: String?) {
-        let id = environment.id + "/" + (key ?? "new/" + selected.id)
-        let existing = openChats.first { $0.draftID == id && $0.threadID == nil }
-        guard canWrite, environment.permissions.contains("orchestration:read"),
-              let project = project(selected.id), project.raw["archivedAt"] == .null,
-              existing != nil || ProjectDraft.read(id, environmentID: environment.id)?.preview.projectID == project.id else { return }
-        cancelOpening()
-        let page = existing ?? ChatController(workspace: self, project: project, thread: nil)
-        page.newDraftKey = key
-        showChat(page, linked: false)
+    func openDraft(_ id: String) {
+        guard sidebar.canDraft, let preview = sidebar.drafts.first(where: { $0.id == id }),
+              let route = SidebarDraft.routes([preview], shell: sidebar.displayedShell, tags: sidebar.tagVisibility).first?.route else {
+            reportFailure(WorkspaceError.unavailable)
+            return
+        }
+        switch route {
+        case .project(let selected, let key):
+            let existing = openChats.first { $0.draftID == id && $0.threadID == nil }
+            guard let project = project(selected.id), project.raw["archivedAt"] == .null,
+                  existing != nil || SavedDraft.read(id, environmentID: environment.id) != nil else { return }
+            cancelOpening()
+            let page = existing ?? ChatController(workspace: self, project: project, thread: nil)
+            page.newDraftKey = key
+            showChat(page, linked: false)
+        case .reply(let thread):
+            open(thread)
+        case .local:
+            guard let saved = SavedDraft.read(id, environmentID: environment.id) else { return }
+            cancelOpening()
+            skipRestoration()
+            let page = LocalDraftViewController(saved, workspace: self)
+            let nav = UINavigationController(rootViewController: page)
+            placeSheet(nav)
+            present(nav, animated: true)
+        }
+    }
+}
+
+extension SavedDraft {
+    func confirmDiscard(from presenter: UIViewController, workspace: WorkspaceController,
+                        completion: @escaping () -> Void = {}) {
+        let machine = MachineInbox.name(workspace.environment, among: workspace.sessions?.machines.map(\.environment) ?? [])
+        let alert = UIAlertController(title: String(localized: "Discard draft?"),
+                                      message: machine + "\n" + preview.title, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak presenter, weak workspace] _ in
+            guard let workspace, workspace.sidebar.canDraft, discard(open: workspace.openDraftIDs) else {
+                presenter?.reportFailure(ComposerProblem("Couldn’t discard this draft."))
+                return
+            }
+            completion()
+        })
+        presenter.frontController.present(alert, animated: true)
+    }
+}
+
+private final class LocalDraftViewController: UITableViewController {
+    private enum Item {
+        case text(String)
+        case file(ComposerAttachment)
+    }
+
+    private let pending: Bool
+    private let sections: [[Item]]
+    private let machine: String
+
+    init(_ saved: SavedDraft, workspace: WorkspaceController) {
+        pending = saved.pending
+        sections = saved.messages.map { message in
+            var items = message.attachments.map(Item.file)
+            if !message.text.isEmpty { items.insert(.text(message.text), at: 0) }
+            return items
+        }
+        machine = MachineInbox.name(workspace.environment, among: workspace.sessions?.machines.map(\.environment) ?? [])
+        super.init(style: .insetGrouped)
+        navigationItem.setTitle(String(localized: "Saved on this device"), machine: machine)
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+            self?.dismiss(animated: true)
+        })
+        if saved.canDiscard(open: workspace.openDraftIDs) {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .trash, primaryAction: UIAction { [weak self, weak workspace] _ in
+                guard let self, let workspace else { return }
+                saved.confirmDiscard(from: self, workspace: workspace) { [weak self] in self?.dismiss(animated: true) }
+            })
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard section == 0 else { return String(localized: "Draft") }
+        let note = String(localized: "The original destination is unavailable. Copy the message or open an attachment to save it.")
+        guard pending else { return note }
+        return note + "\n\n" + String(localized: "Send was not confirmed. Check the original thread before sending again.")
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].count
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "item") ?? UITableViewCell(style: .default, reuseIdentifier: "item")
+        var content = UIListContentConfiguration.subtitleCell()
+        switch sections[path.section][path.row] {
+        case .file(let file):
+            content.text = file.name
+            content.image = UIImage(systemName: "paperclip")
+        case .text(let text):
+            content.text = String(text.prefix(500))
+            content.textProperties.numberOfLines = 6
+            content.secondaryText = String(localized: "Show full message")
+            content.image = UIImage(systemName: "text.alignleft")
+        }
+        cell.contentConfiguration = content
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        tableView.deselectRow(at: path, animated: true)
+        switch sections[path.section][path.row] {
+        case .file(let file):
+            let viewer = AssetViewer(name: file.name) {
+                try await Task.detached(priority: .userInitiated) { try LocalAsset.copy(file) }.value
+            }
+            viewer.open(from: self, machine: machine)
+        case .text(let text):
+            let reader = OutputReaderController()
+            reader.display(text)
+            reader.navigationItem.setTitle(String(localized: "Message"), machine: machine)
+            reader.navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Copy message"),
+                primaryAction: UIAction { _ in UIPasteboard.general.string = text })
+            navigationController?.pushViewController(reader, animated: true)
+        }
     }
 }

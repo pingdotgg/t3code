@@ -83,21 +83,33 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertEqual(payload["expectedContentSha256"],
                        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e")
 
+        guard case .confirm = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true),
+              case .write = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true,
+                                          confirmation: .overwrite(original.bytes, conditional: true)) else {
+            return XCTFail("An active checkout needs confirmation before overwriting the reviewed bytes")
+        }
         let older = try WorkspaceDocument(["contents": "café", "byteLength": 5, "truncated": false])
         guard case .confirm = older.save(draft, cwd: "/project", path: "main.swift"),
               case .write = older.save(draft, cwd: "/project", path: "main.swift",
-                                       confirmation: .writeOnOlderServer(older.bytes)) else {
+                                       confirmation: .overwrite(older.bytes, conditional: false)) else {
             return XCTFail("An older host needs confirmation for each save")
         }
         let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "byteLength": 6, "truncated": false])
         guard case .review = changed.save(draft, cwd: "/project", path: "main.swift",
-                                         confirmation: .writeOnOlderServer(older.bytes)) else {
+                                         confirmation: .overwrite(older.bytes, conditional: false)) else {
             return XCTFail("A normalized spelling is still a different file")
         }
         XCTAssertTrue(FileEditConflict.matches(RPCError("changed", detail: [
             "_tag": "ProjectWriteFileError", "failure": "content_changed"
         ])))
         XCTAssertFalse(FileEditConflict.matches(RPCError("offline")))
+    }
+
+    func testSeparateCopyPreservesTheBOMAndCannotDecodeAsAnOverwrite() throws {
+        let file = try WorkspaceDocument(["contents": "old", "byteLength": 6, "truncated": false, "supportsCreateOnly": true])
+        let draft = FileEdits.Draft(original: "old", text: "new\r\n")
+        let request = try XCTUnwrap(file.copy(draft, cwd: "/repo", path: "copy.txt"))
+        XCTAssertEqual(request, ["cwd": "/repo", "relativePath": "copy.txt", "create": ["contents": "\u{feff}new\r\n"]])
     }
 
     func testSaveChecksTheEncodedFileIncludingOneRetainedByteOrderMark() throws {
@@ -126,7 +138,7 @@ final class InlineEditorTests: XCTestCase {
         let saved = try WorkspaceDocument(["contents": .string(draft.text), "byteLength": 7, "truncated": false])
         let recovered = try JSONDecoder().decode(FileEdits.Draft.self, from: JSONEncoder().encode(draft))
         XCTAssertTrue(saved.contains(recovered))
-        let retry = WorkspaceDocument.Confirmation.writeOnOlderServer(Data("before".utf8))
+        let retry = WorkspaceDocument.Confirmation.overwrite(Data("before".utf8), conditional: false)
         let cleanup = WorkspaceDocument.Confirmation.deleteCopies(saved.bytes)
         guard case .copies = saved.save(recovered, cwd: "/", path: "a", confirmation: retry),
               case .current = saved.save(recovered, cwd: "/", path: "a", confirmation: cleanup) else {

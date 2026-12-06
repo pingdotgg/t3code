@@ -105,6 +105,7 @@
 "Allowed for this session" = "이번 세션에 허용됨";
 "Allowed once" = "한 번 허용됨";
 "Always allowed" = "항상 허용됨";
+"An agent is working in this checkout." = "이 체크아웃에서 에이전트가 작업 중입니다.";
 "Android Emulator" = "Android 에뮬레이터";
 "another machine" = "다른 기기";
 "Answer questions" = "질문에 답변";
@@ -212,6 +213,7 @@
 "Choose a current line" = "현재 줄 선택";
 "Choose a line in the same block of changes." = "같은 변경 블록에서 줄을 선택하세요.";
 "Choose a model" = "모델 선택";
+"Choose a new name in this folder. The original file and your draft will stay unchanged." = "이 폴더에서 새 이름을 선택하세요. 원본 파일과 초안은 그대로 유지됩니다.";
 "Choose a project" = "프로젝트 선택";
 "Choose a project or thread" = "프로젝트 또는 스레드 선택";
 "Choose a response in the approval request before sending." = "보내기 전에 승인 요청에서 응답을 선택하세요.";
@@ -306,6 +308,7 @@
 "Copy line" = "줄 복사";
 "Copy link" = "링크 복사";
 "Copy message" = "메시지 복사";
+"Copy not confirmed. Check the folder before trying again." = "사본이 생성되었는지 확인하지 못했습니다. 다시 시도하기 전에 폴더를 확인하세요.";
 "Copy Path" = "경로 복사";
 "Copy path" = "경로 복사";
 "Copy plan" = "계획 복사";
@@ -476,6 +479,7 @@
 "Enabled" = "사용";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "1~1440분을 입력하세요. 비워 두면 제한이 없습니다.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10~3600초를 입력하세요. 비워 두면 120초입니다.";
+"Enter a file name without a path." = "경로를 제외한 파일 이름을 입력하세요.";
 "Enter a name for this view." = "이 보기의 이름을 입력하세요.";
 "Enter a path on the host. This connection cannot list folders." = "호스트의 경로를 입력하세요. 이 연결에서는 폴더 목록을 볼 수 없습니다.";
 "Enter a path relative to the workspace. Saving replaces any file at that path." = "작업 영역 기준 상대 경로를 입력하세요. 저장하면 해당 경로의 파일을 덮어씁니다.";
@@ -522,6 +526,7 @@
 "File access is disabled" = "파일 접근이 꺼져 있습니다";
 "File access is required to review the working tree." = "작업 트리를 검토하려면 파일 접근 권한이 필요합니다.";
 "File change" = "파일 변경";
+"File name" = "파일 이름";
 "File path" = "파일 경로";
 "Files" = "파일";
 "Files confirmed %lld of %lld" = "파일 앱에서 %2$lld개 중 %1$lld개를 확인했습니다";
@@ -905,6 +910,7 @@
 "Project" = "프로젝트";
 "Project name" = "프로젝트 이름";
 "Project settings" = "프로젝트 설정";
+"Project unavailable. Copy your draft to another project." = "프로젝트를 사용할 수 없습니다. 초안을 다른 프로젝트에 복사하세요.";
 "Prompt" = "프롬프트";
 "Proposed plan" = "제안된 계획";
 "Provider" = "제공자";
@@ -947,6 +953,7 @@
 "Recently updated" = "최근 업데이트순";
 "Reconnect" = "다시 연결";
 "Reconnect %@" = "%@에 다시 연결";
+"Reconnect to load messages" = "다시 연결하여 메시지 불러오기";
 "Reconnecting…" = "다시 연결하는 중…";
 "Recovered unsaved edits" = "저장하지 않은 수정 내용을 복구했습니다";
 "Recovery copies stay on this device after repair." = "복구 후에도 이 기기에 복구용 사본이 남습니다.";
@@ -1091,6 +1098,8 @@
 "Same repository" = "같은 저장소";
 "Same repository path" = "저장소 경로가 같은 프로젝트";
 "Save" = "저장";
+"Save a Copy" = "사본 저장";
+"Save a Copy…" = "사본 저장…";
 "Save all copies to Files" = "모든 사본을 파일 앱에 저장";
 "Save Anyway" = "그래도 저장";
 "Save current view" = "현재 보기 저장";
@@ -1113,6 +1122,8 @@
 "Saved %@" = "%@ 저장됨";
 "Saved address" = "저장된 주소";
 "Saved on the server. Recovery copies are on this device." = "서버에 저장했습니다. 복구용 사본은 이 기기에 있습니다.";
+"Saved on this device" = "이 기기에 저장됨";
+"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "여기에 저장하면 다른 변경 사항을 덮어쓸 수 있습니다. 두 버전을 모두 유지하려면 사본을 따로 저장하세요.";
 "Saving…" = "저장하는 중…";
 "Schedule" = "일정";
 "Scheduled task" = "예약된 작업";
@@ -1150,6 +1161,7 @@
 "Send to agent" = "에이전트에게 보내기";
 "Send to the running agent. If steering is unavailable, the message waits." = "실행 중인 에이전트에게 보냅니다. 방향 조정이 불가능하면 메시지는 대기열에 남습니다.";
 "Send to the T3 team" = "T3 팀에 보내기";
+"Send was not confirmed. Check the original thread before sending again." = "전송 여부가 확인되지 않았습니다. 다시 보내기 전에 원래 스레드를 확인하세요.";
 "Send was not confirmed. Tap Send to check and retry." = "전송 여부가 확인되지 않았습니다. ‘보내기’를 탭해 확인한 후 다시 시도하세요.";
 "Sending…" = "보내는 중…";
 "Sent by T3 Code" = "T3 Code에서 보냄";
@@ -1308,6 +1320,7 @@
 "Text" = "텍스트";
 "Text and code also follow the system text size." = "텍스트와 코드에는 시스템 텍스트 크기도 반영됩니다.";
 "Text size" = "텍스트 크기";
+"That name is taken. Choose a different name." = "이미 사용 중인 이름입니다. 다른 이름을 선택하세요.";
 "The agent can no longer receive this response. Restart the run to continue." = "에이전트가 더 이상 이 응답을 받을 수 없습니다. 계속하려면 실행을 다시 시작하세요.";
 "The agent requires approval for this action even with full access." = "전체 액세스 권한이 있어도 이 작업에는 에이전트의 승인 요청이 필요합니다.";
 "The app can save previews again as you use it." = "앱을 사용하다 보면 미리 보기가 다시 저장될 수 있습니다.";
@@ -1326,6 +1339,8 @@
 "The guest loses access. Waiting messages and their attachments will be removed." = "게스트의 접근 권한이 사라집니다. 대기 중인 메시지와 첨부 파일이 삭제됩니다.";
 "The host no longer has progress for this clone. Check the project folder." = "호스트에 이 복제의 진행 정보가 없습니다. 프로젝트 폴더를 확인하세요.";
 "The message left the queue. Your edits and new attachments are in the draft." = "메시지가 대기열에서 빠졌습니다. 변경 사항과 새 첨부 파일은 초안에 있습니다.";
+"The model or its settings changed. Check the model before sending." = "모델이나 모델 설정이 변경되었습니다. 보내기 전에 모델을 확인하세요.";
+"The original destination is unavailable. Copy the message or open an attachment to save it." = "원래 전송 대상을 사용할 수 없습니다. 메시지를 복사하거나 첨부 파일을 열어 저장하세요.";
 "The page closed its file picker. Choose the files again." = "페이지에서 파일 선택 창을 닫았습니다. 파일을 다시 선택하세요.";
 "The preview closed." = "미리 보기가 닫혔습니다.";
 "The previous message was sent. Check the new workspace before sending again." = "이전 메시지가 전송되었습니다. 다시 보내기 전에 새 작업 영역을 확인하세요.";

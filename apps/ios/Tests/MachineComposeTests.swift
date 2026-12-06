@@ -9,32 +9,39 @@ final class MachineComposeTests: XCTestCase {
                              isCloud: true, permissions: ["orchestration:read", "orchestration:operate"])
         }
         let project = Project(id: "same", title: "Orbit", workspaceRoot: "/repo")
-        let key = "checkout/0/same"
         let sections = hosts.map { host in
-            let slot = host == hosts[0] ? nil : key
-            let draft = SidebarDraft(id: host.id + "/" + (slot ?? "new/same"), projectID: "same", key: slot, title: "Keep")
-            let source = MachineCompose.Source(machine: host, projects: [project], scratchRoot: nil, unavailable: nil, drafts: [draft])
-            return MachineCompose.Section(source, among: hosts)
+            let key = host == hosts[0] ? "new/same" : "checkout/0/same"
+            ComposerDrafts.save(.init(text: "Keep"), for: host.id + "/" + key)
+            let workspace = WorkspaceController(environment: host)
+            defer { workspace.stop(); ComposerDrafts.remove(environmentID: host.id) }
+            workspace.sidebar.display(.init(projects: [project], isCached: true))
+            return MachineCompose.Section(.current(workspace), among: hosts)
         }
         let hits = sections.compactMap { $0.matching(["laptop", "orbit"]) }
         XCTAssertEqual(hits.map(\.machine.id), [hosts[1].id])
-        XCTAssertEqual(hits.first?.rows.compactMap(\.target), [.draft("same", key: key), .project("same")])
-        XCTAssertEqual(sections[0].matching(["keep"])?.rows.compactMap(\.target), [.draft("same", key: nil)])
+        XCTAssertEqual(hits.first?.rows.compactMap(\.target), [.draft(hosts[1].id + "/checkout/0/same"), .project("same")])
+        XCTAssertEqual(sections[0].matching(["keep"])?.rows.compactMap(\.target), [.draft(hosts[0].id + "/new/same")])
     }
 
     @MainActor
-    func testScratchAppearsOnceAndOfflineMachinesOnlyOfferLocalDrafts() {
+    func testOfflineComposeKeepsActiveProjectsAndDraftsButCannotCreateScratchOrAddProjects() {
         let host = SavedEnvironment(id: UUID().uuidString, name: "Desk", baseURL: URL(string: "https://example.invalid")!,
                                     isCloud: true, permissions: ["orchestration:read", "orchestration:operate"])
         let projects = [Project(id: "temp", title: "Scratch", workspaceRoot: "/scratch"),
+                        Project(id: "active", title: "App"),
                         Project(id: "old", title: "Old", raw: ["archivedAt": "yesterday"])]
-        func targets(_ unavailable: String?) -> [MachineCompose.Target] {
-            let draft = SidebarDraft(id: host.id + "/new/temp", projectID: "temp", key: nil, title: "Keep")
-            let source = MachineCompose.Source(machine: host, projects: projects, scratchRoot: "/scratch",
-                                               unavailable: unavailable, drafts: [draft])
-            return MachineCompose.Section(source, among: [host]).rows.compactMap(\.target)
+        let id = host.id + "/new/temp"
+        ComposerDrafts.save(.init(text: "Keep"), for: id)
+        let workspace = WorkspaceController(environment: host)
+        defer { workspace.stop(); ComposerDrafts.remove(environmentID: host.id); SidebarTags.remove(for: host.id) }
+        workspace.sidebar.scratchWorkspaceRoot = "/scratch"
+        workspace.sidebar.display(.init(projects: projects, isCached: true))
+        func targets() -> [MachineCompose.Target] {
+            MachineCompose.Section(.current(workspace), among: [host]).rows.compactMap(\.target)
         }
-        XCTAssertEqual(targets(nil), [.draft("temp", key: nil), .scratch, .add])
-        XCTAssertEqual(targets("Offline"), [.draft("temp", key: nil)])
+        XCTAssertEqual(targets(), [.draft(id), .project("active")])
+        workspace.sidebar.setOnline(true)
+        workspace.sidebar.display(.init(projects: projects))
+        XCTAssertEqual(targets(), [.draft(id), .scratch, .add, .project("active")])
     }
 }

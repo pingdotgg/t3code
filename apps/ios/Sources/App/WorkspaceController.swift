@@ -16,6 +16,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var canWrite: Bool { environment.permissions.contains("orchestration:operate") }
     var shellReady: Bool { connected && snapshot.synchronizedSocketID == socketID && shellError == nil && !stopped }
     var canOperate: Bool { canWrite && shellReady }
+    var catalogReady: Bool { socketID != nil && catalog?.synchronizedSocketID == socketID && catalogError == nil }
     var onSettings: (() -> Void)?
     var onReconnect: (() -> Void)?
     var onSwitch: ((SavedEnvironment, WorkspaceRoute?) -> Void)?
@@ -59,8 +60,22 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var columns: ChatColumns?
     private var inspector: WorkspaceColumn? { columns?.inspector }
     var hasInspector: Bool { inspector != nil }
-    var hiddenTool: WorkspaceAction? { columns?.hiddenTool }
-    func resumeTool() { columns?.showTool() }
+    private weak var parkedTool: ThreadTools?
+    var hiddenTool: WorkspaceAction? {
+        if let columns { return columns.hiddenTool }
+        return parkedTool?.source === chat ? parkedTool?.selected : nil
+    }
+
+    func parkTool() {
+        // Restore UIKit's Back stack before the user can leave the thread.
+        parkedTool = inspector as? ThreadTools
+        closeInspector()
+    }
+
+    func resumeTool() {
+        if let columns { columns.showTool() }
+        else if let parkedTool, parkedTool.source === chat { presentInspector(parkedTool) }
+    }
     var canShowInspector: Bool {
         if #available(iOS 26, *) { return !isCollapsed && geometry?.supportsInspectorColumn == true }
         return false
@@ -89,6 +104,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func showThreadList() {
         view.endEditing(true)
+        if isCollapsed { closeInspector() }
         show(.primary)
     }
 
@@ -260,10 +276,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             present(UINavigationController(rootViewController: settings), animated: true)
         }
         sidebar.onSelectThread = { [weak self] thread in self?.open(thread) }
-        sidebar.onNewScratch = { [weak self] in self?.newScratchThread() }
         sidebar.onSameCheckout = { [weak self] thread in self?.newThreadOnSameCheckout(as: thread) }
-        sidebar.openDraftIDs = { [weak self] in self?.openDraftIDs }
-        sidebar.onResumeDraft = { [weak self] project, key in self?.resumeDraft(project, key: key) }
         sidebar.onNewThread = { [weak self] project in self?.startFreshDraft(project) }
         sidebar.onRename = { [weak self, commands] thread, title in
             self?.performAction { try await commands.rename(threadID: thread.id, title: title) }
@@ -344,6 +357,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         openChats.contains { other in
             other !== page && (other.draftID == page.draftID || (threadID != nil && other.threadID == threadID))
         }
+    }
+
+    func isWorking(in directory: String) -> Bool {
+        func usesCheckout(_ thread: ThreadSummary) -> Bool {
+            guard thread.isRunning, let path = thread.worktreePath ?? project(thread.projectId)?.workspaceRoot else { return false }
+            return (path as NSString).standardizingPath == (directory as NSString).standardizingPath
+        }
+        return chat?.thread.map(usesCheckout) == true || snapshot.threads.contains(where: usesCheckout)
     }
 
     func project(_ id: String) -> Project? { snapshot.projects.first { $0.id == id } }
@@ -455,6 +476,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func closeTool(from source: ChatController, completion: (() -> Void)? = nil) {
+        if parkedTool?.source === source { parkedTool = nil }
         if let tools = source.threadTools, inspector === tools { closeInspector(completion: completion) }
         else { completion?() }
     }
@@ -468,6 +490,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func presentInspector(_ nav: WorkspaceColumn) {
+        parkedTool = nil
         if inspector === nav {
             columns?.showTool()
             revealChat()
@@ -624,7 +647,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private func restoreIfNeeded() {
         guard !stopped, viewIfLoaded?.window != nil, !restoredSelection, receivedShell, sidebar.hasTagSettings || catalogError != nil else { return }
         guard let id = savedThreadID else { restoredSelection = true; return }
-        if snapshot.isCached && !snapshot.cachedThreadIDs.contains(id) { return }
+        if snapshot.isCached && !sidebar.canOpenCachedThread(id, in: snapshot) { return }
         if let row = snapshot.threads.first(where: { $0.id == id }) {
             if !sidebar.visibleThreads([row]).isEmpty { open(row) }
             if !snapshot.isCached { restoredSelection = true }

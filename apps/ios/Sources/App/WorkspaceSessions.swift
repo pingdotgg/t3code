@@ -28,7 +28,7 @@ final class WorkspaceSessions {
             self?.select(id) { workspace in
                 let shell = workspace.sidebar.displayedShell
                 if shell.isCached {
-                    guard shell.cachedThreadIDs.contains(target.id),
+                    guard workspace.sidebar.canOpenCachedThread(target.id, in: shell),
                           let row = shell.threads.first(where: { $0.id == target.id }),
                           !workspace.sidebar.visibleThreads([row]).isEmpty else { return }
                     workspace.open(row)
@@ -180,7 +180,7 @@ final class WorkspaceSessions {
     }
 
     private func updatePicker() {
-        guard let picker = active?.presentedViewController?.children.first as? MachineCompose else { return }
+        guard active?.inbox != nil, let picker = active?.presentedViewController?.children.first as? MachineCompose else { return }
         picker.configure(machines: preferredFirst)
     }
 

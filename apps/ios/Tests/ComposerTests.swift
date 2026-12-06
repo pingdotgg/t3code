@@ -4,20 +4,75 @@ import UIKit
 
 final class ComposerTests: XCTestCase {
     @MainActor
+    private func find(_ view: UIView, _ id: String) -> UIView? {
+        if view.accessibilityIdentifier == id { return view }
+        for child in view.subviews {
+            if let item = find(child, id) { return item }
+        }
+        return nil
+    }
+
+    @MainActor
+    func testReopenedDraftWaitsForDiscoveryAndRechecksTheDestinationAfterUpload() async throws {
+        let environment = UUID().uuidString
+        defer { ComposerDrafts.remove(environmentID: environment) }
+        let key = environment + "/new/project"
+        let rpc = RPCClient(environmentID: environment)
+        var provider: JSON = [
+            "instanceId": "work", "driver": "acpRegistry", "status": "ready",
+            "nativeSessions": ["canList": false, "canLoad": false, "canResume": false],
+            "models": [["slug": "swift", "name": "Swift review"]]
+        ]
+        func update(_ composer: ComposerViewController, mode: String = "auto") {
+            let catalog = ProviderCatalog(config: [
+                "providers": [provider], "settings": ["defaultRuntimeMode": .string(mode)]
+            ])
+            composer.update(catalog: catalog, selection: catalog.defaultSelection, isRunning: false, canSend: true)
+        }
+
+        let first = ComposerViewController()
+        first.configure(draftID: key, rpc: rpc)
+        update(first)
+        first.insert("Check the changes")
+        ComposerDrafts.persist()
+
+        let reopened = ComposerViewController()
+        reopened.configure(draftID: key, rpc: rpc)
+        let send = try XCTUnwrap(find(reopened.view, "composer.send") as? UIButton)
+        XCTAssertFalse(send.isEnabled)
+        let settled = provider
+        provider["instanceId"] = "personal"
+        update(reopened)
+        XCTAssertFalse(send.isEnabled)
+        provider = settled
+        provider["nativeSessions"] = .null
+        provider["models"] = [["slug": "default", "isDefault": true], ["slug": "swift"]]
+        update(reopened)
+        XCTAssertFalse(send.isEnabled)
+        reopened.insert(" again")
+        provider = settled
+        update(reopened)
+        XCTAssertTrue(send.isEnabled)
+        let submitted = try XCTUnwrap(reopened.selection)
+        XCTAssertEqual(submitted.model, "swift")
+        XCTAssertNoThrow(try reopened.validateLaunch(submitted))
+
+        update(reopened, mode: "approval-required")
+        XCTAssertThrowsError(try reopened.validateLaunch(submitted))
+        XCTAssertEqual(reopened.selection?.runtimeMode, "approval-required")
+        XCTAssertEqual(ComposerDrafts.read(key).text, "Check the changes again")
+        await rpc.close()
+    }
+
+    @MainActor
     func testFollowUpKeepsTheDraftAndSendDestinationWhenTheTurnEnds() throws {
         let composer = ComposerViewController()
+        composer.threadID = "thread"
         composer.destination = "Laptop"
         composer.view.frame = CGRect(x: 0, y: 0, width: 368, height: 100)
         let selection = ChatSelection(instanceId: "one", model: "test")
         composer.update(catalog: nil, selection: selection, isRunning: true, canSend: true)
 
-        func find(_ view: UIView, _ id: String) -> UIView? {
-            if view.accessibilityIdentifier == id { return view }
-            for child in view.subviews {
-                if let item = find(child, id) { return item }
-            }
-            return nil
-        }
         let send = try XCTUnwrap(find(composer.view, "composer.send") as? UIButton)
         let editor = try XCTUnwrap(find(composer.view, "composer.editor") as? ComposerEditor)
         XCTAssertTrue(send.isHidden)
@@ -150,6 +205,11 @@ final class ComposerTests: XCTestCase {
         let composer = ComposerViewController()
         let rpc = RPCClient(environmentID: environment)
         composer.configure(draftID: environment + "/new", rpc: rpc)
+        let catalog = ProviderCatalog(config: ["providers": [
+            ["instanceId": "devReplay", "models": [["slug": "multi-turn"]]]
+        ]])
+        // A deliberate pick stays with the draft even when it happens to match today's default.
+        composer.update(catalog: catalog, selection: catalog.defaultSelection, isRunning: false, canSend: true)
         composer.selectedWorkspace = worktree
         ComposerDrafts.persist()
         let reopened = ComposerViewController()

@@ -4,6 +4,14 @@ enum MessageDelivery: String, Codable, CaseIterable, Sendable {
     case auto, queue, steer, restart
 }
 
+private extension RPCClient {
+    // Check on the transport actor so a reconnect cannot queue a launch against an old catalog.
+    func launchThread(_ payload: JSON, on socketID: Int?) async throws -> JSON {
+        if let socketID, connectedSocketID != socketID { throw WorkspaceError.unavailable }
+        return try await call("orchestration.launchThread", payload)
+    }
+}
+
 struct ChatTurn: Sendable {
     // The other clients hide this exact marker when displaying attachment-only messages.
     static let attachmentPrompt = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]"
@@ -75,10 +83,12 @@ struct ChatCommands: Sendable {
                     let stream = try await rpc.stream("subscribeServerConfig", [
                         "omitKeybindings": true, "workspaceSnapshotsOnDemand": true,
                         "providerCatalogsOnDemand": true
-                    ])
+                    ]) { ($0, $1) }
                     var config: JSON = [:]
                     var previous: ProviderCatalog?
-                    for try await event in stream {
+                    for try await (event, socketID) in stream {
+                        // A replacement socket must supply its own settings and policy before any deltas.
+                        guard event["type"] == "snapshot" || previous?.synchronizedSocketID == socketID else { continue }
                         switch event["type"].string {
                         case "snapshot":
                             let snapshot = event["config"]
@@ -90,7 +100,7 @@ struct ChatCommands: Sendable {
                         case "settingsUpdated": config["settings"] = event["payload"]["settings"]
                         default: continue
                         }
-                        let next = ProviderCatalog(config: config)
+                        let next = ProviderCatalog(config: config, synchronizedSocketID: socketID)
                         if previous != next {
                             previous = next
                             continuation.yield(next)
@@ -129,10 +139,10 @@ struct ChatCommands: Sendable {
 
     func launch(projectID: String, text: String, selection: ChatSelection, attachments: [JSON] = [],
                 workspace: JSON = ["type": "root"], threadID: String = UUID().uuidString,
-                messageID: String = UUID().uuidString, generateTitle: Bool = true) async throws -> String {
+                messageID: String = UUID().uuidString, generateTitle: Bool = true, socketID: Int? = nil) async throws -> String {
         let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments)
         let payload = turn.launch(projectID: projectID, threadID: threadID, workspace: workspace, generateTitle: generateTitle)
-        let result = try await rpc.call("orchestration.launchThread", payload)
+        let result = try await rpc.launchThread(payload, on: socketID)
         return result["threadId"].string ?? threadID
     }
 

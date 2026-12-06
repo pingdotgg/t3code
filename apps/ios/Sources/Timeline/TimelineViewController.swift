@@ -30,7 +30,19 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private let layout = TimelineLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
-    private let jump = UIButton(type: .system)
+    private(set) lazy var jumpButton: UIBarButtonItem = {
+        let action = UIAction(title: String(localized: "Jump to latest message"), image: UIImage(systemName: "arrow.down")) {
+            [weak self] _ in self?.scrollToBottom()
+        }
+        let index = UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) {
+            [weak self] _ in self?.showMessageIndex()
+        }
+        let button = UIBarButtonItem(primaryAction: action, menu: UIMenu(children: [index]))
+        button.accessibilityIdentifier = "timeline.jump"
+        button.accessibilityLabel = action.title
+        button.isHidden = true
+        return button
+    }()
     private weak var messageIndex: MessageIndexController?
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
@@ -173,37 +185,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         list.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(list)
 
-        var config: UIButton.Configuration
-        if #available(iOS 26, *) {
-            config = .glass()
-        } else {
-            config = .filled()
-            config.baseBackgroundColor = .secondarySystemBackground
-        }
-        config.image = UIImage(systemName: "chevron.down")
-        config.preferredSymbolConfigurationForImage = .init(pointSize: 15, weight: .semibold)
-        config.baseForegroundColor = .label
-        config.cornerStyle = .capsule
-        config.contentInsets = .zero
-        jump.configuration = config
-        jump.isHidden = true
-        jump.accessibilityIdentifier = "timeline.jump"
-        jump.accessibilityLabel = String(localized: "Jump to latest message")
-        jump.addAction(UIAction { [weak self] _ in self?.scrollToBottom() }, for: .touchUpInside)
-        jump.menu = UIMenu(children: [UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) { [weak self] _ in
-            self?.showMessageIndex()
-        }])
-        jump.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(jump)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             list.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             list.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            listTop, list.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
-            jump.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            jump.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6),
-            jump.widthAnchor.constraint(equalToConstant: 44),
-            jump.heightAnchor.constraint(equalToConstant: 44)
+            listTop, list.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.view.setNeedsLayout()
@@ -212,7 +198,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func updateJump() {
         let hidden = followsEnd || bottom - list.contentOffset.y < 64
-        if jump.isHidden != hidden { jump.isHidden = hidden }
+        if jumpButton.isHidden != hidden { jumpButton.isHidden = hidden }
     }
 
     override func viewWillLayoutSubviews() {

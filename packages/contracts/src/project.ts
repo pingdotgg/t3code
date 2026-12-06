@@ -501,6 +501,7 @@ export const ProjectReadFileResult = Schema.Struct({
   readOnly: Schema.optional(Schema.Boolean),
   // Older hosts may ignore a write digest. This signals support, independent of write permissions.
   supportsConditionalWrite: Schema.optional(Schema.Boolean),
+  supportsCreateOnly: Schema.optional(Schema.Boolean),
   // Opt-in repair only. These are the complete bytes, including any BOM, and contents is empty.
   invalidUtf8Base64: Schema.optional(Schema.NonEmptyString),
 });
@@ -573,17 +574,28 @@ export const ProjectWriteFileInput = Schema.Union([
     // Hash the decoded text without the file's BOM.
     expectedContentSha256: Schema.optional(FileSha256),
     repair: Schema.optionalKey(Schema.Never),
+    create: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
     ...projectFilePath,
     // Older hosts ignore unknown fields. Omitting contents makes them reject a repair.
     contents: Schema.optionalKey(Schema.Never),
     expectedContentSha256: Schema.optionalKey(Schema.Never),
+    create: Schema.optionalKey(Schema.Never),
     repair: Schema.Struct({
       contents: Schema.String,
       // Hash the exact bytes from invalidUtf8Base64, including any BOM.
       expectedBytesSha256: FileSha256,
     }),
+  }),
+  Schema.Struct({
+    ...projectFilePath,
+    // Neither older write shape can accept this request if it ignores create.
+    contents: Schema.optionalKey(Schema.Never),
+    expectedContentSha256: Schema.optionalKey(Schema.Never),
+    repair: Schema.optionalKey(Schema.Never),
+    // The caller supplies the entire new file, including any BOM.
+    create: Schema.Struct({ contents: Schema.String }),
   }),
 ]);
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
