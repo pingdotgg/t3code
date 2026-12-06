@@ -840,7 +840,7 @@ function DeviceSourceRow(props: { row: SourceRow }) {
                 ? environment.status.detail
                 : environment.status.label}
             </span>
-            {environment.status.tone === "warning" && environment.status.detail ? (
+            {environment.status.detail && (several || environment.status.tone === "warning") ? (
               <Popover>
                 <PopoverTrigger render={<InlineButton />}>
                   <T>Details</T>

@@ -60,7 +60,6 @@ import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.t
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
-  FEEDBACK_SUBJECT_MESSAGE,
   FeedbackInput,
   FeedbackNotRequestedError,
   resolveFeedbackSubject,
@@ -2360,7 +2359,6 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       report.subject,
       t3SourceTools.map((tool) => tool.name),
     );
-    if (subject === undefined) return failed(FEEDBACK_SUBJECT_MESSAGE);
     // T3 shows a requested report to the user in a card and answers at once.
     if (report.userRequested) {
       return toolResult(call.id, {
