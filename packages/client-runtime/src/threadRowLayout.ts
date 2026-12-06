@@ -79,8 +79,10 @@ type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>
 const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   top: ["projectIcon", "projectName", "spacer", "time"],
   middle: ["title"],
+  // NoeHarness: the branch and worktree show on every card, so review worktrees are easy to tell apart.
   bottom: [
-    "environment:wide",
+    "environment:compact",
+    "branch:wide",
     "spacer",
     "terminals",
     "subagents",
@@ -88,7 +90,7 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
     "issues",
     "agents",
   ],
-  hidden: ["branch:wide"],
+  hidden: [],
 };
 
 const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
