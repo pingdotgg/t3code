@@ -12485,6 +12485,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       let answers = command.answers;
+      if (providerSession?.driver === "acpRegistry") {
+        const requestBinding = context.node?.providerThreadId ?? context.item?.providerThreadId;
+        const { thread, runs, providerThreads } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["providerThreads", "runs"], {
+            ...(requestBinding ? { providerThreadIds: [requestBinding] } : {}),
+            runStatuses: [],
+            includeLatestExecutedRun: true,
+          })
+          .pipe(mapDispatchError(command));
+        const binding = providerThreads.find(
+          (candidate) =>
+            candidate.id === (requestBinding ?? thread.activeProviderThreadId) &&
+            candidate.providerInstanceId === providerSession.providerInstanceId,
+        );
+        const sendError = yield* sessionSendError(binding, thread, runs);
+        if (sendError)
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: sendError,
+          });
+      }
       if (runtimeRequest.kind === "user_input" && answers !== undefined) {
         const decoded = yield* decodeUserInputAnswers(answers).pipe(mapDispatchError(command));
         answers = Object.fromEntries(

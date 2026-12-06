@@ -31,6 +31,7 @@ const decodeState = Schema.decodeUnknownEffect(
   ),
 );
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const cacheWriters = new Map<string, { lock: Semaphore.Semaphore; owner: symbol }>();
 const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: unknown) {
   const crypto = yield* Digest.Digest;
   const json = yield* encodeJson(value).pipe(Effect.orDie);
@@ -97,6 +98,21 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const filePath = path.join(input.cacheDir, `acp-auth-${yield* hash(input.instanceId)}.json`);
+    const owner = Symbol();
+    const writer = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const current = cacheWriters.get(filePath) ?? { lock: Semaphore.makeUnsafe(1), owner };
+        current.owner = owner;
+        cacheWriters.set(filePath, current);
+        return current;
+      }),
+      (current) =>
+        current.lock.withPermit(
+          Effect.sync(() => {
+            if (current.owner === owner) cacheWriters.delete(filePath);
+          }),
+        ),
+    );
     // Cosmetic settings and model discovery do not change the account binding.
     const binding = yield* hash({
       ...(input.settings.source === "local"
@@ -116,9 +132,11 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         "LOCALAPPDATA",
       ].map((name) => input.processEnvironment[name] ?? null),
     });
-    const saved = yield* fs.readFileString(filePath).pipe(
-      Effect.flatMap(decodeState),
-      Effect.orElseSucceed(() => undefined),
+    const saved = yield* writer.lock.withPermit(
+      fs.readFileString(filePath).pipe(
+        Effect.flatMap(decodeState),
+        Effect.orElseSucceed(() => undefined),
+      ),
     );
     const agent = yield* hash([
       input.settings.source,
@@ -152,24 +170,29 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     }
     const lock = yield* Semaphore.make(1);
     const persist = (authenticated: boolean) =>
-      writeFileStringAtomically({
-        filePath,
-        contents: JSON.stringify({
-          binding,
-          agent,
-          authenticated,
-          deniedSessions: [...denied],
-          recoveringSessions: [...recovering],
-          missingRecoverySessions: [...missing],
-          sessionDirectories: Object.fromEntries(directories),
-          recoveredSessionId,
-          removedDiscoverySession,
+      writer.lock.withPermit(
+        Effect.gen(function* () {
+          if (cacheWriters.get(filePath)?.owner !== owner) return;
+          yield* writeFileStringAtomically({
+            filePath,
+            contents: yield* encodeJson({
+              binding,
+              agent,
+              authenticated,
+              deniedSessions: [...denied],
+              recoveringSessions: [...recovering],
+              missingRecoverySessions: [...missing],
+              sessionDirectories: Object.fromEntries(directories),
+              recoveredSessionId,
+              removedDiscoverySession,
+            }).pipe(Effect.orDie),
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+            Effect.tapError(() => Effect.logWarning("Could not save ACP sign-in confirmation.")),
+            Effect.ignore,
+          );
         }),
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-        Effect.tapError(() => Effect.logWarning("Could not save ACP sign-in confirmation.")),
-        Effect.ignore,
       );
     if (saved && saved.binding !== binding) yield* persist(false);
     const beginVerification = Effect.fn("AcpRegistryAuthenticationState.beginVerification")(

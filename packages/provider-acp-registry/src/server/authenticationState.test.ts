@@ -33,9 +33,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         settings: { ...settings, customModels: ["new-model"] },
       });
       assert.isTrue(yield* recreated.get);
+      const finishOldRead = yield* recreated.beginVerification("original");
       yield* recreated.set(false);
       const restarted = yield* makeAcpRegistryAuthenticationState(input);
       assert.isFalse(yield* restarted.get);
+      yield* (yield* restarted.beginVerification("original"))(false);
+      yield* finishOldRead(true);
+      const reloaded = yield* makeAcpRegistryAuthenticationState(input);
+      assert.isTrue(reloaded.isSessionAccessDenied("original"));
     }),
   );
 
@@ -168,9 +173,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       const later = yield* signedIn.beginVerification("original");
       assert.isTrue(yield* later(true));
       assert.isTrue(yield* earlier(false));
-      assert.isFalse((yield* restart("replacement", "after")).isSessionAccessDenied("original"));
-      const beforeDenial = yield* signedIn.beginVerification("original");
-      yield* signedIn
+      const current = yield* restart("replacement", "after");
+      assert.isFalse(current.isSessionAccessDenied("original"));
+      const beforeDenial = yield* current.beginVerification("original");
+      yield* current
         .guardSessionAccess(
           "original",
           Effect.fail(
@@ -183,27 +189,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         )
         .pipe(Effect.ignore);
       assert.isFalse(yield* beforeDenial(true));
-      assert.isTrue((yield* restart("replacement", "after")).isSessionAccessDenied("original"));
-      yield* signedIn.forgetSession("original");
-      assert.isUndefined(yield* (yield* restart("replacement", "after")).recoveredSession);
-      const other = yield* restart("replacement", "after", "agent-b.js");
-      assert.isTrue(yield* other.usePassiveStatusCheck);
-      assert.isFalse(yield* other.usePassiveStatusCheck);
-      const staleDenial = yield* signedIn.beginVerification("restricted");
-      yield* (yield* signedIn.beginVerification("restricted"))("missing");
+      const revoked = yield* restart("replacement", "after");
+      assert.isTrue(revoked.isSessionAccessDenied("original"));
+      yield* revoked.forgetSession("original");
+      const remaining = yield* restart("replacement", "after");
+      assert.isUndefined(yield* remaining.recoveredSession);
+      const staleDenial = yield* remaining.beginVerification("restricted");
+      yield* (yield* remaining.beginVerification("restricted"))("missing");
+      assert.isFalse(yield* staleDenial(true));
       const afterMissing = yield* restart("replacement", "after");
       assert.deepEqual(yield* afterMissing.recoverySessionIds, []);
       assert.isFalse(afterMissing.canSendToSession("restricted"));
       yield* (yield* afterMissing.beginVerification("restricted"))(true);
       assert.isTrue(afterMissing.canSendToSession("restricted"));
-      yield* signedIn.forgetSession("restricted");
-      assert.isFalse(yield* staleDenial(true));
+      yield* afterMissing.forgetSession("restricted");
       const afterDeletion = yield* restart("replacement", "after");
       assert.deepEqual(yield* afterDeletion.recoverySessionIds, []);
       assert.isFalse(afterDeletion.isSessionAccessDenied("restricted"));
       assert.isFalse(afterDeletion.isSessionAccessDenied("original"));
       assert.isTrue(yield* afterDeletion.usePassiveStatusCheck);
-      assert.isTrue(yield* Effect.isSuccess(changed.guardSessionAccess("original", Effect.void)));
+      assert.isTrue(
+        yield* Effect.isSuccess(afterDeletion.guardSessionAccess("original", Effect.void)),
+      );
+      yield* (yield* afterDeletion.beginVerification("restricted"))(false);
+      const other = yield* restart("replacement", "after", "agent-b.js");
+      assert.isTrue(yield* other.usePassiveStatusCheck);
+      assert.isFalse(yield* other.usePassiveStatusCheck);
     }),
   );
 });

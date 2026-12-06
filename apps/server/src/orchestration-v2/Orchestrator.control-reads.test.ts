@@ -68,6 +68,7 @@ const makeTestLayer = (
   wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
+  testAdapter = adapter,
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -75,7 +76,7 @@ const makeTestLayer = (
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
-      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -285,6 +286,7 @@ it.effect(
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const threadId = ThreadId.make("thread:approval-feedback");
       const sessionId = ProviderSessionId.make("session:approval-feedback");
+      const driver = ProviderDriverKind.make("acpRegistry");
       const now = yield* DateTime.now;
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -292,6 +294,7 @@ it.effect(
         threadId,
         projectId: ProjectId.make("project:approval-feedback"),
         title: "Parent",
+        importedNativeThread: { ref: { driver, nativeId: "original", strength: "strong" } },
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -307,7 +310,7 @@ it.effect(
         occurredAt: now,
         payload: {
           id: sessionId,
-          driver: adapter.driver,
+          driver,
           providerInstanceId: instanceId,
           status: "ready",
           cwd: "/repo",
@@ -397,6 +400,32 @@ it.effect(
         ),
       );
       assert.equal(projection.runs.length, 0);
+      yield* projections.apply({
+        id: EventId.make("deny:approval-feedback"),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...projection.thread,
+          deniedNativeHistoryBinding: projection.thread.activeProviderThreadId!,
+        },
+      });
+      const blockedId = CommandId.make("disconnected-approval");
+      const blocked = yield* orchestrator
+        .dispatch({
+          type: "runtime-request.respond",
+          threadId,
+          commandId: blockedId,
+          requestId: RuntimeRequestId.make("other"),
+          decision: "accept",
+        })
+        .pipe(Effect.flip);
+      assert.include(String(blocked.cause), "Disconnected");
+      assert.equal(
+        (yield* projections.getRuntimeRequest(threadId, RuntimeRequestId.make("other")))?.status,
+        "pending",
+      );
+      assert.deepEqual(yield* outbox.listByCommandId(blockedId), []);
       assert.deepEqual(
         (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request),
         [
@@ -409,7 +438,11 @@ it.effect(
           },
         ],
       );
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(undefined, { ...adapter, driver: ProviderDriverKind.make("acpRegistry") }),
+      ),
+    ),
 );
 
 it.effect("a change to a thread's tool overrides waits for its work and replaces its session", () =>
