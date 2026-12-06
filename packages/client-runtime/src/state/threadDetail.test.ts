@@ -495,27 +495,49 @@ it("updates the memoized queue atom when only stopRequested or promotionAction c
   registry.set(stateAtom, state({ ...runningEmpty, turnItems: [stop] }));
   expect(registry.get(queue)?.stopRequested).toBe(true);
 
-  const twoCommands = {
+  // Only interrupt support changes, so the command row's action is the one field that moves.
+  const messageThenCommand = {
     ...runningEmpty,
     runs: [
       ...runningEmpty.runs,
-      { id: "cmd1", ordinal: 2, status: "queued", userMessageId: "m1" },
+      { id: "msg1", ordinal: 2, status: "queued", userMessageId: "m1" },
       { id: "cmd2", ordinal: 3, status: "queued", userMessageId: "m2" },
     ],
     messages: [
       ...runningEmpty.messages,
-      { id: "m1", text: "/first", attachments: [] },
+      { id: "m1", text: "Keep going", attachments: [] },
       { id: "m2", text: "/second", attachments: [] },
     ],
     turnItems: [],
   } as unknown as OrchestrationV2ThreadProjection;
-  registry.set(stateAtom, state(twoCommands));
-  expect(registry.get(queue)?.queuedRuns[1]?.stopBlocksPromotion).toBe(false);
-  expect(registry.get(queue)?.queuedRuns[1]?.promotionAction).toBe("interrupt_and_run");
+  registry.set(stateAtom, state(messageThenCommand));
+  const before = registry.get(queue);
+  expect(before?.queuedRuns[0]?.promotionAction).toBe("steer");
+  expect(before?.queuedRuns[1]?.promotionAction).toBe("interrupt_and_run");
 
-  registry.set(stateAtom, state({ ...twoCommands, turnItems: [stop] }));
-  expect(registry.get(queue)?.queuedRuns[1]?.stopBlocksPromotion).toBe(false);
-  expect(registry.get(queue)?.queuedRuns[1]?.promotionAction).toBe("move_first");
+  registry.set(
+    stateAtom,
+    state({
+      ...messageThenCommand,
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: { turns: { supportsActiveSteering: true, supportsInterrupt: false } },
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection),
+  );
+  const after = registry.get(queue);
+  expect(after?.stopRequested).toBe(before?.stopRequested);
+  expect(after?.queuedRuns[0]?.promotionAction).toBe("steer");
+  expect(after?.queuedRuns[0]?.stopBlocksPromotion).toBe(
+    before?.queuedRuns[0]?.stopBlocksPromotion,
+  );
+  expect(after?.queuedRuns[1]?.stopBlocksPromotion).toBe(
+    before?.queuedRuns[1]?.stopBlocksPromotion,
+  );
+  expect(after?.queuedRuns[1]?.promotionAction).toBe("move_first");
   registry.dispose();
 });
 
