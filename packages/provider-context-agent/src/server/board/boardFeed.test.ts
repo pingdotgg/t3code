@@ -164,7 +164,7 @@ const makeEngine = Effect.gen(function* () {
         HttpClientResponse.fromWeb(request, Response.json(body, { status }));
       if (!state.known) return answer({ error: "session_not_found" }, 404);
       switch (path) {
-        case "subagents":
+        case "subagents/status":
           return answer(state.agents);
         case "session":
           return answer(state.session);
@@ -259,7 +259,7 @@ describe("context-agent board feed", () => {
       assert.strictEqual((yield* Queue.take(first))?.agents[0]?.status, "failed");
       assert.deepEqual(yield* Ref.get(engine.reads), {
         events: 1,
-        subagents: 3,
+        "subagents/status": 3,
         kanban: 2,
         board: 2,
         session: 2,
@@ -291,7 +291,7 @@ describe("context-agent board feed", () => {
       assert.strictEqual((yield* Queue.take(staying))?.agents[0]?.status, "completed");
       assert.deepEqual(yield* Ref.get(engine.reads), {
         events: 2,
-        subagents: 2,
+        "subagents/status": 2,
         kanban: 2,
         board: 2,
         session: 2,
@@ -357,7 +357,7 @@ describe("context-agent board feed", () => {
       assert.isTrue(stepped?.hasOlder);
       assert.deepEqual(yield* Ref.get(engine.reads), {
         events: 1,
-        subagents: 1,
+        "subagents/status": 1,
         kanban: 1,
         board: 2,
         session: 1,
@@ -439,13 +439,47 @@ describe("context-agent board feed", () => {
       assert.strictEqual((yield* Queue.take(seen))?.decisions?.[0]?.factsSeq, 2);
       assert.deepEqual(yield* Ref.get(engine.reads), {
         events: 1,
-        subagents: 1,
+        "subagents/status": 1,
         kanban: 1,
         board: 1,
         session: 1,
         decisions: 2,
         approvals: 2,
       });
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("names an agent's card as the app's status list does, before the Plan's", () =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine;
+      // An earlier Goal's agent shares the card id c1 with the current Plan's card.
+      engine.state.agents = [
+        agent("card-c1-g1", "running", {
+          goalInstanceId: "goal-1",
+          cardId: "c1",
+          role: "card",
+          cardTitle: "Named by the app",
+        }),
+        agent("card-c1-g0", "completed", {
+          goalInstanceId: "goal-1",
+          cardId: "c1",
+          role: "card",
+          cardTitle: null,
+        }),
+      ];
+      const feeds = yield* makeContextAgentBoardFeeds(engine.client, options);
+      const scope = yield* Scope.make();
+      const seen = yield* watch(feeds.subscribe(target), scope);
+      (yield* Queue.take(engine.streams)).send(ready);
+      const opened = yield* Queue.take(seen);
+      assert.deepEqual(
+        opened?.agents.map((shown) => [shown.id, shown.cardTitle]),
+        [
+          ["card-c1-g1", "Named by the app"],
+          ["card-c1-g0", null],
+        ],
+      );
       yield* Scope.close(scope, Exit.void);
     }),
   );
