@@ -40,6 +40,7 @@ import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
+  KEYBINDING_WHEN_ALIASES,
   mergeWithDefaultKeybindings,
   compileResolvedKeybindingRule,
   compileResolvedKeybindingsConfig,
@@ -234,6 +235,11 @@ function encodeShortcut(shortcut: KeybindingShortcut): string | null {
 }
 
 function encodeWhenAst(node: KeybindingWhenNode): string {
+  if (node.type === "identifier") {
+    const expression = KEYBINDING_WHEN_ALIASES.get(node.name);
+    const alias = expression && parseKeybindingWhenExpression(expression);
+    if (alias) return encodeWhenAst(alias);
+  }
   switch (node.type) {
     case "identifier":
       return node.name;

@@ -419,12 +419,18 @@ export function parseKeybindingWhenExpression(expression: string): KeybindingWhe
   return ast;
 }
 
+export const KEYBINDING_WHEN_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["desktopThreadJump", "!modelPickerOpen && isDesktop"],
+  ["desktopModelJump", "modelPickerOpen && isDesktop"],
+]);
+
 export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKeybindingRule | null {
   const shortcut = parseKeybindingShortcut(rule.key);
   if (!shortcut) return null;
 
   if (rule.when !== undefined) {
-    const whenAst = parseKeybindingWhenExpression(rule.when);
+    const alias = [...KEYBINDING_WHEN_ALIASES].find(([, expression]) => expression === rule.when);
+    const whenAst = parseKeybindingWhenExpression(alias?.[0] ?? rule.when);
     if (!whenAst) return null;
     return {
       command: rule.command,
