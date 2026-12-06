@@ -84,7 +84,8 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   return { fs, dir, controller, waiting, finished, changes: () => changes };
 });
 
-describe("Claude Code sign-in", () => {
+// The fixtures are /bin/sh scripts.
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code sign-in", () => {
   it.live("passes the pasted code to the CLI and checks auth status", () =>
     Effect.gen(function* () {
       const { fs, dir, controller, waiting, finished, changes } = yield* makeHarness();

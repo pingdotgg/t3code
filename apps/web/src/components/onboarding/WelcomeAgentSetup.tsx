@@ -299,6 +299,8 @@ export function useWelcomeSetup({
       registry: appAtomRegistry,
       atom: installAtom(instanceId),
       settle: (current) => {
+        // Start can answer with a finished state, when there was nothing to run.
+        if (!isInstallRunning(result.value)) return installOutcome(result.value, null);
         if (current?.operationId === result.value.operationId) {
           seen = true;
           return installOutcome(result.value, current);

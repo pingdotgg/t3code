@@ -135,6 +135,10 @@ describe("welcomeSetupStep", () => {
     // A ChatGPT account that is signed in stays as it is, even when its check failed.
     expect(step({}, managed)).toBe("done");
     expect(step({ status: "warning", setup: CAN_SET_UP }, managed)).toBe("done");
+    // One that could not load says nothing about its account.
+    expect(
+      step({ status: "error", auth: { status: "unknown" }, availability: "unavailable" }, managed),
+    ).toBe("done");
     // Still being checked: it can turn out signed in, so nothing moves it yet.
     expect(
       step({ installed: false, status: "warning", auth: { status: "unknown" } }, managed),
