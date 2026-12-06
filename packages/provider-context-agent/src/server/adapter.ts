@@ -22,6 +22,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
@@ -61,6 +62,8 @@ export interface ContextAgentAdapterV2Options {
   /** The engine's catalog, as the status probe last saw it, keyed by T3 slug. */
   readonly engineCatalog: () => Effect.Effect<ContextAgentEngineCatalog>;
   readonly httpClient: HttpClient.HttpClient;
+  /** Shows what the engine does between turns: the board calling the planner, a wake. */
+  readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
 }
 
@@ -86,12 +89,14 @@ const postModelSelection = Effect.fn("contextAgent.postModelSelection")(function
   );
 });
 
-/** The engine takes a new model for a conversation at any time, so a thread can switch models. */
+/** The engine takes a new model or permission mode for a conversation at any time. */
 const ContextAgentProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
   sessions: {
     ...AcpProviderCapabilitiesV2.sessions,
     supportsModelSwitchInSession: true,
+    // The engine changes a conversation's permission mode in place (`session/set_mode`).
+    supportsRuntimeModeSwitchInSession: true,
   },
 };
 
@@ -166,6 +171,9 @@ function makeContextAgentAcpAdapterFlavor(
     // Under its mode the engine asks only about calls a person should answer, so T3 never
     // answers one by policy.
     permissionDisposition: () => "ask",
+    // The engine starts runs by itself (the board calls the planner, a notification wakes the
+    // conversation) and the bridge sends them outside a prompt; each shows as a turn of its own.
+    enablePostSettleContinuation: true,
     applyModelSelection: ({ startResult, modelSelection }) =>
       applyContextAgentModelSelection(options, startResult.sessionId, modelSelection),
   };
@@ -178,6 +186,9 @@ export const makeContextAgentAdapterV2 = Effect.fn("makeContextAgentAdapterV2")(
     instanceId: options.instanceId,
     flavor: makeContextAgentAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    ...(options.continuationRequests === undefined
+      ? {}
+      : { continuationRequests: options.continuationRequests }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
   });
 });
@@ -213,6 +224,7 @@ export const makeContextAgentAdapterV2Driver = (options: {
         selfInvocation,
         httpClient: options.httpClient,
         engineCatalog: options.engineCatalog,
+        continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,
