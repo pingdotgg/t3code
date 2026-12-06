@@ -118,20 +118,47 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   const slots = lines.length + (dropped > 0 ? 1 : 0);
   // Narrow widgets stack the label above a full-width bar so bars and reset badges fit without clipping.
   const narrow = contentWidth < 250;
-  const stackedRow = 44;
-  const fullRow = 34;
+  const stackedRow = 48;
+  const wideRow = 34;
   const compactRow = 20;
-  const stacked = narrow && slots * stackedRow <= contentHeight;
-  const full = stacked || (!narrow && slots * fullRow <= contentHeight);
-  const minRow = stacked ? stackedRow : full ? fullRow : compactRow;
+  const layout: "stacked" | "wide" | "compact" = narrow
+    ? slots * stackedRow <= contentHeight
+      ? "stacked"
+      : "compact"
+    : slots * wideRow <= contentHeight
+      ? "wide"
+      : "compact";
+  const minRow = layout === "stacked" ? stackedRow : layout === "wide" ? wideRow : compactRow;
   // Glance columns hold at most ten children, the overflow note included.
   const capacity = Math.max(1, Math.min(9, Math.floor(contentHeight / minRow)));
   const shown = slots > capacity ? lines.slice(0, capacity - 1) : lines;
   const hidden = lines.length - shown.length + dropped;
   const visibleSlots = Math.max(1, shown.length + (hidden > 0 ? 1 : 0));
   // Share spare height across rows and center short lists so tall widgets do not leave a bottom void.
-  const rowHeight = Math.min(full ? (stacked ? 88 : 80) : 30, contentHeight / visibleSlots);
-  const fullBarHeight = rowHeight >= 68 ? 24 : 20;
+  const maxRowHeight = layout === "stacked" ? 88 : layout === "wide" ? 80 : 30;
+  const rowHeight = Math.min(maxRowHeight, contentHeight / visibleSlots);
+  const rowBarHeight =
+    layout === "stacked"
+      ? rowHeight >= 68
+        ? 24
+        : rowHeight >= 52
+          ? 20
+          : 18
+      : rowHeight >= 68
+        ? 24
+        : 20;
+  const stackedSpacerHeight = rowHeight >= 52 ? 4 : 2;
+  const estimateSuffixWidth = (value: string) => {
+    if (!value) return 0;
+    let total = 8;
+    for (let i = 0; i < value.length; i += 1) {
+      total += value.charCodeAt(i) > 0x2e7f ? 11 : 6.5;
+    }
+    return Math.ceil(total);
+  };
+  const stackedHeaderGap = 6;
+  const showStackedLeft =
+    contentWidth - 48 - estimateSuffixWidth(`${text.left} ↗`) - stackedHeaderGap >= 64;
 
   const low = (remaining: number) => remaining <= 10;
   const timeLeft = (account: WidgetLimitAccount) =>
@@ -180,13 +207,20 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     const resetPillWidth = account.reset ? account.reset.length * 5.6 + 20 : 0;
     const showReset = Boolean(labels.reset && account.reset && safeWidth >= resetPillWidth + 24);
     const showTick = tick !== null && (!showReset || tick + 5 < safeWidth - resetPillWidth - 4);
+    const fullFill = fillWidth && account.remaining >= 100;
     return (
       <Box
         key={account.name}
         modifiers={[...frameModifiers, background(colors.track), cornerRadius(6)]}
       >
-        {fill > 0 ? (
-          <Box modifiers={[size(fill, barHeight), background(`${color}59`), cornerRadius(6)]} />
+        {fullFill || fill > 0 ? (
+          <Box
+            modifiers={[
+              fullFill ? fillMaxSize() : size(fill, barHeight),
+              background(`${color}59`),
+              cornerRadius(6),
+            ]}
+          />
         ) : null}
         {refill > 0 ? (
           <Box contentAlignment="centerEnd" modifiers={[fillMaxSize()]}>
@@ -325,9 +359,10 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           </Text>
         </Row>
       );
-    if (!full) {
+    if (layout === "compact") {
+      const compactGap = 4;
+      const percentWidth = 40;
       const compactLabelWidth = Math.min(labelWidth, Math.floor(contentWidth * 0.45));
-      const percentWidth = 36;
       return (
         <Row key={label} verticalAlignment="center" modifiers={[fillMaxWidth(), height(rowHeight)]}>
           <Text
@@ -338,18 +373,19 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           >
             {label}
           </Text>
-          {bar(line, contentWidth - compactLabelWidth - percentWidth, 6, false)}
+          <Spacer modifiers={[width(compactGap)]} />
+          {bar(line, contentWidth - compactLabelWidth - compactGap - percentWidth, 6, false)}
           <Box contentAlignment="centerEnd" modifiers={[width(percentWidth)]}>
             {percentText(line.window.remaining, 10)}
           </Box>
         </Row>
       );
     }
-    if (stacked) {
-      const suffix =
-        contentWidth >= 165
-          ? `${text.left}${paceArrow(line.window.accounts ?? [])}`
-          : paceArrow(line.window.accounts ?? []).trim();
+    if (layout === "stacked") {
+      const arrow = paceArrow(line.window.accounts ?? []);
+      const suffix = showStackedLeft ? `${text.left}${arrow}` : arrow.trim();
+      const metricWidth = `${line.window.remaining}%`.length * 10 + 8 + estimateSuffixWidth(suffix);
+      const stackedLabelWidth = Math.max(0, contentWidth - metricWidth - stackedHeaderGap);
       return (
         <Column
           key={label}
@@ -357,9 +393,15 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           modifiers={[fillMaxWidth(), height(rowHeight)]}
         >
           <Row verticalAlignment="center" modifiers={[fillMaxWidth()]}>
-            <Text color={colors.muted} maxLines={1} style={{ fontSize: 11 }}>
+            <Text
+              color={colors.muted}
+              maxLines={1}
+              style={{ fontSize: 11 }}
+              modifiers={[width(stackedLabelWidth)]}
+            >
               {label}
             </Text>
+            <Spacer modifiers={[width(stackedHeaderGap)]} />
             <Box contentAlignment="centerEnd" modifiers={[fillMaxWidth()]}>
               <Row verticalAlignment="bottom">
                 {percentText(line.window.remaining, 15)}
@@ -376,8 +418,8 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               </Row>
             </Box>
           </Row>
-          <Spacer modifiers={[height(4)]} />
-          {bar(line, contentWidth, fullBarHeight, true)}
+          <Spacer modifiers={[height(stackedSpacerHeight)]} />
+          {bar(line, contentWidth, rowBarHeight, true)}
         </Column>
       );
     }
@@ -400,7 +442,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           </Row>
         </Column>
         <Spacer modifiers={[width(8)]} />
-        {bar(line, contentWidth - labelWidth - 8, fullBarHeight, true)}
+        {bar(line, contentWidth - labelWidth - 8, rowBarHeight, true)}
       </Row>
     );
   };
