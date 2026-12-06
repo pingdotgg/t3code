@@ -1,6 +1,8 @@
 import Constants from "expo-constants";
 import { Observe } from "expo-observe";
 
+import { writeDeviceLog } from "../diagnostics/deviceLogBridge";
+
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
 const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
 const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
@@ -19,7 +21,11 @@ if (!__DEV__) {
   const hermes: PromiseRejectionTracker | undefined = Reflect.get(globalThis, "HermesInternal");
   hermes?.enablePromiseRejectionTracker?.({
     allRejections: true,
-    onUnhandled: (_id, rejection) => Observe.reportError(rejection),
+    onUnhandled: (_id, rejection) => {
+      // Hermes has one tracker slot, so the opt-in device log hears about rejections here.
+      writeDeviceLog("error", ["[observe] unhandled promise rejection", rejection], true);
+      Observe.reportError(rejection);
+    },
   });
 }
 

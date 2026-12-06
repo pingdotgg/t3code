@@ -1,6 +1,8 @@
 import { requireOptionalNativeModule } from "expo";
 import { AppState, Platform } from "react-native";
 
+import { writeDeviceLog } from "../features/diagnostics/deviceLogBridge";
+
 const NativeControls = requireOptionalNativeModule<{
   readonly isProtectedDataAvailable?: () => Promise<boolean>;
 }>("T3NativeControls");
@@ -16,16 +18,18 @@ export function whenProtectedDataAvailable(): Promise<void> {
       resolve();
       return;
     }
+    writeDeviceLog("info", ["[boot] waiting for iOS protected data"]);
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") done();
+      if (state === "active") done("active");
     });
-    function done() {
+    function done(reason: "active" | "available") {
       subscription.remove();
+      writeDeviceLog("info", ["[boot] iOS protected data available", { reason }]);
       resolve();
     }
     isAvailable?.().then(
       (available) => {
-        if (available) done();
+        if (available) done("available");
       },
       () => {
         // A failed check does not establish readiness; activation still can.

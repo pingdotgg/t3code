@@ -31,6 +31,7 @@ import {
   parseStartupCrashRecords,
   type StartupCrashRecord,
 } from "./crash-log-model";
+import { DeviceLogSetting } from "./DeviceLogSetting";
 
 // expo-updates retains only seven days of logs.
 const LOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -109,6 +110,7 @@ export function SettingsDiagnosticsRouteScreen() {
       >
         {crashReportingAvailable ? <CrashReportsSetting /> : null}
         {connectionTracesAvailable ? <ConnectionTracesSetting /> : null}
+        <DeviceLogSetting />
 
         <SettingsSection title={gt`Startup crashes`}>
           {state.status === "loading" ? (

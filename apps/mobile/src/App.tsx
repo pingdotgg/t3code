@@ -108,6 +108,7 @@ import {
 } from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
+import { writeDeviceLog } from "./features/diagnostics/deviceLogBridge";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -117,6 +118,7 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
 }
 
+const bootStartedAt = Date.now();
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 void hydrateWorkspaceSelections();
 
@@ -148,7 +150,11 @@ const appLinking = {
   ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () => (await Linking.getInitialURL()) ?? (await launchWorkspaceURL()),
+  getInitialURL: async () => {
+    const url = (await Linking.getInitialURL()) ?? (await launchWorkspaceURL());
+    if (url) writeDeviceLog("info", ["[boot] initial URL", url]);
+    return url;
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -193,6 +199,13 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
 }
 
 function handleNavigationReady(): void {
+  writeDeviceLog("info", [
+    "[boot] navigation ready",
+    {
+      elapsedMs: Date.now() - bootStartedAt,
+      route: rootNavigationRef.getCurrentRoute()?.name ?? null,
+    },
+  ]);
   handleNavigationStateChange(rootNavigationRef.getRootState());
   flushRootNavigationQueue();
 }
@@ -253,6 +266,13 @@ function SplashScreenCoordinator() {
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
+    writeDeviceLog("info", [
+      "[boot] splash hidden",
+      {
+        reason: waitEnded ? "timeout" : "ready",
+        elapsedMs: Date.now() - bootStartedAt,
+      },
+    ]);
     void SplashScreen.hide();
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
 

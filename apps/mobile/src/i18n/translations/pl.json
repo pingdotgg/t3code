@@ -14584,5 +14584,22 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "52bbc00f5002054a": "Dziennik aplikacji",
+  "9b9bc5267744e11b": "Nie udało się zmienić rejestrowania",
+  "0bd71371ff525cad": "Aplikacja nie mogła zapisać danych w pamięci.",
+  "811367e7d1a59a8d": "Udostępnij dziennik aplikacji",
+  "0f6cc8ac494cb29e": "Udostępnianie niedostępne",
+  "61b96c68f2e33ba5": "To urządzenie nie może udostępniać plików.",
+  "a8119802942661db": "Nie udało się udostępnić dziennika",
+  "5b9a6dff4d86a25a": "Wyczyścić dziennik aplikacji?",
+  "9aa38282ea0b72dc": "Spowoduje to usunięcie wszystkiego, co dotąd zapisano na tym urządzeniu.",
+  "f53f7ecd834c92f5": "Wyczyść dziennik",
+  "829312673bfb8f25": "Zapisuj dziennik na tym urządzeniu",
+  "89db5bd30310f05b": [["size"], " na tym urządzeniu"],
+  "f5cd2498645a718f": "Udostępnij dziennik",
+  "9901193346a2ffae": "Wyczyść dziennik",
+  "ac7278571668fce9": "dzienniki",
+  "8b935b60775a3f12": "logowanie",
+  "74ac9039b7a0b279": "Zapisuje komunikaty uruchamiania i błędy w lokalnym pliku od uruchomienia do wyłączenia tej opcji. Udostępnianie obejmuje też ostatnie awarie uruchamiania. Aplikacja nigdy go nie wysyła; sprawdź go przed udostępnieniem, ponieważ może zawierać adresy serwerów i nazwy wątków."
 }

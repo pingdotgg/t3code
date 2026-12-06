@@ -13318,5 +13318,22 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "52bbc00f5002054a": "App log",
+  "9b9bc5267744e11b": "Could not change logging",
+  "0bd71371ff525cad": "The app could not write to its storage.",
+  "811367e7d1a59a8d": "Share app log",
+  "0f6cc8ac494cb29e": "Sharing unavailable",
+  "61b96c68f2e33ba5": "This device cannot share files.",
+  "a8119802942661db": "Could not share the log",
+  "5b9a6dff4d86a25a": "Clear the app log?",
+  "9aa38282ea0b72dc": "This deletes everything logged on this device so far.",
+  "f53f7ecd834c92f5": "Clear Log",
+  "829312673bfb8f25": "Keep a log on this device",
+  "89db5bd30310f05b": [["size"], " on this device"],
+  "f5cd2498645a718f": "Share log",
+  "9901193346a2ffae": "Clear log",
+  "ac7278571668fce9": "logs",
+  "8b935b60775a3f12": "logging",
+  "74ac9039b7a0b279": "Writes startup messages and errors to a local file from launch until you turn this off. Sharing also includes recent startup crashes. The app never uploads it; check it before sharing, as it can include server addresses and thread names."
 }

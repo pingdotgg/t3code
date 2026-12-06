@@ -13578,5 +13578,22 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "52bbc00f5002054a": "Journal de l’app",
+  "9b9bc5267744e11b": "Impossible de modifier la journalisation",
+  "0bd71371ff525cad": "L’app n’a pas pu écrire dans son stockage.",
+  "811367e7d1a59a8d": "Partager le journal de l’app",
+  "0f6cc8ac494cb29e": "Partage indisponible",
+  "61b96c68f2e33ba5": "Cet appareil ne peut pas partager de fichiers.",
+  "a8119802942661db": "Impossible de partager le journal",
+  "5b9a6dff4d86a25a": "Effacer le journal de l’app ?",
+  "9aa38282ea0b72dc": "Cela supprime tout ce qui a été enregistré sur cet appareil jusqu’ici.",
+  "f53f7ecd834c92f5": "Effacer le journal",
+  "829312673bfb8f25": "Conserver un journal sur cet appareil",
+  "89db5bd30310f05b": [["size"], " sur cet appareil"],
+  "f5cd2498645a718f": "Partager le journal",
+  "9901193346a2ffae": "Effacer le journal",
+  "ac7278571668fce9": "journaux",
+  "8b935b60775a3f12": "journalisation",
+  "74ac9039b7a0b279": "Enregistre les messages de démarrage et les erreurs dans un fichier local dès le lancement jusqu’à sa désactivation. Le partage inclut aussi les plantages récents au démarrage. L’app ne l’envoie jamais ; vérifiez-le avant de le partager, car il peut contenir des adresses de serveur et des noms de fils."
 }

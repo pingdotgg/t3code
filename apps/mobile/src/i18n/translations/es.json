@@ -13533,5 +13533,22 @@
         "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
       }
     ]
-  ]
+  ],
+  "52bbc00f5002054a": "Registro de la app",
+  "9b9bc5267744e11b": "No se pudo cambiar el registro",
+  "0bd71371ff525cad": "La app no pudo escribir en su almacenamiento.",
+  "811367e7d1a59a8d": "Compartir registro de la app",
+  "0f6cc8ac494cb29e": "No se puede compartir",
+  "61b96c68f2e33ba5": "Este dispositivo no puede compartir archivos.",
+  "a8119802942661db": "No se pudo compartir el registro",
+  "5b9a6dff4d86a25a": "¿Borrar el registro de la app?",
+  "9aa38282ea0b72dc": "Esto elimina todo lo registrado en este dispositivo hasta ahora.",
+  "f53f7ecd834c92f5": "Borrar registro",
+  "829312673bfb8f25": "Guardar registro en este dispositivo",
+  "89db5bd30310f05b": [["size"], " en este dispositivo"],
+  "f5cd2498645a718f": "Compartir registro",
+  "9901193346a2ffae": "Borrar registro",
+  "ac7278571668fce9": "registros",
+  "8b935b60775a3f12": "registro",
+  "74ac9039b7a0b279": "Escribe mensajes de inicio y errores en un archivo local desde el inicio hasta que lo desactives. Compartir también incluye fallos de inicio recientes. La app nunca lo sube; revísalo antes de compartir, ya que puede incluir direcciones de servidor y nombres de hilos."
 }

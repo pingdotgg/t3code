@@ -13571,5 +13571,22 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "52bbc00f5002054a": "App-Protokoll",
+  "9b9bc5267744e11b": "Protokollierung konnte nicht geändert werden",
+  "0bd71371ff525cad": "Die App konnte nicht in ihren Speicher schreiben.",
+  "811367e7d1a59a8d": "App-Protokoll teilen",
+  "0f6cc8ac494cb29e": "Teilen nicht verfügbar",
+  "61b96c68f2e33ba5": "Dieses Gerät kann keine Dateien teilen.",
+  "a8119802942661db": "Protokoll konnte nicht geteilt werden",
+  "5b9a6dff4d86a25a": "App-Protokoll löschen?",
+  "9aa38282ea0b72dc": "Dadurch wird alles bisher auf diesem Gerät Protokollierte gelöscht.",
+  "f53f7ecd834c92f5": "Protokoll löschen",
+  "829312673bfb8f25": "Protokoll auf diesem Gerät speichern",
+  "89db5bd30310f05b": [["size"], " auf diesem Gerät"],
+  "f5cd2498645a718f": "Protokoll teilen",
+  "9901193346a2ffae": "Protokoll löschen",
+  "ac7278571668fce9": "Protokolle",
+  "8b935b60775a3f12": "Protokollierung",
+  "74ac9039b7a0b279": "Schreibt Startmeldungen und Fehler ab dem Start in eine lokale Datei, bis du dies ausschaltest. Beim Teilen werden auch kürzliche Startabstürze einbezogen. Die App lädt sie niemals hoch; prüfe sie vor dem Teilen, da sie Serveradressen und Thread-Namen enthalten kann."
 }

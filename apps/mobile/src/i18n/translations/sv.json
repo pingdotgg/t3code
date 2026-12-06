@@ -13391,5 +13391,22 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "52bbc00f5002054a": "Applogg",
+  "9b9bc5267744e11b": "Kunde inte ändra loggning",
+  "0bd71371ff525cad": "Appen kunde inte skriva till sin lagring.",
+  "811367e7d1a59a8d": "Dela applogg",
+  "0f6cc8ac494cb29e": "Delning inte tillgänglig",
+  "61b96c68f2e33ba5": "Den här enheten kan inte dela filer.",
+  "a8119802942661db": "Kunde inte dela loggen",
+  "5b9a6dff4d86a25a": "Rensa apploggen?",
+  "9aa38282ea0b72dc": "Detta raderar allt som loggats på den här enheten hittills.",
+  "f53f7ecd834c92f5": "Rensa logg",
+  "829312673bfb8f25": "Spara en logg på den här enheten",
+  "89db5bd30310f05b": [["size"], " på den här enheten"],
+  "f5cd2498645a718f": "Dela logg",
+  "9901193346a2ffae": "Rensa logg",
+  "ac7278571668fce9": "loggar",
+  "8b935b60775a3f12": "loggning",
+  "74ac9039b7a0b279": "Skriver startmeddelanden och fel till en lokal fil från start tills du stänger av detta. Delning inkluderar även nya startkrascher. Appen laddar aldrig upp den; granska den innan du delar, eftersom den kan innehålla serveradresser och trådnamn."
 }

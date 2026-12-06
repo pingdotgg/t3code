@@ -13521,5 +13521,22 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "52bbc00f5002054a": "Registro do app",
+  "9b9bc5267744e11b": "Não foi possível alterar o registro",
+  "0bd71371ff525cad": "O app não conseguiu gravar no armazenamento.",
+  "811367e7d1a59a8d": "Compartilhar registro do app",
+  "0f6cc8ac494cb29e": "Compartilhamento indisponível",
+  "61b96c68f2e33ba5": "Este dispositivo não pode compartilhar arquivos.",
+  "a8119802942661db": "Não foi possível compartilhar o registro",
+  "5b9a6dff4d86a25a": "Limpar o registro do app?",
+  "9aa38282ea0b72dc": "Isso apaga tudo o que foi registrado neste dispositivo até agora.",
+  "f53f7ecd834c92f5": "Limpar registro",
+  "829312673bfb8f25": "Manter um registro neste dispositivo",
+  "89db5bd30310f05b": [["size"], " neste dispositivo"],
+  "f5cd2498645a718f": "Compartilhar registro",
+  "9901193346a2ffae": "Limpar registro",
+  "ac7278571668fce9": "registros",
+  "8b935b60775a3f12": "registro",
+  "74ac9039b7a0b279": "Grava mensagens de inicialização e erros em um arquivo local desde o início até você desativar esta opção. Compartilhar também inclui falhas recentes de inicialização. O app nunca envia o arquivo; revise antes de compartilhar, pois pode incluir endereços de servidor e nomes de conversas."
 }
