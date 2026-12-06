@@ -213,6 +213,9 @@ function makeContextAgentAcpAdapterFlavor(
     enablePostSettleContinuation: true,
     applyModelSelection: ({ startResult, modelSelection }) =>
       applyContextAgentModelSelection(options, startResult.sessionId, modelSelection),
+    // The app takes a conversation's model over HTTP, so a thread switches models in session
+    // although the bridge advertises no ACP model option.
+    switchesModelItself: true,
   };
 }
 
