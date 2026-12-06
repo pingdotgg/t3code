@@ -4,6 +4,8 @@ import {
   AcpRegistryOperationError,
   DEFAULT_SERVER_SETTINGS,
   ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -542,8 +544,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3] }, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
+  } else if (method === "session/load") {
+    send(readFileSync(process.argv[3], "utf8") === "valid"
+      ? { id, result: {} }
+      : { id, error: { code: -32000, message: "Authorization required" } });
   } else if (method === "session/new") {
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
     send({
@@ -865,6 +871,48 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         return `${model.slug}:${levels.join("+")}`;
       })
       .join();
+  it.effect(
+    "keeps denied imports blocked across model refresh until credentials are replaced",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+        const agentPath = path.join(directory, "agent.mjs");
+        const credential = path.join(directory, "credential");
+        yield* fs.writeFileString(agentPath, fakeAgentSource);
+        yield* fs.writeFileString(credential, "revoked");
+        const create = createRegistryInstance(
+          identity.instanceId,
+          {
+            command: process.execPath,
+            args: [agentPath, path.join(directory, "models"), credential],
+          },
+          "1.0.0",
+        );
+        const instance = yield* create;
+        const open = (provider: typeof instance) =>
+          provider
+            .orchestrationAdapter!.openSession({
+              threadId: ThreadId.make("import"),
+              providerSessionId: ProviderSessionId.make("session"),
+              initialNativeThreadId: "original",
+              preserveImportedSession: true,
+              modelSelection: { instanceId: identity.instanceId, model: "default" },
+              runtimePolicy: {
+                cwd: directory,
+                interactionMode: "default",
+                runtimeMode: "full-access",
+              },
+            })
+            .pipe(Effect.scoped, Effect.isSuccess);
+        expect(yield* open(instance)).toBe(false);
+        yield* fs.writeFileString(credential, "valid");
+        yield* instance.invalidateCaches ?? Effect.void;
+        expect(yield* open(instance)).toBe(false);
+        expect(yield* open(yield* create)).toBe(true);
+      }),
+  );
   const refreshUntilEffortLevels = (
     instance: Effect.Success<ReturnType<typeof createRegistryInstance>>,
     expected: string,

@@ -204,25 +204,6 @@ function makeAcpRegistryRuntime(
       const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const random = yield* SecureRandom.SecureRandom;
-      const checkReadAccess = (id: string) =>
-        Effect.flatMap(AcpSessionRuntime.AcpSessionRuntime, (reader) => reader.start()).pipe(
-          Effect.provide(
-            AcpSessionRuntime.layer({
-              spawn,
-              cwd: input.cwd,
-              resumeSessionId: id,
-              clientInfo: input.clientInfo,
-              authenticateOnAuthRequired: false,
-              clientCapabilities: {},
-            }),
-          ),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(SecureRandom.SecureRandom, random),
-          Effect.scoped,
-          Effect.timeoutOption("10 seconds"),
-        );
       return {
         ...runtime,
         start: () => guard(input.resumeSessionId, runtime.start()),
@@ -237,7 +218,12 @@ function makeAcpRegistryRuntime(
                 (error) => error._tag === "AcpRequestError" && error.code === -32000,
                 (promptError) =>
                   Effect.gen(function* () {
-                    const read = yield* Effect.result(checkReadAccess(started.sessionId));
+                    if (
+                      started.initializeResult.agentCapabilities?.sessionCapabilities?.resume ==
+                      null
+                    )
+                      return yield* promptError;
+                    const read = yield* Effect.result(runtime.resumeSession(started.sessionId));
                     if (read._tag === "Failure" && isAcpSessionAccessDenied(read.failure))
                       return yield* read.failure;
                     return yield* promptError;
@@ -335,14 +321,23 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
-    capabilities: isCopilot
-      ? {
-          ...AcpProviderCapabilitiesV2,
-          turns: { ...AcpProviderCapabilitiesV2.turns, supportsSteeringByInterruptRestart: false },
-        }
-      : AcpProviderCapabilitiesV2,
+    capabilities: {
+      ...AcpProviderCapabilitiesV2,
+      threads: { ...AcpProviderCapabilitiesV2.threads, preservesImportedSession: true },
+      ...(isCopilot
+        ? {
+            turns: {
+              ...AcpProviderCapabilitiesV2.turns,
+              supportsSteeringByInterruptRestart: false,
+            },
+          }
+        : {}),
+    },
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
+    restartRuntimeAfterPromptError: (cause) =>
+      (isAcpRequestError(cause) && cause.code === -32000) ||
+      (isCopilot && isCopilotLostSessionError(cause)),
     ...(isAntigravityCli
       ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true, deferMcpTools: "proxy" }
       : {}),
@@ -408,7 +403,6 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           registerExtensions: copilotRouting.registerExtensions,
           normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
           extractSubagentUpdate: extractCopilotSubagentUpdate,
-          restartRuntimeAfterPromptError: isCopilotLostSessionError,
           // A finished background agent wakes the root after assistant.idle settled the run.
           enablePostSettleContinuation: true,
           // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).

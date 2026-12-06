@@ -1281,6 +1281,9 @@ export const layer: Layer.Layer<
         return;
       }
       const session = sessionResult.success;
+      const keepImportedSession =
+        isUserImportedConversation &&
+        session.providerSession.capabilities.threads.preservesImportedSession === true;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
@@ -1662,7 +1665,7 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
-          if (isUserImportedConversation) return { handoffs: [], attachments: [] };
+          if (keepImportedSession) return { handoffs: [], attachments: [] };
           const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
           const history =
             missedRunIds.size === 0
@@ -2244,7 +2247,7 @@ export const layer: Layer.Layer<
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             sessionAccessDenied(resumed.failure) ||
-            (isUserImportedConversation && nativeSessionLoadFailed(resumed.failure)) ||
+            (keepImportedSession && nativeSessionLoadFailed(resumed.failure)) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -2729,7 +2732,7 @@ export const layer: Layer.Layer<
           if (
             resumeFellBack ||
             !nativeSessionLoadFailed(error) ||
-            isUserImportedConversation ||
+            keepImportedSession ||
             sessionAccessDenied(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||

@@ -623,7 +623,10 @@ describe("orchestration v2 provider switching", () => {
           modelSelection,
           capturedTurns,
           injectedHistory,
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: {
+            ...AcpProviderCapabilitiesV2,
+            threads: { ...AcpProviderCapabilitiesV2.threads, preservesImportedSession: true },
+          },
           responseByRunOrdinal: {},
           loseNativeSessionOnce: yield* Ref.make(true),
           lostNativeSessionCause: EffectAcpErrors.AcpRequestError.fromProtocolError(

@@ -1216,7 +1216,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         confirmedAuthentication
           .set(authenticated)
           .pipe(
-            Effect.andThen(resetSessionAccess),
+            Effect.andThen(authenticated ? resetSessionAccess : Effect.void),
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
             Effect.andThen(snapshot.refresh),
@@ -1256,7 +1256,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ? runtimeCoordinator.value.clearLiveConfiguration(instanceId)
             : Effect.void
           ).pipe(
-            Effect.andThen(resetSessionAccess),
             Effect.andThen(clearLearnedModels),
             Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
             Effect.andThen(invalidateEnrichmentCache),
