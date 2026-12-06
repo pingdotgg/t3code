@@ -2663,6 +2663,8 @@
   "295506a7f56f39ef": "Pausada",
   "4e534d11043e22f2": "Dormindo",
   "02f1544098540869": "Na fila",
+  "8c8d8d474465a35e": "Iniciando",
+  "d1bd08c85ff38ffb": [["status"], " em ", ["label"], "."],
   "55023ba0bf45e03e": "Aguardando",
   "ec64197f38b8217c": "Concluída",
   "f2d69af8bb8ab95f": "Parada",

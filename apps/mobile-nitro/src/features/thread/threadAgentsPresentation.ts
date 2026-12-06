@@ -92,12 +92,19 @@ export function resolveSubagentRowPresentation(
   const live = isActiveSubagentStatus(subagent.status);
   return {
     title: rowTitle(subagent, resolve),
-    detail: subagentDetailPreview(subagent),
-    statusLabel: rowStatusLabel(subagent.status, resolve),
+    detail: subagentDetailPreview({
+      ...subagent,
+      result: subagent.remoteChild?.launchError ?? subagent.result,
+    }),
+    statusLabel:
+      live && subagent.remoteChild !== undefined && subagent.remoteChild.threadId === undefined
+        ? resolve(msg({ context: "agent status" })`Launching`)
+        : rowStatusLabel(subagent.status, resolve),
     tone: rowTone(subagent.status),
     live,
     canOpenThread:
-      subagent.childThreadId !== null || (subagent.remoteChild !== undefined && canOpenRemote),
+      subagent.childThreadId !== null ||
+      (subagent.remoteChild?.threadId !== undefined && canOpenRemote),
     runsOn: subagent.remoteChild?.label ?? null,
   };
 }
