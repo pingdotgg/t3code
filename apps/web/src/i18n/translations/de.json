@@ -22817,5 +22817,12 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "c2debd923c524455": "Lokal",
+  "39b9bfb370c09c5b": "Remote",
+  "f51f6ffa2b270167": ["Gesendet von ", ["origin"]],
+  "657c81c416af9af0": "Absenderdetails kopieren",
+  "8f3ce2c81a8f1367": "Teilt Agents mit, über welches Gerät und welche Verbindung jede Nachricht gesendet wurde, damit Links dort funktionieren, wo du bist, und zeigt den Absender im Kontextmenü jeder Nachricht an.",
+  "88d7330e38e21263": "Absenderkontext mit Agents teilen",
+  "ba746e34175a062b": "beta gesendet von gerät client remote tailnet localhost herkunft rechtsklick kontextmenü"
 }

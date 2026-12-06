@@ -636,6 +636,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
   },
   {
+    id: "sender-context-beta",
+    title: msg("Share sender context with agents"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta sent from device client remote tailnet localhost origin right click context menu"),
+    ],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",

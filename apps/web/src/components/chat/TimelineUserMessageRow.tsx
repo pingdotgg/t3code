@@ -5,11 +5,13 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
+  type ContextMenuItem,
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
+  summarizeSentFrom,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -101,6 +103,9 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
+import { readLocalApi } from "../../localApi";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -903,12 +908,72 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
   const floatActions = row.groupedWithNext === true && !coarsePointer;
+  const sentFrom = row.message.sentFrom;
+  const onBubbleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (sentFrom === undefined || event.defaultPrevented) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) return;
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    const { summary, reach } = summarizeSentFrom(sentFrom);
+    const reachLabel =
+      reach === "local"
+        ? gt({ context: "connection reachability, user is at this machine" })`Local`
+        : reach === "remote"
+          ? gt({ context: "connection reachability, user is on another device" })`Remote`
+          : undefined;
+    const items: ContextMenuItem<
+      "copy-message" | "copy-prompt-link" | "sent-from" | "copy-sent-from"
+    >[] = [];
+    if (copyText) {
+      items.push({ id: "copy-message", label: gt`Copy message`, icon: "copy" });
+    }
+    if (promptLink !== null) {
+      items.push({ id: "copy-prompt-link", label: gt`Copy prompt link`, icon: "copy" });
+    }
+    items.push({
+      id: "sent-from",
+      label: gt`Sent from ${{ origin: summary }}`,
+      ...(reachLabel === undefined ? {} : { detail: reachLabel }),
+      disabled: true,
+      separatorBefore: items.length > 0,
+    });
+    items.push({
+      id: "copy-sent-from",
+      label: gt`Copy sender details`,
+      icon: "copy",
+    });
+    void api.contextMenu
+      .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
+      .then((action) => {
+        if (action === "copy-message" && copyText) {
+          void writeTextToClipboard(
+            contextClipboardFragment ? copyText : plainText,
+            undefined,
+            contextClipboardFragment
+              ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment }
+              : undefined,
+          ).catch(() => {});
+        } else if (action === "copy-prompt-link" && promptLink !== null) {
+          void writeTextToClipboard(promptLink).catch(() => {});
+        } else if (action === "copy-sent-from") {
+          void writeTextToClipboard(sentFrom).catch(() => {});
+        }
+      });
+  };
+  const onBubbleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (sentFrom === undefined || event.defaultPrevented) return;
+    openContextMenuFromKeyboard(event);
+  };
   const messageActions = (
     <div
       className={cn(
         "flex items-center justify-end gap-x-2 gap-y-0.5",
         floatActions ? "flex-wrap" : "shrink-0",
       )}
+      onContextMenu={onBubbleContextMenu}
+      onKeyDown={onBubbleKeyDown}
     >
       {folded && senderRef && canOpenSender ? (
         <InlineButton
@@ -1007,6 +1072,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
+        onContextMenu={onBubbleContextMenu}
+        onKeyDown={onBubbleKeyDown}
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText ? null : (

@@ -46,6 +46,7 @@ export function LabsSettingsPanel() {
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
         <McpGatewayRow />
+        <SenderContextRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -322,6 +323,29 @@ function McpGatewayRow() {
           checked={settings.mcpGatewayEnabled}
           onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
           aria-label={gt`MCP gateway`}
+        />
+      }
+    />
+  );
+}
+
+function SenderContextRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("sender-context-beta")}
+      settingKeys={["senderContextEnabled"]}
+      description={gt`Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s right-click menu.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["senderContextEnabled"]}
+          checked={settings.senderContextEnabled}
+          onCheckedChange={(checked) => updateSettings({ senderContextEnabled: Boolean(checked) })}
+          aria-label={gt`Share sender context with agents`}
         />
       }
     />

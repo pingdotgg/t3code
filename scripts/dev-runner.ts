@@ -782,7 +782,10 @@ export function buildDevRunnerState(input: {
   readonly built?: boolean;
 }): DevRunnerState {
   const serverPort = Number(input.env.T3CODE_PORT);
-  const runsVite = (input.mode === "dev" && input.built !== true) || input.mode === "dev:web";
+  const runsVite =
+    (input.mode === "dev" && input.built !== true) ||
+    input.mode === "dev:web" ||
+    input.mode === "dev:desktop";
   const webPort = runsVite ? Number(input.env.PORT) : null;
   const localUrl =
     webPort !== null

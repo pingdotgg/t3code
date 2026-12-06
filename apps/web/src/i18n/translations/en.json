@@ -22457,5 +22457,12 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "c2debd923c524455": "Local",
+  "39b9bfb370c09c5b": "Remote",
+  "f51f6ffa2b270167": ["Sent from ", ["origin"]],
+  "657c81c416af9af0": "Copy sender details",
+  "8f3ce2c81a8f1367": "Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s right-click menu.",
+  "88d7330e38e21263": "Share sender context with agents",
+  "ba746e34175a062b": "beta sent from device client remote tailnet localhost origin right click context menu"
 }

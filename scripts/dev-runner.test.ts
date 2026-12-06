@@ -117,6 +117,16 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       assert.equal(serverOnly.webPort, null);
       assert.equal(serverOnly.localUrl, null);
       assert.equal(serverOnly.tailnetUrl, null);
+
+      const desktop = buildDevRunnerState({
+        mode: "dev:desktop",
+        pid: 42,
+        env,
+        tailnetUrl: undefined,
+      });
+      assert.equal(desktop.webPort, 5760);
+      assert.equal(desktop.localUrl, "http://localhost:5760/");
+      assert.equal(desktop.tailnetUrl, null);
     });
   });
 

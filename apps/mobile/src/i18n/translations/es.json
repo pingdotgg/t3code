@@ -13539,5 +13539,14 @@
   "83eb023509d8d7e6": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en Fotos o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "9c628cb3fde9da73": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en tu dispositivo o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "c8e72948aaef7156": "Guardado",
-  "d7607321ec3bd1a8": "Guardar"
+  "d7607321ec3bd1a8": "Guardar",
+  "88d7330e38e21263": "Compartir el contexto del remitente con los agentes",
+  "784f26ed40474b28": "Indica a los agentes desde qué dispositivo y conexión se envió cada mensaje para que los enlaces funcionen donde estás y muestra el origen en el menú de cada mensaje.",
+  "4c54620c65f7fffc": "contexto del remitente",
+  "2c1d83527b7a33e1": "enviado desde",
+  "c2debd923c524455": "Local",
+  "39b9bfb370c09c5b": "Remoto",
+  "f51f6ffa2b270167": ["Enviado desde ", ["origin"]],
+  "657c81c416af9af0": "Copiar detalles del remitente",
+  "119e474c580389ec": "Detalles del remitente del mensaje"
 }
