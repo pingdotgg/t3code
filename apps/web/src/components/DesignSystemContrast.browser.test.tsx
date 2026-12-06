@@ -163,7 +163,6 @@ function labelOf(probe: Element): Text {
   return walker.nextNode() as Text;
 }
 
-/** The lowest ratio between each label's computed color and the pixels painted behind it. */
 async function measure(host: HTMLElement) {
   const paint = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
   const probes = Array.from(host.querySelectorAll<HTMLElement>("[data-probe]"), (probe) => {
