@@ -490,6 +490,8 @@ describe("AcpRegistryAdapterV2", () => {
           if (id === undefined) return;
           if (method === "initialize") return send({id, result: {protocolVersion: 1, agentCapabilities:
             ${method === "resume" ? "{sessionCapabilities: {resume: {}}}" : "{loadSession: true}"}, authMethods: []}});
+          if (method === "session/${method}" && process.env.FAIL_REOPEN === "1")
+            return send({id,error:{code:-32603,message:"Temporarily unavailable"}});
           if (method === "session/new" || (method === "session/${method}" && params.sessionId !== "original"))
             return send({id,error:{code:-32602,message:"Expected the original session"}});
           if (method === "session/${write}") {
@@ -506,9 +508,17 @@ describe("AcpRegistryAdapterV2", () => {
           ]}});
           send({id, result:{}});
         });`;
+        let failReopen = method === "resume";
+        const requests: string[] = [];
         const adapter = yield* makeAcpRegistryAdapterV2({
           instanceId,
           environment: {},
+          nativeLogging: () => ({
+            requestLogger: (event) =>
+              Effect.sync(() => {
+                if (event.status === "started") requests.push(event.method);
+              }),
+          }),
           selfInvocation: yield* resolveSelfInvocation(),
           settings: yield* decodeAcpRegistryAdapterSettings({
             source: "local",
@@ -520,7 +530,11 @@ describe("AcpRegistryAdapterV2", () => {
               resolve: () =>
                 Effect.succeed({
                   distribution: "local" as const,
-                  spawn: { command: process.execPath, args: ["-e", agent] },
+                  spawn: {
+                    command: process.execPath,
+                    args: ["-e", agent],
+                    env: { FAIL_REOPEN: failReopen ? "1" : "0" },
+                  },
                 }),
             }),
           ),
@@ -533,6 +547,11 @@ describe("AcpRegistryAdapterV2", () => {
           initialNativeThreadId: "original",
           preserveImportedSession: method !== "resume",
         });
+        if (failReopen) {
+          assert.isFalse(yield* Effect.isSuccess(open));
+          assert.notInclude(requests, "session/new");
+          failReopen = false;
+        }
         const session = yield* open;
         const providerThread = yield* session.ensureThread({
           threadId,

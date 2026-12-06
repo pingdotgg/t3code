@@ -9874,7 +9874,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 input.initialNativeThreadId === undefined ||
                 (flavor.capabilities.threads.preservesImportedSession === true &&
                   (input.preserveImportedSession ||
-                    AcpSessionRuntime.isAcpSessionAccessDenied(initialStart.failure))) ||
+                    initialStart.failure._tag !== "AcpRequestError" ||
+                    initialStart.failure.code !== -32002)) ||
                 (failedMethod !== "session/load" && failedMethod !== "session/resume")
               ) {
                 return yield* initialStart.failure;
