@@ -651,7 +651,7 @@ function ModelPickerContent() {
       : null;
   const rail: Rail =
     validRailChoice ??
-    (favoriteKeys.size > 0
+    (favoriteKeys.size > 0 && options.some((option) => favoriteKeys.has(option.key))
       ? "favorites"
       : (current?.providerKey ?? groups[0]?.providerKey ?? "favorites"));
   const searching = query.trim().length > 0;
