@@ -3619,7 +3619,6 @@
   "dbdf2bf688ab29ef": "Stop",
   "82da957e7e4f0b27": "Could not stop workflow",
   "00dc6c25d399e444": "Could not stop agent",
-  "db457aeeb32629cc": "No agents in this turn.",
   "c0ba1ec68e4e3faf": "Command",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Background task",

@@ -486,11 +486,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
 
   const threadInspectorShortcuts = useMemo(
-    () => (canUseInspectorColumn ? (["files", "terminal", "review"] as const) : ([] as const)),
+    () =>
+      canUseInspectorColumn ? (["agents", "files", "terminal", "review"] as const) : ([] as const),
     [canUseInspectorColumn],
   );
   useHardwareKeyboardCommand(threadInspectorShortcuts, (command) => {
     if (!canUseInspectorColumn) return false;
+    if (command === "agents") {
+      toggleInspectorMode("agents");
+      return true;
+    }
     if (command === "files") {
       if (cwd === null) return false;
       toggleInspectorMode("files");
@@ -532,7 +537,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const linkedPullRequests = shell?.pullRequests?.length ?? 0;
-  const hasSubagents = useThreadHasSubagents(threadRef);
+  const hasSubagents = useThreadHasSubagents(inspectorPreview === undefined ? threadRef : null);
   const openAgents = () => {
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);

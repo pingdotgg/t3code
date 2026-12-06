@@ -920,7 +920,9 @@ function ThreadRouteContent(
       : { environmentId: selectedThread.environmentId, threadId: selectedThread.id };
   const gitActionProgress = useGitActionProgress(gitActionProgressTarget, gitActionThreadRef);
 
-  const hasSubagents = useThreadHasSubagents(selectedThreadDetailRef);
+  const hasSubagents = useThreadHasSubagents(
+    props.inspectorPresentation ? null : selectedThreadDetailRef,
+  );
   const handleOpenGitInspector = () => {
     navigation.setParams({ inspector: undefined });
     setChosenInspectorMode("git");
@@ -945,7 +947,7 @@ function ThreadRouteContent(
   useHardwareKeyboardCommand(
     props.inspectorPresentation ? EMPTY_THREAD_KEYBOARD_COMMANDS : AGENTS_THREAD_KEYBOARD_COMMANDS,
     () => {
-      if (selectedThread === null) return false;
+      if (selectedThread === null || !navigation.isFocused()) return false;
       handleOpenAgentsInspector();
       return true;
     },
@@ -969,9 +971,10 @@ function ThreadRouteContent(
   );
   const renderAgentsInspector = () =>
     environmentId !== null && threadId !== null ? (
-      <ThreadAgentsSheet
-        presentation="inspector"
-        route={{ params: { environmentId, threadId: ThreadId.make(threadId) } }}
+      <ThreadAgentsInspectorWhileVisible
+        active={inspectorMode === "agents"}
+        environmentId={environmentId}
+        threadId={ThreadId.make(threadId)}
       />
     ) : null;
   const renderFilesInspector = () =>
@@ -1593,4 +1596,21 @@ export function FullscreenThreadRouteScreen(
 function ThreadInspectorPreviewWhileVisible(props: Parameters<typeof ThreadInspectorPreview>[0]) {
   const { panes } = useWorkspacePaneState();
   return panes.auxiliaryPaneVisible ? <ThreadInspectorPreview {...props} /> : null;
+}
+
+/** Avoids keeping overview derivations and live timers active while the Agents pane is detached or hidden. */
+function ThreadAgentsInspectorWhileVisible(props: {
+  readonly active: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const { panes } = useWorkspacePaneState();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  if (!props.active || (!panes.auxiliaryPaneVisible && closeInspectorSheet === null)) return null;
+  return (
+    <ThreadAgentsSheet
+      presentation="inspector"
+      route={{ params: { environmentId: props.environmentId, threadId: props.threadId } }}
+    />
+  );
 }

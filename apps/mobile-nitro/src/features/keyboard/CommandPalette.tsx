@@ -499,6 +499,7 @@ function CommandPaletteContent() {
 
     if (activeThreadRef) {
       const threadActions = [
+        ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
         ["review", m(msg("Review changes")), ["diff", "git", "pull request"]],

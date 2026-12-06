@@ -979,22 +979,46 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-navigation-thread-shells"));
 
-  // Descendant subagent shells under a thread (direct children and nested sub-subagents).
-  const descendantSubagentsAtomFamily = Atom.family((key: string) => {
-    const ref = parseThreadKey(key);
-    let previous = EMPTY_THREADS;
+  // Quiet subagent children grouped by parent thread; suppresses streaming ticks on running subagents.
+  const subagentChildrenByParentAtomFamily = Atom.family((environmentId: EnvironmentId) => {
+    let previous = new Map<ThreadId, ReadonlyArray<OrchestrationV2ThreadShell>>();
     return Atom.make((get) => {
-      const threads = get(environmentThreadsAtom(ref.environmentId));
-      const childrenByParent = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
+      const threads = get(environmentThreadsAtom(environmentId));
+      const next = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
       for (const thread of threads) {
         if (thread.lineage.relationshipToParent !== "subagent") continue;
         if (thread.lineage.sideChat === true) continue;
         const parentId = thread.lineage.parentThreadId;
         if (parentId === null || parentId === thread.id) continue;
-        const existing = childrenByParent.get(parentId);
-        if (existing) existing.push(thread);
-        else childrenByParent.set(parentId, [thread]);
+        const quiet =
+          get(quietThreadShellAtomFamily(threadKey({ environmentId, threadId: thread.id })))
+            ?.source ?? thread;
+        const existing = next.get(parentId);
+        if (existing) existing.push(quiet);
+        else next.set(parentId, [quiet]);
       }
+      let same = next.size === previous.size;
+      if (same) {
+        for (const [parentId, children] of next) {
+          const prevChildren = previous.get(parentId);
+          if (prevChildren === undefined || !arrayElementsEqual(prevChildren, children)) {
+            same = false;
+            break;
+          }
+        }
+      }
+      if (same) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-subagent-children-by-parent:${environmentId}`));
+  });
+
+  // Descendant subagent shells under a thread (direct children and nested sub-subagents).
+  const descendantSubagentsAtomFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    let previous = EMPTY_THREADS;
+    return Atom.make((get) => {
+      const childrenByParent = get(subagentChildrenByParentAtomFamily(ref.environmentId));
       if (!childrenByParent.has(ref.threadId)) {
         previous = EMPTY_THREADS;
         return previous;

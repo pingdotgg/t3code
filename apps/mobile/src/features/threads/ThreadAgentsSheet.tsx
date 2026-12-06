@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -62,6 +63,19 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>(
   [],
 ).pipe(Atom.withLabel("mobile-thread-descendant-subagents:empty"));
+const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
+  Atom.withLabel("mobile-thread-running-subagents:empty"),
+);
+
+function useMountThreadFamily(target: AgentsTarget | null): void {
+  const environmentId = target?.environmentId ?? null;
+  const threadId = target?.threadId ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the thread family subscription so omitted idle and nested subagent shells load
+  useEffect(() => {
+    if (environmentId === null || threadId === null) return;
+    return threadFamilies.mount(appAtomRegistry, environmentId, threadId);
+  }, [environmentId, threadId]);
+}
 
 export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
   return useAtomValue(
@@ -72,27 +86,30 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
 }
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
-  const targetThreadId = target?.threadId ?? null;
-  const hasProjected = useAtomValue(
+  useMountThreadFamily(target);
+  const subagentsSource = useAtomValue(
     target === null
       ? EMPTY_SUBAGENTS_SOURCE_ATOM
       : environmentThreadDetails.subagentsSourceAtom(target),
-    (source) =>
-      targetThreadId !== null &&
-      source !== null &&
-      hasAnyThreadSubagents({
-        currentThreadId: targetThreadId,
-        projection: source,
-        shells: [],
-      }),
   );
-  const hasDescendants = useAtomValue(
+  const descendantShells = useAtomValue(
     target === null
       ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(target),
-    (shells) => shells.length > 0,
   );
-  return hasProjected || hasDescendants;
+  const hasRunningSubagent = useAtomValue(
+    target === null
+      ? EMPTY_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(target),
+    (shell) => (shell?.source.runningSubagentCount ?? 0) > 0,
+  );
+  if (target === null) return false;
+  if (hasRunningSubagent) return true;
+  return hasAnyThreadSubagents({
+    currentThreadId: target.threadId,
+    projection: subagentsSource,
+    shells: descendantShells,
+  });
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
@@ -106,11 +123,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const gt = useGT();
   const messages = useMessages();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the thread family subscription while the Agents view is open so omitted and nested subagents load
-  useEffect(
-    () => threadFamilies.mount(appAtomRegistry, target.environmentId, target.threadId),
-    [target.environmentId, target.threadId],
-  );
+  useMountThreadFamily(target);
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
@@ -120,6 +133,13 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     shells: descendantShells,
     resolve: messages,
   });
+  const reachSubagents = [
+    ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
+    ...[...overview.workflowMemberDescendants.values()].flatMap((descendants) =>
+      descendants.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
+    ),
+  ];
+  const reach = useLinkedThreadReach(target.environmentId, reachSubagents);
   const hasLiveAgent = overview.liveCount > 0;
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
@@ -164,9 +184,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       );
       return;
     }
-    // Replace this leaf sheet so the child enters the workspace stack expected by Home's Back button.
+    // Replace a standalone leaf sheet so the child enters the stack cleanly; push if an inspector fell back mid-resize.
     navigation.dispatch(
-      StackActions.replace("Thread", {
+      (isInspector ? StackActions.push : StackActions.replace)("Thread", {
         environmentId: child.environmentId,
         threadId: child.threadId,
       }),
@@ -182,6 +202,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       <AgentRow
         row={row}
         environmentId={target.environmentId}
+        reach={reach}
         tickSeconds={hasLiveAgent}
         onOpen={openChildThread}
       />
@@ -207,7 +228,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
             <ThreadWorkflowGroup
               key={row.key}
               environmentId={target.environmentId}
-              subagent={row.subagent}
+              subagent={row.rawSubagent ?? row.subagent}
               group={row.workflowGroup}
               memberDescendants={overview.workflowMemberDescendants}
               renderDescendant={(descendant) => (
@@ -219,6 +240,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                   <AgentRow
                     row={descendant}
                     environmentId={target.environmentId}
+                    reach={reach}
                     tickSeconds={hasLiveAgent}
                     onOpen={openChildThread}
                   />
@@ -256,15 +278,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 function AgentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly row: ThreadSubagentOverviewRow;
+  readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly tickSeconds: boolean;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
 }) {
-  const { row } = props;
+  const { row, reach } = props;
   const gt = useGT();
-  const reach = useLinkedThreadReach(
-    props.environmentId,
-    row.subagent === null ? [] : [row.subagent],
-  );
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -332,10 +351,11 @@ function AgentRow(props: {
       {content}
       <SubagentStopButton
         environmentId={props.environmentId}
-        subagent={row.subagent}
+        subagent={row.rawSubagent ?? row.subagent}
         childThreadId={row.childThreadId}
         childShell={row.childShell}
         active={row.active}
+        stopTarget={row.stopTarget}
       />
     </View>
   );

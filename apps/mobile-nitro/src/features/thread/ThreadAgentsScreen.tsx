@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   formatSubagentDisplayTitle,
   subagentDetailPreview,
@@ -17,6 +18,7 @@ import {
   hasAnyThreadSubagents,
   resolveOverviewSubagentStopTarget,
   resolveSubagentPillSegment,
+  type OverviewSubagentStopTarget,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
@@ -25,6 +27,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type ThreadId,
@@ -39,6 +42,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -65,23 +69,53 @@ import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 type Subagent = OrchestrationV2Subagent;
 
 const NO_LINK_NAMES = Atom.make(AsyncResult.initial<{ readonly links: [] }>());
+const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
+  OrchestrationV2ThreadProjection,
+  "runs" | "subagents"
+> | null>(null);
+const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
+const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 
-export function useThreadHasSubagents(threadRef: ScopedThreadRef): boolean {
-  const hasProjected = useAtomValue(
-    environmentThreadDetails.subagentsSourceAtom(threadRef),
-    (source) =>
-      source !== null &&
-      hasAnyThreadSubagents({
-        currentThreadId: threadRef.threadId,
-        projection: source,
-        shells: [],
-      }),
+function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolean {
+  return (shell?.source.runningSubagentCount ?? 0) > 0;
+}
+
+function useMountThreadFamily(threadRef: ScopedThreadRef | null): void {
+  const environmentId = threadRef?.environmentId ?? null;
+  const threadId = threadRef?.threadId ?? null;
+  useEffect(() => {
+    if (environmentId === null || threadId === null) return;
+    return threadFamilies.mount(appAtomRegistry, environmentId, threadId);
+  }, [environmentId, threadId]);
+}
+
+export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
+  useMountThreadFamily(threadRef);
+  const subagentsSource = useAtomValue(
+    threadRef === null
+      ? EMPTY_SUBAGENTS_SOURCE_ATOM
+      : environmentThreadDetails.subagentsSourceAtom(threadRef),
   );
-  const hasDescendants = useAtomValue(
-    environmentThreadShells.descendantSubagentsAtom(threadRef),
-    (shells) => shells.length > 0,
+  const descendantShells = useAtomValue(
+    threadRef === null
+      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(threadRef),
   );
-  return hasProjected || hasDescendants;
+  const hasRunningSubagent = useAtomValue(
+    threadRef === null
+      ? EMPTY_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(threadRef),
+    selectHasRunningSubagents,
+  );
+  return useMemo(() => {
+    if (threadRef === null) return false;
+    if (hasRunningSubagent) return true;
+    return hasAnyThreadSubagents({
+      currentThreadId: threadRef.threadId,
+      projection: subagentsSource,
+      shells: descendantShells,
+    });
+  }, [descendantShells, hasRunningSubagent, subagentsSource, threadRef]);
 }
 
 /**
@@ -160,59 +194,69 @@ function StopButton(props: {
   readonly childThreadId?: ThreadId | null;
   readonly childShell?: OrchestrationV2ThreadShell | null;
   readonly active?: boolean;
+  readonly stopTarget?: OverviewSubagentStopTarget | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const target = resolveOverviewSubagentStopTarget({
-    subagent: props.subagent,
-    childThreadId: props.childThreadId ?? props.subagent?.childThreadId ?? null,
-    childShell: props.childShell ?? null,
-    active: props.active ?? false,
-  });
+  const target =
+    props.stopTarget !== undefined
+      ? props.stopTarget
+      : resolveOverviewSubagentStopTarget({
+          subagent: props.subagent,
+          childThreadId: props.childThreadId ?? props.subagent?.childThreadId ?? null,
+          childShell: props.childShell ?? null,
+          active: props.active ?? false,
+        });
   const canStopWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
   );
   const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
-  const [stopping, setStopping] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "confirming" | "stopping">("idle");
   const workflow = target?.kind === "workflow";
   if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
+  const busy = phase !== "idle";
   const label =
     props.subagent !== null
       ? agentTitle(props.subagent, m)
       : props.childShell?.title?.trim() || m(msg("Subagent"));
   const stop = async () => {
-    const confirmed = await confirmAction({
-      title: workflow ? m(msg("Stop workflow?")) : m(msg("Stop agent?")),
-      message: workflow
-        ? m(msg`Every running agent in ${{ label }} stops.`)
-        : m(msg`Stop ${{ label }}?`),
-      actionTitle: m(msg({ context: "verb, confirm button" })`Stop`),
-      destructive: true,
-    });
-    if (!confirmed) return;
-    setStopping(true);
-    const result =
-      target.kind === "workflow"
-        ? await runAtomCommand(appAtomRegistry, orchestrationEnvironment.stopWorkflow, {
-            environmentId: props.environmentId,
-            input: target.input,
-          })
-        : await runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
-            environmentId: props.environmentId,
-            input: target.input,
-          });
-    setStopping(false);
-    if (result._tag === "Failure") {
-      void showAlert(
-        workflow ? mNow(msg("Could not stop workflow")) : mNow(msg("Could not stop agent")),
-        "",
-      );
+    if (phase !== "idle") return;
+    setPhase("confirming");
+    try {
+      const confirmed = await confirmAction({
+        title: workflow ? m(msg("Stop workflow?")) : m(msg("Stop agent?")),
+        message: workflow
+          ? m(msg`Every running agent in ${{ label }} stops.`)
+          : m(msg`Stop ${{ label }}?`),
+        actionTitle: m(msg({ context: "verb, confirm button" })`Stop`),
+        destructive: true,
+      });
+      if (!confirmed) return;
+      setPhase("stopping");
+      const result =
+        target.kind === "workflow"
+          ? await runAtomCommand(appAtomRegistry, orchestrationEnvironment.stopWorkflow, {
+              environmentId: props.environmentId,
+              input: target.input,
+            })
+          : await runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
+              environmentId: props.environmentId,
+              input: target.input,
+            });
+      if (result._tag === "Failure") {
+        void showAlert(
+          workflow ? mNow(msg("Could not stop workflow")) : mNow(msg("Could not stop agent")),
+          "",
+        );
+      }
+    } finally {
+      setPhase("idle");
     }
   };
   return (
     <Pressable
       onPress={() => {
-        if (!stopping) void stop();
+        if (!busy) void stop();
       }}
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
     >
@@ -221,7 +265,7 @@ function StopButton(props: {
         style={{
           background: theme.dangerBackground,
           cornerRadius: 16,
-          opacity: stopping ? 0.4 : 1,
+          opacity: busy ? 0.4 : 1,
         }}
       >
         <Icon name="stop.fill" size={12} color={theme.danger} />
@@ -314,10 +358,11 @@ function AgentRow(props: {
         </View>
         <StopButton
           environmentId={props.environmentId}
-          subagent={row.subagent}
+          subagent={row.rawSubagent ?? row.subagent}
           childThreadId={row.childThreadId}
           childShell={row.childShell}
           active={row.active}
+          stopTarget={row.stopTarget}
         />
       </View>
       <View layout={{ height: 1 }} style={{ background: theme.border }} />
@@ -337,6 +382,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["ThreadAgents"];
   const inspector = props?.inspector;
+  const inspectorPane = useInspectorPane();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
   const threadId = inspector?.threadId ?? routeParams.threadId;
@@ -345,10 +391,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
-  useEffect(
-    () => threadFamilies.mount(appAtomRegistry, threadRef.environmentId, threadRef.threadId),
-    [threadRef.environmentId, threadRef.threadId],
-  );
+  useMountThreadFamily(threadRef);
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
@@ -363,8 +406,13 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     [descendantShells, m, subagentsSource, threadRef.threadId],
   );
   const reachSubagents = useMemo(
-    () => overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-    [overview.rows],
+    () => [
+      ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
+      ...[...overview.workflowMemberDescendants.values()].flatMap((descendants) =>
+        descendants.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
+      ),
+    ],
+    [overview.rows, overview.workflowMemberDescendants],
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, reachSubagents);
   const live = overview.liveCount > 0;
@@ -389,13 +437,18 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         });
         return;
       }
-      navigation.push("LinkedThread", {
+      const linkedParams = {
         viaEnvironmentId: target.linked.viaEnvironmentId,
         environmentId: target.environmentId,
         threadId: target.threadId,
         label: target.linked.label,
         title,
-      });
+      };
+      if (inspector !== undefined && inspectorPane?.presentedInSheet) {
+        inspectorPane.closeAndRun(() => navigation.push("LinkedThread", linkedParams));
+        return;
+      }
+      navigation.push("LinkedThread", linkedParams);
       return;
     }
     if (openInspectorPreview !== null) {
@@ -408,12 +461,22 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       });
       return;
     }
-    navigation.push("Thread", {
+    const threadParams = {
       environmentId: target.environmentId,
       threadId: target.threadId,
       title,
       subtitle: "",
-    });
+    };
+    if (inspector !== undefined && inspectorPane?.presentedInSheet) {
+      inspectorPane.closeAndRun(() => navigation.push("Thread", threadParams));
+      return;
+    }
+    if (inspector === undefined) {
+      // Replace the ThreadAgents formSheet so the child thread opens on the main stack, not inside the sheet.
+      navigation.replace("Thread", threadParams);
+      return;
+    }
+    navigation.push("Thread", threadParams);
   };
 
   const resolveRowTarget = (row: ThreadSubagentOverviewRow): SubagentThreadTarget | null => {
@@ -450,7 +513,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
               <ThreadWorkflowGroup
                 key={row.key}
                 environmentId={threadRef.environmentId}
-                subagent={row.subagent}
+                subagent={row.rawSubagent ?? row.subagent}
                 group={row.workflowGroup}
                 memberDescendants={overview.workflowMemberDescendants}
                 renderDescendant={(descendant) => (
@@ -465,7 +528,11 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
                   </View>
                 )}
                 stopButton={
-                  <StopButton environmentId={threadRef.environmentId} subagent={row.subagent} />
+                  <StopButton
+                    environmentId={threadRef.environmentId}
+                    subagent={row.rawSubagent ?? row.subagent}
+                    stopTarget={row.stopTarget}
+                  />
                 }
                 onOpen={(childThreadId: ThreadId, title: string) =>
                   open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)

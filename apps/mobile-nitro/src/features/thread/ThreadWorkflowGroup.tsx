@@ -203,7 +203,7 @@ export function ThreadWorkflowGroup(props: {
             color={theme.muted}
             layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
           >
-            {m(msg("No agents in this turn."))}
+            {m(msg("No agents yet"))}
           </Text>
         </View>
       ) : (

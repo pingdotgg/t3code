@@ -1,11 +1,17 @@
-import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import { resolveSubagentStopTarget } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  isPreferredRemoteSubagent,
+  normalizeSubagentStatus,
+  resolveOverviewSubagentStopTarget,
+  resolveShellReconciledSubagentTiming,
+  type OverviewSubagentStopTarget,
+  type SubagentShellTimingSource,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import {
@@ -133,26 +139,7 @@ export interface ThreadSubagentsPanelModel {
   readonly summary: ThreadSubagentsPanelSummary;
 }
 
-const VALID_SUBAGENT_STATUSES = new Set<string>([
-  "idle",
-  "pending",
-  "running",
-  "waiting",
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-]);
-
-export interface SubagentShellTimingSource {
-  readonly status: string;
-  readonly activityRunStatus?: string | null | undefined;
-  readonly activityRunStartedAt?: DateTime.Utc | null | undefined;
-  readonly latestRunRequestedAt?: DateTime.Utc | null | undefined;
-  readonly latestRunStartedAt?: DateTime.Utc | null | undefined;
-  readonly latestRunCompletedAt?: DateTime.Utc | null | undefined;
-  readonly updatedAt?: DateTime.Utc | null | undefined;
-}
+export type { SubagentShellTimingSource };
 
 export interface SubagentDisplayTiming {
   readonly status: OrchestrationV2TurnItemStatus;
@@ -167,31 +154,7 @@ export interface ResolvedSubagentDisplayState {
   readonly timing: SubagentDisplayTiming | null;
 }
 
-export type PanelSubagentStopTarget =
-  | {
-      readonly kind: "workflow";
-      readonly input: { readonly threadId: ThreadId; readonly subagentId: NodeId };
-    }
-  | {
-      readonly kind: "subagent";
-      readonly input: { readonly threadId: ThreadId; readonly subagentId: NodeId };
-    }
-  | {
-      readonly kind: "thread";
-      readonly input: { readonly threadId: ThreadId };
-    };
-
-function normalizeSubagentStatus(status: string | null | undefined): OrchestrationV2TurnItemStatus {
-  if (status === "preparing" || status === "starting" || status === "queued") return "pending";
-  if (status === "in_progress") return "running";
-  if (status === "blocked") return "waiting";
-  if (status === "error") return "failed";
-  if (status === "rolled_back") return "interrupted";
-  if (status !== null && status !== undefined && VALID_SUBAGENT_STATUSES.has(status)) {
-    return status as OrchestrationV2TurnItemStatus;
-  }
-  return "idle";
-}
+export type PanelSubagentStopTarget = OverviewSubagentStopTarget;
 
 export function toProjectedSubagentRecord(
   subagent: OrchestrationV2Subagent,
@@ -248,29 +211,17 @@ export function reconcileProjectedSubagent<
   childShell: SubagentShellTimingSource | null | undefined,
 ): Agent | null {
   if (!agent || !childShell || isOrchestrationV2WorkActive(agent.status)) return agent ?? null;
-  const liveStatus =
-    childShell.activityRunStatus ?? (childShell.status === "queued" ? "queued" : null);
-  const latestRunMs = Math.max(
-    dateTimeMillis(childShell.latestRunRequestedAt),
-    dateTimeMillis(childShell.latestRunStartedAt),
-  );
   const agentRefMs = parseIsoMillis(agent.completedAt ?? agent.updatedAt ?? agent.startedAt);
-  const newerRun = latestRunMs > 0 && latestRunMs > agentRefMs;
-  if (!liveStatus && !newerRun) return agent;
-  const status = normalizeSubagentStatus(liveStatus ?? childShell.status);
-  const startedAt = liveStatus ? childShell.activityRunStartedAt : childShell.latestRunStartedAt;
-  const completedAt = liveStatus ? null : childShell.latestRunCompletedAt;
-  const startedIso = startedAt ? DateTime.formatIso(startedAt) : null;
-  const completedIso = completedAt ? DateTime.formatIso(completedAt) : null;
+  const timing = resolveShellReconciledSubagentTiming(agentRefMs, childShell);
+  if (timing === null) return agent;
+  const startedIso = timing.startedAt ? DateTime.formatIso(timing.startedAt) : null;
+  const completedIso = timing.completedAt ? DateTime.formatIso(timing.completedAt) : null;
   return {
     ...agent,
-    status,
+    status: timing.status,
     startedAt: startedIso,
     completedAt: completedIso,
-    updatedAt:
-      completedIso ??
-      startedIso ??
-      (childShell.updatedAt ? DateTime.formatIso(childShell.updatedAt) : agent.updatedAt),
+    updatedAt: timing.updatedAt ? DateTime.formatIso(timing.updatedAt) : agent.updatedAt,
     progress: null,
     result: null,
     error: null,
@@ -335,31 +286,20 @@ export function resolvePanelSubagentStopTarget(input: {
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
 }): PanelSubagentStopTarget | null {
-  const { subagent, childThreadId, childThread, active, canOperate, canOperateWorkflow } = input;
-  if (subagent != null) {
-    const projectedTarget = resolveSubagentStopTarget(subagent);
-    if (projectedTarget !== null) {
-      if (projectedTarget.kind === "workflow") {
-        return canOperateWorkflow ? projectedTarget : null;
-      }
-      return canOperate ? projectedTarget : null;
-    }
-    // Unstoppable provider-native tasks must never fall back to interrupting a read-only thread.
-    if (subagent.origin === "provider_native") return null;
-  }
-  if (
-    canOperate &&
-    active &&
-    childThreadId !== null &&
-    childThread !== null &&
-    sideThreadKindOf(childThread) === "subagent"
-  ) {
-    return {
-      kind: "thread",
-      input: { threadId: childThreadId },
-    };
-  }
-  return null;
+  const target = resolveOverviewSubagentStopTarget({
+    subagent: input.subagent ?? null,
+    childThreadId: input.childThreadId,
+    childShell: input.childThread,
+    active: input.active,
+  });
+  if (target === null) return null;
+  return target.kind === "workflow"
+    ? input.canOperateWorkflow
+      ? target
+      : null
+    : input.canOperate
+      ? target
+      : null;
 }
 
 function dateTimeIso(value: DateTime.Utc | null | undefined): string | null {
@@ -652,18 +592,7 @@ export function buildThreadSubagentsPanelModel(input: {
       : { ...subagent, remoteChild };
     const remoteKey = `${remoteChild.environmentId}:${remoteChild.threadId}`;
     const existing = latestRemoteByKey.get(remoteKey);
-    if (existing === undefined) {
-      latestRemoteByKey.set(remoteKey, remote);
-      continue;
-    }
-    const existingActive = isOrchestrationV2WorkActive(existing.status);
-    const nextActive = isOrchestrationV2WorkActive(remote.status);
-    if (existingActive && !nextActive) continue;
-    if (
-      (!existingActive && nextActive) ||
-      dateTimeMillis(remote.startedAt ?? remote.updatedAt) >=
-        dateTimeMillis(existing.startedAt ?? existing.updatedAt)
-    ) {
+    if (existing === undefined || isPreferredRemoteSubagent(remote, existing)) {
       latestRemoteByKey.set(remoteKey, remote);
     }
   }
