@@ -162,7 +162,8 @@ export const make = Effect.gen(function* () {
             endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
           }
         : {}),
-      ...(config.kind === "http" && url && /^https?:$/.test(url.protocol)
+      // A query can select a different dataset or carry a key, so only a bare URL names a shared source.
+      ...(config.kind === "http" && url && /^https?:$/.test(url.protocol) && !url.search
         ? { endpoint: `${url.origin}${url.pathname.replace(/\/*$/, "")}` }
         : {}),
       checkedAt,
