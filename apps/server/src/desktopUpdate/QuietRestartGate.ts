@@ -143,6 +143,7 @@ export class QuietRestartGate extends Context.Service<
       request: DesktopQuietRestartProbeRequest,
     ) => Effect.Effect<QuietRestartProbeDecision>;
     readonly releaseLease: (requestId: string) => Effect.Effect<void>;
+    readonly commitBackendHandoff: (detached: boolean) => Effect.Effect<void>;
     readonly acquireRolloverFence: () => Effect.Effect<boolean>;
     readonly releaseRolloverFence: () => Effect.Effect<void>;
     readonly isDraining: Effect.Effect<boolean>;
@@ -167,6 +168,8 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
   const fence = admission ?? (yield* Admission.make());
   const { mutex, lease, inFlight, isDraining } = fence;
   const pendingBackendRolloverRef = yield* Ref.make(false);
+  const pendingUiOnlyProbeRef = yield* Ref.make<string | null>(null);
+  const backendHandoffCommittedRef = yield* Ref.make(false);
   const serverVersion = deps.serverVersion ?? packageJson.version;
   const serverProtocolVersion = deps.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION;
 
@@ -208,6 +211,8 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
 
         if (decision.admitted && decision.mode === "full") {
           yield* Ref.set(lease, request.requestId);
+          yield* Ref.set(pendingUiOnlyProbeRef, null);
+          yield* Ref.set(backendHandoffCommittedRef, false);
           yield* Ref.set(pendingBackendRolloverRef, false);
           yield* deps.publishUpdateMarker.pipe(
             Effect.catchCause((cause) =>
@@ -217,6 +222,7 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
             ),
           );
         } else if (decision.admitted && decision.mode === "ui-only") {
+          yield* Ref.set(pendingUiOnlyProbeRef, request.requestId);
           yield* Ref.set(pendingBackendRolloverRef, true);
         }
 
@@ -229,6 +235,35 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
     "desktopUpdate.quietRestartGate.releaseLease",
   )(function* (requestId) {
     yield* fence.releaseLease(requestId);
+    yield* mutex.withPermits(1)(
+      Effect.gen(function* () {
+        if ((yield* Ref.get(pendingUiOnlyProbeRef)) !== requestId) return;
+        yield* Ref.set(pendingUiOnlyProbeRef, null);
+        if (!(yield* Ref.get(backendHandoffCommittedRef))) {
+          // Leave any active rollover fence to holdRolloverFence/syncIdleMarker so the idle
+          // marker is withdrawn before admission reopens.
+          yield* Ref.set(pendingBackendRolloverRef, false);
+        }
+      }),
+    );
+  });
+
+  const commitBackendHandoff: QuietRestartGate["Service"]["commitBackendHandoff"] = Effect.fn(
+    "desktopUpdate.quietRestartGate.commitBackendHandoff",
+  )(function* (detached) {
+    yield* mutex.withPermits(1)(
+      Effect.gen(function* () {
+        if (detached) {
+          yield* Ref.set(backendHandoffCommittedRef, true);
+          return;
+        }
+        yield* Ref.set(backendHandoffCommittedRef, false);
+        yield* Ref.set(pendingUiOnlyProbeRef, null);
+        // Leave any active rollover fence to holdRolloverFence/syncIdleMarker so the idle
+        // marker is withdrawn before admission reopens.
+        yield* Ref.set(pendingBackendRolloverRef, false);
+      }),
+    );
   });
 
   const acquireRolloverFence: QuietRestartGate["Service"]["acquireRolloverFence"] = Effect.fn(
@@ -256,6 +291,7 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
   return QuietRestartGate.of({
     probe,
     releaseLease,
+    commitBackendHandoff,
     acquireRolloverFence,
     releaseRolloverFence,
     isDraining,
@@ -425,6 +461,7 @@ export const layer = Layer.effect(
           if (request.type === "quietRestartRelease") return gate.releaseLease(request.requestId);
           if (request.type === "quietRestartDetach") {
             return launcherWatch.setDetached(request.detached).pipe(
+              Effect.andThen(gate.commitBackendHandoff(request.detached)),
               Effect.andThen(
                 receiver.sendQuietRestartDetachResult({
                   requestId: request.requestId,
@@ -432,7 +469,12 @@ export const layer = Layer.effect(
                 }),
               ),
               Effect.catchCause((cause) =>
-                (request.detached ? launcherWatch.setDetached(false) : Effect.void).pipe(
+                (request.detached
+                  ? launcherWatch
+                      .setDetached(false)
+                      .pipe(Effect.andThen(gate.commitBackendHandoff(false)))
+                  : Effect.void
+                ).pipe(
                   Effect.andThen(
                     Effect.logWarning("Failed to handle quiet restart detach request", {
                       cause: String(cause),

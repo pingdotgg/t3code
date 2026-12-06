@@ -319,6 +319,123 @@ describe("QuietRestartGate", () => {
       }),
   );
 
+  it.effect(
+    "clears pendingBackendRollover and skips idle marker publishing when an uncommitted ui-only probe is released",
+    () =>
+      Effect.gen(function* () {
+        const busyRef = yield* Ref.make(true);
+        const gate = yield* makeWithDeps({
+          hasActiveRun: Ref.get(busyRef),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        });
+
+        const decision = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-abandoned-ui-only",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: true,
+        });
+        assert.equal(decision.admitted, true);
+        assert.equal(decision.mode, "ui-only");
+        assert.isTrue(yield* gate.pendingBackendRollover);
+
+        yield* gate.releaseLease("req-abandoned-ui-only");
+        assert.isFalse(yield* gate.pendingBackendRollover);
+
+        yield* Ref.set(busyRef, false);
+        const markerPublished = yield* Ref.make(false);
+        const sync = yield* makeIdleMarkerSync({
+          gate,
+          publishIdleMarker: Ref.set(markerPublished, true),
+          removeIdleMarker: Ref.set(markerPublished, false),
+        });
+
+        yield* sync(true);
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.isFalse(yield* gate.isDraining);
+      }),
+  );
+
+  it.effect("keeps pendingBackendRollover true after releasing a committed ui-only probe", () =>
+    Effect.gen(function* () {
+      const gate = yield* makeWithDeps({
+        hasActiveRun: Effect.succeed(true),
+        remoteClientCount: Effect.succeed(0),
+        hasRunningTerminalSubprocess: Effect.succeed(false),
+        publishUpdateMarker: Effect.void,
+      });
+
+      const decision = yield* gate.probe({
+        version: 1,
+        type: "quietRestartProbe",
+        requestId: "req-committed-ui-only",
+        targetVersion: "1.42.0",
+        targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+        allowUiOnlyDetach: true,
+      });
+      assert.equal(decision.mode, "ui-only");
+
+      yield* gate.commitBackendHandoff(true);
+      yield* gate.releaseLease("req-committed-ui-only");
+      assert.isTrue(yield* gate.pendingBackendRollover);
+    }),
+  );
+
+  it.effect("clears pendingBackendRollover when a committed backend handoff is disarmed", () =>
+    Effect.gen(function* () {
+      const gate = yield* makeWithDeps({
+        hasActiveRun: Effect.succeed(true),
+        remoteClientCount: Effect.succeed(0),
+        hasRunningTerminalSubprocess: Effect.succeed(false),
+        publishUpdateMarker: Effect.void,
+      });
+
+      const decision = yield* gate.probe({
+        version: 1,
+        type: "quietRestartProbe",
+        requestId: "req-rearmed-ui-only",
+        targetVersion: "1.42.0",
+        targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+        allowUiOnlyDetach: true,
+      });
+      assert.equal(decision.mode, "ui-only");
+
+      yield* gate.commitBackendHandoff(true);
+      yield* gate.commitBackendHandoff(false);
+      assert.isFalse(yield* gate.pendingBackendRollover);
+    }),
+  );
+
+  it.effect(
+    "keeps pendingBackendRollover true when releaseLease receives a different requestId",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* makeWithDeps({
+          hasActiveRun: Effect.succeed(true),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        });
+
+        const decision = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-current-ui-only",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: true,
+        });
+        assert.equal(decision.mode, "ui-only");
+
+        yield* gate.releaseLease("req-unrelated");
+        assert.isTrue(yield* gate.pendingBackendRollover);
+      }),
+  );
+
   it.effect("closes admission while the backend rollover fence is held", () =>
     Effect.gen(function* () {
       const admission = yield* Admission.make();
