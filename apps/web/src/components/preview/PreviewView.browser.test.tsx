@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   openPictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
   closePictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
   pickElement: vi.fn(),
+  annotateRequestListeners: new Set<(tabId: string) => void>(),
   addPreviewAnnotation: vi.fn(),
   addImage: vi.fn(),
   pictureInPicture: false,
@@ -79,6 +80,12 @@ vi.mock(import("./previewBridge"), async (original) => ({
     findInPage: vi.fn(async () => undefined),
     stopFindInPage: vi.fn(async () => undefined),
     onFindResult: vi.fn(() => () => undefined),
+    onAnnotateRequest: (listener: (tabId: string) => void) => {
+      mocks.annotateRequestListeners.add(listener);
+      return () => {
+        mocks.annotateRequestListeners.delete(listener);
+      };
+    },
   } as never,
 }));
 vi.mock(import("~/browserHistoryStore"), async (original) => ({
@@ -230,6 +237,7 @@ function setup() {
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
+  mocks.cancelPickElement.mockReset().mockResolvedValue(undefined);
   mocks.pictureInPicture = false;
   mocks.showEmptyState = false;
   mocks.idleServerTab = false;
@@ -365,6 +373,40 @@ describe("PreviewView", () => {
     await vi.waitFor(() => expect(onSendAnnotation).toHaveBeenCalledWith(sent, null));
     expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, sent);
     expect(mocks.addImage).not.toHaveBeenCalled();
+  });
+
+  it("toggles annotation from a desktop context-menu request for its own tab only", async () => {
+    setup();
+    let settlePick: ((value: null) => void) | undefined;
+    mocks.pickElement.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          settlePick = resolve;
+        }),
+    );
+    mocks.cancelPickElement.mockImplementation(async () => {
+      settlePick?.(null);
+      return undefined;
+    });
+    await using _screen = await render(view());
+    const request = (tabId: string) =>
+      act(() => {
+        mocks.annotateRequestListeners.forEach((listener) => listener(tabId));
+      });
+
+    await request("another-tab");
+    expect(mocks.pickElement).not.toHaveBeenCalled();
+
+    await request(TEST_RUNTIME_TAB_ID);
+    await vi.waitFor(() =>
+      expect(mocks.pickElement).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, expect.anything()),
+    );
+    await expect.element(page.getByRole("button", { name: "Cancel annotation" })).toBeVisible();
+
+    await request(TEST_RUNTIME_TAB_ID);
+    expect(mocks.cancelPickElement).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID);
+    await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
+    expect(mocks.pickElement).toHaveBeenCalledTimes(1);
   });
 
   it("lets the pointer reach a local server card above an idle server-rendered tab", async () => {

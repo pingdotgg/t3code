@@ -973,10 +973,15 @@ export function PreviewView({
       }
     },
   );
+  const onAnnotateRequest = useEffectEvent((requestedTabId: string) => {
+    if (requestedTabId !== runtimeTabId) return;
+    if (pickActiveRef.current || (!isServerTab && !isUnreachable)) handlePickElement();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview and desktop menu actions while the view is visible
   useEffect(() => {
     if (!visible) return;
     const unsubscribeAction = subscribePreviewAction((action) => onPreviewAction(action));
+    const unsubscribeAnnotate = previewBridge?.onAnnotateRequest(onAnnotateRequest);
     // A focused page swallows its own keydowns, so the desktop forwards these
     // shortcuts from the guest as menu actions instead.
     const unsubscribeMenu = window.desktopBridge?.onMenuAction((action) => {
@@ -988,6 +993,7 @@ export function PreviewView({
     });
     return () => {
       unsubscribeAction();
+      unsubscribeAnnotate?.();
       unsubscribeMenu?.();
     };
   }, [visible]);

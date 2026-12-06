@@ -31,6 +31,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   MENU_ACTION_CHANNEL,
+  PREVIEW_ANNOTATE_REQUEST_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
@@ -681,18 +682,6 @@ export const make = Effect.gen(function* () {
 
         const menuTemplate: Electron.MenuItemConstructorOptions[] = [];
 
-        if (isBrowserContents) {
-          menuTemplate.push(
-            {
-              label: m(msg("Reload")),
-              click: () => {
-                if (!contents.isDestroyed()) contents.reload();
-              },
-            },
-            { type: "separator" },
-          );
-        }
-
         if (params.misspelledWord) {
           for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
             menuTemplate.push({
@@ -772,10 +761,34 @@ export const make = Effect.gen(function* () {
         );
 
         void runPromise(
-          electronMenu.popupTemplate({
-            window: ownerWindow,
-            template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
+          Effect.gen(function* () {
+            const browserItems: Electron.MenuItemConstructorOptions[] = [];
+            if (isBrowserContents) {
+              browserItems.push({
+                label: m(msg("Reload")),
+                click: () => {
+                  if (!contents.isDestroyed()) contents.reload();
+                },
+              });
+              const annotation = yield* previewManager.annotationTarget(contents.id);
+              if (annotation) {
+                browserItems.push({
+                  label: annotation.annotating ? m(msg("Cancel Annotation")) : m(msg("Annotate")),
+                  click: () => {
+                    const host = ownerWindow.webContents;
+                    if (!host.isDestroyed()) {
+                      host.send(PREVIEW_ANNOTATE_REQUEST_CHANNEL, annotation.tabId);
+                    }
+                  },
+                });
+              }
+              browserItems.push({ type: "separator" });
+            }
+            yield* electronMenu.popupTemplate({
+              window: ownerWindow,
+              template: [...browserItems, ...menuTemplate],
+              ...(params.frame ? { frame: params.frame } : {}),
+            });
           }),
         );
       });

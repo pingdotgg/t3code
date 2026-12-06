@@ -571,5 +571,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
+    onAnnotateRequest: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, tabId: unknown) => {
+        if (typeof tabId !== "string") return;
+        listener(tabId);
+      };
+      ipcRenderer.on(IpcChannels.PREVIEW_ANNOTATE_REQUEST_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.PREVIEW_ANNOTATE_REQUEST_CHANNEL, wrappedListener);
+    },
   },
 } satisfies DesktopBridge);

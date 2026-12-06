@@ -69,12 +69,12 @@ const environmentInput = {
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
-function makeFakeBrowserWindow() {
+function makeFakeBrowserWindow(webContentsId = 1) {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
   const webContents = {
-    id: 1,
+    id: webContentsId,
     session: {
       setPermissionRequestHandler: vi.fn(),
       webRequest: {
@@ -253,6 +253,9 @@ function layerTest(input: {
   readonly onCopyText?: (text: string) => Effect.Effect<void>;
   readonly onPopupTemplate?: (input: ElectronMenu.ElectronMenuTemplateInput) => Effect.Effect<void>;
   readonly previewZoomReapplies?: number[];
+  readonly previewAnnotationTarget?: (
+    webContentsId: number,
+  ) => { readonly tabId: string; readonly annotating: boolean } | null;
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
@@ -378,6 +381,8 @@ function layerTest(input: {
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
           prepareWebview: () => Effect.void,
+          annotationTarget: (webContentsId) =>
+            Effect.sync(() => input.previewAnnotationTarget?.(webContentsId) ?? null),
           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
           reapplyZoom: () =>
@@ -961,6 +966,80 @@ describe("DesktopWindow", () => {
             createCount,
             mainWindow,
             onPopupTemplate: (menu) => Queue.offer(menus, menu).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("toggles annotation for the preview tab whose page was right-clicked", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const guest = makeFakeBrowserWindow(7);
+      const popup = makeFakeBrowserWindow(8);
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const menus = yield* Queue.unbounded<ElectronMenu.ElectronMenuTemplateInput>();
+      let annotating = false;
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const attach = main.webContentsListeners.get("did-attach-webview");
+        if (!attach) return yield* Effect.die("did-attach-webview listener was not registered");
+        attach({}, guest.window.webContents);
+        const openPopup = guest.webContentsListeners.get("did-create-window");
+        if (!openPopup) return yield* Effect.die("did-create-window listener was not registered");
+        openPopup(popup.window);
+
+        const openMenu = Effect.fnUntraced(function* (
+          page: ReturnType<typeof makeFakeBrowserWindow>,
+        ) {
+          const contextMenu = page.webContentsListeners.get("context-menu");
+          if (!contextMenu) return yield* Effect.die("context-menu listener was not registered");
+          contextMenu(
+            { preventDefault: vi.fn() },
+            {
+              misspelledWord: "",
+              linkURL: "",
+              mediaType: "none",
+              editFlags: { canCut: false, canCopy: true, canPaste: false, canSelectAll: true },
+            },
+          );
+          return (yield* Queue.take(menus)).template;
+        });
+
+        const labels = (template: ReadonlyArray<Electron.MenuItemConstructorOptions>) =>
+          template.filter((item) => item.label && !item.role).map((item) => item.label);
+        assert.deepEqual(labels(yield* openMenu(main)), []);
+        assert.deepEqual(labels(yield* openMenu(popup)), ["Reload"]);
+
+        const idle = yield* openMenu(guest);
+        assert.deepEqual(labels(idle), ["Reload", "Annotate"]);
+        idle
+          .find((item) => item.label === "Annotate")
+          ?.click?.({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
+        assert.deepEqual(main.send.mock.calls, [["desktop:preview-annotate-request", "tab-7"]]);
+
+        annotating = true;
+        const active = yield* openMenu(guest);
+        assert.deepEqual(labels(active), ["Reload", "Cancel Annotation"]);
+        main.send.mockClear();
+        vi.mocked(main.window.webContents.isDestroyed).mockReturnValue(true);
+        active
+          .find((item) => item.label === "Cancel Annotation")
+          ?.click?.({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
+        assert.equal(main.send.mock.calls.length, 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: main.window,
+            createCount,
+            mainWindow,
+            onPopupTemplate: (menu) => Queue.offer(menus, menu).pipe(Effect.asVoid),
+            previewAnnotationTarget: (webContentsId) =>
+              webContentsId === 7 ? { tabId: "tab-7", annotating } : null,
           }),
         ),
       );

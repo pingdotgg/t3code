@@ -1169,6 +1169,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (session) yield* session.cancel;
   });
 
+  const annotationTarget = Effect.fn("PreviewManager.annotationTarget")(function* (
+    webContentsId: number,
+  ) {
+    const tabId = yield* tabIdForWebContents(webContentsId);
+    if (tabId === null) return null;
+    const annotating = (yield* Ref.get(pickSessionsRef)).has(tabId);
+    return { tabId, annotating };
+  });
+
   const detachListeners = Effect.fn("PreviewManager.detachListeners")(function* (
     webContentsId: number,
   ) {
@@ -3775,6 +3784,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     saveRecording,
     setAnnotationTheme,
     setAnnotationSendEnabled,
+    annotationTarget,
     setAudioMuted,
     setShown,
     setCaptureDrawn,
@@ -4022,6 +4032,9 @@ export class PreviewManager extends Context.Service<
       state: DesktopPreviewAnnotationVoiceState,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly cancelPickElement: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly annotationTarget: (
+      webContentsId: number,
+    ) => Effect.Effect<{ readonly tabId: string; readonly annotating: boolean } | null>;
     readonly captureScreenshot: (
       tabId: string,
     ) => Effect.Effect<DesktopPreviewScreenshotArtifact, PreviewManagerError>;
@@ -4191,6 +4204,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     pickElement: operations.pickElement,
     updateAnnotationVoice: operations.updateAnnotationVoice,
     cancelPickElement: operations.cancelPickElement,
+    annotationTarget: operations.annotationTarget,
     captureScreenshot: operations.captureScreenshot,
     revealArtifact: operations.revealArtifact,
     copyArtifactToClipboard: operations.copyArtifactToClipboard,
