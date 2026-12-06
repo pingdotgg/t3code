@@ -1038,6 +1038,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return yield* probeWebServers(listeners, configuredUrls);
   });
 
+  const clearOwnerCaches = Effect.gen(function* () {
+    yield* Ref.set(socketOwnersRef, new Map());
+    yield* Ref.set(socketOwnerMissesRef, new Map());
+    const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
+    if ([...threads.values()].some((listener) => listener !== null)) agentScanPending = true;
+  });
+
   const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
     "PortDiscovery.hasAgentServerForThreads",
   )(function* (threadIds) {
@@ -1046,14 +1053,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       Effect.gen(function* () {
         const state = yield* Ref.get(stateRef);
         const terminalOwners = terminalOwnersOf(state);
-        // Lifecycle checks re-read ownership even when retained so a PID reused between polls
-        // cannot pin a session indefinitely to an old thread.
-        yield* Ref.set(socketOwnersRef, new Map());
-        yield* Ref.set(socketOwnerMissesRef, new Map());
-        const priorThreads = yield* Ref.getAndSet(agentThreadsRef, new Map());
-        if ([...priorThreads.values()].some((listener) => listener !== null)) {
-          agentScanPending = true;
-        }
+        // Re-read ownership even while retained: a PID reused between polls must not pin a session.
+        yield* clearOwnerCaches;
         // Inspect per-PID owners before presentation port deduplication so two listeners sharing
         // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
         const { owners } = yield* scanUnixListeners((pids) =>
@@ -1066,13 +1067,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {
+            // Unretained caches are not polled, so leave nothing for the next check to trust.
             if ((yield* Ref.get(stateRef)).retainCount !== 0) return;
-            yield* Ref.set(socketOwnersRef, new Map());
-            yield* Ref.set(socketOwnerMissesRef, new Map());
-            const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
-            if ([...threads.values()].some((listener) => listener !== null)) {
-              agentScanPending = true;
-            }
+            yield* clearOwnerCaches;
           }),
         ),
       ),
@@ -1146,14 +1143,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return [retainCount === 0, { ...state, retainCount }];
     });
     if (!idle) return;
-    yield* scanSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        yield* Ref.set(socketOwnersRef, new Map());
-        yield* Ref.set(socketOwnerMissesRef, new Map());
-        const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
-        if ([...threads.values()].some((threadId) => threadId !== null)) agentScanPending = true;
-      }),
-    );
+    yield* scanSemaphore.withPermits(1)(clearOwnerCaches);
   });
 
   const retain: PortDiscovery["Service"]["retain"] = Effect.acquireRelease(

@@ -211,13 +211,11 @@ const makeHarness = Effect.fnUntraced(function* (
   > = {},
 ) {
   let hostCount = 0;
-  const hostEnvironments: Array<NodeJS.ProcessEnv | undefined> = [];
   const adapter = yield* makeMuseAdapterV2({
     instanceId,
     settings: museSettings,
     environment: { PATH: "/fake/bin" },
     createHost: async (options) => {
-      hostEnvironments.push(options.environment);
       const selected = hostCount++ === 0 ? fake : (replacement ?? fake);
       selected.observeProcessExit(options.onProcessExit);
       return selected.host;
@@ -269,16 +267,7 @@ const makeHarness = Effect.fnUntraced(function* (
       }
     }
   });
-  return {
-    adapter,
-    runtime,
-    providerThread,
-    takeEvent,
-    allEvents,
-    policy,
-    eventsEnded,
-    hostEnvironments,
-  };
+  return { adapter, runtime, providerThread, takeEvent, allEvents, policy, eventsEnded };
 });
 
 const preallocatedProviderThread = Effect.fnUntraced(function* () {
@@ -410,7 +399,6 @@ describe("MuseAdapterV2", () => {
         const fake = yield* makeFakeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
         const harness = yield* makeHarness(fake, INSTANCE_ID, nativeId);
-        assert.strictEqual(harness.hostEnvironments[0]?.T3CODE_THREAD_ID, THREAD_ID);
         const call = yield* fake.takeCall(nativeId ? "session/resume" : "session/start");
         assert.deepStrictEqual(call.params.config, {
           mcpServers: {

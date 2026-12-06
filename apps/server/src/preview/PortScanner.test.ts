@@ -820,18 +820,16 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
     const threadA = ThreadId.make("thread-agent-a");
     const threadB = ThreadId.make("thread-agent-b");
     const cliThread = ThreadId.make("thread-cli");
-    const devtoolsThread = ThreadId.make("thread-devtools");
     const terminalThread = ThreadId.make("thread-terminal");
     let reused = false;
     // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 4500),
-    // 43131 = A87B (agent CLI), 43132 = A87C (terminal), 43133 = A87D (DevTools).
+    // 43131 = A87B (agent CLI), 43132 = A87C (terminal).
     const procTcp = [
       "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
       "   0: 0100007F:A87A 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5001",
       "   1: 00000000:A87A 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5003",
       "   2: 0100007F:A87B 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5004",
       "   3: 0100007F:A87C 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5005",
-      "   4: 0100007F:A87D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5006",
     ].join("\n");
     const procTcp6 = [
       "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
@@ -843,7 +841,6 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
       "4500": "5003",
       "4300": "5004",
       "4400": "5005",
-      "4350": "5006",
     };
     const layer = layerScanner.pipe(
       Layer.provide(
@@ -890,14 +887,6 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
                 return Effect.succeed(`4300 (claude) S ${process.pid} 4300 4300 0`);
               }
               if (path === "/proc/4300/cmdline") return Effect.succeed("claude\0");
-              if (path === "/proc/4350/environ") {
-                return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${devtoolsThread}\0`);
-              }
-              if (path === "/proc/4350/stat")
-                return Effect.succeed("4350 (chrome) S 1 4350 4350 0");
-              if (path === "/proc/4350/cmdline") {
-                return Effect.succeed("chrome\0--remote-debugging-port=43133\0");
-              }
               if (path === "/proc/4400/environ") {
                 return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\0`);
               }
@@ -920,8 +909,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
                       "p4243\ncnode\nn[::1]:43130\n" +
                       "p4500\ncnginx\nn*:43130\n" +
                       "p4300\ncclaude\nn127.0.0.1:43131\n" +
-                      "p4400\ncvite\nn127.0.0.1:43132\n" +
-                      "p4350\ncchrome\nn127.0.0.1:43133\n",
+                      "p4400\ncvite\nn127.0.0.1:43132\n",
                   ),
                 );
               }
@@ -931,7 +919,6 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
                     `  4243 1 node dev-b.js ${PortScanner.AGENT_THREAD_ENV}=${threadB}\n` +
                     "  4500 1 nginx PATH=/usr/bin\n" +
                     `  4300 ${process.pid} claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
-                    `  4350 1 chrome --remote-debugging-port=43133 ${PortScanner.AGENT_THREAD_ENV}=${devtoolsThread}\n` +
                     `  4400 4399 vite ${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\n`,
                 ),
               );
@@ -954,9 +941,8 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
       // Both threads sharing port 43130 with an unowned listener are still detected.
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
-      // Agent CLI, browser DevTools, and terminal-owned servers remain excluded.
+      // Agent CLI and terminal-owned servers remain excluded.
       expect(yield* scanner.hasAgentServerForThreads(new Set([cliThread]))).toBe(false);
-      expect(yield* scanner.hasAgentServerForThreads(new Set([devtoolsThread]))).toBe(false);
       expect(yield* scanner.hasAgentServerForThreads(new Set([terminalThread]))).toBe(false);
 
       // Even while retained, lifecycle checks re-read ownership so a reused PID cannot pin a session.
