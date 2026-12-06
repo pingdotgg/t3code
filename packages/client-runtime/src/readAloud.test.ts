@@ -50,6 +50,42 @@ it("stops obsolete requests before they can play and owns only the newest messag
   expect(stop).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the newest reply playing when an older reply's math finishes loading", async () => {
+  const math = deferred<(tex: string) => string>();
+  const started = deferred<void>();
+  const heard: string[] = [];
+  const controller = createReadAloudController(
+    async (text) => {
+      const finished = deferred<void>();
+      return {
+        play: async () => {
+          heard.push(text);
+          if (text === "Second reply.") started.resolve();
+          else finished.resolve();
+        },
+        pause: () => {},
+        stop: () => finished.resolve(),
+        finished: finished.promise,
+      };
+    },
+    undefined,
+    (markdown) => (markdown.includes("$x$") ? math.promise : undefined),
+  );
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const first = controller.start("1", "First formula: $x$.", settings);
+  const second = controller.start("2", "Second reply.", settings);
+  await started.promise;
+  try {
+    math.resolve((tex) => tex);
+    await first;
+    expect(controller.getSnapshot()).toMatchObject({ id: "2", status: "playing" });
+    expect(heard).toEqual(["Second reply."]);
+  } finally {
+    controller.stop();
+    await Promise.all([first, second]);
+  }
+});
+
 it("pauses without recursive audio-focus callbacks and ignores failures after cancellation", async () => {
   const started = deferred<void>();
   const finished = deferred<void>();
