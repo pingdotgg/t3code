@@ -308,11 +308,12 @@
 "Copy line" = "Kopiera rad";
 "Copy link" = "Kopiera länk";
 "Copy message" = "Kopiera meddelande";
-"Copy not confirmed. Check the folder before trying again." = "Det gick inte att bekräfta att kopian skapades. Kontrollera mappen innan du försöker igen.";
+"Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "Det gick inte att bekräfta att kopian skapades. Kontrollera mappen innan du försöker igen. Du kan också välja ”Spara i Filer”.";
 "Copy Path" = "Kopiera sökväg";
 "Copy path" = "Kopiera sökväg";
 "Copy plan" = "Kopiera plan";
 "Copy request for admin" = "Kopiera begäran till administratören";
+"Copy saved: %@" = "Kopia sparad: %@";
 "Copy Screen" = "Kopiera skärmen";
 "Copy selection" = "Kopiera markering";
 "Copy thread link" = "Kopiera trådlänk";
@@ -1106,6 +1107,7 @@
 "Save current view…" = "Spara aktuell vy…";
 "Save damaged file to Files" = "Spara skadad fil i Filer";
 "Save draft" = "Spara utkast";
+"Save Draft as a Copy…" = "Spara en kopia av utkastet…";
 "Save earlier damaged backup %lld to Files" = "Spara tidigare kopia %lld av den skadade filen i Filer";
 "Save earlier text backup %lld to Files" = "Spara tidigare textkopia %lld i Filer";
 "Save files from %@?" = "Spara filer från %@?";
@@ -1530,6 +1532,7 @@
 "Usage access" = "Användningsåtkomst";
 "Usage access required" = "Åtkomst till användningsdata krävs";
 "Usage limit reached" = "Användningsgränsen har nåtts";
+"Use %@" = "Använd %@";
 "Use %@." = "Använd %@";
 "Use /compact in an existing thread without attachments." = "Använd /compact utan bilagor i en befintlig tråd.";
 "Use 80 characters or fewer." = "Använd högst 80 tecken.";

@@ -38,6 +38,7 @@ final class ChatController: UIViewController {
     private let banner = UIButton(type: .system)
     private let queue = UIButton(type: .system)
     private let start = UIButton(type: .system)
+    private let missingProject = UILabel()
     private let empty = UILabel()
     private lazy var heading = UIButton(type: .system)
     weak var git: GitViewController?
@@ -79,7 +80,7 @@ final class ChatController: UIViewController {
     ) { [weak self] _ in self?.workspace?.showThreadList() })
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
-    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, start, fileRecovery, composer.view])
+    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, start, missingProject, fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
@@ -166,6 +167,13 @@ final class ChatController: UIViewController {
             height.isActive = true
         }
         start.addAction(UIAction { [weak self] _ in self?.chooseWorkspace() }, for: .touchUpInside)
+        missingProject.text = String(localized: "Project unavailable. Copy your draft to another project.")
+        missingProject.font = .preferredFont(forTextStyle: .subheadline)
+        missingProject.adjustsFontForContentSizeCategory = true
+        missingProject.numberOfLines = 0
+        missingProject.textAlignment = .center
+        missingProject.textColor = .systemOrange
+        missingProject.isHidden = true
         guest.addAction(UIAction { [weak self] _ in self?.shareThread() }, for: .touchUpInside)
         controls.axis = .vertical
         controls.translatesAutoresizingMaskIntoConstraints = false
@@ -725,21 +733,23 @@ final class ChatController: UIViewController {
         composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
                         canSend: canCompose && canOperate && thread?.archivedAt == nil &&
                             (thread == nil ? workspace?.catalogReady == true : detail != nil),
+                        catalogReady: workspace?.catalogReady == true,
                         supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)
         updateWorkspaceTitle()
     }
 
     private func updateWorkspaceTitle() {
         fileRecovery.update()
-        let missing = workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
-        start.isHidden = thread != nil || !canWrite || (!missing && project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot))
+        let newDraft = thread == nil && canWrite
+        let missing = newDraft && workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
+        missingProject.isHidden = !missing
+        start.isHidden = !newDraft || missing || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
         guard !start.isHidden else { return }
         start.isEnabled = canOperate
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
         var config = UIButton.Configuration.plain()
-        config.title = missing ? String(localized: "Project unavailable. Copy your draft to another project.")
-            : selectedWorkspace.map(NewWorkspacePicker.title(for:)) ?? (useWorktree ? String(localized: "New worktree") : String(localized: "Current checkout"))
-        config.image = missing ? nil : UIImage(named: "t3-git-branch")
+        config.title = selectedWorkspace.map(NewWorkspacePicker.title(for:)) ?? (useWorktree ? String(localized: "New worktree") : String(localized: "Current checkout"))
+        config.image = UIImage(named: "t3-git-branch")
         config.imagePadding = 6
         config.baseForegroundColor = .secondaryLabel
         start.configuration = config

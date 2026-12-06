@@ -308,11 +308,12 @@
 "Copy line" = "复制行";
 "Copy link" = "复制链接";
 "Copy message" = "复制消息";
-"Copy not confirmed. Check the folder before trying again." = "无法确认是否已创建副本。请先检查文件夹，再重试。";
+"Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "无法确认是否已创建副本。请先检查文件夹，再重试。也可以将副本保存到“文件”中。";
 "Copy Path" = "复制路径";
 "Copy path" = "复制路径";
 "Copy plan" = "复制计划";
 "Copy request for admin" = "复制给管理员的申请";
+"Copy saved: %@" = "已保存副本：%@";
 "Copy Screen" = "复制屏幕";
 "Copy selection" = "复制所选内容";
 "Copy thread link" = "复制会话链接";
@@ -1106,6 +1107,7 @@
 "Save current view…" = "保存当前视图…";
 "Save damaged file to Files" = "将损坏的文件保存到“文件”";
 "Save draft" = "保存草稿";
+"Save Draft as a Copy…" = "保存草稿副本…";
 "Save earlier damaged backup %lld to Files" = "将损坏文件的较早备份 %lld 保存到“文件”";
 "Save earlier text backup %lld to Files" = "将较早的文本备份 %lld 保存到“文件”";
 "Save files from %@?" = "保存来自 %@ 的文件？";
@@ -1530,6 +1532,7 @@
 "Usage access" = "用量访问";
 "Usage access required" = "需要用量访问权限";
 "Usage limit reached" = "已达到用量上限";
+"Use %@" = "使用 %@";
 "Use %@." = "使用 %@";
 "Use /compact in an existing thread without attachments." = "请在已有会话中使用 /compact，不要添加附件。";
 "Use 80 characters or fewer." = "请勿超过 80 个字符。";

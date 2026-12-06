@@ -55,8 +55,7 @@ final class SourceKeys: UIScrollView {
             button.addAction(action(run), for: .primaryActionTriggered)
         }
         symbol(String(localized: "Thread"), "t3-message-square", button: thread) { editor in
-            guard let pane = editor.file?.threadPane, editor.resignFirstResponder() else { return }
-            pane.showThread()
+            editor.file?.switchToChat()
         }
         thread.accessibilityIdentifier = "file.thread"
         symbol(nil, "arrow.uturn.backward", button: undo) { $0.file?.undoEdit() }

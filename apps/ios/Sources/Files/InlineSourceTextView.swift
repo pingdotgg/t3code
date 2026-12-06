@@ -251,12 +251,17 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         defer { undo?.enableUndoRegistration() }
         let storage = textStorage
         storage.beginEditing()
-        styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in
-            var current = NSRange()
-            let old = storage.attributes(at: range.location, effectiveRange: &current)
-            if NSMaxRange(current) < NSMaxRange(range) || !(old as NSDictionary).isEqual(to: attributes) {
-                storage.setAttributes(attributes, range: range)
+        // Keep the dictionaries in Core Foundation. Bridging every token to Swift stalls typing in long files.
+        var offset = 0
+        while offset < styled.length {
+            var range = CFRange(), current = CFRange()
+            let desired = CFAttributedStringGetAttributes(styled, offset, &range)
+            let existing = CFAttributedStringGetAttributes(storage, offset, &current)
+            let end = range.location + range.length
+            if current.location + current.length < end || !CFEqual(existing, desired) {
+                CFAttributedStringSetAttributes(storage, range, desired, true)
             }
+            offset = end
         }
         storage.endEditing()
     }

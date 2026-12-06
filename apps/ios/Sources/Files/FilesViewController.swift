@@ -94,6 +94,18 @@ struct WorkspaceFiles {
 }
 
 final class FilesViewController: UITableViewController, UISearchBarDelegate {
+    private static let created = Notification.Name("FilesViewController.created")
+
+    static func didCreateFile(in files: WorkspaceFiles, directory: String) {
+        NotificationCenter.default.post(name: created, object: files, userInfo: ["directory": directory])
+    }
+
+    @objc private func fileCreated(_ note: Notification) {
+        guard let source = note.object as? WorkspaceFiles, source.rpc === files.rpc, source.cwd == files.cwd,
+              search.text?.isEmpty == false || note.userInfo?["directory"] as? String == directory else { return }
+        refresh()
+    }
+
     private let files: WorkspaceFiles
     private let directory: String
     private let search = UISearchBar()
@@ -143,6 +155,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
                 NotificationCenter.default.addObserver(self, selector: #selector(loadEdits), name: name, object: nil)
             }
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(fileCreated(_:)), name: Self.created, object: nil)
         search.searchBarStyle = .minimal
         search.placeholder = String(localized: "Search workspace")
         search.autocapitalizationType = .none

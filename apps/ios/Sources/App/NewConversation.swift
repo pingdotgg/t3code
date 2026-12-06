@@ -5,6 +5,10 @@ private struct ScratchUnavailable: LocalizedError {
 }
 
 extension Project {
+    func allowsDraft(offline: Bool, scratchRoot: String?) -> Bool {
+        raw["archivedAt"] == .null && (!offline || !isScratch(root: scratchRoot))
+    }
+
     func isScratch(root: String?) -> Bool {
         if raw["isScratch"] == true { return true }
         guard let root, !root.isEmpty, !workspaceRoot.isEmpty else { return false }
@@ -167,9 +171,11 @@ struct SidebarDraft: Equatable, Sendable {
         } else { return nil }
         let message = draft.hasContent ? draft.message : draft.pendingSend?.message ?? draft.message
         let text = message.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = text.isEmpty ? message.attachments.first?.name ?? String(localized: "Draft") : text
+        let checkout = draft.workspace.map(NewWorkspacePicker.title(for:))
+        let fallback = message.attachments.first?.name ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
+        let title = text.isEmpty ? fallback : text
         return Self(preview: SidebarDraft(id: id, target: target, title: title,
-                                          checkout: draft.workspace.map(NewWorkspacePicker.title(for:))), draft: draft)
+                                          checkout: checkout == title ? nil : checkout), draft: draft)
     }
 
     func canDiscard(open: Set<String>) -> Bool {
@@ -228,9 +234,14 @@ extension WorkspaceController {
         ComposerViewController.openDraftIDs.union(openChats.map(\.draftID))
     }
 
+    func draftProject(_ id: String) -> Project? {
+        guard sidebar.canDraft, let project = project(id),
+              project.allowsDraft(offline: !sidebar.canWrite, scratchRoot: sidebar.scratchWorkspaceRoot) else { return nil }
+        return project
+    }
+
     func startFreshDraft(_ selected: Project, checkout: JSON? = nil) {
-        guard sidebar.canDraft, checkout == nil || canOperate,
-              let project = project(selected.id), project.raw["archivedAt"] == .null else { return }
+        guard checkout == nil || canOperate, let project = draftProject(selected.id) else { return }
         openFreshDraft(project, checkout: checkout)
     }
 

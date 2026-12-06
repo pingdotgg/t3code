@@ -31,7 +31,7 @@ extension WorkspaceController {
         let hasThread = chat?.threadID != nil
         return WorkspaceAction.allCases.filter { action in
             switch action {
-            case .newThread: return inbox != nil || canOperate
+            case .newThread: return inbox != nil || sidebar.canDraft
             case .newProject: return canOperate
             case .triage: return canOperate && catalog?.supportsTriage == true
             case .find, .messages, .copyLink: return hasThread
@@ -115,12 +115,11 @@ extension WorkspaceController {
             let open: (WorkspaceController) -> Void = { machine in
                 switch target {
                 case .project(let id):
-                    guard machine.canOperate,
-                          let project = machine.project(id), project.raw["archivedAt"] == .null else { machine.reportFailure(WorkspaceError.unavailable); return }
+                    guard let project = machine.draftProject(id) else { machine.reportFailure(WorkspaceError.unavailable); return }
                     machine.startFreshDraft(project)
-                case .thread(let id): machine.openThread(id)
+                case .thread(let id): machine.openThread(ThreadDestination(id: id), fromList: true)
                 case .message(let thread, let query):
-                    machine.openThread(ThreadDestination(id: thread.id, search: (query, thread.searchMessageID)))
+                    machine.openThread(ThreadDestination(id: thread.id, search: (query, thread.searchMessageID)), fromList: true)
                 case .machine, .action: break
                 }
             }
@@ -164,8 +163,8 @@ extension WorkspaceController {
               availableActions(for: chat).contains(action) else { return }
         switch action {
         case .newThread:
-            if inbox != nil { sessions?.compose() }
-            else if let project = chat?.project { startFreshDraft(project) } else { sidebar.newThread() }
+            if inbox == nil, let chat, let project = draftProject(chat.project.id) { startFreshDraft(project) }
+            else { composeFromList() }
         case .newProject: newProject()
         case .search:
             showThreadList()
@@ -285,7 +284,7 @@ extension WorkspaceController {
         openThread(ThreadDestination(id: id, alternate: alternate, text: text, linked: linked), environmentID: environmentID)
     }
 
-    func openThread(_ destination: ThreadDestination, environmentID: String? = nil) {
+    func openThread(_ destination: ThreadDestination, environmentID: String? = nil, fromList: Bool = false) {
         cancelOpening()
         skipRestoration()
         if let environmentID, environmentID != environment.id {
@@ -304,9 +303,12 @@ extension WorkspaceController {
             return
         }
         let id = destination.id
-        let local = snapshot.threads.first(where: { $0.id == id }) ??
-            destination.alternate.flatMap { other in snapshot.threads.first { $0.id == other } }
-        if !receivedShell || (snapshot.isCached && !sidebar.canOpenCachedThread(local?.id ?? id, in: snapshot)) {
+        let shell = fromList ? sidebar.displayedShell : snapshot
+        let local = shell.threads.first(where: { $0.id == id }) ??
+            destination.alternate.flatMap { other in shell.threads.first { $0.id == other } }
+        if fromList {
+            guard receivedShell, !shell.isCached || local != nil else { return }
+        } else if !receivedShell || (shell.isCached && !sidebar.canOpenCachedThread(local?.id ?? id, in: shell)) {
             pendingThread = destination
             return
         }
@@ -317,6 +319,11 @@ extension WorkspaceController {
                 else { target = try await data.lookupThread(id) }
                 guard let self, !Task.isCancelled else { return }
                 opening = nil
+                if fromList {
+                    let current = sidebar.displayedShell
+                    guard !current.isCached || sidebar.canOpenCachedThread(target.id, in: current),
+                          !sidebar.visibleThreads([target]).isEmpty else { return }
+                }
                 guard project(target.projectId) != nil else { throw WorkspaceError.unavailable }
                 guard let opened = open(target, linked: destination.linked) else { return }
                 if let text = destination.text { prefill(text, in: opened) }
@@ -328,15 +335,12 @@ extension WorkspaceController {
     func follow(_ route: WorkspaceRoute) {
         switch route {
         case .compose:
-            if inbox != nil { sessions?.compose(); return }
             cancelOpening()
             skipRestoration()
-            if !shellReady || (catalog == nil && !sidebar.tagSettingsUnavailable) { pendingCompose = true }
-            else if canWrite {
-                if let project = chat?.project { startFreshDraft(project) }
-                else { sidebar.newThread() }
-            }
-            else { reportFailure(WorkspaceError.readOnly) }
+            if inbox != nil { sessions?.compose() }
+            else if !sidebar.canDraft { reportFailure(WorkspaceError.readOnly) }
+            else if !receivedShell && sidebar.drafts.isEmpty { pendingCompose = true }
+            else { run(.newThread) }
         case .sharedItem(let id): showSharedItems(start: id)
         case .recent(let host, let id): openThread(id, environmentID: host)
         case .thread(let id): openThread(id)

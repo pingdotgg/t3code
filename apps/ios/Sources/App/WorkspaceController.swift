@@ -73,6 +73,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func resumeTool() {
+        ((inspector ?? parkedTool)?.topViewController as? SourceFileViewController)?.resumeFromChat()
         if let columns { columns.showTool() }
         else if let parkedTool, parkedTool.source === chat { presentInspector(parkedTool) }
     }
@@ -643,7 +644,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         sidebar.hiddenTags = value.hiddenThreadTags
                         sidebar.tagSettingsUnavailable = false
                         sessions?.changed(self)
-                        if pendingCompose { follow(.compose) }
                         restoreIfNeeded()
                         linkReview?.update(projects: projects, threads: snapshot.threads, catalog: value)
                         sharedItems?.workspaceChanged()
@@ -653,7 +653,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     guard !Task.isCancelled else { return }
                     self?.catalogError = error.localizedDescription
                     self?.sidebar.tagSettingsUnavailable = true
-                    if self?.pendingCompose == true { self?.follow(.compose) }
                     self?.restoreIfNeeded()
                     self?.updateStatus()
                 }
@@ -703,7 +702,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sessions?.changed(self, status: true)
         chat?.setConnectionMessage(connectionMessage)
         if !wasWritable && canOperate { chat?.markVisited() }
-        if pendingCompose && shellReady { follow(.compose) }
+        if pendingCompose { follow(.compose) }
     }
 
     private var cachedMessage: String? {

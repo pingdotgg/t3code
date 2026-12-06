@@ -105,19 +105,13 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertFalse(FileEditConflict.matches(RPCError("offline")))
     }
 
-    func testSeparateCopyPreservesTheBOMAndCannotDecodeAsAnOverwrite() throws {
-        let file = try WorkspaceDocument(["contents": "old", "byteLength": 6, "truncated": false, "supportsCreateOnly": true])
-        let draft = FileEdits.Draft(original: "old", text: "new\r\n")
-        let request = try XCTUnwrap(file.copy(draft, cwd: "/repo", path: "copy.txt"))
-        XCTAssertEqual(request, ["cwd": "/repo", "relativePath": "copy.txt", "create": ["contents": "\u{feff}new\r\n"]])
-    }
-
     func testSaveChecksTheEncodedFileIncludingOneRetainedByteOrderMark() throws {
         let limit = 1024 * 1024
         var draft = FileEdits.Draft(original: "", text: String(repeating: "π", count: limit / 2 - 1))
         XCTAssertNil(draft.saveIssue(retainingBOM: false))
         let original = try WorkspaceDocument([
             "contents": "", "byteLength": 3, "truncated": false, "supportsConditionalWrite": true,
+            "supportsCreateOnly": true,
         ])
         guard case .invalid = original.save(draft, cwd: "/", path: "a") else {
             return XCTFail("The retained BOM puts this draft over the limit")
@@ -125,9 +119,12 @@ final class InlineEditorTests: XCTestCase {
         draft.text = "\u{feff}" + String(draft.text.dropLast()) + "a"
         XCTAssertEqual(draft.text.utf8.count, limit)
         XCTAssertNil(draft.saveIssue(retainingBOM: true))
-        let saved = WorkspaceDocument(saved: draft.text, retainingBOM: true)
+        let saved = original.afterSaving(draft.text)
         XCTAssertTrue(saved.contains(draft))
         XCTAssertEqual(saved.bytes, Data(draft.text.utf8))
+        draft.text = "new\r\n"
+        let request = try XCTUnwrap(saved.copy(draft, cwd: "/repo", path: "copy.txt"))
+        XCTAssertEqual(request, ["cwd": "/repo", "relativePath": "copy.txt", "create": ["contents": "\u{feff}new\r\n"]])
         draft.text = "a\0b"
         XCTAssertNotNil(draft.saveIssue(retainingBOM: false))
     }

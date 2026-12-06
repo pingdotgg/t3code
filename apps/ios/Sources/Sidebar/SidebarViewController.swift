@@ -875,13 +875,12 @@ extension SidebarViewController {
 
     private func menu(for thread: ThreadSummary) -> UIMenu {
         var items: [UIMenuElement] = []
-        let project = shell?.projects.first { $0.id == thread.projectId }
-        if canWrite, let project, project.raw["archivedAt"] == .null {
+        if let project = owner?.draftProject(thread.projectId) {
             items.append(UIAction(title: String(localized: "New thread in project"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
-                guard let self, canWrite, let current = activeProjects.first(where: { $0.id == project.id }) else { return }
+                guard let self, let current = owner?.draftProject(project.id) else { return }
                 onNewThread?(current)
             })
-            if !project.isScratch(root: scratchWorkspaceRoot) {
+            if canWrite, !project.isScratch(root: scratchWorkspaceRoot) {
                 items.append(UIAction(title: String(localized: "New thread in same checkout"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
                     guard let self, canWrite else { return }
                     onSameCheckout?(thread)

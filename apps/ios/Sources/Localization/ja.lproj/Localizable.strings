@@ -308,11 +308,12 @@
 "Copy line" = "行をコピー";
 "Copy link" = "リンクをコピー";
 "Copy message" = "メッセージをコピー";
-"Copy not confirmed. Check the folder before trying again." = "コピーの作成を確認できませんでした。再試行する前にフォルダーを確認してください。";
+"Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "コピーの作成を確認できませんでした。再試行する前にフォルダーを確認してください。「ファイル」に保存することもできます。";
 "Copy Path" = "パスをコピー";
 "Copy path" = "パスをコピー";
 "Copy plan" = "プランをコピー";
 "Copy request for admin" = "管理者向けのリクエストをコピー";
+"Copy saved: %@" = "コピーを保存しました：%@";
 "Copy Screen" = "画面をコピー";
 "Copy selection" = "選択範囲をコピー";
 "Copy thread link" = "スレッドのリンクをコピー";
@@ -1106,6 +1107,7 @@
 "Save current view…" = "現在のビューを保存…";
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
 "Save draft" = "下書きを保存";
+"Save Draft as a Copy…" = "下書きのコピーを保存…";
 "Save earlier damaged backup %lld to Files" = "破損したファイルの以前のバックアップ %lld を「ファイル」に保存";
 "Save earlier text backup %lld to Files" = "以前のテキストのバックアップ %lld を「ファイル」に保存";
 "Save files from %@?" = "%@ からのファイルを保存しますか？";
@@ -1530,6 +1532,7 @@
 "Usage access" = "使用状況へのアクセス";
 "Usage access required" = "使用状況へのアクセスが必要です";
 "Usage limit reached" = "使用量の上限に達しました";
+"Use %@" = "%@ を使用";
 "Use %@." = "%@ を使用";
 "Use /compact in an existing thread without attachments." = "既存のスレッドで添付ファイルなしで /compact を使ってください。";
 "Use 80 characters or fewer." = "80 文字以内で入力してください。";

@@ -174,12 +174,12 @@ final class ScrollPerformanceTests: TimelineTestCase {
         let boundary = try XCTUnwrap(list.layoutAttributesForItem(at: path)).frame.maxY
         let near = list.bounds.height / 2
         var positions: [Int] = []
-        var first: UITextView?
+        var last: UITextView?
         for distance in [near, 3_000, near] {
             list.contentOffset.y = boundary - distance
             await drain(timeline)
             let output = try body(at: path)
-            if first == nil { first = output }
+            last = output
             XCTAssertEqual(output.textStorage.length, log.utf16.count)
             let (_, visible) = viewport(of: output, in: list)
             XCTAssertTrue(output.textStorage.mutableString.substring(with: visible).contains("Passed ReportTests.testExport"))
@@ -190,7 +190,7 @@ final class ScrollPerformanceTests: TimelineTestCase {
         timeline.scrollToBottom(animated: false)
         await drain(timeline)
         // A hidden text view left in the window can allocate a bitmap for all 1,500 lines on a fold.
-        XCTAssertNil(first?.window)
+        XCTAssertNil(last?.window)
         try checkFollowing()
         XCTAssertEqual(editor.contentOffset.y, fileOffset, accuracy: 1)
     }

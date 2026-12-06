@@ -51,6 +51,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private var draft = ComposerDraft()
     private var current: ChatSelection?
     private var catalog: ProviderCatalog?
+    private var catalogReady = false
+    private weak var modelPicker: ModelPickerController?
     private var confirmedDuringDiscovery = false
     private var provider: ChatProvider? {
         guard let id = selection?.instanceId else { return nil }
@@ -116,6 +118,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         loadViewIfNeeded()
         current = nil
         catalog = nil
+        catalogReady = false
         confirmedDuringDiscovery = false
         running = false
         redirectingApproval = false
@@ -160,7 +163,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
 
     private var canLaunch: Bool {
-        guard enabled, let selection, let provider, provider.allowsLaunch(selection) else { return false }
+        guard enabled, catalogReady, let selection, let provider, provider.allowsLaunch(selection) else { return false }
         return !provider.checkingModels || confirmedDuringDiscovery
     }
 
@@ -276,19 +279,21 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
 
     func update(catalog: ProviderCatalog?, selection: ChatSelection?, isRunning: Bool, canSend: Bool,
-                supportsSteer: Bool? = nil, redirectingApproval: Bool = false) {
+                catalogReady: Bool = true, supportsSteer: Bool? = nil, redirectingApproval: Bool = false) {
         let selection = (selection ?? catalog?.defaultSelection).flatMap { choice in
             threadID == nil && catalog?.matchesConfiguredModel(choice) == false ? nil : choice
         }
         let steer = supportsSteer == true
-        guard self.catalog != catalog || current != selection || running != isRunning || enabled != canSend ||
-                self.supportsSteer != steer || self.redirectingApproval != redirectingApproval else { return }
+        guard self.catalog != catalog || self.catalogReady != catalogReady || current != selection ||
+                running != isRunning || enabled != canSend || self.supportsSteer != steer ||
+                self.redirectingApproval != redirectingApproval else { return }
         self.redirectingApproval = redirectingApproval
         self.supportsSteer = steer
-        if !canSend || self.catalog?.synchronizedSocketID != catalog?.synchronizedSocketID {
+        if !catalogReady || self.catalog?.synchronizedSocketID != catalog?.synchronizedSocketID {
             confirmedDuringDiscovery = false
         }
         self.catalog = catalog
+        self.catalogReady = catalogReady
         current = selection
         running = isRunning
         enabled = canSend
@@ -299,6 +304,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         } else if threadID == nil, let target, draft.modelHint != modelHint, ComposerDrafts.read(target.id) == draft {
             save()
         }
+        modelPicker?.update(catalog: catalogReady ? catalog : nil, selection: self.selection)
         if isViewLoaded {
             renderControls()
             suggest(force: true)
@@ -668,19 +674,24 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private var environmentID: String { target?.id.components(separatedBy: "/").first ?? "" }
 
     @objc private func showModels() {
-        guard let catalog, let target, !savingEdit, presentedViewController == nil else { return }
-        let list = ModelPickerController(catalog: catalog, selection: selection, environment: environmentID, rpc: target.rpc)
-        list.onSelect = { [weak self, draftIdentity, socketID = catalog.synchronizedSocketID] pickedProvider, pickedModel in
-            guard let self, self.draftIdentity == draftIdentity, let catalog = self.catalog,
-                  catalog.synchronizedSocketID == socketID,
-                  let provider = catalog.providers.first(where: { $0.id == pickedProvider.id }),
-                  let model = provider.models.first(where: { $0.id == pickedModel.id }) else { return }
+        guard let target, !savingEdit, presentedViewController == nil else { return }
+        let list = ModelPickerController(catalog: catalogReady ? catalog : nil, selection: selection,
+                                         environment: environmentID, rpc: target.rpc)
+        modelPicker = list
+        list.onSelect = { [weak self, draftIdentity] provider, model in
+            guard let self, self.draftIdentity == draftIdentity, catalogReady, let catalog,
+                  catalog.providers.contains(provider), provider.models.contains(model) else {
+                throw ComposerProblem("The model or its settings changed. Check the model before sending.")
+            }
+            if threadID == nil, provider.status == "error" {
+                throw ComposerProblem("This provider is unavailable.")
+            }
+            guard let initial = selection ?? current ?? catalog.selection(modelSelection: [
+                "instanceId": .string(provider.id), "model": .string(model.id)
+            ]) else { throw WorkspaceError.noModel }
             ComposerModelKey(provider.id, model.id).remember(in: environmentID)
             // Hosts without discovery metadata can still use a real Default by choosing it on this connection.
-            confirmedDuringDiscovery = enabled && provider.checkingModels
-            let initial = selection ?? current ?? catalog.selection(modelSelection: [
-                "instanceId": .string(provider.id), "model": .string(model.id)
-            ])
+            confirmedDuringDiscovery = provider.checkingModels
             choose(startingWith: initial) { choice in
                 if choice.model != model.id || choice.instanceId != provider.id {
                     choice.options = [:]
@@ -696,8 +707,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             }
         }
         let nav = UINavigationController(rootViewController: list)
+        nav.modalPresentationStyle = .pageSheet
         nav.sheetPresentationController?.detents = [.medium(), .large()]
         nav.sheetPresentationController?.prefersGrabberVisible = true
+        if let workspace = (parent as? ChatController)?.workspace {
+            workspace.placeSheet(nav, leading: workspace.hasInspector)
+            if workspace.hasHinge { nav.sheetPresentationController?.selectedDetentIdentifier = .large }
+        }
         present(nav, animated: true)
     }
 
@@ -715,11 +731,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             let value = choice?.options[option.id] ?? option.defaultValue
             return option.choices.first { $0.value == value }?.name ?? option.name
         }
-        let detail = needsChoice ? draft.modelHint?.name : effort
+        let detail = needsChoice ? nil : effort
         models.showsMenuAsPrimaryAction = !needsChoice
         models.configuration = modelLabel(name, detail: detail, plan: plan, fullAccess: access == "full-access")
-        models.accessibilityLabel = String(localized: "Model, \(name)")
-        models.accessibilityValue = [provider?.name ?? draft.modelHint?.providerName, detail, plan ? String(localized: "Plan") : nil, accessLabel(access)]
+        models.accessibilityLabel = needsChoice || name == String(localized: "Model") ? name : String(localized: "Model, \(name)")
+        models.accessibilityValue = [provider?.name ?? draft.modelHint?.providerName, needsChoice ? draft.modelHint?.name : detail,
+                                     plan ? String(localized: "Plan") : nil, accessLabel(access)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         models.isEnabled = !savingEdit && catalog?.providers.isEmpty == false
         stop.isHidden = !running || draft.edit != nil

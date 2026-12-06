@@ -33,20 +33,20 @@ extension ChatController {
         let reading = workspace.menuActions([.find, .messages], from: self)
         if !reading.isEmpty { items.append(UIMenu(options: .displayInline, children: reading)) }
         let common = UIMenu(options: .displayInline, children: [workspace.paletteAction(from: self)])
-        if showingCache { return items + [common] }
-        var threads: [UIMenuElement] = []
-        if workspace.canOperate, workspace.project(project.id)?.raw["archivedAt"] == .null {
+        if workspace.draftProject(project.id) != nil {
             items.append(UIAction(title: String(localized: "New thread"), image: UIImage(named: "t3-square-pen")) { [weak self] _ in
                 if let self { self.workspace?.startFreshDraft(project) }
             })
-            if let thread, workspace.canStartOnSameCheckout(thread) {
+        }
+        if showingCache { return items + [common] }
+        var threads: [UIMenuElement] = []
+        if let thread {
+            if workspace.canStartOnSameCheckout(thread) {
                 threads.append(UIAction(title: String(localized: "New thread in same checkout"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
                     guard let self, let current = self.thread, current.id == thread.id else { return }
                     self.workspace?.newThreadOnSameCheckout(as: current)
                 })
             }
-        }
-        if let thread {
             threads.append(UIAction(title: String(localized: "Thread settings"), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
                 guard let self, let current = self.thread else { return }
                 let settings = ThreadSettingsViewController(rpc: self.rpc, environment: self.environment, thread: current,

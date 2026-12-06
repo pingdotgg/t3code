@@ -68,7 +68,22 @@ struct PaletteIndex: Sendable {
         let tags: SidebarTags
         let canCreate: Bool
         var current: String?
+        var drafts: [SidebarDraft] = []
+        var scratchRoot: String?
         var search: (@Sendable (String) async throws -> [ThreadSummary])?
+
+        @MainActor static func workspace(_ workspace: WorkspaceController, name: String? = nil, thread: String? = nil) -> Self {
+            let sidebar = workspace.sidebar
+            let readable = workspace.environment.permissions.contains("orchestration:read")
+            var shell = readable ? sidebar.displayedShell : ShellSnapshot()
+            if !sidebar.hasTagSettings { shell.threads = [] }
+            var source = Self(name: name, shell: shell, tags: sidebar.tagVisibility, canCreate: sidebar.canDraft,
+                              current: thread, drafts: sidebar.drafts, scratchRoot: sidebar.scratchWorkspaceRoot)
+            if readable && workspace.shellReady && sidebar.hasTagSettings {
+                source.search = { [data = workspace.data] in try await data.search($0) }
+            }
+            return source
+        }
     }
 
     struct Row: Sendable {
@@ -131,7 +146,8 @@ struct PaletteIndex: Sendable {
                             parents: tags.isFiltering ? shell.threads : [], search: source.search)
             hosts[tags.environmentID] = host
             if choosingDraft || source.canCreate {
-                for project in shell.projects where project.raw["archivedAt"] == .null {
+                let offline = !choosingDraft && shell.isCached
+                for project in shell.projects where project.allowsDraft(offline: offline, scratchRoot: source.scratchRoot) {
                     let label = String(localized: "New thread")
                     add(host.row(.project(project.id), project.title,
                                  choosingDraft ? label + " · " + project.workspaceRoot : label, "folder.badge.plus"),
@@ -139,15 +155,22 @@ struct PaletteIndex: Sendable {
                 }
             }
             let hidden = tags.hiddenIDs(in: shell.threads, isCached: shell.isCached)
+            var replies: [String: String] = [:]
+            for (draft, route) in SidebarDraft.routes(source.drafts, shell: shell, tags: tags, hidden: hidden) {
+                if case .reply(let thread) = route { replies[thread.id] = draft.title }
+            }
             for thread in shell.threads {
                 if Task.isCancelled { return }
+                let reply = replies[thread.id]
                 guard !hidden.contains(thread.id),
-                      !shell.isCached || shell.cachedThreadIDs.contains(thread.id) else { continue }
+                      !shell.isCached || shell.cachedThreadIDs.contains(thread.id) || reply != nil else { continue }
                 if choosingDraft && (thread.archivedAt != nil || thread.isProviderAgent) { continue }
                 let date = choosingDraft ? thread.updatedAt?.formatted(date: .abbreviated, time: .shortened) : nil
                 let detail = [projects[thread.projectId], thread.branch, date].compactMap { $0 }.joined(separator: " · ")
-                add(host.row(.thread(thread.id), thread.title, detail, thread.isRunning ? "waveform" : "bubble.left"),
-                    extra: ([thread.id] + thread.sidebarTags.map { "#" + $0 }).joined(separator: " "),
+                var terms = [thread.id] + thread.sidebarTags.map { "#" + $0 }
+                if let reply { terms += [String(localized: "Draft"), reply] }
+                let symbol = reply != nil ? "pencil" : thread.isRunning ? "waveform" : "bubble.left"
+                add(host.row(.thread(thread.id), thread.title, detail, symbol), extra: terms.joined(separator: " "),
                     secondary: thread.id == source.current, date: thread.updatedAt ?? .distantPast)
             }
         }
@@ -248,20 +271,8 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         let all = [active] + machines.filter { $0.environment.id != active.environment.id }
         let environments = all.map(\.environment)
         let sources = all.map { workspace -> PaletteIndex.Source in
-            let machine = workspace.environment
-            let readable = machine.permissions.contains("orchestration:read")
-            let live = readable && workspace.connected && workspace.receivedShell && !workspace.showingCache
-            let ready = workspace.sidebar.hasTagSettings
-            var shell = readable ? workspace.snapshot : ShellSnapshot()
-            if !ready { shell.threads = [] }
-            let current = workspace === active ? chat?.threadID : nil
-            var source = PaletteIndex.Source(name: all.count > 1 ? MachineInbox.name(machine, among: environments) : nil,
-                                             shell: shell, tags: workspace.sidebar.tagVisibility, canCreate: live && workspace.canWrite,
-                                             current: current)
-            if live && ready {
-                source.search = { [data = workspace.data] in try await data.search($0) }
-            }
-            return source
+            .workspace(workspace, name: all.count > 1 ? MachineInbox.name(workspace.environment, among: environments) : nil,
+                       thread: workspace === active ? chat?.threadID : nil)
         }
         self.init(actions: active.availableActions(for: chat).filter { $0 != .nextMachine },
                   machines: Array(environments.dropFirst()),

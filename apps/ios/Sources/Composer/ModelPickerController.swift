@@ -57,9 +57,9 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         var key: ComposerModelKey { ComposerModelKey(provider.id, model.id) }
     }
 
-    var onSelect: ((ChatProvider, ChatModel) -> Void)?
-    private let providers: [ChatProvider]
-    private let selection: ChatSelection?
+    var onSelect: ((ChatProvider, ChatModel) throws -> Void)?
+    private var providers: [ChatProvider]?
+    private var selection: ChatSelection?
     private let recent: [ComposerModelKey]
     private let rpc: RPCClient?
     private var favorites: [ComposerModelKey]
@@ -67,9 +67,9 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
     private var sections: [(title: String, showProvider: Bool, rows: [Row])] = []
     private let search = UISearchController(searchResultsController: nil)
 
-    init(catalog: ProviderCatalog, selection: ChatSelection?, environment: String, rpc: RPCClient) {
-        providers = catalog.providers
-        favorites = catalog.favorites.compactMap(ComposerModelKey.init)
+    init(catalog: ProviderCatalog?, selection: ChatSelection?, environment: String, rpc: RPCClient) {
+        providers = catalog?.providers
+        favorites = catalog?.favorites.compactMap(ComposerModelKey.init) ?? []
         recent = ComposerModelKey.recent(in: environment)
         self.selection = selection
         self.rpc = rpc
@@ -92,38 +92,58 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         super.viewDidLoad()
         title = String(localized: "Model")
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.dismiss(animated: true)
+            self?.navigationController?.presentingViewController?.dismiss(animated: true)
         })
         search.obscuresBackgroundDuringPresentation = false
         search.searchBar.placeholder = String(localized: "Search models and providers")
         search.searchResultsUpdater = self
         navigationItem.searchController = search
+        navigationItem.preferredSearchBarPlacement = .stacked
         navigationItem.hidesSearchBarWhenScrolling = false
         definesPresentationContext = true
-        tableView.backgroundColor = .black
+        tableView.backgroundColor = .systemBackground
         tableView.separatorStyle = .none
         tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "model")
         updateSearchResults(for: search)
     }
 
+    func update(catalog: ProviderCatalog?, selection: ChatSelection?) {
+        let favorites = updating ? self.favorites : catalog?.favorites.compactMap(ComposerModelKey.init) ?? []
+        guard providers != catalog?.providers || self.selection != selection || self.favorites != favorites else { return }
+        providers = catalog?.providers
+        self.selection = selection
+        self.favorites = favorites
+        if isViewLoaded { updateSearchResults(for: search) }
+    }
+
     func updateSearchResults(for searchController: UISearchController) {
         let terms = (searchController.searchBar.text ?? "").split(whereSeparator: \.isWhitespace)
+        let promoted = terms.isEmpty ? Set(favorites + recent) : []
         var available: [ComposerModelKey: Row] = [:]
-        sections = providers.compactMap { provider in
+        sections = (providers ?? []).compactMap { provider in
             let rows = provider.models.compactMap { model -> Row? in
                 guard terms.allSatisfy({ "\(provider.name) \(model.name) \(model.id)".localizedStandardContains(String($0)) }) else { return nil }
                 let row = Row(provider: provider, model: model)
+                guard promoted.contains(row.key) else { return row }
                 available[row.key] = row
-                return row
+                return nil
             }
             return rows.isEmpty ? nil : (provider.name, false, rows)
         }
         if terms.isEmpty {
-            let last = recent.filter { !favorites.contains($0) }.compactMap { available[$0] }
-            let starred = favorites.compactMap { available[$0] }
+            let starred = favorites.compactMap { available.removeValue(forKey: $0) }
+            let last = recent.compactMap { available.removeValue(forKey: $0) }
             if !last.isEmpty { sections.insert((String(localized: "Recent"), true, last), at: 0) }
             if !starred.isEmpty { sections.insert((String(localized: "Favorites"), true, starred), at: 0) }
+        }
+        if sections.isEmpty {
+            var empty = UIContentUnavailableConfiguration.empty()
+            empty.text = providers == nil ? String(localized: "Reconnecting…")
+                : terms.isEmpty ? String(localized: "No providers available.") : String(localized: "No results")
+            contentUnavailableConfiguration = empty
+        } else {
+            contentUnavailableConfiguration = nil
         }
         tableView.reloadData()
     }
@@ -171,7 +191,7 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
         let group = sections[indexPath.section]
         let row = group.rows[indexPath.row]
         let selected = row.provider.id == selection?.instanceId && row.model.id == selection?.model
-        cell.backgroundColor = .black
+        cell.backgroundColor = .clear
         if selected { cell.accessibilityTraits.insert(.selected) }
         else { cell.accessibilityTraits.remove(.selected) }
         var content = cell.defaultContentConfiguration()
@@ -223,8 +243,18 @@ final class ModelPickerController: UITableViewController, UISearchResultsUpdatin
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard let onSelect, sections.indices.contains(indexPath.section),
+              sections[indexPath.section].rows.indices.contains(indexPath.row) else { return }
         let row = sections[indexPath.section].rows[indexPath.row]
-        onSelect?(row.provider, row.model)
-        navigationController?.presentingViewController?.dismiss(animated: true)
+        do {
+            try onSelect(row.provider, row.model)
+            navigationController?.presentingViewController?.dismiss(animated: true)
+        } catch {
+            tableView.deselectRow(at: indexPath, animated: true)
+            let alert = UIAlertController(title: String(localized: "Select model"),
+                                          message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+            (presentedViewController ?? self).present(alert, animated: true)
+        }
     }
 }

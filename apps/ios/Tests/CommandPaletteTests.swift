@@ -49,6 +49,37 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertEqual(index.results("office").map(\.target), [.machine("A"), .machine("B")])
     }
 
+    @MainActor
+    func testOfflineCommandsKeepProjectsAndVisibleRepliesAfterMessageEviction() {
+        let id = UUID().uuidString
+        let host = SavedEnvironment(id: id, name: "Desk", baseURL: URL(string: "https://example.invalid")!,
+                                    isCloud: true, permissions: ["orchestration:read", "orchestration:operate"])
+        for thread in ["visible", "hidden"] {
+            ComposerDrafts.save(.init(text: "Unsent reply"), for: id + "/thread/" + thread)
+        }
+        let workspace = WorkspaceController(environment: host)
+        defer { workspace.stop(); ComposerDrafts.remove(environmentID: id); SidebarTags.remove(for: id) }
+        let sidebar = workspace.sidebar
+        sidebar.scratchWorkspaceRoot = "/scratch"
+        sidebar.display(.init(projects: [Project(id: "p", title: "Orbit"),
+                                         Project(id: "s", title: "Scratch", workspaceRoot: "/scratch")],
+                              threads: [ThreadSummary(id: "visible", projectId: "p", title: "Map", raw: ["tags": []]),
+                                        ThreadSummary(id: "hidden", projectId: "p", title: "Map", raw: ["tags": ["private"]]),
+                                        ThreadSummary(id: "evicted", projectId: "p", title: "Map", raw: ["tags": []])],
+                              isCached: true))
+        func index() -> PaletteIndex {
+            PaletteIndex(actions: workspace.availableActions, machines: [], sources: [.workspace(workspace)])
+        }
+        XCTAssertTrue(index().results("Map").isEmpty)
+        sidebar.hiddenTags = ["private"]
+        let palette = index()
+        XCTAssertTrue(workspace.availableActions.contains(.newThread))
+        XCTAssertFalse(workspace.availableActions.contains(.newProject))
+        XCTAssertEqual(palette.results("Orbit").map(\.target), [.project("p"), .thread("visible")])
+        XCTAssertEqual(palette.results("Unsent").map(\.target), [.thread("visible")])
+        XCTAssertTrue(palette.results("Scratch").isEmpty)
+    }
+
     func testSameIDsOnTwoMachinesKeepTheirOwnProjectsTagsAndMessageTargets() {
         let project = Project(id: "p", title: "Weather")
         let radar = ThreadSummary(id: "t", projectId: "p", title: "Radar", raw: ["tags": ["private"]])

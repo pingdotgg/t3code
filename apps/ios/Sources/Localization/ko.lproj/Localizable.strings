@@ -308,11 +308,12 @@
 "Copy line" = "줄 복사";
 "Copy link" = "링크 복사";
 "Copy message" = "메시지 복사";
-"Copy not confirmed. Check the folder before trying again." = "사본이 생성되었는지 확인하지 못했습니다. 다시 시도하기 전에 폴더를 확인하세요.";
+"Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "사본이 생성되었는지 확인하지 못했습니다. 다시 시도하기 전에 폴더를 확인하세요. ‘파일 앱에 저장’을 사용해도 됩니다.";
 "Copy Path" = "경로 복사";
 "Copy path" = "경로 복사";
 "Copy plan" = "계획 복사";
 "Copy request for admin" = "관리자용 요청 복사";
+"Copy saved: %@" = "사본 저장됨: %@";
 "Copy Screen" = "화면 복사";
 "Copy selection" = "선택 항목 복사";
 "Copy thread link" = "스레드 링크 복사";
@@ -1106,6 +1107,7 @@
 "Save current view…" = "현재 보기 저장…";
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
 "Save draft" = "초안 저장";
+"Save Draft as a Copy…" = "초안 사본 저장…";
 "Save earlier damaged backup %lld to Files" = "손상된 파일의 이전 백업 %lld번을 파일 앱에 저장";
 "Save earlier text backup %lld to Files" = "이전 텍스트 백업 %lld번을 파일 앱에 저장";
 "Save files from %@?" = "%@에서 받은 파일을 저장할까요?";
@@ -1530,6 +1532,7 @@
 "Usage access" = "사용량 접근";
 "Usage access required" = "사용량 접근 권한 필요";
 "Usage limit reached" = "사용량 한도에 도달함";
+"Use %@" = "%@ 사용";
 "Use %@." = "%@ 사용";
 "Use /compact in an existing thread without attachments." = "기존 스레드에서 첨부 파일 없이 /compact를 사용하세요.";
 "Use 80 characters or fewer." = "80자 이내로 입력하세요.";

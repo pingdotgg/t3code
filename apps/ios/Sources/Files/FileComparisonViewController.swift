@@ -140,7 +140,7 @@ final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
     private enum Row: Sendable, Equatable {
-        case instructions, damage, result, exportAll
+        case instructions, damage, result, exportAll, saveCopy
         case export(FileBackup)
         case choice(Choice)
         case line(Int, Choice?, FileComparison.Line, String)
@@ -153,6 +153,7 @@ final class FileComparisonViewController: UITableViewController {
         case repair(DamagedFile, draft: FileEdits.Draft, (FileComparisonViewController) -> Void)
     }
     private let mode: Mode
+    var saveDraftCopy: ((FileComparisonViewController) -> Void)?
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
     private var firstChangeSection: Int { if case .repair = mode { return 1 }; return 0 }
     private var comparison = FileComparison(server: "", draft: "")
@@ -190,6 +191,7 @@ final class FileComparisonViewController: UITableViewController {
             guard let self, !Task.isCancelled else { return }
             comparison = diff
             self.sections = sections
+            if saveDraftCopy != nil, !sections.isEmpty { self.sections[0].insert(.saveCopy, at: 0) }
             if case let .repair(damage, draft, _) = mode {
                 self.sections.insert([.damage, .exportAll], at: 0)
                 self.sections.append(draft.repairExports(damage).map(Row.export))
@@ -431,7 +433,10 @@ final class FileComparisonViewController: UITableViewController {
             content.secondaryText = previewChanges
         } else if isExport(row) {
             content.image = UIImage(systemName: "square.and.arrow.down")
-            if case let .export(copy) = row {
+            if row == .saveCopy {
+                content.image = UIImage(systemName: "plus.square.on.square")
+                content.text = String(localized: "Save Draft as a Copy…")
+            } else if case let .export(copy) = row {
                 content.text = copy.title
                 content.secondaryText = copy.detail
             } else {
@@ -455,7 +460,7 @@ final class FileComparisonViewController: UITableViewController {
 
     private func isExport(_ row: Row) -> Bool {
         if case .export = row { return true }
-        return row == .exportAll
+        return row == .exportAll || row == .saveCopy
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -466,6 +471,11 @@ final class FileComparisonViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
+        if sections[index][indexPath.row] == .saveCopy {
+            tableView.deselectRow(at: indexPath, animated: true)
+            saveDraftCopy?(self)
+            return
+        }
         if sections[index][indexPath.row] == .exportAll, case let .repair(damage, draft, _) = mode {
             tableView.deselectRow(at: indexPath, animated: true)
             draft.exportAll(path: path, damage: damage, from: self)
@@ -493,9 +503,10 @@ final class FileComparisonViewController: UITableViewController {
         action.isEnabled = false
         tableView.isUserInteractionEnabled = false
         task = Task { [weak self, comparison] in
-            let rows = await Self.rows(in: comparison, index: index, canResolve: true, combined: choice == .both)
+            var rows = await Self.rows(in: comparison, index: index, canResolve: true, combined: choice == .both)
             guard let self, !Task.isCancelled else { return }
             task = nil
+            if index == 0, saveDraftCopy != nil { rows.insert(.saveCopy, at: 0) }
             sections[index] = rows
             choices[index] = choice
             updateChoices()

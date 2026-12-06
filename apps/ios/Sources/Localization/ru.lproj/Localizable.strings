@@ -308,11 +308,12 @@
 "Copy line" = "Копировать строку";
 "Copy link" = "Копировать ссылку";
 "Copy message" = "Копировать сообщение";
-"Copy not confirmed. Check the folder before trying again." = "Не удалось подтвердить создание копии. Проверьте папку перед повторной попыткой.";
+"Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "Не удалось подтвердить создание копии. Проверьте папку перед повторной попыткой. Можно также сохранить копию в «Файлы».";
 "Copy Path" = "Копировать путь";
 "Copy path" = "Копировать путь";
 "Copy plan" = "Копировать план";
 "Copy request for admin" = "Копировать запрос для администратора";
+"Copy saved: %@" = "Копия сохранена: %@";
 "Copy Screen" = "Скопировать экран";
 "Copy selection" = "Копировать выделенное";
 "Copy thread link" = "Скопировать ссылку на тред";
@@ -1106,6 +1107,7 @@
 "Save current view…" = "Сохранить текущее представление…";
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
 "Save draft" = "Сохранить черновик";
+"Save Draft as a Copy…" = "Сохранить копию черновика…";
 "Save earlier damaged backup %lld to Files" = "Сохранить предыдущую копию № %lld повреждённого файла в «Файлы»";
 "Save earlier text backup %lld to Files" = "Сохранить предыдущую копию текста № %lld в «Файлы»";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
@@ -1530,6 +1532,7 @@
 "Usage access" = "Доступ к использованию";
 "Usage access required" = "Нужен доступ к данным об использовании";
 "Usage limit reached" = "Достигнут лимит использования";
+"Use %@" = "Использовать %@";
 "Use %@." = "Использовать %@";
 "Use /compact in an existing thread without attachments." = "Используйте /compact без вложений в существующем треде.";
 "Use 80 characters or fewer." = "Введите не более 80 символов.";

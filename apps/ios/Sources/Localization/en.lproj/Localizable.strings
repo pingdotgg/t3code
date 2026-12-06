@@ -55,6 +55,7 @@
 "Clear previews for %@?" = "Clear previews for %@?";
 "Connect to %@" = "Connect to %@";
 "Continue with %@" = "Continue with %@";
+"Copy saved: %@" = "Copy saved: %@";
 "Could not convert %@." = "Could not convert %@.";
 "Could not move the thread to %@. %@" = "Could not move the thread to %@. %@";
 "Could not read %@." = "Could not read %@.";
@@ -144,6 +145,7 @@
 "This thread will move to %@ when the turn ends." = "This thread will move to %@ when the turn ends.";
 "Trust %@ on %@?" = "Trust %@ on %@?";
 "Turn %lld" = "Turn %lld";
+"Use %@" = "Use %@";
 "Use %@." = "Use %@.";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "Use a config folder on %@ where you already signed in with the Claude CLI.";
 "Use a request field such as %@. Leave empty to turn off." = "Use a request field such as %@. Leave empty to turn off.";

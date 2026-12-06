@@ -308,11 +308,12 @@
 "Copy line" = "Skopiuj wiersz";
 "Copy link" = "Skopiuj link";
 "Copy message" = "Kopiuj wiadomość";
-"Copy not confirmed. Check the folder before trying again." = "Nie udało się potwierdzić utworzenia kopii. Sprawdź folder, zanim spróbujesz ponownie.";
+"Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "Nie udało się potwierdzić utworzenia kopii. Sprawdź folder, zanim spróbujesz ponownie. Możesz też wybrać „Zachowaj w aplikacji Pliki”.";
 "Copy Path" = "Skopiuj ścieżkę";
 "Copy path" = "Skopiuj ścieżkę";
 "Copy plan" = "Kopiuj plan";
 "Copy request for admin" = "Kopiuj żądanie dla administratora";
+"Copy saved: %@" = "Zapisano kopię: %@";
 "Copy Screen" = "Kopiuj ekran";
 "Copy selection" = "Skopiuj zaznaczenie";
 "Copy thread link" = "Kopiuj link do wątku";
@@ -1106,6 +1107,7 @@
 "Save current view…" = "Zapisz bieżący widok…";
 "Save damaged file to Files" = "Zachowaj uszkodzony plik w aplikacji Pliki";
 "Save draft" = "Zapisz szkic";
+"Save Draft as a Copy…" = "Zapisz kopię szkicu…";
 "Save earlier damaged backup %lld to Files" = "Zachowaj wcześniejszą kopię nr %lld uszkodzonego pliku w aplikacji Pliki";
 "Save earlier text backup %lld to Files" = "Zachowaj wcześniejszą kopię tekstu nr %lld w aplikacji Pliki";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
@@ -1530,6 +1532,7 @@
 "Usage access" = "Dostęp do użycia";
 "Usage access required" = "Wymagany dostęp do danych o użyciu";
 "Usage limit reached" = "Osiągnięto limit użycia";
+"Use %@" = "Użyj %@";
 "Use %@." = "Użyj %@";
 "Use /compact in an existing thread without attachments." = "Użyj /compact bez załączników w istniejącym wątku.";
 "Use 80 characters or fewer." = "Użyj maksymalnie 80 znaków.";
