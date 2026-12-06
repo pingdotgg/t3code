@@ -407,6 +407,10 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
   ));
 }
 
+export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
+  return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
+}
+
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
   "command_execution",
   "file_change",

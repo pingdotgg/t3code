@@ -24,6 +24,7 @@ import {
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
+  workEntryIsFoldableTrailingActivity,
   liveActivityToolStatus,
   toolGroupAction,
   resolveWorkEntryToolPresentation,
@@ -377,6 +378,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly activeRunId: RunId | null;
     readonly isWorking: boolean;
     readonly activeTail: boolean;
+    readonly failedRun: boolean;
     readonly locale: string | undefined;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
@@ -1074,6 +1076,9 @@ function groupAdjacentActivities(
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||
+      (firstActivityEntry !== null &&
+        workEntryDisplayIndicatesToolFailure(firstActivityEntry.activity.workEntry) !==
+          workEntryDisplayIndicatesToolFailure(entry.activity.workEntry)) ||
       (entry.activity.projectedItem.item.type === "subagent") !==
         (firstActivityEntry?.activity.projectedItem.item.type === "subagent") ||
       firstActivityEntry?.runId !== entry.runId ||
@@ -1417,8 +1422,7 @@ function deriveThreadFeedRunFolds(
             entry.activities.every(
               (activity) =>
                 activity.projectedItem.item.type !== "subagent" &&
-                activity.lifecycleStatus !== "inProgress" &&
-                !workEntryDisplayIndicatesToolFailure(activity.workEntry),
+                workEntryIsFoldableTrailingActivity(activity.workEntry),
             );
           if (!isCompaction && index > effectiveTerminalEntryIndex && !isFoldableTrailingActivity) {
             return false;
@@ -1863,6 +1867,7 @@ export function deriveThreadFeedPresentation(
   const { toolCallVisibility, revealedMessageId } = display;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
+  const failedRunIds = failedFeedRunIds(feed, latestRun);
   const zen = toolCallVisibility === "zen";
   const answering = isWorking && latestRun?.turnEnded !== true;
   const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(
@@ -2044,6 +2049,10 @@ export function deriveThreadFeedPresentation(
         activeRunId,
         isWorking,
         isActiveTailGroup,
+        entry.type === "activity-group" &&
+          entry.runId !== null &&
+          entry.runId !== activeRunId &&
+          failedRunIds.has(entry.runId),
         resolve,
         locale,
       );
@@ -2240,6 +2249,7 @@ function appendPresentedFeedEntry(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
+  failedRun: boolean,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -2269,6 +2279,7 @@ function appendPresentedFeedEntry(
     cached.activeRunId !== activeRunId ||
     cached.isWorking !== isWorking ||
     cached.activeTail !== activeTail ||
+    cached.failedRun !== failedRun ||
     cached.locale !== locale ||
     cached.rows.some(
       (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
@@ -2282,9 +2293,10 @@ function appendPresentedFeedEntry(
       activeRunId,
       isWorking,
       activeTail,
+      failedRun,
       resolve,
     );
-    cached = { activeRunId, isWorking, activeTail, locale, rows };
+    cached = { activeRunId, isWorking, activeTail, failedRun, locale, rows };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -2299,6 +2311,7 @@ function appendActivityGroupRows(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
+  failedRun: boolean,
   resolve: M,
 ): void {
   const groupAnchorIdByActivityId = new Map<string, string>();
@@ -2315,7 +2328,8 @@ function appendActivityGroupRows(
   const activities = entry.activities.filter(
     (activity) =>
       threadFeedActivityIsVisible(activity) ||
-      (isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId),
+      (activity.lifecycleStatus === "inProgress" &&
+        (failedRun || (isWorking && activity.runId === activeRunId))),
   );
   if (activities.length === 0) {
     return;

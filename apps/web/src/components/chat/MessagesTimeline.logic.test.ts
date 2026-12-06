@@ -481,6 +481,20 @@ describe("deriveMessagesTimelineRows", () => {
     expect(
       pendingRows.some((row) => row.kind === "work-live" && row.entry.id === "work-after-text-0"),
     ).toBe(true);
+    for (const expandedRunIds of [new Set<RunId>(), new Set([runId])]) {
+      const settledRows = deriveMessagesTimelineRows({
+        ...input,
+        timelineEntries: pendingEntries,
+        latestRun: { ...input.latestRun, status: "failed" },
+        expandedRunIds,
+      });
+      expect(
+        settledRows
+          .flatMap((row) => (row.kind === "work" ? row.groupedEntries : []))
+          .map((entry) => entry.id),
+      ).toContain("work-after-text-0");
+      expect(settledRows.some((row) => row.kind === "work-live")).toBe(false);
+    }
   });
 
   it("splits a settled turn's work at each steer and keeps the total time on top", () => {
@@ -3005,14 +3019,20 @@ it("keeps the working header in place across worktree setup handoff", () => {
 });
 
 describe("failed turn transcript", () => {
-  it.each([
-    { position: "historical", failureClass: "provider_error" },
-    { position: "latest", failureClass: "provider_error" },
-    { position: "historical", failureClass: "usage_limit" },
-    { position: "latest", failureClass: "usage_limit" },
-  ] as const)(
-    "keeps $position $failureClass failures visible with preceding work grouped appropriately",
-    ({ position, failureClass }) => {
+  it.each(
+    (
+      [
+        { position: "historical", failureClass: "provider_error" },
+        { position: "latest", failureClass: "provider_error" },
+        { position: "historical", failureClass: "usage_limit" },
+        { position: "latest", failureClass: "usage_limit" },
+      ] as const
+    ).flatMap((scenario) =>
+      (["completed", "running"] as const).map((toolStatus) => ({ ...scenario, toolStatus })),
+    ),
+  )(
+    "keeps $position $failureClass failures visible with preceding $toolStatus work grouped appropriately",
+    ({ position, failureClass, toolStatus }) => {
       const isLatest = position === "latest";
       const commands = isLatest ? ["pwd", "ls", "false"] : ["pwd"];
       const runId = RunId.make("failed-run");
@@ -3061,10 +3081,11 @@ describe("failed turn transcript", () => {
             id: TurnItemId.make(index === 0 ? "command" : `command-${index}`),
             ordinal: index + 1,
             type: "command_execution",
-            status: "completed",
+            status: toolStatus,
+            completedAt: toolStatus === "running" ? null : at,
             input,
             output: "",
-            exitCode: 0,
+            ...(toolStatus === "completed" ? { exitCode: 0 } : {}),
           },
         })),
         {
@@ -3179,6 +3200,19 @@ describe("failed turn transcript", () => {
         });
         return;
       }
+      const historicalExpandedRows = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun,
+        expandedRunIds: new Set([runId]),
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      expect(
+        historicalExpandedRows.flatMap((row) =>
+          row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
+        ),
+      ).toEqual(["command", "failure"]);
       const entriesWithoutTools = deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: items.filter((row) => row.item.type !== "command_execution"),
         optimisticMessages: [],
