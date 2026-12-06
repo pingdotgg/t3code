@@ -138,6 +138,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     );
     return {
       get: Ref.get(confirmed),
+      recoverySessionId: Effect.sync(() => recovering.values().next().value),
       usePassiveStatusCheck: Effect.sync(() => {
         const passive = recovering.size > 0 || replacedRecoveringAgent;
         replacedRecoveringAgent = false;

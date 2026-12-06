@@ -3,6 +3,7 @@ import {
   type AgentSessionSource,
   type ServerSettingsError,
   EventId,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -620,6 +621,7 @@ it.effect(
       const opened: Array<ProviderAdapter.ProviderAdapterV2OpenSessionInput> = [];
       let closed = false;
       let failRead = true;
+      let accessDenied = false;
       const replayed = (role: "user" | "assistant", text: string) => ({
         createdBy: role === "user" ? ("user" as const) : ("agent" as const),
         creationSource: "provider" as const,
@@ -635,6 +637,7 @@ it.effect(
         updatedAt: now,
       });
       const adapter = {
+        isSessionAccessDenied: () => accessDenied,
         openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
           Effect.acquireRelease(
             Effect.sync(() => {
@@ -688,9 +691,18 @@ it.effect(
         (yield* projections.getThreadRecords(threadId, [])).thread.historyOrigin,
       ).toBeUndefined();
 
+      accessDenied = true;
+      yield* Effect.flip(importHistory);
+      expect(yield* projections.getThreadShell(threadId)).toMatchObject({
+        status: "failed",
+        latestRunId: null,
+        lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      });
+      accessDenied = false;
       failRead = false;
       expect(yield* importHistory).toBe(3);
       expect(resolved).toEqual([
+        CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
       ]);
@@ -705,7 +717,8 @@ it.effect(
         "v1_import",
       );
       expect(yield* importHistory).toBe(0);
-      expect(opened).toHaveLength(2);
+      expect(opened).toHaveLength(3);
+      expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
       const page = yield* projections.getTimelinePage(threadId, { view: "activity", limit: 10 });
       expect(
         page.items.map(({ item }) => [

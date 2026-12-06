@@ -516,6 +516,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const current = yield* pendingThread;
           if (current === null) return 0;
+          const { deniedNativeHistoryBinding: _denial, ...thread } = current.thread;
           yield* eventSink.write({
             events: [
               ...messages.flatMap((message, index) =>
@@ -527,7 +528,7 @@ const make = Effect.gen(function* () {
                 threadId: input.threadId,
                 providerInstanceId: current.thread.providerInstanceId,
                 occurredAt: yield* DateTime.now,
-                payload: { ...current.thread, historyOrigin: "v1_import" },
+                payload: { ...thread, historyOrigin: "v1_import" },
               },
             ],
           });
@@ -570,6 +571,33 @@ const make = Effect.gen(function* () {
         Effect.flatMap((session) => session.readThreadSnapshot({ providerThread })),
         Effect.timeout(NATIVE_HISTORY_READ_TIMEOUT),
         Effect.scoped,
+        Effect.tapError(() =>
+          threadCommands.withLock(
+            input.threadId,
+            Effect.gen(function* () {
+              if (!adapter.isSessionAccessDenied?.(nativeThreadId)) return;
+              const current = yield* pendingThread;
+              if (
+                !current ||
+                current.thread.activeProviderThreadId !== providerThread.id ||
+                current.thread.deniedNativeHistoryBinding === providerThread.id
+              )
+                return;
+              yield* eventSink.write({
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+                    type: "thread.metadata-updated",
+                    threadId: input.threadId,
+                    providerInstanceId: providerThread.providerInstanceId,
+                    occurredAt: yield* DateTime.now,
+                    payload: { ...current.thread, deniedNativeHistoryBinding: providerThread.id },
+                  },
+                ],
+              });
+            }),
+          ),
+        ),
       );
     const reasoningIds = new Set(snapshot.reasoningMessageIds);
     const messages = snapshot.messages.flatMap((message) =>

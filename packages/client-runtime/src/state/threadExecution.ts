@@ -4,6 +4,7 @@ import {
   latestRootProviderFailureItem,
   latestUnheldRun,
   threadErrorSummary,
+  nativeHistoryDenial,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -528,7 +529,8 @@ export function deriveThreadStructureRuntime(
     }),
   );
   // A pull request watch can hold a thread that never ran.
-  if (latestRun === null && !backgroundWorkHoldsRun) return null;
+  const denial = nativeHistoryDenial(projection.thread, latestRun !== null);
+  if (latestRun === null && !backgroundWorkHoldsRun && !denial) return null;
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
@@ -547,6 +549,7 @@ export function deriveThreadStructureRuntime(
     providerInstanceId: projection.thread.providerInstanceId,
     providerName: providerSession?.driver ?? null,
     ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
+    ...denial,
     lastErrorSource: threadErrorSource(failureItem, sessionError, projection),
   };
 }

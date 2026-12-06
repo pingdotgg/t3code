@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   latestExecutedRun,
+  disconnectedSessionMessage,
   latestRootProviderFailure,
   orchestrationV2WorktreePending,
   runRanAfter,
@@ -212,10 +213,7 @@ import {
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import {
-  disconnectedSessionMessage,
-  makeProviderFailure,
-} from "@t3tools/provider-core/server/failure";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";

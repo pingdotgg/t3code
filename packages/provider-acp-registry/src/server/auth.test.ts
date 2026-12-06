@@ -64,6 +64,7 @@ const makeHarness = (
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
+  recoverySessionId?: string,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -85,11 +86,12 @@ const makeHarness = (
       settings,
       cwd: "/workspace",
       environment: { PATH: "/tools", OVERRIDE: "base" },
+      recoverySessionId: Effect.succeed(recoverySessionId),
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
         }),
-      makeRuntime: () =>
+      makeRuntime: (_, nativeId) =>
         Effect.gen(function* () {
           const id = ++runtimes;
           yield* Effect.addFinalizer(() =>
@@ -99,8 +101,9 @@ const makeHarness = (
           );
           const initialized: AcpSchema.InitializeResponse = {
             protocolVersion: 2,
-            agentCapabilities:
-              method === browserMethod && !failVerification
+            agentCapabilities: recoverySessionId
+              ? { loadSession: true }
+              : method === browserMethod && !failVerification
                 ? { sessionCapabilities: { list: {} } }
                 : {},
             authMethods: [{ ...method, name: `${method.name} ${version}` }],
@@ -137,7 +140,7 @@ const makeHarness = (
               Effect.gen(function* () {
                 started.push(id);
                 yield* Deferred.await(verify);
-                if (failVerification)
+                if (failVerification || (recoverySessionId && nativeId !== recoverySessionId))
                   return yield* new AcpRequestError({
                     method: "session/new",
                     code: -32000,
@@ -245,11 +248,18 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect(
-  "discovers methods without signing in, then waits for browser consent and session verification",
-  () =>
+it.effect.each(["list", "load"] as const)(
+  "discovers methods without signing in, then verifies browser sign-in with session/%s",
+  (method) =>
     Effect.gen(function* () {
-      const h = yield* makeHarness(browserMethod);
+      const h = yield* makeHarness(
+        browserMethod,
+        false,
+        undefined,
+        instanceId,
+        undefined,
+        method === "load" ? "original" : undefined,
+      );
       assert.deepEqual(h.authenticated, []);
       assert.deepEqual(h.started, []);
       assert.deepEqual(h.closed, [1]);
@@ -272,7 +282,7 @@ it.effect(
       yield* Deferred.succeed(h.verify, undefined);
       yield* h.phase("succeeded");
       assert.deepEqual(h.authenticated, ["browser"]);
-      assert.deepEqual(h.started, []);
+      assert.deepEqual(h.started, method === "load" ? [2] : []);
       assert.deepEqual(h.changed, [true]);
       assert.deepEqual(h.closed, [1, 2]);
       yield* h.controller.logout(Effect.void);

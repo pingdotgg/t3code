@@ -1,9 +1,32 @@
-import type {
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import {
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+
+export const disconnectedSessionMessage =
+  "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.";
+
+export function nativeHistoryDenial(
+  thread: Pick<OrchestrationV2AppThread, "deniedNativeHistoryBinding" | "activeProviderThreadId">,
+  hasRun: boolean,
+) {
+  if (
+    hasRun ||
+    !thread.deniedNativeHistoryBinding ||
+    thread.deniedNativeHistoryBinding !== thread.activeProviderThreadId
+  )
+    return undefined;
+  return {
+    status: "failed" as const,
+    lastError: disconnectedSessionMessage,
+    lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+    lastErrorClass: "provider_error" as const,
+  };
+}
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */

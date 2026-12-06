@@ -1253,6 +1253,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     };
 
     const controller = yield* AcpRegistryAuth.makeAcpRegistryAuth({
+      recoverySessionId: confirmedAuthentication.recoverySessionId,
       instanceId,
       settings: effectiveConfig,
       cwd: host.paths.cwd,
