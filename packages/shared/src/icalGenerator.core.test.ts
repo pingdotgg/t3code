@@ -250,6 +250,10 @@ it("separates local sanitization fallbacks from matching peer UIDs through outag
         .map((event) => [event.match(/^SUMMARY:(.*)\r$/m)![1], event.match(/^UID:(.*)\r$/m)![1]]),
     );
   const before = identities([...local, peer]);
+  // Base 5a129039b31ca077724688ee9cb03f4607f39fa3 sanitized both IDs
+  // to x-y@t3.codes. HEAD preserves the winner and separates the loser.
+  expect(before["[cx] Slash"]).toBe("x-y@t3.codes");
+  expect(identities([local[1]!])["[cx] Question"]).toBe("x-y@t3.codes");
   expect(new Set(Object.values(before)).size).toBe(3);
   expect(before["[cx] Question"]).toMatch(/@local\.t3\.codes$/);
   expect(identities(local)).toEqual({

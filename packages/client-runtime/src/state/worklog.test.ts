@@ -133,6 +133,32 @@ describe("client-runtime worklog state", () => {
     },
   );
 
+  it.each(["raw", "merged"] as const)(
+    "filters by queried connection despite a backfilled label in %s mode",
+    (mode) => {
+      const row = makeWorklogEntry({
+        id: WorklogEntryId.make("shared"),
+        environmentId: EnvironmentId.make("env-b"),
+        threadId: ThreadId.make("shared-thread"),
+      });
+      const sources = [
+        { environmentId: EnvironmentId.make("env-a"), entries: [row] },
+        { environmentId: EnvironmentId.make("env-b"), entries: [row] },
+      ];
+      for (const selected of ["env-a", "env-b"]) {
+        const result = mergeEnvironmentWorklogs({
+          entriesByEnvironment: sources,
+          mode,
+          timeZone: "UTC",
+          filter: { environmentIds: [EnvironmentId.make(selected)] },
+        });
+        expect(
+          result.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+        ).toEqual([[selected, "env-b"]]);
+      }
+    },
+  );
+
   it("merges entries across multiple environments, deduplicates overlapping imported CLI runs, and computes daily layout & stats", () => {
     const hubEntry = makeWorklogEntry({
       id: WorklogEntryId.make("wl-hub-1"),

@@ -246,6 +246,23 @@ describe("WorklogRuntimeWiring", () => {
           assert.strictEqual(Object.keys(initial).length, hasLocal ? 3 : 2);
           assert.strictEqual(new Set(Object.values(initial)).size, hasLocal ? 3 : 2);
           if (hasLocal) assert.strictEqual(initial["[cl] Local run"], "shared-1@t3.codes");
+          // Base 5a129039b31ca077724688ee9cb03f4607f39fa3 published these
+          // exact UIDs for this same `peers` subscription token and fixture.
+          // Both remote-only and mixed subscriptions transition once under Option A.
+          const baseUids = {
+            "[cl] env-linux": "shared-1@t3.codes",
+            "[cl] env-mac": "shared-1@t3.codes",
+            ...(hasLocal ? { "[cl] Local run": "shared-1@t3.codes" } : {}),
+          };
+          for (const [summary, legacyUid] of Object.entries(baseUids)) {
+            if (summary === "[cl] Local run") {
+              assert.strictEqual(initial[summary], legacyUid);
+            } else {
+              assert.notStrictEqual(initial[summary], legacyUid);
+              assert.match(initial[summary]!, /@env\.t3\.codes$/);
+            }
+          }
+
           linuxUnavailable = true;
           const unavailable = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
           assert.deepStrictEqual(

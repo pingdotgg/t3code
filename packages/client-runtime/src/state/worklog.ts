@@ -162,7 +162,9 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
   if (
     filter.environmentIds !== undefined &&
     filter.environmentIds.length > 0 &&
-    !(filter.environmentIds as ReadonlyArray<string>).includes(entry.environmentId)
+    !(filter.environmentIds as ReadonlyArray<string>).includes(
+      entry.queriedEnvironmentId ?? entry.environmentId,
+    )
   ) {
     return false;
   }

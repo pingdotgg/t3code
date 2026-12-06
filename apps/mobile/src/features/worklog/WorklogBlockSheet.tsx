@@ -95,7 +95,9 @@ export function WorklogBlockSheet({
                   onPress={() =>
                     navigation.dispatch(
                       StackActions.replace("Thread", {
-                        environmentId: EnvironmentId.make(block.environmentId),
+                        environmentId: EnvironmentId.make(
+                          block.queriedEnvironmentId ?? block.environmentId,
+                        ),
                         threadId: ThreadId.make(block.threadId!),
                       }),
                     )

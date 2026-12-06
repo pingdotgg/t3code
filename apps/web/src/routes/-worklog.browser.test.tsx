@@ -28,17 +28,17 @@ const state = vi.hoisted(() => ({
   worklog: null as ReturnType<typeof setup> | null,
 }));
 
-function setup() {
+function setup(storedEnvironmentId = "env-1", queriedEnvironmentId = "env-1") {
   const merged = mergeEnvironmentWorklogs({
     timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     entriesByEnvironment: [
       {
-        environmentId: EnvironmentId.make("env-1"),
+        environmentId: EnvironmentId.make(queriedEnvironmentId),
         entries: [
           {
             id: WorklogEntryId.make("worklog-focus"),
             source: "t3_run",
-            environmentId: EnvironmentId.make("env-1"),
+            environmentId: EnvironmentId.make(storedEnvironmentId),
             projectId: ProjectId.make("project-1"),
             projectTitle: TrimmedNonEmptyString.make("Worklog project"),
             threadId: ThreadId.make("thread-1"),
@@ -187,4 +187,14 @@ it("shows monthly work by day and opens the selected day with the keyboard", asy
   await screen.getByRole("button", { name: "Week", exact: true }).click();
   await expect.element(heading).toHaveTextContent("Nov 30, 2026 - Dec 6, 2026");
   await expect.element(record).toBeVisible();
+});
+
+it("opens backfilled work in its queried connection on Web and Desktop", async () => {
+  await using _clock = await setTokyoClock("2026-12-03T13:42:00.000Z");
+  setup("env-b", "env-a");
+  const WorklogPage = Route.options.component!;
+  await using screen = await render(<WorklogPage />);
+  await screen.getByRole("button", { name: "[cx] 22:00 Selected work" }).click();
+  await screen.getByRole("button", { name: "Open Thread", exact: true }).click();
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/env-a/thread-1"));
 });

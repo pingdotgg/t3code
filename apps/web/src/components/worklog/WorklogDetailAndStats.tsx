@@ -100,7 +100,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
 
   const target = props.block ?? props.slice;
   const shortCode = target ? getAgentShortCode(target.provider) : "";
-  const environmentId = target?.environmentId ?? "";
+  const environmentId = target?.queriedEnvironmentId ?? target?.environmentId ?? "";
   const environmentLabel = props.environmentLabels.get(environmentId) ?? environmentId;
   const threadId = target?.threadId ?? null;
   const durationMs = props.block?.durationMs ?? props.slice?.durationMs ?? 0;

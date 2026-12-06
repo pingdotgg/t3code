@@ -113,6 +113,7 @@ export interface WorklogDaySlice {
   readonly isClippedEnd: boolean;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
+  readonly queriedEnvironmentId?: string | undefined;
   readonly projectId: string | null;
   readonly projectTitle?: string | undefined;
   readonly threadId: string | null;
@@ -585,6 +586,9 @@ function splitWorklogBlockByDay(
         isClippedEnd: false,
         source: block.source,
         environmentId: block.environmentId,
+        ...(block.queriedEnvironmentId !== undefined
+          ? { queriedEnvironmentId: block.queriedEnvironmentId }
+          : {}),
         projectId: block.projectId,
         ...(block.projectTitle !== undefined ? { projectTitle: block.projectTitle } : {}),
         threadId: block.threadId,
@@ -637,6 +641,9 @@ function splitWorklogBlockByDay(
       isClippedEnd: sliceEndMs < endMs,
       source: block.source,
       environmentId: block.environmentId,
+      ...(block.queriedEnvironmentId !== undefined
+        ? { queriedEnvironmentId: block.queriedEnvironmentId }
+        : {}),
       projectId: block.projectId,
       ...(block.projectTitle !== undefined ? { projectTitle: block.projectTitle } : {}),
       threadId: block.threadId,

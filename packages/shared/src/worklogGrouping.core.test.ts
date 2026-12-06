@@ -43,6 +43,15 @@ function makeEntry(
 }
 
 describe("worklogGrouping.core", () => {
+  it("preserves the queried connection in day slices for backfilled history", () => {
+    const blocks = groupWorklogEntries([
+      makeEntry({ id: "shared", queriedEnvironmentId: "env-a", environmentId: "env-b" }),
+    ]);
+    const slices = splitWorklogBlocksByDay(blocks, "UTC");
+    expect(slices).toHaveLength(1);
+    expect(slices[0]).toMatchObject({ queriedEnvironmentId: "env-a", environmentId: "env-b" });
+  });
+
   it("scopes local IDs and imported run matches to their environment", () => {
     const t3 = makeEntry({ id: "shared", runId: "same-run" });
     const otherT3 = { ...t3, environmentId: "env-2" };
