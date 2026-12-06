@@ -1,5 +1,6 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
+import { visibleSwitchRunId } from "../handoff.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
@@ -59,7 +60,13 @@ import type {
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  isThreadMoveMessage,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -165,12 +172,17 @@ export interface LocalThreadMessage {
   readonly updatedAt: string;
 }
 
+type SwitchHandoffRow = OrchestrationV2ProjectedTurnItem & {
+  readonly item: Extract<OrchestrationV2TurnItem, { type: "handoff" }>;
+};
+
 type RawThreadFeedEntry = (
   | {
       readonly type: "message";
       readonly id: string;
       readonly createdAt: string;
       readonly message: ThreadFeedMessage;
+      readonly switchHandoff?: SwitchHandoffRow;
     }
   | {
       readonly type: "activity";
@@ -364,6 +376,7 @@ const projectedEntriesCache = new WeakMap<
     readonly attemptId: RunAttemptId | null;
     readonly locale: string | undefined;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
+    readonly switchHandoff?: SwitchHandoffRow;
   }
 >();
 const localMessageEntriesCache = new WeakMap<
@@ -2564,6 +2577,7 @@ interface ThreadFeedBuild {
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
+  readonly switchHandoffs: ReadonlyMap<OrchestrationV2ProjectedTurnItem, SwitchHandoffRow>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
@@ -2617,6 +2631,40 @@ function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>
   return index;
 }
 
+function isSwitchHandoffRow(row: OrchestrationV2ProjectedTurnItem): row is SwitchHandoffRow {
+  return row.item.type === "handoff";
+}
+
+function attachFeedSwitchHandoffs(rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) {
+  const prompts = new Map<string, OrchestrationV2ProjectedTurnItem>();
+  const handoffs = new Map<string, SwitchHandoffRow>();
+  for (const row of rows) {
+    const { item } = row;
+    const runId = visibleSwitchRunId(item);
+    if (runId === null) continue;
+    const key = `${row.sourceThreadId}:${runId}`;
+    if (isSwitchHandoffRow(row) && !handoffs.has(key)) {
+      handoffs.set(key, row);
+    } else if (
+      item.type === "user_message" &&
+      !isThreadMoveMessage({ id: item.messageId, linkedSender: item.linkedSender }) &&
+      !prompts.has(key)
+    ) {
+      prompts.set(key, row);
+    }
+  }
+
+  const byPrompt = new Map<OrchestrationV2ProjectedTurnItem, SwitchHandoffRow>();
+  const attached = new Set<OrchestrationV2ProjectedTurnItem>();
+  for (const [key, handoff] of handoffs) {
+    const prompt = prompts.get(key);
+    if (prompt === undefined) continue;
+    byPrompt.set(prompt, handoff);
+    attached.add(handoff);
+  }
+  return { byPrompt, attached };
+}
+
 export function buildThreadFeed(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   options?: {
@@ -2667,6 +2715,8 @@ export function buildThreadFeed(
     }
   }
 
+  const { byPrompt: switchHandoffs, attached: attachedHandoffs } =
+    attachFeedSwitchHandoffs(visibleTurnItems);
   const cache = options?.cache;
   const previous = cache?.feedBuild ?? null;
   let restartIndex = -1;
@@ -2677,6 +2727,7 @@ export function buildThreadFeed(
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
+    mapsEqual(previous.switchHandoffs, switchHandoffs) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
     const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
@@ -2709,7 +2760,8 @@ export function buildThreadFeed(
     const row = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (item.type === "todo_list" || item.type === "checkpoint" || attachedHandoffs.has(row))
+      continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
@@ -2733,8 +2785,13 @@ export function buildThreadFeed(
       continue;
     }
     const attemptId = resolveAttemptId(item);
+    const switchHandoff = switchHandoffs.get(row);
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    if (
+      cached?.attemptId === attemptId &&
+      cached.locale === locale &&
+      cached.switchHandoff === switchHandoff
+    ) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -2784,6 +2841,7 @@ export function buildThreadFeed(
         type: "message",
         id: item.messageId,
         createdAt,
+        ...(switchHandoff ? { switchHandoff } : {}),
         message: {
           id: item.messageId,
           role: item.type === "user_message" ? "user" : "assistant",
@@ -2810,7 +2868,12 @@ export function buildThreadFeed(
           projectedItem: row,
         },
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, {
+        attemptId,
+        locale,
+        entries: [entry],
+        ...(switchHandoff ? { switchHandoff } : {}),
+      });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -2901,6 +2964,7 @@ export function buildThreadFeed(
             attempts: options?.attempts,
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
+            switchHandoffs,
             delegatedChildrenByRun,
             feed,
             restarts,

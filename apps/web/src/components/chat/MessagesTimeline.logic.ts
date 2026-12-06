@@ -4851,11 +4851,19 @@ export function pendingApprovalSlotLabel(
   }
 }
 
-export function handoffRunsSignature(runs: ReadonlyArray<HandoffTimelineRun>): string {
+export function handoffRunsSignature(
+  runs: ReadonlyArray<HandoffTimelineRun>,
+  shownRunIds: ReadonlySet<RunId>,
+): string {
   return runs
-    .map(
-      (run) =>
-        `${run.id}\0${run.providerInstanceId}\0${run.ordinal}\0${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
+    .map(({ id, providerInstanceId, ordinal, modelSelection, status }) =>
+      JSON.stringify([
+        id,
+        providerInstanceId,
+        ordinal,
+        modelSelection,
+        shownRunIds.has(id) && status !== "queued" && status !== "rolled_back",
+      ]),
     )
     .join("\n");
 }

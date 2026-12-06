@@ -980,8 +980,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const unmatchedChildApprovals = childThreadApprovals.filter(
     (entry) => !matchedSubagentThreadKeys.has(scopedThreadKey(entry.thread)),
   );
-  // Run status/timestamps change per stream event; keep them out of shared row context.
-  const runs = useStableHandoffRuns(runsProp);
+  // Share only the run fields that change the notes.
+  const { runs, shownRunIds } = useStableHandoffRuns(runsProp, timelineEntries);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
@@ -1488,6 +1488,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     workspaceRoot,
     skills,
     runs,
+    shownRunIds,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
     onRunShellCommand,

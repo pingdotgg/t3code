@@ -87,7 +87,7 @@ import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ThreadContextDivider,
   ThreadHandoffRow,
-  ThreadModelSwitchDivider,
+  UserMessageSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
@@ -446,10 +446,10 @@ const UserMessage = memo(function UserMessage(props: {
       />
     );
   }
-  const modelSwitch =
-    message.projectedItem?.item.type === "user_message"
-      ? message.projectedItem.item.modelSwitch
-      : undefined;
+  const item = message.projectedItem?.item;
+  const switchSource =
+    props.entry.switchHandoff?.item ??
+    (item?.type === "user_message" ? item.modelSwitch : undefined);
   const presentation = resolveUserMessagePresentation(message);
   const citations = collectAssistantCitations(presentation.text);
   // Context chips, such as review comments, read as their labels.
@@ -464,12 +464,6 @@ const UserMessage = memo(function UserMessage(props: {
   const files = attachments.filter((attachment) => !isImage(attachment));
   return (
     <View>
-      {modelSwitch ? (
-        <ThreadModelSwitchDivider
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
-      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         {presentation.attribution === "t3code" ? (
           <Text
@@ -542,6 +536,13 @@ const UserMessage = memo(function UserMessage(props: {
               </Text>
             ) : null}
           </View>
+        ) : null}
+        {switchSource ? (
+          <UserMessageSwitchNote
+            environmentId={threadRef.environmentId}
+            sourceThreadId={message.sourceThreadId}
+            source={switchSource}
+          />
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>

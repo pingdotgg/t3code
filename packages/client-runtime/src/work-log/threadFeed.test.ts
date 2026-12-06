@@ -1,4 +1,5 @@
 import {
+  ContextHandoffId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -138,6 +139,31 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
     false,
   );
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
+});
+
+it("moves a run's handoff under its prompt when the handoff arrives, leaving wake handoffs in the feed", () => {
+  const handoff = {
+    ...base("handoff", "2026-06-20T00:00:01.000Z", 0),
+    type: "handoff",
+    contextHandoffId: ContextHandoffId.make("handoff"),
+    fromProviderThreadIds: [],
+    fromProviderInstanceIds: [ProviderInstanceId.make("codex")],
+    toProviderThreadId: ProviderThreadId.make("target"),
+    toProviderInstanceId: ProviderInstanceId.make("pi"),
+    strategy: "delta_since_target_last_seen",
+  } as const;
+  const prompt = projected(userMessage(), 1);
+  const switchRow = projected(handoff, 0);
+  const wake = projected({ ...handoff, id: TurnItemId.make("wake-handoff"), runId: null }, 2);
+  const cache = createThreadFeedCache();
+  expect(buildThreadFeed([prompt], { cache })).toMatchObject([{ type: "message" }]);
+  expect(buildThreadFeed([switchRow, prompt, wake], { cache })).toMatchObject([
+    { type: "message", switchHandoff: switchRow },
+    { type: "activity-group", activities: [{ projectedItem: wake }] },
+  ]);
+  expect(buildThreadFeed([switchRow], { cache })).toMatchObject([
+    { type: "activity-group", activities: [{ projectedItem: switchRow }] },
+  ]);
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
