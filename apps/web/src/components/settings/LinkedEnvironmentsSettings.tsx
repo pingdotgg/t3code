@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  linkBackBlockLabel,
+  linkBatchFailureLabel,
+  linkWithMintedCode,
+} from "@t3tools/client-runtime/link-batch";
 import { ANOTHER_ADDRESS, linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
@@ -10,23 +15,31 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
-import { T, useGT, useMessages, Var } from "gt-react";
-import { useId, useRef, useState } from "react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { type ReactNode, useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { useEnvironment } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
-import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
+import {
+  peerLinkEnvironment,
+  useLinkableMachines,
+  useLinkBackOffers,
+  useLinkThroughRoutes,
+} from "~/state/peerLinks";
+import { useEnvironments } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogClose,
@@ -43,6 +56,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect } from "./LinkMachineSelect";
+import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { m as resolveMessage } from "../../i18n/messages";
@@ -53,8 +67,27 @@ import { useSearchableSetting } from "./settingsSearch";
 const UNLINK_COMMAND_LABEL = "unlink environment";
 const LINK_COMMAND_LABEL = "link environment";
 
-const failureToast = (title: string, description: string) =>
-  toastManager.add(stackedThreadToast({ type: "error", title, description }));
+const failureToast = (title: string, description: string, fullDescription?: boolean) =>
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description,
+      ...(fullDescription ? { data: { fullDescription } } : {}),
+    }),
+  );
+
+// A PeerLinkError is the linking server's advice, such as how to turn linking on at the peer:
+// it is shown whole, since the part a user needs to act on can come last.
+const linkFailureToast = (title: string, failure: unknown) =>
+  failureToast(
+    title,
+    String(failure),
+    typeof failure === "object" &&
+      failure !== null &&
+      "_tag" in failure &&
+      failure._tag === "PeerLinkError",
+  );
 
 export function LinkedEnvironmentsSettings({
   environmentId,
@@ -86,22 +119,31 @@ export function LinkedEnvironmentsSettings({
   );
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const search = searchableSetting("linked-environments");
+  // A batch needs at least two other machines this app has saved.
+  const otherMachines = useEnvironments().environments.length - 1;
   return (
     <SettingsSection
       {...(isSearchTarget ? { id: search.id } : {})}
       title={environmentLabel === null ? search.title : `${search.title} · ${environmentLabel}`}
-      headerAction={canLink ? <LinkEnvironmentAction environmentId={environmentId} /> : null}
+      headerAction={
+        canLink ? (
+          <div className="flex items-center gap-2">
+            {otherMachines > 1 ? (
+              <LinkSeveralEnvironmentsAction environmentId={environmentId} />
+            ) : null}
+            <LinkEnvironmentAction environmentId={environmentId} />
+          </div>
+        ) : null
+      }
     >
       {links.error ? (
-        <SettingsRow title={gt("Could not load linked environments")} description={links.error} />
+        <SettingsRow title={gt`Could not load linked environments`} description={links.error} />
       ) : !links.data ? (
-        <SettingsRow title={gt("Loading linked environments…")} role="status" />
+        <SettingsRow title={gt`Loading linked environments…`} role="status" />
       ) : links.data.links.length === 0 ? (
         <SettingsRow
-          title={gt("No linked environments")}
-          description={gt(
-            "Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.",
-          )}
+          title={gt`No linked environments`}
+          description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}
         />
       ) : (
         links.data.links.map((link) => (
@@ -127,38 +169,9 @@ function LinkedEnvironmentRow({
   const m = useMessages();
   const nowMinute = useNowMinute();
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
-  const unlink = useAtomCommand(peerLinkEnvironment.unlink, { label: UNLINK_COMMAND_LABEL });
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
-  const [busy, setBusy] = useState(false);
-  const forget = async () => {
-    const confirmed = await (requestConfirmDialog(
-      gt(
-        "Forget {label}? Agents here stop working there. Revoke \"T3 Code · …\" in {label}''s Sharing & access to end the session there too.",
-        { label: link.label },
-      ),
-      { variant: "destructive" },
-    ) ?? Promise.resolve(false));
-    if (!confirmed) return;
-    setBusy(true);
-    const result = await unlink({ environmentId, input: { environmentId: link.environmentId } });
-    setBusy(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      failureToast(gt("Could not forget the link"), String(squashAtomCommandFailure(result)));
-    }
-  };
-  const status =
-    health.kind === "expired"
-      ? gt("Expired. Link it again with a new pairing code.")
-      : health.kind === "unreachable"
-        ? (health.detail ?? gt("Not answering right now."))
-        : health.kind === "failing"
-          ? health.detail
-          : health.expiresInDays !== null
-            ? gt(
-                "{days, plural, one {Expires in {days} day. Link it again to renew.} other {Expires in {days} days. Link it again to renew.}}",
-                { days: health.expiresInDays },
-              )
-            : gt("Reachable");
+  const { busy, forget } = useForgetPeerLink(environmentId, link);
+  const status = peerLinkStatusText(health, gt);
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -192,7 +205,7 @@ function LinkedEnvironmentRow({
               disabled={busy}
               onClick={() => void forget()}
             >
-              {busy ? gt("Forgetting…") : gt("Forget")}
+              {busy ? gt`Forgetting…` : gt`Forget`}
             </Button>
           </div>
         ) : null}
@@ -204,10 +217,90 @@ function LinkedEnvironmentRow({
 function LinkEnvironmentAction({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const machines = useLinkableMachines(environmentId, open);
+  return (
+    <LinkEnvironmentDialog
+      environmentId={environmentId}
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <DialogTrigger
+          render={
+            <Button size="xs" variant="default">
+              <PlusIcon className="size-3" />
+              {gt({ context: "verb, links an environment" })`Link`}
+            </Button>
+          }
+        />
+      }
+    />
+  );
+}
+
+/** What the link dialog opens with when something other than its own button opened it. */
+export interface LinkEnvironmentPrefill {
+  /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
+  readonly choice: string | null;
+  readonly address?: string;
+  /** With `address`: more addresses for the same machine, used while `address` is left as is. */
+  readonly alternateAddresses?: ReadonlyArray<string>;
+  /** The addresses are the linking machine's own saved ones: a code got through a link uses them. */
+  readonly saved?: boolean;
+  /** With `address`: the machine that must answer there, while the address is left as is. */
+  readonly expected?: { readonly environmentId: EnvironmentId; readonly label: string };
+  /**
+   * With `address`: the machine there, and one of this app's that links to it at full access and
+   * so can get the pairing code from it.
+   */
+  readonly through?: {
+    readonly viaEnvironmentId: EnvironmentId;
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  };
+}
+
+/**
+ * The one link flow. When this client is connected to the picked machine and may create pairing
+ * links there, it mints the code itself; otherwise it asks for one.
+ */
+export function LinkEnvironmentDialog({
+  environmentId,
+  open,
+  onOpenChange,
+  trigger = null,
+  prefill,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly trigger?: ReactNode;
+  readonly prefill?: LinkEnvironmentPrefill;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const setOpen = onOpenChange;
+  // Named in the title: from the map, nothing else on screen says which machine is linking.
+  const source = useEnvironment(environmentId);
+  const saved = useLinkableMachines(environmentId, open);
+  const routes = useLinkThroughRoutes(environmentId, open);
+  // Machines this app has no entry for are still pickable when one of its environments links
+  // to them at full access.
+  const machines = [
+    ...saved,
+    ...[...routes.values()]
+      .filter((route) => saved.every((machine) => machine.environmentId !== route.environmentId))
+      .map((route) => ({
+        environmentId: route.environmentId,
+        label: route.label,
+        machine: "server" as const,
+        connected: false,
+        connectOnly: false,
+        linked: false,
+        urls: route.urls,
+      })),
+  ];
   // Null until the user picks; with no other machines known, only an address is left.
-  const [choice, setChoice] = useState<string | null>(null);
-  const [address, setAddress] = useState("");
+  const [choice, setChoice] = useState<string | null>(prefill?.choice ?? null);
+  const [address, setAddress] = useState(prefill?.address ?? "");
   const [pairingCode, setPairingCode] = useState("");
   const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
   const [busy, setBusy] = useState(false);
@@ -217,7 +310,27 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
   const inFlight = useRef(false);
   const formId = useId();
   const link = useAtomCommand(peerLinkEnvironment.link, { label: LINK_COMMAND_LABEL });
+  const linkOnTarget = useAtomCommand(peerLinkEnvironment.link, {
+    label: "link environment back",
+    // The failure cause holds the request, and with it the code; keep it out of the console.
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const pairThrough = useAtomCommand(peerLinkEnvironment.pairLink, {
+    label: "pair link through a linked environment",
+    // The answer is a credential; keep it out of the console.
+    reportFailure: false,
+    reportDefect: false,
+  });
+  // Machines that would not give a code through a link, so the dialog asks for one instead.
+  const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
+  const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
+  // Only for the machine the dialog opened for: another choice or address is another machine.
+  const prefilledAddress =
+    selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
+  const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
+  const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const connected = usePreparedConnection(targetId);
@@ -233,19 +346,74 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
     Option.isSome(connected) &&
     mayMint &&
     !mintFailed.has(targetId);
+  // Minting with this client's own session there comes first: it needs no third machine.
+  const throughCandidate =
+    prefilledThrough ?? (targetId === null || canMint ? null : (routes.get(targetId) ?? null));
+  const via = useEnvironment(throughCandidate?.viaEnvironmentId ?? null);
+  // The environment holding the link refuses a level this client's session there does not hold.
+  const mayPairThrough = useAtomValue(
+    peerLinkEnvironment.pairLink.permissionAtom(
+      throughCandidate?.viaEnvironmentId ?? null,
+      throughCandidate === null
+        ? undefined
+        : { environmentId: throughCandidate.environmentId, access },
+    ),
+  );
+  const through =
+    throughCandidate !== null &&
+    via !== null &&
+    mayPairThrough &&
+    !throughFailed.has(throughCandidate.environmentId)
+      ? throughCandidate
+      : null;
+  const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);
+  const backOffer = linkBack.offerFor(targetId);
   const ready =
-    selected !== null &&
-    (!needsAddress || address.trim().length > 0) &&
-    (canMint || pairingCode.trim().length > 0);
+    through !== null ||
+    (selected !== null &&
+      (!needsAddress || address.trim().length > 0) &&
+      (canMint || pairingCode.trim().length > 0));
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) {
-      setChoice(null);
-      setAddress("");
+      setChoice(prefill?.choice ?? null);
+      setAddress(prefill?.address ?? "");
       setPairingCode("");
       setAccess("approval-required");
       setMintFailed(new Set());
+      setThroughFailed(new Set());
+      setAlsoLinkBack(false);
     }
+  };
+  // Settles to what to link with, or null after reporting why the linked machine gave no code.
+  const resolveThrough = async (
+    target: NonNullable<typeof through>,
+    saved: ReadonlyArray<string> | null,
+  ) => {
+    const asked = await pairThrough({
+      environmentId: target.viaEnvironmentId,
+      input: { environmentId: target.environmentId, access },
+    });
+    if (asked._tag === "Success" && asked.value.type === "credential") {
+      // A link the source has stays at its own addresses, not the other machine's.
+      const [url, ...alternateUrls] = saved ?? asked.value.urls;
+      if (url !== undefined) {
+        return {
+          url,
+          ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
+          expectedEnvironmentId: asked.value.environmentId,
+          expectedLabel: asked.value.label,
+          pairingCode: asked.value.credential,
+        };
+      }
+    }
+    if (asked._tag === "Failure" && isAtomCommandInterrupted(asked)) return null;
+    setThroughFailed((failed) => new Set(failed).add(target.environmentId));
+    failureToast(
+      gt`${{ via: via?.label ?? "" }} could not get a pairing code from ${{ target: target.label }}`,
+      gt`Enter its address and a pairing code from it instead.`,
+    );
+    return null;
   };
   // Settles to the code to link with, or null after reporting why there is none.
   const resolvePairingCode = async () => {
@@ -254,45 +422,97 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
     if (Result.isSuccess(minted)) return minted.success;
     setMintFailed((failed) => new Set(failed).add(targetId));
     failureToast(
-      gt("Could not link the environment"),
+      gt`Could not link the environment`,
       linkRequestFailureMessage(minted.failure, resolveMessage),
     );
     return null;
   };
   const submit = async () => {
     const [url, ...alternateUrls] =
-      machine === null || needsAddress ? [address.trim()] : machine.urls;
+      machine !== null && !needsAddress
+        ? machine.urls
+        : prefilledAddress
+          ? [address.trim(), ...(prefill?.alternateAddresses ?? [])]
+          : [address.trim()];
     if (inFlight.current || !ready || url === undefined) return;
     inFlight.current = true;
     setBusy(true);
-    const code = await resolvePairingCode();
-    const result =
-      code === null
+    const throughInput =
+      through === null
         ? null
-        : await link({
-            environmentId,
-            input: {
-              url,
-              ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-              // A typed address links alone: only this app's own addresses name a machine.
-              ...(machine === null || needsAddress
-                ? {}
-                : { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }),
-              pairingCode: code,
-              access,
+        : await resolveThrough(
+            through,
+            prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
+          );
+    const code = through === null ? await resolvePairingCode() : null;
+    const result =
+      through !== null
+        ? throughInput === null
+          ? null
+          : await link({ environmentId, input: { ...throughInput, access } })
+        : code === null
+          ? null
+          : await link({
+              environmentId,
+              input: {
+                url,
+                ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
+                // A typed address links alone: only this app's own addresses, or the machine the
+                // dialog opened for at its address, name a machine.
+                ...(machine !== null && !needsAddress
+                  ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
+                  : prefilledExpected !== null
+                    ? {
+                        expectedEnvironmentId: prefilledExpected.environmentId,
+                        expectedLabel: prefilledExpected.label,
+                      }
+                    : {}),
+                pairingCode: code,
+                access,
+              },
+            });
+    // The link back is its own link, made on the other machine: it never undoes this one.
+    const back =
+      result?._tag === "Success" &&
+      alsoLinkBack &&
+      backOffer.kind === "offered" &&
+      linkBack.source !== null &&
+      targetId !== null &&
+      // A typed address can answer as another machine: the picked one links back only if it did.
+      result.value.environmentId === targetId
+        ? await linkWithMintedCode({
+            machine: linkBack.source,
+            access,
+            mint: mintPairingCodeOn,
+            link: async (input) => {
+              const reverse = await linkOnTarget({ environmentId: targetId, input });
+              return reverse._tag === "Success"
+                ? Result.succeed(reverse.value)
+                : Result.fail(squashAtomCommandFailure(reverse));
             },
-          });
+          })
+        : null;
     inFlight.current = false;
     setBusy(false);
     if (result === null) return;
     if (result._tag === "Success") {
+      const names = { source: source?.label ?? "", target: result.value.label };
       toastManager.add({
         type: "success",
-        title: gt("Linked {label}", { label: result.value.label }),
+        title:
+          back?.kind === "linked"
+            ? gt`Linked ${{ source: names.source }} and ${{ target: names.target }} both ways`
+            : gt`Linked ${{ label: result.value.label }}`,
       });
+      if (back?.kind === "failed") {
+        failureToast(
+          gt`Could not link ${{ target: names.target }} back to ${{ source: names.source }}`,
+          back.detail ?? linkBatchFailureLabel(back.failure, m),
+        );
+      }
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
-      failureToast(gt("Could not link the environment"), String(squashAtomCommandFailure(result)));
+      linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
     }
   };
   return (
@@ -303,18 +523,19 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
         handleOpenChange(next);
       }}
     >
-      <DialogTrigger
-        render={
-          <Button size="xs" variant="default">
-            <PlusIcon className="size-3" />
-            {gt("Link", { $context: "verb, links an environment" })}
-          </Button>
-        }
-      />
+      {trigger}
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
-            <T>Link an environment</T>
+            {source === null ? (
+              <T>Link an environment</T>
+            ) : through !== null ? (
+              gt`Link ${{ source: source.label }} to ${{ target: through.label }}`
+            ) : machine === null ? (
+              gt`Link ${{ label: source.label }} to another machine`
+            ) : (
+              gt`Link ${{ source: source.label }} to ${{ target: machine.label }}`
+            )}
           </DialogTitle>
           <DialogDescription>
             <T>
@@ -333,12 +554,16 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
               void submit();
             }}
           >
-            {machines.length > 0 ? (
+            {machines.length > 0 && (through === null || through !== prefilledThrough) ? (
               <LinkMachineSelect
                 machines={machines}
                 value={selected}
                 disabled={busy}
-                onChange={setChoice}
+                onChange={(next) => {
+                  // The opt-in names one machine: it does not carry over to another.
+                  if (next !== selected) setAlsoLinkBack(false);
+                  setChoice(next);
+                }}
               />
             ) : null}
             {machine?.linked ? (
@@ -346,7 +571,12 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
                 <T>Already linked. Linking again renews it with the access you pick.</T>
               </p>
             ) : null}
-            {needsAddress ? (
+            {through !== null ? (
+              <p className="text-xs text-muted-foreground">
+                {gt`${{ via: via?.label ?? "" }} links to ${{ target: through.label }} at full access, so it gets the pairing code. No code to paste.`}
+              </p>
+            ) : null}
+            {needsAddress && through === null ? (
               <label className="block space-y-1.5">
                 <span className="block text-xs font-medium text-foreground">
                   <T>Address</T>
@@ -374,8 +604,10 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
                 ) : null}
               </label>
             ) : null}
-            {needsAddress && address.trim() ? <LinkAddressWarning address={address} /> : null}
-            {selected === null || canMint ? null : (
+            {needsAddress && through === null && address.trim() ? (
+              <LinkAddressWarning address={address} />
+            ) : null}
+            {selected === null || canMint || through !== null ? null : (
               <label className="block space-y-1.5">
                 <span className="block text-xs font-medium text-foreground">
                   <T>Pairing code</T>
@@ -385,8 +617,8 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
                   onChange={(event) => setPairingCode(event.target.value)}
                   placeholder={
                     machine === null
-                      ? gt("From Sharing & access there, or t3 pair")
-                      : gt("Paste the code")
+                      ? gt`From Sharing & access there, or t3 pair`
+                      : gt`Paste the code`
                   }
                   disabled={busy}
                   autoComplete="one-time-code"
@@ -404,6 +636,31 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
               </label>
             )}
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+            {machine === null || source === null ? null : backOffer.kind === "offered" ? (
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
+                <Checkbox
+                  checked={alsoLinkBack}
+                  disabled={busy}
+                  onCheckedChange={setAlsoLinkBack}
+                />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block font-medium text-foreground">
+                    {gt`Also link ${{ target: machine.label }} back to ${{ source: source.label }}`}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {gt`Agents on ${{ target: machine.label }} can then work on ${{ source: source.label }} too.`}
+                  </span>
+                </span>
+              </label>
+            ) : backOffer.kind === "blocked" ? (
+              <p className="text-xs text-muted-foreground">
+                {linkBackBlockLabel(
+                  backOffer.reason,
+                  { source: source.label, target: machine.label },
+                  m,
+                )}
+              </p>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter variant="bare">
@@ -411,10 +668,58 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
             <T>Cancel</T>
           </DialogClose>
           <Button form={formId} type="submit" disabled={busy || !ready}>
-            {busy ? gt("Linking…") : gt("Link", { $context: "verb, links an environment" })}
+            {busy ? gt`Linking…` : gt({ context: "verb, links an environment" })`Link`}
           </Button>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
+}
+
+/** What a link's health means for the user, in a sentence. */
+export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof useGT>): string {
+  return health.kind === "expired"
+    ? gt`Expired. Link it again with a new pairing code.`
+    : health.kind === "unreachable"
+      ? (health.detail ?? gt`Not answering right now.`)
+      : health.kind === "failing"
+        ? health.detail
+        : health.expiresInDays !== null
+          ? gt`${plural(
+              { days: health.expiresInDays },
+              {
+                one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
+                other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
+              },
+            )}`
+          : gt`Reachable`;
+}
+
+/** Forgets `link` from `environmentId` after the user confirms. */
+export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSummary) {
+  const gt = useGT();
+  const unlink = useAtomCommand(peerLinkEnvironment.unlink, { label: UNLINK_COMMAND_LABEL });
+  const [busy, setBusy] = useState(false);
+  const forget = async () => {
+    const confirmed = await (requestConfirmDialog(
+      gt`Forget ${{ label: link.label }}? Agents here stop working there, and their session on ${{ label: link.label }} ends too if it answers.`,
+      { variant: "destructive" },
+    ) ?? Promise.resolve(false));
+    if (!confirmed) return;
+    setBusy(true);
+    const result = await unlink({ environmentId, input: { environmentId: link.environmentId } });
+    setBusy(false);
+    if (result._tag === "Success") {
+      if (result.value.removed && result.value.endedThere !== true) {
+        toastManager.add({
+          type: "warning",
+          title: gt`${{ label: link.label }} did not answer`,
+          description: gt`Revoke "T3 Code · …" in ${{ label: link.label }}'s Sharing & access to end the session there too.`,
+        });
+      }
+    } else if (!isAtomCommandInterrupted(result)) {
+      failureToast(gt`Could not forget the link`, String(squashAtomCommandFailure(result)));
+    }
+  };
+  return { busy, forget };
 }

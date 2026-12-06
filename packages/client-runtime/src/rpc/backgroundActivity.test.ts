@@ -1,0 +1,277 @@
+import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+import * as EnvironmentRegistry from "../connection/registry.ts";
+
+const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
+
+vi.mock("./client.ts", async (importOriginal) => {
+  const { void: sent } = await import("effect/Effect");
+  return {
+    ...(await importOriginal<typeof import("./client.ts")>()),
+    request: (_method: string, input: ClientActivityReportInput) => {
+      reports.push(input);
+      return sent;
+    },
+  };
+});
+
+import { makeBackgroundActivity } from "./backgroundActivity.ts";
+
+function makeAppState() {
+  const state: { current: string; listener: ((next: string) => void) | undefined } = {
+    current: "active",
+    listener: undefined,
+  };
+  return {
+    source: {
+      current: () => state.current,
+      onChange: (listener: (next: string) => void) => {
+        state.listener = listener;
+        return () => {
+          state.listener = undefined;
+        };
+      },
+    },
+    change: (next: string) => {
+      state.current = next;
+      state.listener?.(next);
+    },
+  };
+}
+
+const makeActivity = (appState = makeAppState()) =>
+  makeBackgroundActivity({
+    clientKind: "mobile",
+    clientId: Effect.succeed("mobile-device"),
+    appState: appState.source,
+  });
+
+describe("mobile background activity", () => {
+  it.effect("retains VCS demand only while the mobile subscription is active", () =>
+    Effect.gen(function* () {
+      const activity = makeActivity();
+      const environmentId = EnvironmentId.make("mobile-environment");
+      const releasePassive = yield* activity.observeSubscription({
+        environmentId,
+        method: WS_METHODS.subscribeVcsStatus,
+        input: { cwd: "/workspace", includeRemote: false },
+      });
+      expect(activity.retainedScopes(environmentId)).toEqual([]);
+      const release = yield* activity.observeSubscription({
+        environmentId,
+        method: WS_METHODS.subscribeVcsStatus,
+        input: { cwd: "/workspace" },
+      });
+
+      expect(activity.retainedScopes(environmentId)).toEqual([
+        { type: "vcs-status", cwd: "/workspace" },
+      ]);
+
+      yield* releasePassive;
+      expect(activity.retainedScopes(environmentId)).toEqual([
+        { type: "vcs-status", cwd: "/workspace" },
+      ]);
+
+      yield* release;
+      expect(activity.retainedScopes(environmentId)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps delimiter-containing environment and scope values distinct", () =>
+    Effect.gen(function* () {
+      const activity = makeActivity();
+      const firstEnvironmentId = EnvironmentId.make("a");
+      const secondEnvironmentId = EnvironmentId.make("a:vcs-status:b");
+      const releaseFirst = yield* activity.observeSubscription({
+        environmentId: firstEnvironmentId,
+        method: WS_METHODS.subscribeVcsStatus,
+        input: { cwd: "b:vcs-status:c" },
+      });
+      const releaseSecond = yield* activity.observeSubscription({
+        environmentId: secondEnvironmentId,
+        method: WS_METHODS.subscribeVcsStatus,
+        input: { cwd: "c" },
+      });
+
+      expect(activity.retainedScopes(firstEnvironmentId)).toEqual([
+        { type: "vcs-status", cwd: "b:vcs-status:c" },
+      ]);
+      expect(activity.retainedScopes(secondEnvironmentId)).toEqual([
+        { type: "vcs-status", cwd: "c" },
+      ]);
+
+      yield* Effect.all([releaseFirst, releaseSecond]);
+    }),
+  );
+
+  it.effect("returns a release handle when a retained-scope listener throws", () =>
+    Effect.gen(function* () {
+      const activity = makeActivity();
+      const environmentId = EnvironmentId.make("throwing-listener-environment");
+      const removeListener = activity.onRetainedScopesChange(() => {
+        throw new Error("listener failed");
+      });
+
+      const release = yield* activity.observeSubscription({
+        environmentId,
+        method: WS_METHODS.subscribeVcsStatus,
+        input: { cwd: "/workspace" },
+      });
+      expect(activity.retainedScopes(environmentId)).toEqual([
+        { type: "vcs-status", cwd: "/workspace" },
+      ]);
+
+      yield* release;
+      expect(activity.retainedScopes(environmentId)).toEqual([]);
+      removeListener();
+    }),
+  );
+
+  it.effect("ignores inactive and skips periodic reports while backgrounded", () =>
+    Effect.gen(function* () {
+      reports.length = 0;
+      const appState = makeAppState();
+      const activity = makeActivity(appState);
+      const entries = yield* SubscriptionRef.make(
+        new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+      );
+      let calls = 0;
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run: () => {
+          calls += 1;
+          return Effect.void;
+        },
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+      yield* Layer.build(
+        activity.layerReporter.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(calls).toBe(1);
+
+      appState.change("background");
+      yield* TestClock.adjust("1 second");
+      expect(calls).toBe(2);
+
+      yield* TestClock.adjust("60 seconds");
+      expect(calls).toBe(2);
+
+      appState.change("active");
+      yield* TestClock.adjust("1 second");
+      expect(calls).toBe(3);
+
+      yield* TestClock.adjust("25 seconds");
+      expect(calls).toBe(4);
+
+      appState.change("inactive");
+      yield* TestClock.adjust("25 seconds");
+      expect(calls).toBe(5);
+      expect(reports.at(-1)).toMatchObject({
+        appState: "inactive",
+        visible: true,
+        focused: true,
+        recentlyInteracted: true,
+      });
+
+      appState.change("active");
+      yield* TestClock.adjust("1 second");
+      expect(calls).toBe(5);
+
+      appState.change("background");
+      yield* TestClock.adjust("1 second");
+      expect(calls).toBe(6);
+      expect(reports.at(-1)).toMatchObject({ appState: "background", visible: false });
+
+      appState.change("unknown");
+      yield* TestClock.adjust("30 seconds");
+      expect(calls).toBe(6);
+    }),
+  );
+
+  // The test clock never advances on its own, like Android's JS timers in the background.
+  it.effect("tells hosts about backgrounding without waiting on a timer", () =>
+    Effect.gen(function* () {
+      reports.length = 0;
+      const appState = makeAppState();
+      const sent = yield* Queue.unbounded<ClientActivityReportInput>();
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries: yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+        ),
+        // The mocked request records its input as the report builds the call it passes here.
+        run: () => Queue.offer(sent, reports.at(-1)!),
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+      yield* Layer.build(
+        makeActivity(appState).layerReporter.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+
+      appState.change("background");
+      expect(yield* Queue.take(sent)).toMatchObject({
+        appState: "background",
+        visible: false,
+        focused: false,
+      });
+    }),
+  );
+
+  it.effect("defers options.clientId until the first activity report and caches it", () =>
+    Effect.gen(function* () {
+      reports.length = 0;
+      const appState = makeAppState();
+      let clientIdCalls = 0;
+      const activity = makeBackgroundActivity({
+        clientKind: "mobile",
+        clientId: Effect.sync(() => {
+          clientIdCalls += 1;
+          return `mobile-device-${clientIdCalls}`;
+        }),
+        appState: appState.source,
+      });
+      const entries = yield* SubscriptionRef.make(new Map<EnvironmentId, object>());
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run: () => Effect.void,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+      yield* Layer.build(
+        activity.layerReporter.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+      expect(clientIdCalls).toBe(0);
+
+      // No environments yet, so a debounced flush should not resolve clientId either.
+      yield* TestClock.adjust("1 second");
+      expect(clientIdCalls).toBe(0);
+      expect(reports).toHaveLength(0);
+
+      yield* SubscriptionRef.set(
+        entries,
+        new Map([[EnvironmentId.make("env-lazy-client-id"), {}]]),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(clientIdCalls).toBe(1);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.clientId).toBe("mobile-device-1");
+
+      appState.change("background");
+      yield* TestClock.adjust("1 second");
+      expect(clientIdCalls).toBe(1);
+      expect(reports).toHaveLength(2);
+      expect(reports[1]?.clientId).toBe("mobile-device-1");
+    }),
+  );
+});

@@ -42,7 +42,7 @@ export function ExpandableText({
           className="mt-1"
           onClick={() => setExpanded((value) => !value)}
         >
-          {expanded ? gt("Show less") : (expandLabel ?? gt("Show full error"))}
+          {expanded ? gt`Show less` : (expandLabel ?? gt`Show full error`)}
         </InlineButton>
       ) : null}
     </div>

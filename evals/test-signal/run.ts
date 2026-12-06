@@ -23,7 +23,7 @@ const { values } = NodeUtil.parseArgs({
     case: { type: "string", multiple: true },
     samples: { type: "string", default: "2" },
     concurrency: { type: "string", default: "6" },
-    reasoning: { type: "string", default: "low" },
+    reasoning: { type: "string" },
   },
 });
 if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--prompt <file>].");
@@ -33,9 +33,13 @@ const repo = NodePath.resolve(import.meta.dirname, "../..");
 const checkFile =
   values.prompt ?? NodePath.join(repo, ".macroscope/check-run-agents/test-signal.md");
 // Macroscope gives the model the body; the front matter only configures the run.
-const instructions = NodeFS.readFileSync(checkFile, "utf8")
-  .replace(/^---\n[\s\S]*?\n---\n/, "")
-  .trim();
+const rawCheck = NodeFS.readFileSync(checkFile, "utf8");
+const frontmatter = rawCheck.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+const reasoning =
+  values.reasoning ??
+  frontmatter?.[1]?.match(/^reasoning:\s*["']?([a-z-]+)["']?/im)?.[1]?.toLowerCase() ??
+  "low";
+const instructions = rawCheck.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
 const words = instructions.split(/\s+/).length;
 const promptHash = NodeCrypto.createHash("sha256").update(instructions).digest("hex").slice(0, 12);
 const selected = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
@@ -80,7 +84,7 @@ const world = (entry: Case) => {
 
 // The check reads the rules at the PR head, where they always exist. Old case commits predate
 // them, so serve the rules from this checkout.
-const ruleFiles = new Set(["docs/internals/testing.md", "AGENTS.md"]);
+const ruleFiles = new Set(["docs/internals/15_testing.md", "AGENTS.md"]);
 const readAt = (entry: Case, files: Map<string, string>, path: string) =>
   ruleFiles.has(path)
     ? NodeFS.readFileSync(NodePath.join(repo, path), "utf8")
@@ -216,7 +220,7 @@ const runSample = Effect.fn("evaluateTestSignal.sample")(function* (entry: Case,
       instructions: system(instructions),
       input,
       tools,
-      reasoning: { effort: values.reasoning },
+      reasoning: { effort: reasoning },
       store: false,
       include: ["reasoning.encrypted_content"],
     });

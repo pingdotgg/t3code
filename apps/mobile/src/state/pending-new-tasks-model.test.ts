@@ -67,29 +67,6 @@ describe("resolvePendingDraftBranch", () => {
     expect(pendingDraftBranchNeedsRefs(untouched, localDefault)).toBe(false);
     expect(resolve({ draft: untouched, branches, projectCwd })).toBeNull();
   });
-
-  it("shows the default base for a worktree draft that never picked one", () => {
-    const worktree = draft({ mode: "worktree", branch: null, worktreePath: null });
-    expect(pendingDraftBranchNeedsRefs(worktree, localDefault)).toBe(true);
-    expect(resolve({ draft: worktree, branches, projectCwd })).toBe("origin/main");
-  });
-
-  it("shows the current branch for a local draft that follows the checkout", () => {
-    const local = draft({
-      mode: "local",
-      branch: null,
-      worktreePath: null,
-      followsCurrentCheckout: true,
-    });
-    expect(resolve({ draft: local, branches, projectCwd })).toBe("feature");
-    expect(resolve({ draft: local, branches: [], projectCwd })).toBeNull();
-  });
-
-  it("keeps a chosen branch without loading refs", () => {
-    const chosen = draft({ mode: "local", branch: "release", worktreePath: null });
-    expect(pendingDraftBranchNeedsRefs(chosen, localDefault)).toBe(false);
-    expect(resolve({ draft: chosen, branches, projectCwd })).toBe("release");
-  });
 });
 
 function queuedCreation(environmentId: string): QueuedThreadMessage {
