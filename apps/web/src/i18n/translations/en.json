@@ -6545,8 +6545,8 @@
   ],
   "216ab7514aea1d61": "Start without an agent",
   "501ce2d99da8bfd1": "Set up one agent to start.",
-  "71f3822326109c8e": [
-    "T3 Code collects anonymous usage data to improve the app. To opt out, see the",
+  "b72a38d28b89ca37": [
+    "T3CodeJP usage telemetry is off by default and can be enabled optionally. For details, see the",
     " ",
     {
       "t": "a",

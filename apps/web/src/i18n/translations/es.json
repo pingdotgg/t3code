@@ -6543,8 +6543,8 @@
   ],
   "216ab7514aea1d61": "Empezar sin agente",
   "501ce2d99da8bfd1": "Configura un agente para empezar.",
-  "71f3822326109c8e": [
-    "T3 Code recopila datos de uso anónimos para mejorar la app. Para desactivarlo, consulta la",
+  "b72a38d28b89ca37": [
+    "La telemetría de uso de T3CodeJP está desactivada de forma predeterminada y se puede activar opcionalmente. Para más detalles, consulta la",
     " ",
     {
       "t": "a",

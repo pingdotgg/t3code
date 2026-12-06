@@ -6544,15 +6544,15 @@
   ],
   "216ab7514aea1d61": "Starta utan agent",
   "501ce2d99da8bfd1": "Konfigurera en agent för att starta.",
-  "71f3822326109c8e": [
-    "T3 Code samlar in anonym användningsdata för att förbättra appen. Se",
+  "b72a38d28b89ca37": [
+    "Användningstelemetri i T3CodeJP är avstängd som standard och kan aktiveras om du vill. Mer information finns i",
     " ",
     {
       "t": "a",
       "i": 1,
       "c": "integritetspolicyn"
     },
-    " för att välja bort det."
+    "."
   ],
   "b33f35083757b42c": [
     "Se",

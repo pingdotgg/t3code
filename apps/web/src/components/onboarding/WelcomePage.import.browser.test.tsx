@@ -13,8 +13,10 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentCloudLinkStateResult,
+  type ManagedPolicySummary,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -32,6 +34,7 @@ const state = vi.hoisted(() => ({
   projects: null as unknown,
   providers: null as unknown,
   config: null as unknown,
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
   candidates: null as unknown,
   createProject: vi.fn(),
   importThreads: vi.fn(),
@@ -119,6 +122,8 @@ vi.mock(import("../../state/entities"), async (original) => {
   const { useAtomValue } = await import("@effect/atom-react");
   return {
     ...(await original()),
+    useServerConfigs: (() =>
+      new Map([[primaryId, { managedPolicy: state.managedPolicy }]])) as never,
     useProjects: (() => useAtomValue(state.projects as Atom.Atom<Project[]>)) as never,
     readProjects: (() => appAtomRegistry.get(state.projects as Atom.Atom<Project[]>)) as never,
     waitForProject: ((ref: unknown) => state.waitForProject(ref)) as never,
@@ -329,6 +334,7 @@ async function mountWelcome() {
 function setup() {
   const now = vi.spyOn(Date, "now").mockReturnValue(NOW);
   state.sessions.clear();
+  state.managedPolicy = undefined;
   for (const id of [primaryId]) {
     state.sessions.set(
       id,
@@ -814,3 +820,38 @@ it("says the phone is set up only once this computer is shared with the signed-i
   await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
   expect(pageText()).not.toContain("Check T3 Connect");
 });
+
+it.each([false, true])(
+  "shows Japanese onboarding privacy disclosure with managed telemetry disabled=%s",
+  async (managed) => {
+    using _now = setup();
+    if (managed) {
+      state.managedPolicy = {
+        organization: "Example Org",
+        lockedSettings: [],
+        limits: { telemetry: false },
+      };
+    }
+    const translations = await getTranslationsSnapshot("ja");
+    await using screen = await render(
+      <GTProvider locale="ja" translations={translations}>
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <WelcomePage environmentId={primaryId} onDone={state.onDone} />
+        </RegistryContext.Provider>
+      </GTProvider>,
+    );
+    await expect
+      .element(
+        screen.getByText(
+          managed
+            ? "Example Org は匿名の使用状況データを無効にしています。"
+            : "T3CodeJP の利用統計は既定でオフになっており、任意で有効にできます。詳細は",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "プライバシーポリシー" }))
+      .toHaveAttribute("href", "https://github.com/YmSaki/t3codeJP/blob/main/PRIVACYPOLICY.md");
+  },
+);

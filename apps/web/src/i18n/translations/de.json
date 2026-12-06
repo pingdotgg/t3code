@@ -6542,8 +6542,8 @@
   ],
   "216ab7514aea1d61": "Ohne Agenten starten",
   "501ce2d99da8bfd1": "Richte einen Agenten ein, um zu starten.",
-  "71f3822326109c8e": [
-    "T3 Code erfasst anonyme Nutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
+  "b72a38d28b89ca37": [
+    "Die Nutzungstelemetrie von T3CodeJP ist standardmäßig ausgeschaltet und kann optional aktiviert werden. Weitere Informationen finden Sie in der",
     " ",
     {
       "t": "a",
