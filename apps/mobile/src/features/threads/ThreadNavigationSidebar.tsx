@@ -483,6 +483,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozeEnvironmentIds,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
+    workflowPromotionEnvironmentIds,
     titleRegenerationEnvironmentIds,
     snoozePresetsByEnvironmentId,
     rowPermissionsByEnvironmentId,

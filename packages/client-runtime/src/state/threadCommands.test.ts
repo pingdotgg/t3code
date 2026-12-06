@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -24,6 +25,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -99,6 +101,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
   readonly store?: ThreadTriageOutboxStoreShape;
+  readonly clock?: Clock.Clock;
   readonly family?: (input: {
     threadId: ThreadId;
   }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
@@ -164,6 +167,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
         SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
       ),
       Layer.succeed(ThreadTriageOutboxStore, store),
+      ...(options?.clock ? [Layer.succeed(Clock.Clock, options.clock)] : []),
       Layer.succeed(
         ThreadHistoryController.ThreadHistoryController,
         ThreadHistoryController.ThreadHistoryController.of({
@@ -700,7 +704,28 @@ describe("settle and snooze while the environment is offline", () => {
     "replays a restored %s immediately when the shell becomes live before promotion fails",
     (action) =>
       Effect.gen(function* () {
-        const h = yield* makeHarness({ connected: false });
+        const storage = { value: null as string | null };
+        const baseStore = makeThreadTriageOutboxStore((next) =>
+          Effect.sync(() => {
+            storage.value = next(storage.value) ?? storage.value;
+          }),
+        );
+        const initialLiveScanSawSuspended = yield* Deferred.make<void>();
+        let watchInitialLiveScan = false;
+        const store: ThreadTriageOutboxStoreShape = {
+          ...baseStore,
+          listAbandonedHolds: (environmentId) =>
+            baseStore
+              .listAbandonedHolds(environmentId)
+              .pipe(
+                Effect.tap((abandoned) =>
+                  watchInitialLiveScan && abandoned.length === 0
+                    ? Deferred.succeed(initialLiveScanSawSuspended, undefined)
+                    : Effect.void,
+                ),
+              ),
+        };
+        const h = yield* makeHarness({ connected: false, store });
         yield* h.commands[action].run(h.registry, snooze);
         const [entry] = yield* queued(h);
         yield* h.reconnect("synchronizing");
@@ -717,8 +742,12 @@ describe("settle and snooze while the environment is offline", () => {
         const promoteRequest = yield* Queue.take(h.requests);
         expect(promoteRequest.command.type).toBe("thread.workflow-listed.set");
 
-        // Shell becomes live while promotion is in flight, so the initial live replay sees an empty store.
+        // Shell becomes live while promotion is in flight; wait until the initial live scan
+        // finishes observing the suspended queue before failing promotion.
+        watchInitialLiveScan = true;
         h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
+        yield* Deferred.await(initialLiveScanSawSuspended);
+
         yield* Deferred.fail(promoteRequest.reply, new Error("Promotion rejected"));
         expect((yield* Fiber.join(promote))._tag).toBe("Failure");
 
@@ -1042,6 +1071,343 @@ describe("settle and snooze while the environment is offline", () => {
 
       expect(yield* queued(h)).toEqual([entry!]);
       yield* expectNothingSent(h);
+    }),
+  );
+
+  it.effect("revalidates a restored abandoned hold against live shell changes before sending", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const hiddenThread = {
+        ...SNAPSHOT.threads[0]!,
+        lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
+      };
+      const before = yield* makeHarness({ connected: false, storage });
+      before.registry.set(before.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [hiddenThread],
+      });
+      yield* before.commands.settle.run(before.registry, target);
+      yield* before.reconnect("synchronizing");
+      yield* Effect.forkChild(
+        before.commands.setWorkflowListed.run(before.registry, {
+          ...target,
+          input: { ...target.input, listed: true },
+        }),
+        { startImmediately: true },
+      );
+      yield* Queue.take(before.requests);
+
+      const baseStore = makeThreadTriageOutboxStore((next) =>
+        Effect.sync(() => {
+          storage.value = next(storage.value) ?? storage.value;
+        }),
+      );
+      const restoreEntered = yield* Deferred.make<void>();
+      const releaseRestore = yield* Deferred.make<void>();
+      const store: ThreadTriageOutboxStoreShape = {
+        ...baseStore,
+        restore: (input) =>
+          Deferred.succeed(restoreEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseRestore)),
+            Effect.andThen(baseStore.restore(input)),
+          ),
+      };
+      const restarted = yield* makeHarness({ connected: false, store });
+      restarted.registry.set(restarted.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [hiddenThread],
+      });
+      yield* restarted.reconnect();
+      yield* Deferred.await(restoreEntered);
+
+      // A newer server decision (promotion) lands while `store.restore` is completing.
+      restarted.registry.set(restarted.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        snapshotSequence: 2,
+        threads: [SNAPSHOT.threads[0]!],
+      });
+      yield* Deferred.succeed(releaseRestore, undefined);
+
+      yield* nothingPending(restarted);
+      yield* expectNothingSent(restarted);
+    }),
+  );
+
+  it.effect.each(["second-fails", "second-succeeds", "first-succeeds"] as const)(
+    "keeps a suspended triage co-owned across overlapping promotions (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const activeTokens = new Set<string>();
+        const sharedHoldLock = {
+          acquire: (token: string) =>
+            Effect.sync(() => {
+              activeTokens.add(token);
+              return () => {
+                activeTokens.delete(token);
+              };
+            }),
+          isHeld: (hold: { readonly token: string }) =>
+            Effect.sync(() => activeTokens.has(hold.token)),
+        };
+        const makeSharedStore = () =>
+          makeThreadTriageOutboxStore(
+            (next) =>
+              Effect.sync(() => {
+                storage.value = next(storage.value) ?? storage.value;
+              }),
+            { holdLock: sharedHoldLock },
+          );
+        const tabA = yield* makeHarness({ connected: false, store: makeSharedStore() });
+        const tabB = yield* makeHarness({ connected: true, store: makeSharedStore() });
+
+        yield* tabA.commands.settle.run(tabA.registry, target);
+        const [entry] = yield* queued(tabA);
+        yield* tabA.reconnect("synchronizing");
+
+        const promoteA = yield* Effect.forkChild(
+          Effect.exit(
+            tabA.commands.setWorkflowListed.run(tabA.registry, {
+              ...target,
+              input: { ...target.input, listed: true },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const reqA = yield* Queue.take(tabA.requests);
+
+        const promoteB = yield* Effect.forkChild(
+          Effect.exit(
+            tabB.commands.setWorkflowListed.run(tabB.registry, {
+              ...target,
+              input: { ...target.input, listed: true },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const reqB = yield* Queue.take(tabB.requests);
+
+        if (outcome === "first-succeeds") {
+          yield* Deferred.succeed(reqA.reply, { sequence: 2 });
+          expect((yield* Fiber.join(promoteA))._tag).toBe("Success");
+          yield* Deferred.fail(reqB.reply, new Error("Second promotion failed"));
+          expect((yield* Fiber.join(promoteB))._tag).toBe("Failure");
+          expect(yield* queued(tabB)).toEqual([]);
+          return;
+        }
+
+        // First promotion fails while second promotion is still in flight: entry must stay suspended.
+        yield* Deferred.fail(reqA.reply, new Error("First promotion failed"));
+        expect((yield* Fiber.join(promoteA))._tag).toBe("Failure");
+        expect(yield* queued(tabA)).toEqual([]);
+
+        if (outcome === "second-succeeds") {
+          yield* Deferred.succeed(reqB.reply, { sequence: 2 });
+          expect((yield* Fiber.join(promoteB))._tag).toBe("Success");
+          expect(yield* queued(tabB)).toEqual([]);
+        } else {
+          yield* Deferred.fail(reqB.reply, new Error("Second promotion failed"));
+          expect((yield* Fiber.join(promoteB))._tag).toBe("Failure");
+          const replayed = yield* Queue.take(tabB.requests);
+          expect(replayed.command).toMatchObject({
+            type: "thread.settle",
+            commandId: entry!.commandId,
+          });
+          yield* Deferred.succeed(replayed.reply, { sequence: 2 });
+          yield* nothingPending(tabB);
+        }
+      }),
+  );
+
+  it.effect.each(["settle", "snooze"] as const)(
+    "preserves queued %s on a pinned workflow thread when Hide clears pin state",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        const pinnedListed = {
+          ...SNAPSHOT.threads[0]!,
+          pinnedAt: NOW,
+          pinOrderKey: "pin-1",
+          activeOrderKey: "active-1",
+        };
+        const hiddenClearedPin = {
+          ...SNAPSHOT.threads[0]!,
+          lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
+          pinnedAt: null,
+          pinOrderKey: null,
+          activeOrderKey: "active-1",
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [pinnedListed],
+        });
+        yield* h.commands[action].run(h.registry, snooze);
+        const [entry] = yield* queued(h);
+
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [hiddenClearedPin],
+        });
+        yield* h.reconnect();
+
+        const req = yield* Queue.take(h.requests);
+        expect(req.command).toMatchObject({
+          type: `thread.${action}`,
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(req.reply, { sequence: 3 });
+        yield* nothingPending(h);
+      }),
+  );
+
+  it.effect(
+    "schedules recovery for an abandoned hold once its fallback lease expires while live",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const clock = yield* Clock.Clock;
+        const hiddenThread = {
+          ...SNAPSHOT.threads[0]!,
+          lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
+        };
+        const before = yield* makeHarness({ connected: false, storage, clock });
+        before.registry.set(before.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [hiddenThread],
+        });
+        yield* before.commands.settle.run(before.registry, target);
+        const [entry] = yield* queued(before);
+        yield* before.reconnect("synchronizing");
+        yield* Effect.forkChild(
+          before.commands.setWorkflowListed.run(before.registry, {
+            ...target,
+            input: { ...target.input, listed: true },
+          }),
+          { startImmediately: true },
+        );
+        yield* Queue.take(before.requests);
+
+        const leaseExpiresAt = (yield* Clock.currentTimeMillis) + 30_000;
+        const leaseScheduled = yield* Deferred.make<void>();
+        const restartedStore = makeThreadTriageOutboxStore(
+          (next) =>
+            Effect.sync(() => {
+              storage.value = next(storage.value) ?? storage.value;
+            }),
+          {
+            holdLock: {
+              acquire: () => Effect.succeed(() => undefined),
+              isHeld: () => Clock.currentTimeMillis.pipe(Effect.map((now) => now < leaseExpiresAt)),
+              nextRecheckDelayMs: () =>
+                Clock.currentTimeMillis.pipe(
+                  Effect.tap((now) =>
+                    now < leaseExpiresAt
+                      ? Deferred.succeed(leaseScheduled, undefined)
+                      : Effect.void,
+                  ),
+                  Effect.map((now) => (now < leaseExpiresAt ? leaseExpiresAt - now : undefined)),
+                ),
+            },
+          },
+        );
+        const restarted = yield* makeHarness({ connected: false, store: restartedStore, clock });
+        restarted.registry.set(restarted.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [hiddenThread],
+        });
+        yield* restarted.reconnect();
+        yield* Deferred.await(leaseScheduled);
+        yield* expectNothingSent(restarted);
+
+        yield* TestClock.adjust("30 seconds");
+        const replayed = yield* Queue.take(restarted.requests);
+        expect(replayed.command).toMatchObject({
+          type: "thread.settle",
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(replayed.reply, { sequence: 2 });
+        yield* nothingPending(restarted);
+      }),
+  );
+
+  it.effect("preserves another tab's hold added during a split-storage deferred write", () =>
+    Effect.gen(function* () {
+      const entriesStorage = { value: null as string | null };
+      const holdsStorage = { value: null as string | null };
+      const makeSplitStore = (onAfterEntriesWrite?: () => Effect.Effect<void, unknown>) =>
+        makeThreadTriageOutboxStore(
+          (next) =>
+            Effect.sync(() => {
+              const updated = next(entriesStorage.value);
+              if (updated !== null) entriesStorage.value = updated;
+            }).pipe(
+              Effect.andThen(
+                onAfterEntriesWrite ? Effect.ignore(onAfterEntriesWrite()) : Effect.void,
+              ),
+            ),
+          {
+            holds: {
+              read: () => holdsStorage.value,
+              write: (value) => {
+                holdsStorage.value = value;
+              },
+            },
+          },
+        );
+
+      let injectConcurrentHold = false;
+      const storeB = makeSplitStore();
+      const storeA = makeSplitStore(() => {
+        if (!injectConcurrentHold) return Effect.void;
+        injectConcurrentHold = false;
+        // Simulate Tab B suspending a different thread's triage between Tab A's read and deferred write.
+        return storeB.suspend({
+          environmentId: ENVIRONMENT_ID,
+          threadId: ThreadId.make("thread-b"),
+          actionTypes: ["settle"],
+          token: "tok-b",
+          suspendedAt: NOW,
+        });
+      });
+
+      const entryA = {
+        environmentId: ENVIRONMENT_ID,
+        threadId: THREAD_ID,
+        commandId: CommandId.make("cmd-a"),
+        action: { type: "settle" as const },
+        queuedAt: NOW,
+        seen: "seen-a",
+      };
+      const entryB = {
+        environmentId: ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-b"),
+        commandId: CommandId.make("cmd-b"),
+        action: { type: "settle" as const },
+        queuedAt: NOW,
+        seen: "seen-b",
+      };
+      yield* storeA.update(() => [entryA, entryB]);
+      yield* storeA.suspend({
+        environmentId: ENVIRONMENT_ID,
+        threadId: THREAD_ID,
+        actionTypes: ["settle"],
+        token: "tok-a",
+        suspendedAt: NOW,
+      });
+
+      injectConcurrentHold = true;
+      yield* storeA.settleDecision({
+        environmentId: ENVIRONMENT_ID,
+        threadId: THREAD_ID,
+        commandId: entryA.commandId,
+        holdTokens: ["tok-a"],
+      });
+
+      // Tab B's hold must survive Tab A's deferred holds write and remain restorable.
+      const restoredB = yield* storeB.restore({ token: "tok-b" });
+      expect(restoredB.restored).toBe(true);
+      expect(restoredB.entries.map((item) => item.commandId)).toEqual([entryB.commandId]);
     }),
   );
 

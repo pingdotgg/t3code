@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -67,10 +68,48 @@ function seenState(
   ]);
 }
 
+function matchesHiddenWorkflow(thread: OrchestrationV2ThreadShell, seen: string): boolean {
+  if (
+    thread.lineage.workflowStep !== true ||
+    thread.pinnedAt != null ||
+    thread.pinOrderKey != null
+  ) {
+    return false;
+  }
+  if (seenState(thread, { workflowStep: false }) === seen) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(seen);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(parsed)) return false;
+  const normalized = [...parsed];
+  // Hiding a workflow thread clears pinnedAt/pinOrderKey while keeping snooze/settle intact.
+  if (normalized.length === 12 && Array.isArray(normalized[10]) && normalized[11] === false) {
+    normalized[9] = null;
+    normalized[10] = [null, normalized[10][1] ?? null];
+    return JSON.stringify(normalized) === seenState(thread, { workflowStep: false });
+  }
+  if (normalized.length === 11 && Array.isArray(normalized[10])) {
+    normalized[9] = null;
+    normalized[10] = [null, normalized[10][1] ?? null];
+    return JSON.stringify(normalized) === seenState(thread, { workflowStep: undefined });
+  }
+  if (normalized.length === 10) {
+    normalized[9] = null;
+    return (
+      JSON.stringify(normalized) ===
+      seenState(thread, { withOrder: false, workflowStep: undefined })
+    );
+  }
+  return false;
+}
+
 const matchesSeen = (thread: OrchestrationV2ThreadShell, seen: string) =>
   seenState(thread) === seen ||
   // Hiding a workflow thread preserves snooze/settle on the server; only promotion invalidates them.
-  (thread.lineage.workflowStep === true && seenState(thread, { workflowStep: false }) === seen) ||
+  matchesHiddenWorkflow(thread, seen) ||
   seenState(thread, { workflowStep: undefined }) === seen ||
   seenState(thread, { withOrder: false, workflowStep: undefined }) === seen;
 
@@ -200,42 +239,57 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       return { _tag: "resolved" as const, applicable };
     });
 
-    for (const entry of yield* read(registry)) {
-      if (entry.environmentId !== environmentId) continue;
+    const replayEntry = Effect.fnUntraced(function* (entry: PendingThreadTriage) {
       const resolved = yield* loadThread(entry, () =>
         read(registry).pipe(
           Effect.map((stored) => stored.some((current) => current.commandId === entry.commandId)),
         ),
       );
-      if (resolved._tag === "skip") continue;
-      if (resolved._tag === "refresh") return void registry.refresh(syncAtom(environmentId));
+      if (resolved._tag === "skip") return "continue" as const;
+      if (resolved._tag === "refresh") {
+        registry.refresh(syncAtom(environmentId));
+        return "stop" as const;
+      }
       if (resolved.applicable) {
         const sent = yield* Effect.exit(input.send(registry, entry));
-        if (Exit.isFailure(sent) && isTransient(sent.cause)) continue;
+        if (Exit.isFailure(sent) && isTransient(sent.cause)) return "continue" as const;
       }
       yield* forget(registry, entry.commandId);
-    }
+      return "continue" as const;
+    });
 
-    for (const hold of yield* store.listAbandonedHolds(environmentId)) {
-      const resolved = yield* loadThread(hold.entry, () => store.isAbandonedHold(hold.token));
-      if (resolved._tag === "skip") continue;
-      if (resolved._tag === "refresh") return void registry.refresh(syncAtom(environmentId));
-      if (resolved.applicable) {
-        const { restored } = yield* store.restore({ token: hold.token }).pipe(
-          Effect.tap(({ entries }) => syncEntries(registry, entries)),
-          order.withPermit,
-        );
-        if (!restored) continue;
-        const sent = yield* Effect.exit(input.send(registry, hold.entry));
-        if (Exit.isFailure(sent) && isTransient(sent.cause)) continue;
-        yield* forget(registry, hold.entry.commandId);
-      } else {
-        yield* store.discardHold(hold.token).pipe(
-          Effect.tap((entries) => syncEntries(registry, entries)),
-          order.withPermit,
-          Effect.ignore,
-        );
+    while (true) {
+      for (const entry of yield* read(registry)) {
+        if (entry.environmentId !== environmentId) continue;
+        if ((yield* replayEntry(entry)) === "stop") return;
       }
+
+      for (const hold of yield* store.listAbandonedHolds(environmentId)) {
+        const resolved = yield* loadThread(hold.entry, () => store.isAbandonedHold(hold.token));
+        if (resolved._tag === "skip") continue;
+        if (resolved._tag === "refresh") return void registry.refresh(syncAtom(environmentId));
+        if (resolved.applicable) {
+          const { restored } = yield* store.restore({ token: hold.token }).pipe(
+            Effect.tap(({ entries }) => syncEntries(registry, entries)),
+            order.withPermit,
+          );
+          if (!restored) continue;
+          // Revalidate against the live shell after restore completes so a decision that landed
+          // during restore cannot be overwritten by the stale held entry.
+          if ((yield* replayEntry(hold.entry)) === "stop") return;
+        } else {
+          yield* store.discardHold(hold.token).pipe(
+            Effect.tap((entries) => syncEntries(registry, entries)),
+            order.withPermit,
+            Effect.ignore,
+          );
+        }
+      }
+
+      const recheckDelayMs = yield* store.nextHoldRecheckDelayMs(environmentId);
+      if (recheckDelayMs === undefined) return;
+      yield* Effect.sleep(Duration.millis(Math.max(1, recheckDelayMs)));
+      if (registry.get(input.shellStatusAtom(environmentId)) !== "live") return;
     }
   });
   // Rebuilt on each shell status, which stops a replay when the shell is no longer synchronized

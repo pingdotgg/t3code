@@ -33,6 +33,11 @@ export interface ThreadTriageOutboxHoldLock {
   readonly acquire: (token: string) => Effect.Effect<() => void>;
   /** True while this or another live tab/process still owns `hold`. */
   readonly isHeld: (hold: SuspendedThreadTriage) => Effect.Effect<boolean>;
+  /**
+   * Remaining milliseconds until a time-based fallback lease for `hold` expires and should be
+   * rechecked. Returns `undefined` when ownership is tracked without a fixed lease timer.
+   */
+  readonly nextRecheckDelayMs?: (hold: SuspendedThreadTriage) => Effect.Effect<number | undefined>;
 }
 
 export interface ThreadTriageOutboxStoreOptions {
@@ -46,6 +51,8 @@ export interface ThreadTriageOutboxStoreOptions {
   };
   /** Cross-tab/process liveness lock for holds; defaults to in-process tracking. */
   readonly holdLock?: ThreadTriageOutboxHoldLock;
+  /** Optional cross-tab mutex wrapping each state read and write pass. */
+  readonly withStorageLock?: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E>;
 }
 
 const StoredEntries = Schema.fromJsonString(
@@ -180,6 +187,13 @@ export interface ThreadTriageOutboxStoreShape {
   readonly listAbandonedHolds: (
     environmentId: EnvironmentId,
   ) => Effect.Effect<ReadonlyArray<SuspendedThreadTriage>, ThreadTriageOutboxStorageError>;
+  /**
+   * Delay in milliseconds until the earliest time-leased hold for `environmentId` expires and
+   * should be rechecked, or `undefined` if no skipped hold waits on a fallback lease.
+   */
+  readonly nextHoldRecheckDelayMs: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<number | undefined, ThreadTriageOutboxStorageError>;
   /** True while `token` is still persisted and not held by any live tab/process. */
   readonly isAbandonedHold: (
     token: string,
@@ -211,22 +225,45 @@ export function makeThreadTriageOutboxStore(
   const lock = Semaphore.makeUnsafe(1);
   const holdLock = options?.holdLock ?? defaultHoldLock();
   const splitHolds = options?.holds;
+  const withStorageLock =
+    options?.withStorageLock ?? (<A, E>(effect: Effect.Effect<A, E>) => effect);
+
+  const sameHeldCommand = (left: SuspendedThreadTriage, right: SuspendedThreadTriage) =>
+    sameThread(left.entry, right.entry) && left.entry.commandId === right.entry.commandId;
 
   const readState = (raw: string | null) => {
     if (splitHolds === undefined) {
-      return { ...readCombinedState(raw), hadInlineHolds: false };
+      return {
+        ...readCombinedState(raw),
+        hadInlineHolds: false,
+        separateTokens: new Set<string>(),
+      };
     }
     const { entries, holds: inlineHolds } = readCombinedState(raw);
     const separateHolds = readHoldsOnly(splitHolds.read());
+    const separateTokens = new Set(separateHolds.map((hold) => hold.token));
     if (inlineHolds.length === 0) {
-      return { entries, holds: separateHolds, hadInlineHolds: false };
+      return { entries, holds: separateHolds, hadInlineHolds: false, separateTokens };
     }
-    const seenTokens = new Set(separateHolds.map((hold) => hold.token));
     return {
       entries,
-      holds: [...separateHolds, ...inlineHolds.filter((hold) => !seenTokens.has(hold.token))],
+      holds: [...separateHolds, ...inlineHolds.filter((hold) => !separateTokens.has(hold.token))],
       hadInlineHolds: true,
+      separateTokens,
     };
+  };
+
+  const applySplitHoldsDelta = (
+    removedTokens: ReadonlySet<string>,
+    addedHolds: ReadonlyArray<SuspendedThreadTriage>,
+  ) => {
+    if (splitHolds === undefined) return;
+    const latest = readHoldsOnly(splitHolds.read());
+    const merged = [
+      ...latest.filter((hold) => !removedTokens.has(hold.token)),
+      ...addedHolds.filter((hold) => !latest.some((existing) => existing.token === hold.token)),
+    ];
+    splitHolds.write(merged.length === 0 ? null : encodeHolds({ holds: merged }));
   };
 
   const runStateChange = <A>(
@@ -243,39 +280,67 @@ export function makeThreadTriageOutboxStore(
     },
   ): Effect.Effect<A, ThreadTriageOutboxStorageError> =>
     lock.withPermits(1)(
-      Effect.suspend(() => {
-        let output!: A;
-        let deferredHoldsWrite: string | null | undefined;
-        return modify((raw) => {
-          const current = readState(raw);
-          const next = change(current);
-          output = next.value;
-          if (!next.entriesChanged && !next.holdsChanged) return null;
-          if (splitHolds === undefined) {
-            return writeCombinedState(next.entries, next.holds);
-          }
-          const encodedHolds = next.holds.length === 0 ? null : encodeHolds({ holds: next.holds });
-          if (next.holdsChanged && next.holdsFirst) {
-            // Write the hold before removing from entries so a crash mid-way cannot drop the entry.
-            splitHolds.write(encodedHolds);
-          } else if (next.holdsChanged) {
-            deferredHoldsWrite = encodedHolds;
-          }
-          return next.entriesChanged || (current.hadInlineHolds && next.holdsChanged)
-            ? encodeEntries({ entries: next.entries })
-            : null;
-        }).pipe(
-          Effect.flatMap(() =>
-            deferredHoldsWrite === undefined || splitHolds === undefined
-              ? Effect.void
-              : Effect.try({
-                  try: () => splitHolds.write(deferredHoldsWrite!),
-                  catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
-                }),
-          ),
-          Effect.map(() => output),
-        );
-      }),
+      withStorageLock(
+        Effect.suspend(() => {
+          let output!: A;
+          let deferredHoldsDelta:
+            | {
+                readonly removedTokens: ReadonlySet<string>;
+                readonly addedHolds: ReadonlyArray<SuspendedThreadTriage>;
+              }
+            | undefined;
+          return modify((raw) => {
+            const current = readState(raw);
+            const next = change(current);
+            output = next.value;
+            if (!next.entriesChanged && !next.holdsChanged) return null;
+            if (splitHolds === undefined) {
+              return writeCombinedState(next.entries, next.holds);
+            }
+            if (next.holdsChanged) {
+              const nextTokens = new Set(next.holds.map((hold) => hold.token));
+              const removedTokens = new Set(
+                current.holds
+                  .filter((hold) => !nextTokens.has(hold.token))
+                  .map((hold) => hold.token),
+              );
+              // Include inline holds being migrated into the separate holds key.
+              const addedHolds = next.holds.filter(
+                (hold) => !current.separateTokens.has(hold.token),
+              );
+              if (next.holdsFirst) {
+                // Write the hold before removing from entries so a crash mid-way cannot drop the entry.
+                applySplitHoldsDelta(removedTokens, addedHolds);
+              } else {
+                if (current.hadInlineHolds && addedHolds.length > 0) {
+                  applySplitHoldsDelta(new Set(), addedHolds);
+                }
+                const remainingAdded = current.hadInlineHolds ? [] : addedHolds;
+                if (removedTokens.size > 0 || remainingAdded.length > 0) {
+                  deferredHoldsDelta = { removedTokens, addedHolds: remainingAdded };
+                }
+              }
+            }
+            return next.entriesChanged || (current.hadInlineHolds && next.holdsChanged)
+              ? encodeEntries({ entries: next.entries })
+              : null;
+          }).pipe(
+            Effect.flatMap(() =>
+              deferredHoldsDelta === undefined || splitHolds === undefined
+                ? Effect.void
+                : Effect.try({
+                    try: () =>
+                      applySplitHoldsDelta(
+                        deferredHoldsDelta!.removedTokens,
+                        deferredHoldsDelta!.addedHolds,
+                      ),
+                    catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
+                  }),
+            ),
+            Effect.map(() => output),
+          );
+        }),
+      ),
     );
 
   const readAllHolds = () =>
@@ -348,22 +413,38 @@ export function makeThreadTriageOutboxStore(
         readonly supersededHoldTokens: ReadonlyArray<string>;
       }>(({ entries, holds }) => {
         const target = { environmentId, threadId };
-        const matchingHolds = holds
-          .filter(
-            (hold) =>
-              sameThread(hold.entry, target) && actionTypes.includes(hold.entry.action.type),
-          )
-          .map((hold) => hold.token);
+        const matchingHolds = holds.filter(
+          (hold) => sameThread(hold.entry, target) && actionTypes.includes(hold.entry.action.type),
+        );
+        const matchingHoldTokens = matchingHolds.map((hold) => hold.token);
         const matches = (entry: PendingThreadTriage) =>
           sameThread(entry, target) && actionTypes.includes(entry.action.type);
         const removed = entries.find(matches);
         if (removed === undefined) {
+          const existingHold = matchingHolds[matchingHolds.length - 1];
+          if (existingHold === undefined) {
+            return {
+              entries,
+              holds,
+              entriesChanged: false,
+              holdsChanged: false,
+              value: { entries, removed: undefined, supersededHoldTokens: [] },
+            };
+          }
+          // Co-own the suspended entry under the new token so an earlier failing promotion cannot
+          // restore it to the queue while this promotion is still in flight.
+          const nextHolds = [...holds, { token, entry: existingHold.entry, suspendedAt }];
           return {
             entries,
-            holds,
+            holds: nextHolds,
             entriesChanged: false,
-            holdsChanged: false,
-            value: { entries, removed: undefined, supersededHoldTokens: matchingHolds },
+            holdsChanged: true,
+            holdsFirst: true,
+            value: {
+              entries,
+              removed: existingHold.entry,
+              supersededHoldTokens: [...matchingHoldTokens, token],
+            },
           };
         }
         const nextEntries = entries.filter((entry) => !matches(entry));
@@ -377,63 +458,167 @@ export function makeThreadTriageOutboxStore(
           value: {
             entries: nextEntries,
             removed,
-            supersededHoldTokens: [...matchingHolds, token],
+            supersededHoldTokens: [...matchingHoldTokens, token],
           },
         };
       }),
-    restore: ({ token }) =>
-      runStateChange<{ readonly entries: PendingThreadTriages; readonly restored: boolean }>(
-        ({ entries, holds }) => {
-          const hold = holds.find((candidate) => candidate.token === token);
-          if (hold === undefined) {
-            return {
-              entries,
-              holds,
-              entriesChanged: false,
-              holdsChanged: false,
-              value: { entries, restored: false },
-            };
-          }
-          const nextHolds = holds.filter((candidate) => candidate.token !== token);
-          const hasEntry = entries.some((current) => sameThread(current, hold.entry));
-          if (!hasEntry) {
-            const nextEntries = [...entries, hold.entry];
-            return {
-              entries: nextEntries,
-              holds: nextHolds,
-              entriesChanged: true,
-              holdsChanged: true,
-              value: { entries: nextEntries, restored: true },
-            };
-          }
+    restore: Effect.fn("ThreadTriageOutboxStore.restore")(function* ({ token }) {
+      const initial = yield* runStateChange<{
+        readonly entries: PendingThreadTriages;
+        readonly restored: boolean;
+        readonly hold?: SuspendedThreadTriage;
+        readonly remainingSiblings?: ReadonlyArray<SuspendedThreadTriage>;
+      }>(({ entries, holds }) => {
+        const hold = holds.find((candidate) => candidate.token === token);
+        if (hold === undefined) {
+          return {
+            entries,
+            holds,
+            entriesChanged: false,
+            holdsChanged: false,
+            value: { entries, restored: false },
+          };
+        }
+        const nextHolds = holds.filter((candidate) => candidate.token !== token);
+        const remainingSiblings = nextHolds.filter((candidate) => sameHeldCommand(candidate, hold));
+        if (remainingSiblings.length > 0) {
           return {
             entries,
             holds: nextHolds,
             entriesChanged: false,
             holdsChanged: true,
+            value: { entries, restored: false, hold, remainingSiblings },
+          };
+        }
+        const hasEntry = entries.some((current) => sameThread(current, hold.entry));
+        if (!hasEntry) {
+          const nextEntries = [...entries, hold.entry];
+          return {
+            entries: nextEntries,
+            holds: nextHolds,
+            entriesChanged: true,
+            holdsChanged: true,
+            value: { entries: nextEntries, restored: true },
+          };
+        }
+        return {
+          entries,
+          holds: nextHolds,
+          entriesChanged: false,
+          holdsChanged: true,
+          value: { entries, restored: false },
+        };
+      });
+      if (
+        initial.hold === undefined ||
+        initial.remainingSiblings === undefined ||
+        initial.remainingSiblings.length === 0
+      ) {
+        return { entries: initial.entries, restored: initial.restored };
+      }
+      for (const sibling of initial.remainingSiblings) {
+        if (yield* holdLock.isHeld(sibling)) {
+          return { entries: initial.entries, restored: false };
+        }
+      }
+      const deadTokens = new Set(initial.remainingSiblings.map((sibling) => sibling.token));
+      const held = initial.hold;
+      return yield* runStateChange<{
+        readonly entries: PendingThreadTriages;
+        readonly restored: boolean;
+      }>(({ entries, holds }) => {
+        const presentDead = holds.filter((candidate) => deadTokens.has(candidate.token));
+        if (presentDead.length === 0) {
+          return {
+            entries,
+            holds,
+            entriesChanged: false,
+            holdsChanged: false,
             value: { entries, restored: false },
           };
-        },
-      ),
+        }
+        const nextHolds = holds.filter((candidate) => !deadTokens.has(candidate.token));
+        const hasLiveSibling = nextHolds.some((candidate) => sameHeldCommand(candidate, held));
+        const hasEntry = entries.some((current) => sameThread(current, held.entry));
+        if (!hasEntry && !hasLiveSibling) {
+          const nextEntries = [...entries, held.entry];
+          return {
+            entries: nextEntries,
+            holds: nextHolds,
+            entriesChanged: true,
+            holdsChanged: true,
+            value: { entries: nextEntries, restored: true },
+          };
+        }
+        return {
+          entries,
+          holds: nextHolds,
+          entriesChanged: false,
+          holdsChanged: true,
+          value: { entries, restored: false },
+        };
+      });
+    }),
     listAbandonedHolds: Effect.fn("ThreadTriageOutboxStore.listAbandonedHolds")(
       function* (environmentId) {
         const candidates = (yield* readAllHolds()).filter(
           (hold) => hold.entry.environmentId === environmentId,
         );
         if (candidates.length === 0) return [];
-        const abandoned: Array<SuspendedThreadTriage> = [];
+        const heldCommandIds = new Set<CommandId>();
         for (const hold of candidates) {
-          if (!(yield* holdLock.isHeld(hold))) {
-            abandoned.push(hold);
+          if (heldCommandIds.has(hold.entry.commandId)) continue;
+          if (yield* holdLock.isHeld(hold)) {
+            heldCommandIds.add(hold.entry.commandId);
           }
         }
-        return abandoned;
+        return candidates.filter((hold) => !heldCommandIds.has(hold.entry.commandId));
+      },
+    ),
+    nextHoldRecheckDelayMs: Effect.fn("ThreadTriageOutboxStore.nextHoldRecheckDelayMs")(
+      function* (environmentId) {
+        if (holdLock.nextRecheckDelayMs === undefined) return undefined;
+        const candidates = (yield* readAllHolds()).filter(
+          (hold) => hold.entry.environmentId === environmentId,
+        );
+        if (candidates.length === 0) return undefined;
+        const groups = new Map<CommandId, Array<SuspendedThreadTriage>>();
+        for (const hold of candidates) {
+          const list = groups.get(hold.entry.commandId);
+          if (list === undefined) groups.set(hold.entry.commandId, [hold]);
+          else list.push(hold);
+        }
+        let earliestMs: number | undefined;
+        for (const group of groups.values()) {
+          let groupDelayMs: number | undefined;
+          let blockedByUntimedLock = false;
+          for (const hold of group) {
+            if (!(yield* holdLock.isHeld(hold))) continue;
+            const delayMs = yield* holdLock.nextRecheckDelayMs(hold);
+            if (delayMs === undefined) {
+              blockedByUntimedLock = true;
+              break;
+            }
+            groupDelayMs = groupDelayMs === undefined ? delayMs : Math.max(groupDelayMs, delayMs);
+          }
+          if (!blockedByUntimedLock && groupDelayMs !== undefined) {
+            earliestMs =
+              earliestMs === undefined ? groupDelayMs : Math.min(earliestMs, groupDelayMs);
+          }
+        }
+        return earliestMs;
       },
     ),
     isAbandonedHold: Effect.fn("ThreadTriageOutboxStore.isAbandonedHold")(function* (token) {
-      const hold = (yield* readAllHolds()).find((candidate) => candidate.token === token);
+      const holds = yield* readAllHolds();
+      const hold = holds.find((candidate) => candidate.token === token);
       if (hold === undefined) return false;
-      return !(yield* holdLock.isHeld(hold));
+      for (const sibling of holds) {
+        if (sameHeldCommand(sibling, hold) && (yield* holdLock.isHeld(sibling))) {
+          return false;
+        }
+      }
+      return true;
     }),
     discardHold: (token) =>
       runStateChange(({ entries, holds }) => {
@@ -457,9 +642,16 @@ export function makeThreadTriageOutboxStore(
         const tokens =
           holdTokens !== undefined && holdTokens.length > 0 ? new Set(holdTokens) : null;
         const nextHolds =
-          tokens === null
+          tokens === null && commandId === undefined
             ? holds
-            : holds.filter((hold) => !(sameThread(hold.entry, target) && tokens.has(hold.token)));
+            : holds.filter(
+                (hold) =>
+                  !(
+                    sameThread(hold.entry, target) &&
+                    ((tokens !== null && tokens.has(hold.token)) ||
+                      (commandId !== undefined && hold.entry.commandId === commandId))
+                  ),
+              );
         return {
           entries: nextEntries,
           holds: nextHolds,
