@@ -18051,17 +18051,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // A message sent in a side chat reopens its settled parent, as one sent to the parent would. It
   // runs after the side chat's lock is released, since a parent's lock comes before its side chats'.
   const unsettleSideChatParent = Effect.fnUntraced(
-    function* (command: Extract<DispatchCommand, { type: "message.dispatch" }>) {
-      // Usage-limit recovery and other automatic sends come from agents, not the user.
-      if (
-        command.createdBy !== "user" ||
-        command.notification !== undefined ||
-        command.delegatedCompletion !== undefined ||
-        command.scheduledTaskId !== undefined
-      ) {
-        return;
-      }
-      const thread = yield* findThread(command.threadId);
+    function* (commandId: CommandId, threadId: ThreadId) {
+      const thread = yield* findThread(threadId);
       const parentThreadId =
         thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
       if (parentThreadId === null) return;
@@ -18077,7 +18068,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentThreadId,
         dispatchWithReceiptEffect({
           type: "thread.unsettle",
-          commandId: CommandId.make(`${command.commandId}:side-chat-parent`),
+          commandId: CommandId.make(`${commandId}:side-chat-parent`),
           threadId: parentThreadId,
           reason: "side-chat-message",
         }),
@@ -18168,15 +18159,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
-      if (command.type === "message.dispatch" && result.replayed !== true) {
-        yield* unsettleSideChatParent(command);
+      // Usage-limit recovery and other automatic sends come from agents, not the user.
+      if (
+        command.type === "message.dispatch" &&
+        result.replayed !== true &&
+        command.createdBy === "user" &&
+        command.notification === undefined &&
+        command.delegatedCompletion === undefined &&
+        command.scheduledTaskId === undefined
+      ) {
+        yield* unsettleSideChatParent(command.commandId, command.threadId);
       }
       return result;
     }
-    // Answering a message-mode question can also start a follow-up.
-    return yield* command.type === "runtime-request.respond"
-      ? withSubagentParentLock(command.threadId, dispatch)
-      : dispatch;
+    if (command.type === "runtime-request.respond") {
+      // Answering a message-mode question can also start a follow-up.
+      const result = yield* withSubagentParentLock(command.threadId, dispatch);
+      // That answer is a message the user sends, so it reopens a settled parent too.
+      const answeredWithMessage = result.storedEvents.some(
+        ({ event }) =>
+          event.type === "message.updated" &&
+          event.payload.role === "user" &&
+          event.payload.createdBy === "user",
+      );
+      if (result.replayed !== true && answeredWithMessage) {
+        yield* unsettleSideChatParent(command.commandId, command.threadId);
+      }
+      return result;
+    }
+    return yield* dispatch;
   });
 
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
