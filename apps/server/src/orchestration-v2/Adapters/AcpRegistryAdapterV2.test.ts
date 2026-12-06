@@ -11,6 +11,7 @@ import {
   type ModelSelection,
   ProviderInstanceId,
   ProviderSessionId,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   ThreadId,
 } from "@t3tools/contracts";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -460,6 +461,98 @@ const claudeUnrelatedChildren = [
 ];
 
 describe("AcpRegistryAdapterV2", () => {
+  it.live.each([
+    { method: "load", access: "read-only" },
+    { method: "load", access: "revoked" },
+    { method: "resume", access: "read-only" },
+    { method: "resume", access: "revoked" },
+  ] as const)(
+    "checks $method on the same connection after a $access prompt refusal",
+    ({ method, access }) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("permission-test");
+        const threadId = ThreadId.make("existing");
+        const modelSelection = { instanceId, model: "default" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const agent = `
+        const { createInterface } = require("node:readline");
+        const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+        let refused = false;
+        createInterface({input: process.stdin}).on("line", line => {
+          const { id, method, params } = JSON.parse(line);
+          if (id === undefined) return;
+          if (method === "initialize") return send({id, result: {protocolVersion: 1, agentCapabilities:
+            ${method === "resume" ? "{sessionCapabilities: {resume: {}}}" : "{loadSession: true}"}, authMethods: []}});
+          if (method === "session/prompt") {
+            refused = true;
+            return send({id, error: {code: -32000, message: "Write refused"}});
+          }
+          if (refused && method === "session/${method}") {
+            if (${access === "revoked"}) return send({id, error: {code: -32000, message: "Read refused"}});
+            if (method === "session/load") send({method:"session/update", params:{sessionId:params.sessionId,
+              update:{sessionUpdate:"agent_message_chunk", content:{type:"text",text:"Previously imported reply"}}}});
+          }
+          send({id, result:{}});
+        });`;
+        const adapter = yield* makeAcpRegistryAdapterV2({
+          instanceId,
+          environment: {},
+          selfInvocation: yield* resolveSelfInvocation(),
+          settings: yield* decodeAcpRegistryAdapterSettings({
+            source: "local",
+            commandPath: process.execPath,
+          }),
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+              resolve: () =>
+                Effect.succeed({
+                  distribution: "local" as const,
+                  spawn: { command: process.execPath, args: ["-e", agent] },
+                }),
+            }),
+          ),
+        );
+        const open = adapter.openSession({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          providerSessionId: ProviderSessionId.make("existing"),
+          initialNativeThreadId: "original",
+          preserveImportedSession: true,
+        });
+        const session = yield* open;
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        const events = yield* session.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        );
+        assert.notInclude(JSON.stringify(events), "Previously imported reply");
+        const terminal = events.find((event) => event.type === "turn.terminal");
+        assert.equal(
+          terminal?.failure?.code,
+          access === "revoked" ? PROVIDER_SESSION_ACCESS_DENIED_CODE : "-32000",
+        );
+        assert.equal(yield* Effect.isSuccess(open), access === "read-only");
+      }).pipe(Effect.provide(layerTest)),
+  );
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },

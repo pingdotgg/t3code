@@ -181,6 +181,7 @@ function makeAcpRegistryRuntime(
         AcpSessionRuntime.layer({
           ...runtimeInput,
           spawn,
+          verifyReadAccessOnPromptDenial: true,
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
@@ -197,26 +198,7 @@ function makeAcpRegistryRuntime(
         resumeSession: (id, activation) => guard(id, runtime.resumeSession(id, activation)),
         prompt: Effect.fn("AcpRegistryRuntime.prompt")(function* (payload, promptOptions) {
           const started = yield* runtime.start();
-          return yield* guard(
-            started.sessionId,
-            runtime.prompt(payload, promptOptions).pipe(
-              Effect.catchIf(
-                (error) => error._tag === "AcpRequestError" && error.code === -32000,
-                (promptError) =>
-                  Effect.gen(function* () {
-                    if (
-                      started.initializeResult.agentCapabilities?.sessionCapabilities?.resume ==
-                      null
-                    )
-                      return yield* promptError;
-                    const read = yield* Effect.result(runtime.resumeSession(started.sessionId));
-                    if (read._tag === "Failure" && isAcpSessionAccessDenied(read.failure))
-                      return yield* read.failure;
-                    return yield* promptError;
-                  }),
-              ),
-            ),
-          );
+          return yield* guard(started.sessionId, runtime.prompt(payload, promptOptions));
         }),
       } satisfies AcpSessionRuntime.AcpSessionRuntime["Service"];
     });

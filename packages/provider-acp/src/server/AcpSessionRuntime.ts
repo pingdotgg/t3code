@@ -157,6 +157,7 @@ export interface AcpSessionRuntimeOptions {
   readonly onStderr?: (text: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   /** Disable only for non-interactive discovery that must surface auth-required immediately. */
   readonly authenticateOnAuthRequired?: boolean;
+  readonly verifyReadAccessOnPromptDenial?: boolean;
   readonly onInitialized?: (
     result: EffectAcpSchema.InitializeResponse,
   ) => Effect.Effect<void, never>;
@@ -1822,7 +1823,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
-  yield* acp.handleSessionUpdate((notification) =>
+  let verifyingReadAccess: string | null = null;
+  const registerSessionUpdate: typeof acp.handleSessionUpdate = (handler) =>
+    acp.handleSessionUpdate((notification) =>
+      notification.sessionId === verifyingReadAccess ? Effect.void : handler(notification),
+    );
+  yield* registerSessionUpdate((notification) =>
     notificationSemaphore.withPermit(
       Effect.gen(function* () {
         if (Option.isSome(yield* Ref.get(terminationErrorRef))) {
@@ -2695,6 +2701,33 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     }
   });
 
+  const verifyReadAccess = (started: AcpStartedState, promptError: EffectAcpErrors.AcpError) =>
+    sessionLoadSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const { sessionId, initializeResult } = started;
+        const capabilities = initializeResult.agentCapabilities;
+        const resume = capabilities?.sessionCapabilities?.resume != null;
+        if (!resume && !capabilities?.loadSession) return yield* promptError;
+        const payload = {
+          sessionId,
+          cwd: options.cwd,
+          ...sessionSetupFields(initializeResult),
+          mcpServers: sessionMcpServers(initializeResult),
+        };
+        const method = resume ? "session/resume" : "session/load";
+        const read = resume ? acp.agent.resumeSession(payload) : acp.agent.loadSession(payload);
+        verifyingReadAccess = sessionId;
+        const result = yield* Effect.result(
+          runLoggedRequest(method, payload, withStartupTimeout(method, read)),
+        );
+        if (result._tag === "Success" || result.failure._tag === "AcpRequestError")
+          verifyingReadAccess = null;
+        if (result._tag === "Failure" && isAcpAuthenticationRequired(result.failure))
+          return yield* result.failure;
+        return yield* promptError;
+      }),
+    );
+
   return {
     handleRequestPermission: acp.handleRequestPermission,
     handleElicitation: acp.handleElicitation,
@@ -2709,7 +2742,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     handleTerminalWaitForExit: acp.handleTerminalWaitForExit,
     handleTerminalKill: acp.handleTerminalKill,
     handleTerminalRelease: acp.handleTerminalRelease,
-    handleSessionUpdate: acp.handleSessionUpdate,
+    handleSessionUpdate: registerSessionUpdate,
     handleElicitationComplete: acp.handleElicitationComplete,
     handleUnknownExtRequest: acp.handleUnknownExtRequest,
     handleUnknownExtNotification: acp.handleUnknownExtNotification,
@@ -2909,12 +2942,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 const fiber = yield* runLoggedRequest(
                   "session/prompt",
                   requestPayload,
-                  acp.agent
-                    .prompt(requestPayload)
-                    .pipe(
-                      Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
-                      Effect.ensuring(Deferred.succeed(queued, undefined)),
+                  acp.agent.prompt(requestPayload).pipe(
+                    Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
+                    Effect.ensuring(Deferred.succeed(queued, undefined)),
+                    Effect.catchIf(
+                      (error) =>
+                        options.verifyReadAccessOnPromptDenial === true &&
+                        isAcpAuthenticationRequired(error),
+                      (error) => verifyReadAccess(started, error),
                     ),
+                  ),
                 ).pipe(Effect.forkIn(runtimeScope));
                 const active = { fiber, completed, queued } satisfies AcpActivePrompt;
                 yield* Ref.set(activePromptRef, Option.some(active));
