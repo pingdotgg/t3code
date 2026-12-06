@@ -42,6 +42,11 @@ import {
 import { getThreadListV2OrderedSection } from "../threads/threadListV2";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
+import {
+  askBeforeStoppingGoal,
+  goalStopDeleteNotice,
+  stopsGoal,
+} from "../threads/contextAgent/goalStop";
 import { useStableCallback } from "../../lib/useStableCallback";
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
@@ -170,6 +175,15 @@ function useThreadActionExecutor(
         );
         return false;
       }
+      // Archiving or settling a context-agent thread stops its Goal for good, so it asks first;
+      // any other thread goes ahead without waiting.
+      if (
+        (action === "archive" || action === "settle") &&
+        stopsGoal(thread) &&
+        !(await askBeforeStoppingGoal(thread, action))
+      ) {
+        return false;
+      }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
       const result = await withThreadDismissal(
@@ -229,11 +243,15 @@ function confirmThreadDeletion(
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
   const title = m(msg("Delete thread?"));
-  const message = m(
-    msg("“{title}” will be permanently deleted, including its terminal history.", {
-      title: thread.title,
-    }),
-  );
+  const goalStop = goalStopDeleteNotice(thread);
+  const message = [
+    m(
+      msg("“{title}” will be permanently deleted, including its terminal history.", {
+        title: thread.title,
+      }),
+    ),
+    ...(goalStop === null ? [] : [goalStop]),
+  ].join(" ");
   Dialog.confirm({
     title,
     message,

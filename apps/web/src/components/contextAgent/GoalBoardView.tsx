@@ -1,3 +1,17 @@
+import {
+  BOARD_CARD_GROUP_LABELS,
+  type BoardCardGroup,
+  CARD_FAILURE_LABELS,
+  CARD_STOP_LABELS,
+  cardAgentRoleLabel,
+  cardAgentTitle,
+  cardCurrentAgent,
+  GOAL_BOARD_STATE_LABELS,
+  goalBoardState,
+  groupBoardCards,
+  MERGE_STATE_LABELS,
+  OUTCOME_STATE_LABELS,
+} from "@t3tools/client-runtime/context-agent-board-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
@@ -39,19 +53,6 @@ import { threadRelationshipStatusLabel } from "../chat/ThreadRelationshipIcon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { cardAgentRoleLabel, cardAgentTitle } from "./cardAgentPresentation";
-import {
-  BOARD_CARD_GROUP_LABELS,
-  type BoardCardGroup,
-  CARD_FAILURE_LABELS,
-  CARD_STOP_LABELS,
-  cardCurrentAgent,
-  GOAL_BOARD_STATE_LABELS,
-  goalBoardState,
-  groupBoardCards,
-  MERGE_STATE_LABELS,
-  OUTCOME_STATE_LABELS,
-} from "./goalBoardPresentation";
 import {
   CardApprovalPrompt,
   DecisionPrompt,

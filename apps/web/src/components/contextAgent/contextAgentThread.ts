@@ -1,3 +1,4 @@
+import { boardWaitingCount } from "@t3tools/client-runtime/context-agent-board-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -6,7 +7,6 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { contextAgentBoardEnvironment } from "../../state/contextAgentBoard";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { boardWaitingCount } from "./goalBoardPresentation";
 
 /** Whether a thread runs on context-agent, by the driver of its provider instance. */
 export function useIsContextAgentThread(
