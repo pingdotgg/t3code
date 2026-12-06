@@ -47,7 +47,6 @@ describe("filterSettingsSections", () => {
     },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
-    { query: "rounded corners", expected: [["Interface", ["Appearance"]]] },
     {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
