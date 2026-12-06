@@ -27,6 +27,7 @@ import {
   type RunId,
   type RuntimeMode,
   type RuntimeRequestId,
+  type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
   type ThreadEnvMode,
@@ -174,6 +175,12 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
 
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
+}
+
+export interface SetThreadGroupInput extends ThreadCommandInput {
+  readonly group: ThreadGroup | null;
+  /** The group the caller saw. A thread that changed group since then rejects the edit. */
+  readonly expectedGroup?: ThreadGroup | null;
 }
 
 interface StartThreadBootstrap {
@@ -836,6 +843,19 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
     });
   },
 );
+
+export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
+  input: SetThreadGroupInput,
+) {
+  return yield* dispatch({
+    type: "thread.group.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    group: input.group,
+    ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
+  });
+});
+
 // Servers without native resume dispatch command.text verbatim; newer ones clear
 // it when manualContinuationOfRunId is set.
 const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";

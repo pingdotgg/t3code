@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   type ServerProviderModel,
   TextGenerationError,
+  ThreadGroupSuggestions,
 } from "@t3tools/contracts";
 import type { MuseSettings } from "../settings.ts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
@@ -400,6 +401,13 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
+    generateThreadGroups: (input) =>
+      runMuseJson({
+        operation: "generateThreadGroups",
+        prompt: input.prompt,
+        outputSchema: ThreadGroupSuggestions,
+        modelSelection: input.modelSelection,
+      }),
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
 });

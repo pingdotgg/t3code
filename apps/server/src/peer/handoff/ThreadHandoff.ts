@@ -458,6 +458,7 @@ const make = Effect.gen(function* () {
           },
           projectId,
           title: thread.title,
+          ...(thread.group ? { group: thread.group } : {}),
           modelSelection: thread.modelSelection,
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
