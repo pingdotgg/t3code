@@ -68,15 +68,20 @@ const resetTime = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 const budgetPercent = (spent: number, limit: number) =>
   limit <= 0 ? 100 : clampPercent((spent / limit) * 100);
 
-/** Undefined alone permits the legacy credential reader; null data is authoritative. */
+/**
+ * Undefined alone permits the legacy credential reader; null data is authoritative.
+ * `goOnly` skips Console budgets, so a stalled provider lookup cannot hide Go's reset times.
+ */
 export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(function* (
   directory: string | undefined,
+  options?: { readonly goOnly?: boolean },
 ) {
+  const goOnly = options?.goOnly === true;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const options =
+  const request =
     directory === undefined ? undefined : { urlParams: { "location[directory]": directory } };
   return yield* Effect.gen(function* () {
-    const response = yield* HttpClient.get("/api/experimental/usage/limits", options);
+    const response = yield* HttpClient.get("/api/experimental/usage/limits", request);
     if (
       response.status === 404 ||
       response.status === 405 ||
@@ -97,14 +102,15 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
     const body = yield* HttpClientResponse.schemaBodyJson(ResponseBody)(response);
     // OpenCode needs no Console workspace, so its absence is not worth a notice.
     if (body.data === null) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-    const { go, budgets, workspace } = body.data;
+    const { go, workspace } = body.data;
+    const budgets = goOnly ? [] : body.data.budgets;
     const usageURL = URL.parse(workspace.usageURL);
     const externalUsage =
       usageURL?.protocol === "http:" || usageURL?.protocol === "https:"
         ? { externalUsage: { label: workspace.name?.trim() || workspace.id, url: usageURL.href } }
         : {};
     // A Zen-only workspace has neither a Go subscription nor spend limits.
-    if (!go && budgets.length === 0)
+    if (!go && body.data.budgets.length === 0)
       return {
         ...makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
         ...externalUsage,
@@ -112,7 +118,7 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
     const consoleProviders = budgets.some(
       (budget) => budget.coverage === "all" && budget.per === "set",
     )
-      ? yield* HttpClient.get("/api/provider", options).pipe(
+      ? yield* HttpClient.get("/api/provider", request).pipe(
           Effect.flatMap(HttpClientResponse.filterStatusOk),
           Effect.flatMap(HttpClientResponse.schemaBodyJson(Providers)),
           Effect.map((page) =>
