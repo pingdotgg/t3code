@@ -1204,6 +1204,39 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("carries a staged version that differs from the working tree", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "fix/staged"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "app.ts"), "staged content\n");
+        yield* sh(laptop, ["add", "app.ts"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "app.ts"), "unstaged content\n");
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "staged", outDir });
+        const worktree = path.join(root, "box-staged");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "staged",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktree, "app.ts")),
+          "unstaged content\n",
+        );
+        assert.equal(yield* sh(worktree, ["show", ":app.ts"]), "staged content");
+      }),
+    ),
+  );
+
   it.effect("applies a retried move over the ref an interrupted try left behind", () =>
     Effect.scoped(
       Effect.gen(function* () {
