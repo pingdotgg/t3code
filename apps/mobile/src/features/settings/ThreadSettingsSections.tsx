@@ -95,7 +95,12 @@ function LabsEmptyState(props: { readonly connected: boolean }) {
   const gt = useGT();
   const navigation = useNavigation();
   return (
-    <View className="flex-1 items-center justify-center px-10 pb-16">
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      showsVerticalScrollIndicator={false}
+      className="flex-1"
+      contentContainerClassName="flex-grow items-center justify-center px-10 pb-16"
+    >
       <Animated.View
         entering={ZoomIn.springify().damping(14).reduceMotion(ReduceMotion.System)}
         className="size-20 items-center justify-center rounded-[26px] border border-border bg-card"
@@ -127,7 +132,7 @@ function LabsEmptyState(props: { readonly connected: boolean }) {
               })}
         />
       </Animated.View>
-    </View>
+    </ScrollView>
   );
 }
 
