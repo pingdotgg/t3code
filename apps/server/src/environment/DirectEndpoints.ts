@@ -144,31 +144,37 @@ const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBri
 });
 
 /**
- * AWS, GCP, Azure, DigitalOcean, Hetzner, Linode, Vultr, and Oracle all serve
- * instance metadata at this address. A plain TCP connect skips HTTP proxies,
- * which would otherwise answer for a machine that is not in a cloud.
+ * Most clouds serve instance metadata here. A raw socket skips HTTP proxies
+ * that would answer for any machine, and only an HTTP reply counts: a VPN
+ * tunnel such as Tailscale's can accept the connect with nothing behind it.
  */
 const CLOUD_METADATA_ADDRESS = "169.254.169.254";
 const CLOUD_METADATA_TIMEOUT_MS = 300;
 
-const probeCloudMetadata = Effect.callback<boolean>((resume) => {
-  const socket = NodeNet.connect({
-    host: CLOUD_METADATA_ADDRESS,
-    port: 80,
-    timeout: CLOUD_METADATA_TIMEOUT_MS,
+/** @public */
+export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
+  Effect.callback<boolean>((resume) => {
+    const socket = NodeNet.connect({ host, port, timeout: CLOUD_METADATA_TIMEOUT_MS });
+    let received = "";
+    let settled = false;
+    const settle = (found: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resume(Effect.succeed(found));
+    };
+    socket.once("connect", () => {
+      socket.write(`GET / HTTP/1.0\r\nHost: ${host}\r\n\r\n`);
+    });
+    socket.on("data", (chunk: Buffer) => {
+      received += chunk.toString("latin1", 0, 5);
+      if (received.length >= 5) settle(received.startsWith("HTTP/"));
+    });
+    socket.once("close", () => settle(false));
+    socket.once("timeout", () => settle(false));
+    socket.once("error", () => settle(false));
+    return Effect.sync(() => socket.destroy());
   });
-  let settled = false;
-  const settle = (found: boolean) => {
-    if (settled) return;
-    settled = true;
-    socket.destroy();
-    resume(Effect.succeed(found));
-  };
-  socket.once("connect", () => settle(true));
-  socket.once("timeout", () => settle(false));
-  socket.once("error", () => settle(false));
-  return Effect.sync(() => socket.destroy());
-});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -182,7 +188,7 @@ export const make = Effect.gen(function* () {
   // so only it checks once whether it runs in a cloud. The check starts now so
   // the first client does not wait for its timeout.
   const onCloudVm = config.privateNetworkOnly
-    ? yield* Effect.cached(probeCloudMetadata)
+    ? yield* Effect.cached(probeCloudMetadata())
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
