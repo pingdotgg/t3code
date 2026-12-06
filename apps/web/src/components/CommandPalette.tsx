@@ -95,7 +95,6 @@ import {
   useDeferredValue,
   useEffect,
   useId,
-  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -106,7 +105,6 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { registerCommandPalettePopup } from "../commandPaletteBus";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -183,6 +181,7 @@ import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
   useCommandPaletteMount,
+  useCommandPalettePopupMount,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import {
@@ -384,9 +383,8 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   );
 }
 
-function CommandPalettePopupMount() {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts the mounted popup so isCommandPaletteOpen() skips a DOM query per keystroke
-  useLayoutEffect(registerCommandPalettePopup, []);
+function CommandPalettePopupMountMarker() {
+  useCommandPalettePopupMount();
   return null;
 }
 
@@ -431,7 +429,7 @@ function CommandPaletteDialog(props: {
         props.setOpen(false);
       }}
     >
-      <CommandPalettePopupMount />
+      <CommandPalettePopupMountMarker />
       {props.mode === "files" ? (
         <ProjectFilePicker setOpen={props.setOpen} />
       ) : props.mode === "content" ? (

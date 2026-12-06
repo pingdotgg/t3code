@@ -1,7 +1,11 @@
 import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
 
 import type { DraftId } from "./composerDraftStore";
-import { dispatchCommandPalette, isCommandPaletteMounted } from "./commandPaletteStore";
+import {
+  dispatchCommandPalette,
+  isCommandPaletteMounted,
+  isCommandPalettePopupMounted,
+} from "./commandPaletteStore";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;
@@ -38,16 +42,7 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
   }
 }
 
-let openCommandPalettePopups = 0;
-
-export function registerCommandPalettePopup(): () => void {
-  openCommandPalettePopups += 1;
-  return () => {
-    openCommandPalettePopups = Math.max(0, openCommandPalettePopups - 1);
-  };
-}
-
 /** True while the palette popup is on screen, including its closing animation. */
 export function isCommandPaletteOpen(): boolean {
-  return openCommandPalettePopups > 0;
+  return isCommandPalettePopupMounted();
 }

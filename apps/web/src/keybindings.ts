@@ -65,6 +65,11 @@ interface ShortcutMatchOptions {
   handles?: (command: KeybindingCommand) => boolean;
 }
 
+interface ShortcutResolveOptions extends ShortcutMatchOptions {
+  /** Context that is costly to read; only read once a shortcut matches the key. */
+  readContext?: () => Partial<ShortcutMatchContext>;
+}
+
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
   platform?: string;
 }
@@ -232,7 +237,7 @@ function matchesCommandShortcut(
 export function resolveShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
   const memoized = withMemoizedContext(options);
   const match = (fallback: boolean) => matchShortcutCommand(event, keybindings, memoized, fallback);
@@ -302,7 +307,7 @@ function getShortcutIndex(keybindings: ResolvedKeybindingsConfig, isMac: boolean
 function matchShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options: ShortcutMatchOptions | undefined,
+  options: ShortcutResolveOptions | undefined,
   allowDottedIFallback: boolean,
 ): KeybindingCommand | null {
   const platform = resolvePlatform(options);
@@ -338,7 +343,7 @@ function matchShortcutCommand(
   }
 
   // Context reads touch the DOM, so they wait until some binding could match this key.
-  const providedContext = readProvidedContext(options);
+  const providedContext = options?.readContext?.() ?? readProvidedContext(options);
   const context = resolveContext(options, providedContext);
   if (providedContext?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
