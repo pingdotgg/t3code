@@ -1047,6 +1047,7 @@ export const make = Effect.gen(function* () {
       readonly mode: DesktopQuietRestartMode;
       readonly serverVersion?: string;
       readonly serverProtocolVersion?: number;
+      readonly isStillOccluded?: Effect.Effect<boolean>;
     },
   ) =>
     Effect.scoped(
@@ -1082,6 +1083,21 @@ export const make = Effect.gen(function* () {
         );
         if (admission === "refused") {
           return { accepted: false, completed: false, failed: false };
+        }
+
+        if (quietOptions?.isStillOccluded !== undefined) {
+          const stillOccluded = yield* quietOptions.isStillOccluded.pipe(
+            Effect.onError(() => finishUpdateAction("install")),
+          );
+          if (!stillOccluded) {
+            const version = (yield* Ref.get(updateStateRef)).downloadedVersion;
+            yield* finishUpdateAction("install");
+            yield* logUpdaterWarning(
+              "a window became visible while waiting for install admission; deferring quiet install",
+              { version },
+            );
+            return { accepted: false, completed: false, failed: false };
+          }
         }
 
         yield* Ref.set(desktopState.quitting, true);

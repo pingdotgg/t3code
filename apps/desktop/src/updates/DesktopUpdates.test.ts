@@ -768,6 +768,59 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect(
+    "defers a quiet install when a window appears while waiting for an in-flight check",
+    () =>
+      Effect.gen(function* () {
+        const checkStarted = yield* Deferred.make<void>();
+        const releaseCheck = yield* Deferred.make<void>();
+        let windowVisible = false;
+        const harness = makeHarness({
+          checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseCheck)),
+          ),
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            const desktopState = yield* DesktopState.DesktopState;
+            yield* updates.configure;
+            harness.emit("update-downloaded", { version: "1.2.4" });
+            yield* flushCallbacks;
+
+            const checkFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+            yield* Deferred.await(checkStarted);
+
+            const installFiber = yield* updates
+              .installQuiet({
+                mode: "ui-only",
+                expectedVersion: "1.2.4",
+                isStillOccluded: Effect.sync(() => !windowVisible),
+              })
+              .pipe(Effect.forkScoped);
+            yield* flushCallbacks;
+
+            windowVisible = true;
+            yield* Deferred.succeed(releaseCheck, undefined);
+
+            assert.isTrue((yield* Fiber.join(checkFiber)).checked);
+            const result = yield* Fiber.join(installFiber);
+            assert.isFalse(result.accepted);
+            assert.isFalse(result.failed);
+            assert.equal(harness.quitAndInstalls(), 0);
+            assert.isUndefined(harness.quietRelaunchMarker());
+            assert.equal(result.state.status, "downloaded");
+            assert.isFalse(yield* Ref.get(desktopState.quitting));
+
+            const normalInstall = yield* updates.install;
+            assert.isTrue(normalInstall.accepted);
+            assert.equal(harness.quitAndInstalls(), 1);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
+
   it.effect("restores download state and permits retry after interruption", () =>
     Effect.gen(function* () {
       const actionStarted = yield* Deferred.make<void>();
