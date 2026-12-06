@@ -9088,7 +9088,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     "measures $model outside the catalog against the window Claude reports",
     ({ model, reportedAs }) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        // A compact window in the host's own Claude settings would lower the window.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
+        });
         const modelSelection = {
           instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
           model,
@@ -9325,22 +9330,44 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect.each([
-    { autoCompactWindow: "", model: "claude-sonnet-4-6", threshold: undefined },
-    { autoCompactWindow: "150000", model: "claude-sonnet-4-6", threshold: 117_000 },
-    { autoCompactWindow: "200000", model: "claude-sonnet-4-6", threshold: undefined },
-    { autoCompactWindow: "650000", model: "claude-sonnet-4-6", threshold: undefined },
-    { autoCompactWindow: "650000", model: "uncatalogued-model", threshold: 617_000 },
+    { autoCompactWindow: "", model: "claude-sonnet-4-6", threshold: undefined, maxTokens: 200_000 },
+    {
+      autoCompactWindow: "150000",
+      model: "claude-sonnet-4-6",
+      threshold: 117_000,
+      maxTokens: 150_000,
+    },
+    {
+      autoCompactWindow: "200000",
+      model: "claude-sonnet-4-6",
+      threshold: undefined,
+      maxTokens: 200_000,
+    },
+    {
+      autoCompactWindow: "650000",
+      model: "claude-sonnet-4-6",
+      threshold: undefined,
+      maxTokens: 200_000,
+    },
+    {
+      autoCompactWindow: "650000",
+      model: "uncatalogued-model",
+      threshold: 617_000,
+      maxTokens: null,
+    },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":500000}',
       threshold: 467_000,
+      maxTokens: 500_000,
     },
     {
       autoCompactWindow: "300000",
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":500000}',
       threshold: 267_000,
+      maxTokens: 300_000,
     },
     {
       autoCompactWindow: "",
@@ -9348,6 +9375,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings: '{"autoCompactWindow":500000}',
       projectSettings: '{"autoCompactWindow":400000}',
       threshold: 367_000,
+      maxTokens: 400_000,
     },
     {
       autoCompactWindow: "",
@@ -9355,6 +9383,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings:
         '{"autoCompactWindow":500000,"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":450000}}}',
       threshold: 417_000,
+      maxTokens: 450_000,
     },
     {
       autoCompactWindow: "",
@@ -9362,6 +9391,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings: '{"autoCompactWindow":500000}',
       projectSettings: '{"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":"auto"}}}',
       threshold: undefined,
+      maxTokens: 1_000_000,
     },
     {
       autoCompactWindow: "",
@@ -9369,30 +9399,35 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings: '{"autoCompactWindow":500000}',
       launchArgs: `--settings '{"autoCompactWindow":350000}'`,
       threshold: 317_000,
+      maxTokens: 350_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":"invalid"}',
       threshold: undefined,
+      maxTokens: 1_000_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":500000,}',
       threshold: undefined,
+      maxTokens: 1_000_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{/* invalid */ "autoCompactWindow":500000}',
       threshold: undefined,
+      maxTokens: 1_000_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":500000,"modelSettings":null}',
       threshold: 467_000,
+      maxTokens: 500_000,
     },
     {
       autoCompactWindow: "",
@@ -9400,6 +9435,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings: '{"autoCompactWindow":500000}',
       projectSettings: '{"autoCompactWindow":"auto"}',
       threshold: 467_000,
+      maxTokens: 500_000,
     },
     {
       autoCompactWindow: "",
@@ -9407,6 +9443,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings: '{"autoCompactWindow":500000}',
       projectSettings: '{"autoCompactWindow":50000}',
       threshold: 467_000,
+      maxTokens: 500_000,
     },
     {
       autoCompactWindow: "",
@@ -9414,37 +9451,43 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings:
         '{"autoCompactWindow":500000,"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":50000}}}',
       threshold: 467_000,
+      maxTokens: 500_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}',
       threshold: 267_000,
+      maxTokens: 300_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       environment: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" },
       threshold: 267_000,
+      maxTokens: 300_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":400000,"autoCompactEnabled":false}',
       threshold: undefined,
+      maxTokens: 1_000_000,
     },
     {
       autoCompactWindow: "400000",
       model: "claude-opus-5-5",
       environment: { DISABLE_AUTO_COMPACT: "1" },
       threshold: undefined,
+      maxTokens: 1_000_000,
     },
   ])(
-    "ignores stale snapshots after compaction and reports threshold $autoCompactWindow for $model",
+    "ignores stale snapshots after compaction and reports window and threshold $autoCompactWindow for $model",
     ({
       autoCompactWindow,
       model,
       threshold,
+      maxTokens,
       userSettings,
       projectSettings,
       launchArgs,
@@ -9519,6 +9562,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               : [],
           ),
           [threshold, threshold, threshold],
+        );
+        assert.deepEqual(
+          harness.events.flatMap((event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
+              ? [event.providerTurn.tokenUsage.maxTokens]
+              : [],
+          ),
+          [maxTokens, maxTokens, maxTokens],
         );
       }).pipe(
         Effect.provide(
