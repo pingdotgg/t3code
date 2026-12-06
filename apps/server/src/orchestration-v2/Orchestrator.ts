@@ -216,6 +216,7 @@ import {
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
@@ -1818,6 +1819,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const accessChanges = yield* Effect.serviceOption(
+    ProviderSessionAccessChanges.ProviderSessionAccessChanges,
+  );
   const sessionSendError = Effect.fn("Orchestrator.sessionSendError")(function* (
     binding: OrchestrationV2ProviderThread | undefined,
     thread: OrchestrationV2AppThread,
@@ -2856,13 +2860,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
-      const sendError = yield* sessionSendError(
-        projection.providerThreads.find(
-          (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-        ),
-        projection.thread,
-        projection.runs,
+      const activeBinding = projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
       );
+      if (
+        !options?.userStarted &&
+        activeBinding?.nativeThreadRef?.nativeId &&
+        Option.isSome(accessChanges) &&
+        (yield* accessChanges.value.pendingHold(
+          activeBinding.providerInstanceId,
+          activeBinding.nativeThreadRef.nativeId,
+          queuedRun.id,
+        ))
+      ) {
+        yield* writeSystemEvents([
+          {
+            type: "run.updated",
+            threadId,
+            runId: storedQueuedRun.id,
+            providerInstanceId: storedQueuedRun.providerInstanceId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...storedQueuedRun,
+              queueHeld: true,
+              queueHoldReason: "session_access_denied",
+            },
+          },
+        ]);
+        return true;
+      }
+      const sendError = yield* sessionSendError(activeBinding, projection.thread, projection.runs);
       if (worktreeMissing || instanceDisabled || providerFailed || sendError) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
         const wakes =

@@ -15,7 +15,6 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
-import * as PubSub from "effect/PubSub";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -895,9 +894,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* fs.writeFileString(agent, fakeAgentSource);
         yield* fs.writeFileString(credential, "valid");
         const host = yield* ProviderHost.ProviderHost;
-        const changes = Stream.fromSubscription(
-          yield* PubSub.subscribe(yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges),
-        );
+        const changes = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+          .subscribe;
         let viewed: ReadonlyArray<{ nativeId: string; cwd: string }> | null =
           mode === "credentials" ? [] : null;
         const instance = yield* createRegistryInstance(

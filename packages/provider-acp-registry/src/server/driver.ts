@@ -30,7 +30,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
-import * as PubSub from "effect/PubSub";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
@@ -868,16 +867,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         (!readable && !confirmedAuthentication.isSessionAccessDenied(nativeId))
       )
         return;
-      const queued =
-        !readable && host.queuedNativeSessionRuns
-          ? yield* host.queuedNativeSessionRuns(instanceId, nativeId)
-          : null;
-      yield* PubSub.publish(accessChanges.value, {
-        instanceId,
-        nativeId,
-        queuedAtDenial: readable ? null : queued ? new Set(queued) : "unavailable",
-        isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
-      });
+      yield* accessChanges.value.publish(
+        {
+          instanceId,
+          nativeId,
+          isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
+        },
+        readable
+          ? undefined
+          : (host.queuedNativeSessionRuns?.(instanceId, nativeId) ?? Effect.succeed(null)),
+      );
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       base: ServerProvider,

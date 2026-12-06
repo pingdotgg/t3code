@@ -1,6 +1,12 @@
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { isImportedNativeBinding } from "@t3tools/provider-core/server/IdAllocator";
-import type { ProviderThreadId, ThreadId, ProviderDriverKind, RunId } from "@t3tools/contracts";
+import type {
+  ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
+  ProviderDriverKind,
+  RunId,
+} from "@t3tools/contracts";
 import { ProviderCredentialError } from "@t3tools/provider-core/server/errors";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -20,6 +26,21 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
+
+export const queuedNativeSessionRuns = Effect.fn("ProviderHost.queuedNativeSessionRuns")(function* (
+  sql: SqlClient.SqlClient,
+  instanceId: ProviderInstanceId,
+  nativeId: string,
+) {
+  const rows = yield* sql<{ id: RunId }>`
+    SELECT run.run_id AS id FROM orchestration_v2_projection_provider_threads AS binding
+    JOIN orchestration_v2_projection_threads AS thread ON thread.active_provider_thread_id = binding.provider_thread_id
+    JOIN orchestration_v2_projection_runs AS run ON run.thread_id = thread.thread_id
+    WHERE binding.provider_instance_id = ${instanceId} AND json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') = ${nativeId}
+      AND thread.deleted_at IS NULL AND run.status = 'queued'
+  `.pipe(Effect.orElseSucceed(() => null));
+  return rows?.map((row) => row.id) ?? null;
+});
 
 export const layer = Layer.effect(
   ProviderHost.ProviderHost,
@@ -47,18 +68,8 @@ export const layer = Layer.effect(
     return ProviderHost.ProviderHost.of({
       ...(Option.isSome(database)
         ? {
-            queuedNativeSessionRuns: Effect.fn("ProviderHost.queuedNativeSessionRuns")(
-              function* (instanceId, nativeId) {
-                const rows = yield* database.value<{ id: RunId }>`
-            SELECT run.run_id AS id FROM orchestration_v2_projection_provider_threads AS binding
-            JOIN orchestration_v2_projection_threads AS thread ON thread.active_provider_thread_id = binding.provider_thread_id
-            JOIN orchestration_v2_projection_runs AS run ON run.thread_id = thread.thread_id
-            WHERE binding.provider_instance_id = ${instanceId} AND json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') = ${nativeId}
-              AND thread.deleted_at IS NULL AND run.status = 'queued'
-          `.pipe(Effect.orElseSucceed(() => null));
-                return rows?.map((row) => row.id) ?? null;
-              },
-            ),
+            queuedNativeSessionRuns: (instanceId, nativeId) =>
+              queuedNativeSessionRuns(database.value, instanceId, nativeId),
           }
         : {}),
       ...(Option.isSome(viewers) && Option.isSome(database)

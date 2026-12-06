@@ -14,7 +14,6 @@ import * as Context from "effect/Context";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import * as PubSub from "effect/PubSub";
 import * as DateTime from "effect/DateTime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -195,29 +194,30 @@ export const makeRecordSessionRead = Effect.gen(function* () {
 
 export const layerSessionAccessChanges = Layer.effectDiscard(
   Effect.gen(function* () {
-    const changes = yield* PubSub.subscribe(
-      yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges,
-    );
+    const changes = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+      .subscribe;
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
-    yield* Stream.fromSubscription(changes).pipe(
-      Stream.runForEach(({ instanceId, nativeId, queuedAtDenial, isSessionAccessDenied }) =>
-        record(
-          instanceId,
-          nativeId,
-          Effect.suspend(() => registry.getInstance(instanceId)).pipe(
-            Effect.map((instance) =>
-              instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
-                ? isSessionAccessDenied(nativeId)
-                : undefined,
+    yield* changes.pipe(
+      Stream.runForEach(
+        ({ instanceId, nativeId, queuedAtDenial, isSessionAccessDenied, recorded }) =>
+          record(
+            instanceId,
+            nativeId,
+            Effect.suspend(() => registry.getInstance(instanceId)).pipe(
+              Effect.map((instance) =>
+                instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
+                  ? isSessionAccessDenied(nativeId)
+                  : undefined,
+              ),
+            ),
+            queuedAtDenial,
+          ).pipe(
+            Effect.andThen(recorded),
+            Effect.catch((cause) =>
+              Effect.logError("Could not update disconnected conversation", cause._tag),
             ),
           ),
-          queuedAtDenial,
-        ).pipe(
-          Effect.catch((cause) =>
-            Effect.logError("Could not update disconnected conversation", cause._tag),
-          ),
-        ),
       ),
       Effect.forkScoped,
     );
