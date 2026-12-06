@@ -238,7 +238,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     } catch { self.window?.rootViewController?.reportFailure(error) }
                 }
             })
-        page.onCloudReset = { [weak self] direct in self?.sessions.restore(direct) }
+        page.onCloudReset = { [weak self] direct in
+            guard let self else { return }
+            // Settings stays up during cleanup. A stopped workspace can still be visible behind it.
+            for machine in rootWorkspace?.openWorkspaces ?? [] where machine.environment.isCloud {
+                machine.viewIfLoaded?.isHidden = true
+            }
+            sessions.restore(direct)
+        }
         page.isEnabled = { [weak self] in self?.sessions.isEnabled($0) ?? false }
         page.onSetEnabled = { [weak self] in self?.sessions.setEnabled($0, $1) }
         page.onSaved = { [weak self] in self?.sessions.save($0, reconnect: true) }

@@ -74,12 +74,7 @@ final class ConnectViewController: UITableViewController {
     private func loadEnvironments() async throws {
         guard let session = client.session else { throw ConnectError.signedOut }
         if session != acceptedSession {
-            requests.cancelAll()
-            acceptedSession = nil
-            listing = false
-            rows = []
-            render()
-            emptyState(String(localized: "Loading servers…"))
+            clearListing(String(localized: "Loading servers…"))
         }
         let change = try await EnvironmentAuth.shared.prepareAccount(session)
         try Task.checkCancellation()
@@ -96,9 +91,20 @@ final class ConnectViewController: UITableViewController {
         show(environments, email: client.email)
     }
 
-    private func detachCloud(_ direct: [SavedEnvironment]) {
-        resettingAccount = true
+    private func clearListing(_ message: String) {
         requests.cancelAll()
+        acceptedSession = nil
+        accountEmail = nil
+        listing = false
+        rows = []
+        render()
+        emptyState(message)
+    }
+
+    private func detachCloud(_ direct: [SavedEnvironment], message: String) {
+        resettingAccount = true
+        pendingEmail = nil
+        clearListing(message)
         accounts.didResetCloud(direct)
     }
 
@@ -219,8 +225,9 @@ final class ConnectViewController: UITableViewController {
             }
         })
         alert.addAction(UIAlertAction(title: String(localized: "Delete and Switch"), style: .destructive) { [weak self] _ in
-            self?.run(String(localized: "Loading servers…")) { controller in
-                try await controller.client.switchAccount(change) { controller.detachCloud($0) }
+            let message = String(localized: "Loading servers…")
+            self?.run(message) { controller in
+                try await controller.client.switchAccount(change) { controller.detachCloud($0, message: message) }
                 controller.resettingAccount = false
                 controller.accounts.onChangedAccount()
             }
@@ -237,12 +244,11 @@ final class ConnectViewController: UITableViewController {
         )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Sign Out"), style: .destructive) { [weak self] _ in
-            self?.run(String(localized: "Signing out…")) { controller in
-                try await controller.client.signOut(session) { controller.detachCloud($0) }
+            let message = String(localized: "Signing out…")
+            self?.run(message) { controller in
+                try await controller.client.signOut(session) { controller.detachCloud($0, message: message) }
                 controller.resettingAccount = false
-                controller.pendingEmail = nil
                 controller.accounts.onRemoved()
-                await controller.showSignInOptions()
             }
         })
         present(alert, animated: true)
