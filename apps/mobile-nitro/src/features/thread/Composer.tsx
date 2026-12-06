@@ -685,7 +685,12 @@ export function Composer(props: {
   const empty = !hasContent;
   const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
   const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
+    empty &&
+    !showStop &&
+    !workspaceBlocked &&
+    !disconnected &&
+    queuedEdit === null &&
+    controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
@@ -896,7 +901,7 @@ export function Composer(props: {
   };
 
   const resume = async () => {
-    if (resuming || props.run === undefined) return;
+    if (resuming || disconnected || props.run === undefined) return;
     setResuming(true);
     await props.run.onResume();
     setResuming(false);

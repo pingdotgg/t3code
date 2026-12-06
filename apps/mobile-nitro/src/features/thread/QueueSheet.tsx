@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
@@ -69,7 +70,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
-  const workspaceMissing = useMissingWorkspace(shell) !== null;
+  const deliveryBlocked =
+    useMissingWorkspace(shell) !== null || isProviderSessionDisconnected(shell?.runtime ?? null);
   const editing = useQueuedRunEdit(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
@@ -119,7 +121,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       uikit().dismissSheet();
       return;
     }
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && deliveryBlocked) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -141,9 +143,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           </Text>
           <Button
             label={m(msg("Resume queue"))}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            disabled={deliveryBlocked || resuming || busyRunId !== null}
             onPress={() => {
-              if (workspaceMissing) return;
+              if (deliveryBlocked) return;
               setResuming(true);
               void resumeQueue(target).then((result) => {
                 setResuming(false);
@@ -184,11 +186,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const isEditing = editing?.runId === run.id;
         const busy = busyRunId !== null;
         const canSteer =
-          !workspaceMissing &&
+          !deliveryBlocked &&
           (workflow?.canPromoteToSteer ?? false) &&
           (run.freshContext !== true || workflow?.promoteSkipsCompaction === true);
         const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+          !busy && !deliveryBlocked && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
           !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
         const displayText = queuedDisplayText(text);

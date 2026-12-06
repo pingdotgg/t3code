@@ -13,6 +13,7 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 import {
   type ChatAttachment,
   type EnvironmentId,
@@ -67,11 +68,13 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       ? (runtime?.activeRunId ?? null)
       : null,
     canSteer: workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId),
-    canResume: canResumeThread(
-      projection,
-      deriveResumableRunId(projection, runtime),
-      workflow?.isHeld === true,
-    ),
+    canResume:
+      !isProviderSessionDisconnected(runtime) &&
+      canResumeThread(
+        projection,
+        deriveResumableRunId(projection, runtime),
+        workflow?.isHeld === true,
+      ),
     queuedCount,
   };
 }
@@ -89,6 +92,7 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
   if (thread === null) return Promise.resolve(null);
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
+  if (isProviderSessionDisconnected(runtime)) return Promise.resolve(null);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   const command =
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>

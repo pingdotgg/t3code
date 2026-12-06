@@ -1004,6 +1004,7 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : deriveResumableRunId(serverProjection, serverRuntime);
   const canResume =
+    !isProviderSessionDisconnected(serverThread?.runtime ?? null) &&
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
   const parentSubagentThreadId =
@@ -3497,7 +3498,10 @@ export default function ChatView(props: ChatViewProps) {
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
-          workspaceMissing={missingWorkspace !== null}
+          deliveryBlocked={
+            missingWorkspace !== null ||
+            isProviderSessionDisconnected(activeThreadShell?.runtime ?? null)
+          }
           editBlockedReason={queuedRunEditBlockedReason(
             { openQuestionCount: pendingUserInputs.length },
             messages,

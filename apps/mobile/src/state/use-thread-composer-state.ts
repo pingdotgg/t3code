@@ -444,9 +444,11 @@ export function useThreadComposerState(input: {
   const resumableRunId = selectedThreadProjection
     ? deriveResumableRunId(selectedThreadProjection.projection, selectedThreadRuntime)
     : null;
-  const canResume = selectedThreadProjection
-    ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
-    : queueHeld;
+  const canResume =
+    !isProviderSessionDisconnected(selectedThreadShell?.runtime ?? null) &&
+    (selectedThreadProjection
+      ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
+      : queueHeld);
 
   const runlessWorkStartedAt = selectedThreadProjection
     ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
