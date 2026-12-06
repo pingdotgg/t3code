@@ -50,8 +50,8 @@ function linkedPullRequestMenuIcon(link: ThreadPullRequestLink) {
   const snapshot = link.snapshot;
   if (snapshot === null) return "arrow.triangle.pull";
   if (snapshot.state === "merged") return "arrow.triangle.merge";
-  if (snapshot.state === "closed") return "git.pull-request.closed";
-  return snapshot.isDraft ? "git.pull-request.draft" : "arrow.triangle.pull";
+  if (snapshot.state === "closed") return "xmark.circle";
+  return snapshot.isDraft ? "pencil.circle" : "arrow.triangle.pull";
 }
 
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
