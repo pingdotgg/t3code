@@ -190,6 +190,7 @@ export const L3_CLI_COMMANDS: ReadonlyArray<string> = [
   "l3 service protect",
   "l3 install",
   "l3 uninstall",
+  "l3 update",
   "l3 theme",
   "l3 theme set",
   "l3 theme clear",
