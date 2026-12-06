@@ -259,7 +259,11 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
           }),
         ),
         Stream.takeUntil((item) => item.sequence === liveSequence),
-        Stream.map((item) => ({ kind: item.kind as string, sequence: item.sequence })),
+        Stream.map((item) => ({
+          kind: item.kind as string,
+          sequence: item.sequence,
+          throughSequence: "throughSequence" in item ? item.throughSequence : undefined,
+        })),
         Stream.runCollect,
       );
     const subscription = Effect.gen(function* () {
@@ -309,6 +313,10 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
     assert.deepEqual(
       items.flatMap((item) => (item.sequence === undefined ? [] : [item.sequence])),
       [after!.sequence, liveSequence],
+    );
+    assert.equal(
+      items.find((item) => item.kind === "synchronized")?.throughSequence,
+      scope === "shell" ? highWater!.sequence : undefined,
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer));
 
@@ -533,6 +541,250 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     ]);
     assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "shell replay certifies highWater on synchronized so filtered gaps do not force a reload",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-10-27T00:00:00.000Z";
+      const subagentId = ThreadId.make("thread:filtered-subagent");
+      const projectId = ProjectId.make("project:filtered-replay");
+      const project = {
+        id: projectId,
+        title: "Filtered",
+        workspaceRoot: "/tmp/filtered",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: now,
+        updatedAt: now,
+      } satisfies OrchestrationProjectShell;
+      let nextVersion = 0;
+      const insertProject = (sequence?: number) =>
+        sequence === undefined
+          ? sql<{ sequence: number }>`
+              INSERT INTO orchestration_events (
+                event_id, aggregate_kind, stream_id, stream_version, event_type,
+                occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+              ) VALUES (
+                ${`filtered-replay:project:${nextVersion}`}, 'project', ${projectId}, ${nextVersion++},
+                'project.meta-updated', ${now}, 'server',
+                ${JSON.stringify({ projectId, updatedAt: now })}, '{}', 2
+              ) RETURNING sequence
+            `.pipe(Effect.map(([row]) => row!.sequence))
+          : sql<{ sequence: number }>`
+              INSERT INTO orchestration_events (
+                sequence, event_id, aggregate_kind, stream_id, stream_version, event_type,
+                occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+              ) VALUES (
+                ${sequence}, ${`filtered-replay:project:${nextVersion}`}, 'project', ${projectId}, ${nextVersion++},
+                'project.meta-updated', ${now}, 'server',
+                ${JSON.stringify({ projectId, updatedAt: now })}, '{}', 2
+              ) RETURNING sequence
+            `.pipe(Effect.map(([row]) => row!.sequence));
+      const insertFilteredSubagentMessages = (count: number) =>
+        sql.withTransaction(
+          Effect.gen(function* () {
+            let last = 0;
+            for (let index = 0; index < count; index++) {
+              const version = nextVersion++;
+              const [row] = yield* sql<{ sequence: number }>`
+                INSERT INTO orchestration_events (
+                  event_id, aggregate_kind, stream_id, stream_version, event_type,
+                  occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+                ) VALUES (
+                  ${`filtered-replay:subagent:${version}`}, 'thread', ${subagentId}, ${version},
+                  'message.updated', ${now}, 'server', ${JSON.stringify({
+                    createdBy: "agent",
+                    creationSource: "web",
+                    id: `message:filtered:${version}`,
+                    threadId: subagentId,
+                    runId: null,
+                    nodeId: null,
+                    role: "assistant",
+                    text: "delta",
+                    attachments: [],
+                    streaming: true,
+                    createdAt: now,
+                    updatedAt: now,
+                  })}, '{}', 2
+                ) RETURNING sequence
+              `;
+              last = row!.sequence;
+            }
+            return last;
+          }),
+        );
+
+      const baseline = yield* insertProject(10_000);
+      assert.equal(baseline, 10_000);
+      const afterFiltered = yield* insertFilteredSubagentMessages(900);
+      assert.equal(afterFiltered, 10_900);
+
+      let failProjectLookup = false;
+      const runShell = (input: Parameters<typeof subscribeOrchestrationV2Shell>[0]) =>
+        subscribeOrchestrationV2Shell(input).pipe(
+          Effect.flatMap(Stream.runCollect),
+          Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+            ...store,
+            streamProjectedApplicationEvents: () => Stream.empty,
+          }),
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
+            listActiveShellIndex: () => Effect.succeed([]),
+            readShellSnapshot: () =>
+              Effect.succeed(
+                Effect.succeed({
+                  schemaVersion: 2,
+                  snapshotSequence: afterFiltered,
+                  threads: [],
+                  archivedThreads: [],
+                }),
+              ),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+          Effect.provideService(ProjectStore.ProjectStoreV2, {
+            listShells: () => Effect.succeed([]),
+          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          Effect.provideService(ProjectService.ProjectService, {
+            getShell: () =>
+              failProjectLookup ? Effect.fail("project read failed") : Effect.succeedSome(project),
+          } as unknown as ProjectService.ProjectService["Service"]),
+          Effect.provideServiceEffect(
+            ProjectEnrichment.ProjectEnrichmentService,
+            PubSub.unbounded().pipe(
+              Effect.tap(PubSub.shutdown),
+              Effect.map(
+                (changes) =>
+                  ({
+                    subscribeChanges: PubSub.subscribe(changes),
+                  }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+              ),
+            ),
+          ),
+        );
+
+      // 1. 900 filtered subagent events emit only a verified synchronized marker at 10,900.
+      const firstResume = Array.from(
+        yield* runShell({
+          afterSequence: baseline,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(firstResume, [{ kind: "synchronized", throughSequence: 10_900 }]);
+
+      // Idle resume at highWater omits throughSequence.
+      const idleResume = Array.from(
+        yield* runShell({
+          afterSequence: afterFiltered,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(idleResume, [{ kind: "synchronized" }]);
+
+      // Full snapshot omits throughSequence on synchronized (snapshot already carries snapshotSequence).
+      const fullSnapshot = Array.from(
+        yield* runShell({
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(
+        fullSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
+        [{ kind: "snapshot" }, { kind: "synchronized" }],
+      );
+
+      // Old client omitting requestCompletionMarker receives no synchronized marker.
+      const legacyClient = Array.from(
+        yield* runShell({
+          afterSequence: baseline,
+          httpSnapshotFallback: true,
+        }),
+      );
+      assert.deepEqual(legacyClient, []);
+
+      // 2. 101 more events push the gap from baseline to 1,001 (> 1,000), including one visible delta.
+      const visible = yield* insertProject();
+      const afterSecondGap = yield* insertFilteredSubagentMessages(100);
+      assert.equal(afterSecondGap, 11_001);
+
+      // Resuming from the certified 10,900 delivers the visible delta strictly before synchronized(11,001).
+      const secondResume = Array.from(
+        yield* runShell({
+          afterSequence: afterFiltered,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(
+        secondResume.map((item) =>
+          item.kind === "project.updated" ? { kind: item.kind, sequence: item.sequence } : item,
+        ),
+        [
+          { kind: "project.updated", sequence: visible },
+          { kind: "synchronized", throughSequence: 11_001 },
+        ],
+      );
+
+      // Without the advanced cursor, baseline (10,000) would now be refused with snapshot-required.
+      const staleResume = Array.from(
+        yield* runShell({
+          afterSequence: baseline,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+        }),
+      );
+      assert.deepEqual(staleResume, [{ kind: "snapshot-required" }]);
+
+      // 3. A mid-replay projection failure fails the stream and never emits synchronized.
+      failProjectLookup = true;
+      const emittedBeforeFailure: Array<unknown> = [];
+      const failedExit = yield* subscribeOrchestrationV2Shell({
+        afterSequence: afterFiltered,
+        httpSnapshotFallback: true,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap((stream) =>
+          stream.pipe(
+            Stream.tap((item) =>
+              Effect.sync(() => {
+                emittedBeforeFailure.push(item);
+              }),
+            ),
+            Stream.runDrain,
+          ),
+        ),
+        Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+          ...store,
+          streamProjectedApplicationEvents: () => Stream.empty,
+        }),
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(ProjectStore.ProjectStoreV2, {
+          listShells: () => Effect.succeed([]),
+        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        Effect.provideService(ProjectService.ProjectService, {
+          getShell: () => Effect.fail("project read failed"),
+        } as unknown as ProjectService.ProjectService["Service"]),
+        Effect.provideServiceEffect(
+          ProjectEnrichment.ProjectEnrichmentService,
+          PubSub.unbounded().pipe(
+            Effect.map(
+              (changes) =>
+                ({
+                  subscribeChanges: PubSub.subscribe(changes),
+                }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+            ),
+          ),
+        ),
+        Effect.exit,
+      );
+      assert.isTrue(Exit.isFailure(failedExit));
+      assert.deepEqual(emittedBeforeFailure, []);
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect("shares each live event item across subscribers and dedupes bodies per subscriber", () =>

@@ -35,7 +35,11 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
-import { subscribeDynamicWithSession, subscriptionRetryDelay } from "../rpc/client.ts";
+import {
+  type EnvironmentRpcInput,
+  subscribeDynamicWithInput,
+  subscriptionRetryDelay,
+} from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
@@ -160,8 +164,12 @@ const pollOpeningVerification = (verification: Deferred.Deferred<OpeningVerifica
     ),
   );
 
+type ShellSubscribeInput = EnvironmentRpcInput<typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell>;
+
 interface ShellSubscription {
   readonly session: RpcSession;
+  readonly attemptId: number;
+  readonly input?: ShellSubscribeInput;
   /** What a snapshot from this subscription descends from; null when the server did not say. */
   readonly identity: ShellOriginIdentity | null;
   /** Set on pipelined opening sessions until initialConfig validates environmentId and flags. */
@@ -393,10 +401,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         !waiting ||
         attemptId !== syncAttemptId ||
         active?.session !== session ||
+        active.attemptId !== attemptId ||
         Option.getOrNull(readySession) !== session
       ) {
         return;
       }
+      yield* replaceActiveSubscription(null);
       yield* Ref.set(origin, undefined);
       yield* setStreamErrorState(new Error("Environment shell synchronization timed out."));
       yield* Effect.sleep(subscriptionRetryDelay("250 millis", defectRetries++));
@@ -423,7 +433,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       Ref.get(activeSubscription),
     ]);
     if (waiting && active !== null && syncWatchdog === undefined) {
-      yield* armSyncWatchdog(active.session, syncAttemptId);
+      yield* armSyncWatchdog(active.session, active.attemptId);
     }
   });
 
@@ -491,7 +501,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     for (const item of items) {
       if (item.kind === "snapshot-required") {
         snapshotRequired = true;
-        continue;
+        deltas = [];
+        break;
       }
       if (item.kind !== "snapshot" && item.kind !== "synchronized") {
         deltas.push(item);
@@ -502,8 +513,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       if (item.kind === "synchronized") {
         if (Option.isSome(next.snapshot)) {
           waiting = false;
+          const currentSnapshot = next.snapshot.value;
+          const snapshot =
+            item.throughSequence !== undefined &&
+            item.throughSequence > currentSnapshot.snapshotSequence
+              ? { ...currentSnapshot, snapshotSequence: item.throughSequence }
+              : currentSnapshot;
           next = {
             ...next,
+            snapshot: snapshot === currentSnapshot ? next.snapshot : Option.some(snapshot),
             status: "live",
             error: Option.none(),
             // A cache resume that caught up is as current as a snapshot for generation readers.
@@ -568,6 +586,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     if (snapshotRequired) {
       // The rows stay on screen but reload before the next resume; the cache keeps the old
       // origin until that reload saves, which costs at most one more refusal.
+      yield* replaceActiveSubscription(null);
       nextOrigin = undefined;
       yield* Ref.set(origin, nextOrigin);
       yield* Queue.offer(reloadRequests, undefined);
@@ -596,29 +615,31 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
 
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
-    entries: ReadonlyArray<readonly [RpcSession, OrchestrationV2ShellStreamItem]>,
+    entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationV2ShellStreamItem]>,
   ) {
     // Buffer opening-session items until initialConfig validates environmentId and shell flags
     // so an unverified or wrong-environment socket cannot publish or cache rows under environmentId.
     const pending = yield* Ref.get(activeSubscription);
     if (
       pending?.verification !== undefined &&
-      entries.some(([session]) => session === pending.session)
+      pending.input !== undefined &&
+      entries.some(([input]) => input === pending.input)
     ) {
       yield* Deferred.await(pending.verification);
     }
     yield* snapshotWriteLock.withPermit(
       Effect.gen(function* () {
-        // Read under the lock: items buffered across a session change must not land on the
-        // rows the next session loaded.
+        // Read under the lock: items buffered across a session or attempt change must not land
+        // on the rows the next subscription loaded.
         const subscription = yield* Ref.get(activeSubscription);
         if (subscription?.verification !== undefined) {
           const settled = yield* pollOpeningVerification(subscription.verification);
           if (Option.isNone(settled) || settled.value.kind !== "matched") return;
         }
-        const matchedItems = entries.flatMap(([session, item]) =>
-          session === subscription?.session ? [item] : [],
-        );
+        const matchedItems =
+          subscription?.input === undefined
+            ? []
+            : entries.flatMap(([input, item]) => (input === subscription.input ? [item] : []));
         yield* applyLocked(
           matchedItems,
           subscription?.identity ?? null,
@@ -626,10 +647,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           subscription?.session,
         );
         if (matchedItems.length > 0 && subscription !== null) {
-          if (!(yield* Ref.get(awaitingCompletion))) {
+          if (
+            !(yield* Ref.get(awaitingCompletion)) ||
+            (yield* Ref.get(activeSubscription))?.attemptId !== subscription.attemptId
+          ) {
             yield* cancelSyncWatchdog;
           } else {
-            yield* armSyncWatchdog(subscription.session, syncAttemptId);
+            yield* armSyncWatchdog(subscription.session, subscription.attemptId);
           }
         }
       }),
@@ -859,7 +883,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   yield* setSynchronizing;
   yield* Effect.forkScoped(
-    subscribeDynamicWithSession(
+    subscribeDynamicWithInput(
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
         const previousSubscription = yield* Ref.get(activeSubscription);
@@ -997,8 +1021,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               ? earlyExit.value
               : ({ kind: "failed" } satisfies HttpShellOutcome)
             : null;
+        const attemptId = ++syncAttemptId;
         yield* replaceActiveSubscription({
           session,
+          attemptId,
           identity,
           ...(verification === undefined ? {} : { verification }),
         });
@@ -1008,7 +1034,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             yield* queueMismatchReload;
           }
         }
-        const attemptId = ++syncAttemptId;
         yield* Ref.set(awaitingCompletion, true);
         yield* setSynchronizing;
         yield* armSyncWatchdog(session, attemptId);
@@ -1044,21 +1069,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
         };
-        if (Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")) {
-          return { ...omission, requestCompletionMarker: true as const };
-        }
-        return {
-          afterSequence: current.snapshot.value.snapshotSequence,
-          // Only rows the client already held may be refused; a cursor from the snapshot just
-          // loaded falls back to the socket snapshot, so a refusal cannot loop.
-          ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
-          // No stream item has touched the snapshot just loaded, so its identities still hold.
-          ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
-            ? { knownProjectIdentities: loaded.projectIdentities }
-            : {}),
-          ...omission,
-          requestCompletionMarker: true as const,
-        };
+        const subscribeInput: ShellSubscribeInput =
+          Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")
+            ? { ...omission, requestCompletionMarker: true as const }
+            : {
+                afterSequence: current.snapshot.value.snapshotSequence,
+                // Only rows the client already held may be refused; a cursor from the snapshot just
+                // loaded falls back to the socket snapshot, so a refusal cannot loop.
+                ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
+                // No stream item has touched the snapshot just loaded, so its identities still hold.
+                ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
+                  ? { knownProjectIdentities: loaded.projectIdentities }
+                  : {}),
+                ...omission,
+                requestCompletionMarker: true as const,
+              };
+        yield* Ref.update(activeSubscription, (active) =>
+          active?.attemptId === attemptId ? { ...active, input: subscribeInput } : active,
+        );
+        return subscribeInput;
       }),
       {
         // A defect parks the stream, so resubscribe after a backoff rather than wait for a wakeup.
