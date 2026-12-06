@@ -213,6 +213,18 @@ export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
+  return saveClientSettingsPatch(patch, persist).then(() => undefined);
+}
+
+/**
+ * Applies `patch` at once and saves it, like {@link persistClientSettingsPatch}. Resolves true
+ * once the save lands and false when it fails, so work that must follow a saved setting only
+ * starts after one. A failed save keeps the patch on screen and is logged.
+ */
+export function saveClientSettingsPatch(
+  patch: ClientSettingsPatch,
+  persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+): Promise<boolean> {
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
@@ -239,12 +251,16 @@ export function persistClientSettingsPatch(
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
     await persist(getClientSettingsSnapshot());
-  }).catch((error) => {
-    console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
-      operation: "persist",
-      ...safeErrorLogAttributes(error),
-    });
-  });
+  }).then(
+    () => true,
+    (error) => {
+      console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
+        operation: "persist",
+        ...safeErrorLogAttributes(error),
+      });
+      return false;
+    },
+  );
 }
 
 /** Reapply to newer snapshots after pending writes to avoid losing concurrent changes. */

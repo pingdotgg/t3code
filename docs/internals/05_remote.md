@@ -41,6 +41,11 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
+- **Placement shares cooldowns, not decisions.** Each server keeps its own placement profiles and
+  scheduler. Linked servers exchange only accounts that are out of usage, over
+  [`/api/peer-link/placement-cooldowns`](../../apps/server/src/placement/PlacementPeerCooldowns.ts),
+  keyed by provider instance and account, so the same account needs the same instance id on every
+  machine. Any link may read them; only a full-access link may add to them.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
