@@ -1305,6 +1305,7 @@
 "The agent requires approval for this action even with full access." = "전체 액세스 권한이 있어도 이 작업에는 에이전트의 승인 요청이 필요합니다.";
 "The app can save previews again as you use it." = "앱을 사용하다 보면 미리 보기가 다시 저장될 수 있습니다.";
 "The app cannot make that request now." = "지금은 앱에서 이 요청을 보낼 수 없습니다.";
+"The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "앱이 서버의 파일을 다시 확인합니다. 파일이 여전히 초안과 일치하면 이 기기의 복구용 사본을 삭제합니다. 보관할 사본은 먼저 내보내세요.";
 "The browser disconnected." = "브라우저 연결이 끊겼습니다.";
 "The browser needs setup on this host." = "이 호스트에서 브라우저를 설정하세요.";
 "The changes are ready for review." = "변경 사항을 검토할 준비가 되었습니다.";

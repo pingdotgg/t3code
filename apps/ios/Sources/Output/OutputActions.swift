@@ -72,6 +72,7 @@ final class OutputActions: NSObject, UIDocumentPickerDelegate, UIAdaptivePresent
         defer { try? FileManager.default.removeItem(at: directory) }
         let urls = try await Self.write(files, to: directory)
         let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
+        (presenter?.navigationController as? ThreadTools)?.placeSheet(picker)
         picker.delegate = self
         try await present(picker)
     }

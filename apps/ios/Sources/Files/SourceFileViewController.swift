@@ -341,8 +341,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private var machine: String {
-        if #available(iOS 26, *), let name = navigationItem.subtitle { return name }
-        return files.environment.name
+        (navigationController as? ThreadTools)?.machineName(for: files.environment) ?? files.environment.name
     }
 
     private var displayPath: String { editKey.path(in: files.environment.id, cwd: files.cwd) ?? path }
@@ -652,7 +651,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         actions.append(exportDraft)
         for copy in edit.backupExports {
             actions.append(UIAction(title: copy.title, image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
-                self?.export(copy.bytes, suffix: copy.suffix)
+                guard let self else { return }
+                copy.export(path: path, from: self)
             })
         }
         actions.append(UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
@@ -689,14 +689,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         UIAction(title: String(localized: "Save to Files"), image: UIImage(systemName: "square.and.arrow.down")) {
             [weak self] _ in
             guard let self, let edit else { return }
-            export(Data(edit.text.utf8))
+            exportDraft(edit, from: self)
         }
     }
 
-    private func export(_ bytes: Data, suffix: String = "", from page: UIViewController? = nil) {
-        let name = (path as NSString).lastPathComponent + suffix
-        let presenter = page ?? self
-        presenter.performAction { try await OutputActions(presenter).save([(name, bytes)]) }
+    private func exportDraft(_ draft: FileEdits.Draft, from page: UIViewController) {
+        page.performAction { [path] in try await OutputActions(page).save([(path, Data(draft.text.utf8))]) }
     }
 
     private func viewServerFile() {
@@ -1012,7 +1010,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             action = String(localized: "Save Anyway")
             warnings.append(String(localized: "This save could overwrite changes made after the file check."))
         }
-        if draft.backup != nil {
+        if choice == .alreadySaved {
+            warnings.append(String(localized: "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first."))
+        } else if draft.backup != nil {
             warnings.append(String(localized: "A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first."))
         }
         confirm(draft, from: self, question: title, warning: warnings.joined(separator: "\n\n"), action: action) {
@@ -1031,16 +1031,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         page.title = title
         var rows = [SettingsList.Row(question, detail: destination, symbol: "exclamationmark.triangle")]
         if let warning { rows.append(.init(warning)) }
-        var copies = damage.map(draft.repairExports) ?? draft.backupExports
-        if damage == nil {
-            copies.append((String(localized: "Save to Files"), "", Data(draft.text.utf8)))
-        }
-        for copy in copies {
-            let detail = copy.suffix.isEmpty ? String(localized: "Draft") : nil
-            rows.append(.init(copy.title, detail: detail, symbol: "square.and.arrow.down", color: .systemBlue) {
+        for copy in damage.map(draft.repairExports) ?? draft.backupExports {
+            rows.append(.init(copy.title, symbol: "square.and.arrow.down", color: .systemBlue) {
                 [weak self, weak page] in
                 guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
-                export(copy.bytes, suffix: copy.suffix, from: page)
+                copy.export(path: path, from: page)
+            })
+        }
+        if damage == nil {
+            rows.append(.init(String(localized: "Save to Files"), detail: String(localized: "Draft"),
+                              symbol: "square.and.arrow.down", color: .systemBlue) { [weak self, weak page] in
+                guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
+                exportDraft(draft, from: page)
             })
         }
         let cancel = discarding ? String(localized: "Keep Editing") : String(localized: "Cancel")

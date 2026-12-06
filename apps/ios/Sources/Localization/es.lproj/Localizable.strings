@@ -1305,6 +1305,7 @@
 "The agent requires approval for this action even with full access." = "El agente necesita aprobación para esta acción incluso con acceso completo.";
 "The app can save previews again as you use it." = "La app puede volver a guardar vistas previas a medida que la uses.";
 "The app cannot make that request now." = "La app no puede hacer esa solicitud ahora.";
+"The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "La app vuelve a comprobar el archivo en el servidor. Si aún contiene tu borrador, la app elimina las copias de recuperación de este dispositivo. Exporta primero las que quieras conservar.";
 "The browser disconnected." = "Se desconectó el navegador.";
 "The browser needs setup on this host." = "Configura el navegador en este host.";
 "The changes are ready for review." = "Los cambios están listos para su revisión.";

@@ -135,6 +135,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         MachineInbox.name(environment, among: workspace?.sessions?.machines.map(\.environment) ?? [])
     }
 
+    func placeSheet(_ page: UIViewController) {
+        guard let workspace else { return }
+        workspace.placeSheet(page, leading: source.map(workspace.toolsUseLeadingColumn) ?? false)
+    }
+
     private func configureNavigation(_ page: UIViewController) {
         let item = page.navigationItem
         // A floating search field can intercept taps on the tool switcher.

@@ -1305,6 +1305,7 @@
 "The agent requires approval for this action even with full access." = "Agenten kräver godkännande för åtgärden även med full åtkomst.";
 "The app can save previews again as you use it." = "Appen kan spara förhandsvisningar igen när du använder den.";
 "The app cannot make that request now." = "Appen kan inte skicka den begäran just nu.";
+"The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "Appen kontrollerar filen på servern igen. Om den fortfarande stämmer överens med ditt utkast tar appen bort återställningskopiorna på enheten. Exportera först de kopior du vill behålla.";
 "The browser disconnected." = "Webbläsaren kopplades från.";
 "The browser needs setup on this host." = "Ställ in webbläsaren på värddatorn.";
 "The changes are ready for review." = "Ändringarna är redo för granskning.";

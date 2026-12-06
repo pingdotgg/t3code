@@ -1305,6 +1305,7 @@
 "The agent requires approval for this action even with full access." = "フルアクセスでも、この操作には承認が必要です。";
 "The app can save previews again as you use it." = "アプリの使用中にプレビューが再び保存されることがあります。";
 "The app cannot make that request now." = "アプリは現在このリクエストを送信できません。";
+"The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "サーバー上のファイルをもう一度確認します。下書きと一致する場合は、このデバイスの復元用コピーを削除します。残しておきたいコピーは先に書き出してください。";
 "The browser disconnected." = "ブラウザの接続が切れました。";
 "The browser needs setup on this host." = "このホストでブラウザを設定してください。";
 "The changes are ready for review." = "変更をレビューできるようになりました。";

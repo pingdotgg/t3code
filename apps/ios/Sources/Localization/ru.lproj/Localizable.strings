@@ -1305,6 +1305,7 @@
 "The agent requires approval for this action even with full access." = "Агент требует подтверждения этого действия даже при полном доступе.";
 "The app can save previews again as you use it." = "При дальнейшем использовании приложение может снова сохранить превью.";
 "The app cannot make that request now." = "Сейчас приложение не может отправить этот запрос.";
+"The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "Приложение ещё раз проверит файл на сервере. Если он по-прежнему совпадает с черновиком, приложение удалит копии для восстановления с этого устройства. Сначала экспортируйте копии, которые хотите сохранить.";
 "The browser disconnected." = "Браузер отключён.";
 "The browser needs setup on this host." = "Настройте браузер на этом хосте.";
 "The changes are ready for review." = "Изменения готовы к проверке.";

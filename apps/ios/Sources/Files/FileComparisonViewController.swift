@@ -1,20 +1,42 @@
 import UIKit
 
+struct FileBackup: Equatable, Sendable {
+    let title: String
+    let label: String?
+    let bytes: Data
+
+    func filename(for path: String) -> String {
+        let name = LocalAsset.filename(path, mime: nil) as NSString
+        // The first backup can come from a repair. Keep invalid bytes out of text previews.
+        let text = String(data: bytes, encoding: .utf8) != nil
+        let ext = text ? name.pathExtension : "damaged"
+        var stem = text ? name.deletingPathExtension : name as String
+        if stem.hasPrefix(".") { stem = "File " + stem }
+        let marker = label.map { " (\($0))" } ?? ""
+        let suffix = marker + "." + (ext.isEmpty || ext.utf8.count > 100 ? "txt" : ext)
+        return (stem.utf8.count + suffix.utf8.count > 255 ? "File" : stem) + suffix
+    }
+
+    @MainActor func export(path: String, from page: UIViewController) {
+        page.performAction { try await OutputActions(page).save([(filename(for: path), bytes)]) }
+    }
+}
+
 extension FileEdits.Draft {
-    var backupExports: [(title: String, suffix: String, bytes: Data)] {
+    var backupExports: [FileBackup] {
         guard let backup else { return [] }
-        var copies = [(title: String(localized: "Save first backup to Files"), suffix: ".backup", bytes: backup)]
+        var copies = [FileBackup(title: String(localized: "Save first backup to Files"), label: "backup", bytes: backup)]
         if let textBackup {
-            copies.append((String(localized: "Save latest text backup to Files"), ".text-backup", textBackup))
+            copies.append(.init(title: String(localized: "Save latest text backup to Files"), label: "text backup", bytes: textBackup))
         }
         if let repairBackup {
-            copies.append((String(localized: "Save latest repair backup to Files"), ".repair-backup", repairBackup))
+            copies.append(.init(title: String(localized: "Save latest repair backup to Files"), label: "repair backup", bytes: repairBackup))
         }
         return copies
     }
 
-    func repairExports(_ damage: DamagedFile) -> [(title: String, suffix: String, bytes: Data)] {
-        [(String(localized: "Save damaged file to Files"), ".damaged", damage.bytes)]
+    func repairExports(_ damage: DamagedFile) -> [FileBackup] {
+        [FileBackup(title: String(localized: "Save damaged file to Files"), label: nil, bytes: damage.bytes)]
             + backupExports.filter { $0.bytes != damage.bytes }
     }
 }
@@ -24,7 +46,7 @@ final class FileComparisonViewController: UITableViewController {
 
     private enum Row: Sendable, Equatable {
         case instructions, damage, result
-        case export(title: String, suffix: String, bytes: Data)
+        case export(FileBackup)
         case choice(Choice)
         case line(Int, Choice?, FileComparison.Line, String)
     }
@@ -69,11 +91,7 @@ final class FileComparisonViewController: UITableViewController {
             comparison = diff
             self.sections = sections
             if case let .repair(damage, draft, _) = mode {
-                var rows: [Row] = [.damage]
-                for copy in draft.repairExports(damage) {
-                    rows.append(.export(title: copy.title, suffix: copy.suffix, bytes: copy.bytes))
-                }
-                self.sections.insert(rows, at: 0)
+                self.sections.insert([.damage] + draft.repairExports(damage).map(Row.export), at: 0)
             }
             choices = Array(repeating: nil, count: diff.changes.count)
             task = nil
@@ -280,9 +298,9 @@ final class FileComparisonViewController: UITableViewController {
             content.image = UIImage(systemName: "exclamationmark.triangle")
             content.imageProperties.tintColor = .systemOrange
             content.text = String(localized: "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft.")
-        } else if case .export(let title, _, _) = row {
+        } else if case .export(let copy) = row {
             content.image = UIImage(systemName: "square.and.arrow.down")
-            content.text = title
+            content.text = copy.title
             content.textProperties.color = .systemBlue
             content.directionalLayoutMargins.top = 12
             content.directionalLayoutMargins.bottom = 12
@@ -307,10 +325,9 @@ final class FileComparisonViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
-        if case let .export(_, suffix, bytes) = sections[index][indexPath.row] {
+        if case let .export(copy) = sections[index][indexPath.row] {
             tableView.deselectRow(at: indexPath, animated: true)
-            let name = (path as NSString).lastPathComponent + suffix
-            performAction { try await OutputActions(self).save([(name, bytes)]) }
+            copy.export(path: path, from: self)
             return
         }
         guard canResolve, task == nil, case .choice(let choice) = sections[index][indexPath.row] else { return }

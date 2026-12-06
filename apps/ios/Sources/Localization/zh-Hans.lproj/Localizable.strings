@@ -1305,6 +1305,7 @@
 "The agent requires approval for this action even with full access." = "即使拥有完全访问权限，智能体仍需获得批准才能执行此操作。";
 "The app can save previews again as you use it." = "继续使用 App 时，可能会再次保存预览。";
 "The app cannot make that request now." = "应用暂时无法发出此请求。";
+"The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "应用会再次检查服务器上的文件。如果文件仍与草稿一致，应用将删除此设备上的恢复副本。请先导出要保留的副本。";
 "The browser disconnected." = "浏览器已断开连接。";
 "The browser needs setup on this host." = "请在此主机上设置浏览器。";
 "The changes are ready for review." = "更改已准备好，可以审查了。";
