@@ -18,6 +18,7 @@ const NativeSidebarTabBar = requireNativeView<
     selectedColor: string;
     appearance: string;
     showsCompose: boolean;
+    composeLabel: string;
     compact?: boolean;
     onSelectionChange: (event: NativeSyntheticEvent<{ tab: string }>) => void;
     onCompose: () => void;
@@ -76,6 +77,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         selectedColor={colors["--color-primary"]}
         appearance={colorScheme}
         showsCompose={onCompose !== undefined}
+        composeLabel={compose?.label ?? ""}
         compact={compact}
         onCompose={() => onCompose?.()}
         onSelectionChange={({ nativeEvent }) => {
