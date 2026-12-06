@@ -196,52 +196,51 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
             }),
         );
         const revision = ++state.next;
-        return (readable: boolean | "missing" | "deleted") =>
-          lock.withPermit(
-            Effect.gen(function* () {
-              if (state.revision > revision) return state.readable;
-              state.revision = revision;
-              state.readable = readable === true;
-              if (
-                readable === true &&
-                !recovering.has(id) &&
-                !missing.has(id) &&
-                (!track ||
-                  (recoveredSessionId === id && (cwd === undefined || cwd === directories.get(id))))
-              )
-                return true;
-              if (cwd !== undefined) directories.set(id, cwd);
-              if (readable === "missing" || readable === "deleted") {
-                const wasRecovering = recovering.delete(id);
-                if (readable === "deleted") missing.delete(id);
-                else if (wasRecovering) missing.add(id);
-                if (recoveredSessionId === id) {
-                  recoveredSessionId = undefined;
-                  removedDiscoverySession = true;
-                }
-                if (!recoveredSessionId && wasRecovering) removedDiscoverySession = true;
-                denied.delete(id);
-                directories.delete(id);
-              } else if (readable) {
-                missing.delete(id);
-                denied.delete(id);
-                recovering.delete(id);
-                if (
-                  recoveredSessionId &&
-                  recoveredSessionId !== id &&
-                  !recovering.has(recoveredSessionId)
-                )
-                  directories.delete(recoveredSessionId);
-                recoveredSessionId = id;
-                removedDiscoverySession = false;
-              } else {
-                denied.add(id);
-                recovering.add(id);
-              }
-              yield* persist(yield* Ref.get(confirmed));
-              return readable === true;
-            }),
-          );
+        return Effect.fn("AcpRegistryAuthenticationState.recordVerification")(function* (
+          readable: boolean | "missing" | "deleted",
+        ) {
+          if (state.revision > revision) return state.readable;
+          state.revision = revision;
+          state.readable = readable === true;
+          if (
+            readable === true &&
+            !recovering.has(id) &&
+            !missing.has(id) &&
+            (!track ||
+              (recoveredSessionId === id && (cwd === undefined || cwd === directories.get(id))))
+          )
+            return true;
+          if (cwd !== undefined) directories.set(id, cwd);
+          if (readable === "missing" || readable === "deleted") {
+            const wasRecovering = recovering.delete(id);
+            if (readable === "deleted") missing.delete(id);
+            else if (wasRecovering) missing.add(id);
+            if (recoveredSessionId === id) {
+              recoveredSessionId = undefined;
+              removedDiscoverySession = true;
+            }
+            if (!recoveredSessionId && wasRecovering) removedDiscoverySession = true;
+            denied.delete(id);
+            directories.delete(id);
+          } else if (readable) {
+            missing.delete(id);
+            denied.delete(id);
+            recovering.delete(id);
+            if (
+              recoveredSessionId &&
+              recoveredSessionId !== id &&
+              !recovering.has(recoveredSessionId)
+            )
+              directories.delete(recoveredSessionId);
+            recoveredSessionId = id;
+            removedDiscoverySession = false;
+          } else {
+            denied.add(id);
+            recovering.add(id);
+          }
+          yield* persist(yield* Ref.get(confirmed));
+          return readable === true;
+        }, lock.withPermit);
       },
     );
     const needsSessionVerification = (id: string) => recovering.has(id) || missing.has(id);
