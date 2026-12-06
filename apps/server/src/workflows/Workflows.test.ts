@@ -997,14 +997,23 @@ const fakeForge = () => {
         // As the hosts list them: most recently updated first, a page at a time.
         listPage: (query) =>
           asTheServerReads(() => {
-            const from = Number(query.cursors?.["me/app"] ?? 0);
-            const to = from + (query.limit ?? 30);
-            const sorted = openPullRequests.toSorted(
-              (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-            );
+            const entries: Array<PullRequest> = [];
+            const cursors: Record<string, string> = {};
+            for (const repository of new Set(openPullRequests.map((pr) => pr.repository))) {
+              if (query.cursors !== undefined && !(repository in query.cursors)) continue;
+              const from = Number(query.cursors?.[repository] ?? 0);
+              const to = from + (query.limit ?? 30);
+              const sorted = openPullRequests
+                .filter((pr) => pr.repository === repository)
+                .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+              entries.push(...sorted.slice(from, to));
+              if (to < sorted.length) cursors[repository] = String(to);
+            }
             return {
-              entries: sorted.slice(from, to),
-              cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
+              entries: entries.toSorted(
+                (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+              ),
+              cursors: Object.keys(cursors).length > 0 ? cursors : undefined,
             };
           }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
@@ -2621,6 +2630,13 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         forge.openPullRequests.push(
           pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
           pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+          decodePullRequest({
+            ...pullRequestAt(3000, "1969-12-01T00:00:00.000Z", "1969-12-01T00:00:00.000Z"),
+            provider: "gitlab",
+            host: "gitlab.com",
+            repository: "me/docs",
+            url: "https://gitlab.com/me/docs/-/merge_requests/3000",
+          }),
         );
         for (let number = 1; number <= 600; number++) {
           forge.openPullRequests.push(
