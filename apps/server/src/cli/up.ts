@@ -342,22 +342,24 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
+  // When a later step fails, a new T3 Connect link is undone, with any tunnel the
+  // failed start saved, so a rerun sees it as a change and restarts. The sign-in stays.
+  const restoreLink =
+    !before.service.installed || !routes.connect || current.connect
+      ? Effect.void
+      : priorPublishOnly
+        ? CliState.setCliDesiredCloudLink(true, "publish_only")
+        : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid);
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
   // Also with no service manager: the file records the choice that `t3 status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) });
+  yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) }).pipe(
+    Effect.tapError(() => restoreLink),
+  );
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
-  // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
-  // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, { T3CODE_LAN: previousLan }).pipe(
-        Effect.andThen(
-          !routes.connect || current.connect
-            ? Effect.void
-            : priorPublishOnly
-              ? CliState.setCliDesiredCloudLink(true, "publish_only")
-              : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
-        ),
+        Effect.andThen(restoreLink),
       )
     : Effect.void;
   // A failed update or restart may still have started the service with the new
