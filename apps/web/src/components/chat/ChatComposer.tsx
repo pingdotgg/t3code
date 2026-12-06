@@ -1592,6 +1592,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !replaceComposerDraftImageFile(target, imageId, prepared.file, {
         persisted,
         expectedFile: existing.file,
+        ...(questionCapacityScopeTargets
+          ? { capacityScopeTargets: questionCapacityScopeTargets }
+          : {}),
       })
     ) {
       return null;

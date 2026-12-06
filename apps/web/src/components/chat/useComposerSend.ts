@@ -1879,16 +1879,18 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = sendSnapshot.draftText;
-          composerImagesRef.current = retryComposerImages;
-          composerFilesRef.current = composerFilesSnapshot;
-          composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
+          const restoredDraft = useComposerDraftStore
+            .getState()
+            .getComposerDraft(composerDraftTarget);
+          const restoredPrompt = restoredDraft?.prompt ?? sendSnapshot.draftText;
+          promptRef.current = restoredPrompt;
+          composerImagesRef.current = restoredDraft?.images ?? retryComposerImages;
+          composerFilesRef.current = restoredDraft?.files ?? composerFilesSnapshot;
+          composerTerminalContextsRef.current =
+            restoredDraft?.terminalContexts ?? composerTerminalContextsSnapshot;
           composerRef.current?.resetCursorState({
-            cursor: collapseExpandedComposerCursor(
-              sendSnapshot.draftText,
-              sendSnapshot.draftText.length,
-            ),
-            prompt: sendSnapshot.draftText,
+            cursor: collapseExpandedComposerCursor(restoredPrompt, restoredPrompt.length),
+            prompt: restoredPrompt,
             detectTrigger: true,
           });
         }

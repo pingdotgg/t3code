@@ -161,6 +161,8 @@ interface PromptStashStoreState {
     /** False for failed writes or in-memory fallback; the entry will not survive reload. */
     durable: boolean;
   };
+  /** Reads the latest entry (including cross-tab or finalized updates) without removing it. */
+  peekEntry: (entryId: string) => PromptStashEntry | null;
   /** durable=false means removal was not persisted and reload would restore the entry. */
   takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
@@ -190,6 +192,10 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     }
     set(() => ({ entries: nextEntries }));
     return { full: false, written: true, durable };
+  },
+  peekEntry: (entryId) => {
+    const entries = latestEntries(get().entries);
+    return entries.find((candidate) => candidate.id === entryId) ?? null;
   },
   takeEntry: (entryId) => {
     const entries = latestEntries(get().entries);

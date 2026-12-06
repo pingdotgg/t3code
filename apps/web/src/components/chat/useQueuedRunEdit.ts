@@ -394,16 +394,24 @@ export function useQueuedRunEdit(input: {
           )?.title;
           toastManager.add(
             stackedThreadToast({
-              type: recovery === "kept" ? "info" : "warning",
+              type: recovery === "kept" ? "info" : recovery === "discarded" ? "warning" : "error",
               title: m(msg("Queued message is no longer queued")),
               description:
-                title === undefined
-                  ? recovery === "kept"
-                    ? m(msg("Your unsaved edit was kept in the composer."))
-                    : m(msg("Your unsaved edit was discarded."))
-                  : recovery === "kept"
-                    ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                    : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+                recovery === "limit"
+                  ? m(msg("The attachment limit has been reached."))
+                  : recovery === "storage"
+                    ? m(
+                        msg(
+                          "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+                        ),
+                      )
+                    : title === undefined
+                      ? recovery === "kept"
+                        ? m(msg("Your unsaved edit was kept in the composer."))
+                        : m(msg("Your unsaved edit was discarded."))
+                      : recovery === "kept"
+                        ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                        : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
             }),
           );
         },

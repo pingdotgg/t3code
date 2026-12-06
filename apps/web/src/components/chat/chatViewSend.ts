@@ -31,10 +31,14 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  countComposerAttachmentsIncludingStored,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -50,7 +54,10 @@ import {
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  formatInlineContextReference,
+  removeInlineContextReference,
+} from "../../lib/composerContextReferences";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -210,10 +217,13 @@ export async function rewindToMessage(input: {
     });
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(draftTarget);
-    if (
-      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
+    const localAttachmentCount = (draft?.images.length ?? 0) + (draft?.files.length ?? 0);
+    const mergedAttachmentCount = countComposerAttachmentsIncludingStored([draftTarget]);
+    const existingAttachmentCount =
+      mergedAttachmentCount === null
+        ? localAttachmentCount
+        : Math.max(localAttachmentCount, mergedAttachmentCount);
+    if (existingAttachmentCount + files.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       throw new Error(
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
       );
@@ -300,15 +310,51 @@ export async function rewindToMessage(input: {
         : currentPrompt.length > 0
           ? `${currentPrompt}\n\n${restoredPrompt}`
           : restoredPrompt;
+    const rejectedImages: ComposerImageAttachment[] = [];
+    const rejectedFiles: ComposerFileAttachment[] = [];
     store.setPrompt(draftTarget, nextPrompt);
     // The restored prompt already carries the chips; these add only their records.
     store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
-    store.addImages(draftTarget, images, { allowDuplicates: true });
-    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
-    return { error: null, prompt: nextPrompt };
+    store.addImages(draftTarget, images, {
+      allowDuplicates: true,
+      failClosedOnStorageError: false,
+      onCapacityExceeded: (image) => rejectedImages.push(image),
+    });
+    store.addFiles(draftTarget, restoredFiles, {
+      allowDuplicates: true,
+      failClosedOnStorageError: false,
+      onCapacityExceeded: (file) => rejectedFiles.push(file),
+    });
+    let finalPrompt = nextPrompt;
+    if (rejectedImages.length > 0 || rejectedFiles.length > 0) {
+      for (const image of rejectedImages) {
+        finalPrompt = removeInlineContextReference(
+          finalPrompt,
+          toKindScopedComposerContextId("image", image.id),
+        ).prompt;
+      }
+      for (const file of rejectedFiles) {
+        finalPrompt = removeInlineContextReference(
+          finalPrompt,
+          toKindScopedComposerContextId("file", file.id),
+        ).prompt;
+      }
+      if (finalPrompt !== nextPrompt) {
+        store.setPrompt(draftTarget, finalPrompt);
+      }
+      const rejectedNames = [...rejectedImages, ...rejectedFiles].map((item) => item.name);
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Some attachments were not restored")),
+        description: m(
+          msg`${{ names: rejectedNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+        ),
+      });
+    }
+    return { error: null, prompt: finalPrompt };
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
@@ -337,13 +383,49 @@ export function restoreComposerDraft(
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
   const images = snapshot.images.map(cloneComposerImageForRetry);
-  store.setPrompt(
-    draftTarget,
-    current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
-  );
+  const initialPrompt = current?.prompt.trim()
+    ? `${current.prompt}\n\n${snapshot.draftText}`
+    : snapshot.draftText;
+  store.setPrompt(draftTarget, initialPrompt);
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
-  store.addImages(draftTarget, images);
-  store.addFiles(draftTarget, snapshot.files);
+  const rejectedImages: ComposerImageAttachment[] = [];
+  const rejectedFiles: ComposerFileAttachment[] = [];
+  const acceptedImageIds = new Set(
+    store.addImages(draftTarget, images, {
+      failClosedOnStorageError: false,
+      onCapacityExceeded: (image) => rejectedImages.push(image),
+    }),
+  );
+  store.addFiles(draftTarget, snapshot.files, {
+    failClosedOnStorageError: false,
+    onCapacityExceeded: (file) => rejectedFiles.push(file),
+  });
+  if (rejectedImages.length > 0 || rejectedFiles.length > 0) {
+    let chipFreePrompt = store.getComposerDraft(draftTarget)?.prompt ?? initialPrompt;
+    for (const image of rejectedImages) {
+      chipFreePrompt = removeInlineContextReference(
+        chipFreePrompt,
+        toKindScopedComposerContextId("image", image.id),
+      ).prompt;
+    }
+    for (const file of rejectedFiles) {
+      chipFreePrompt = removeInlineContextReference(
+        chipFreePrompt,
+        toKindScopedComposerContextId("file", file.id),
+      ).prompt;
+    }
+    if (chipFreePrompt !== initialPrompt) {
+      store.setPrompt(draftTarget, chipFreePrompt);
+    }
+    const rejectedNames = [...rejectedImages, ...rejectedFiles].map((item) => item.name);
+    toastManager.add({
+      type: "warning",
+      title: m(msg("Some attachments were not restored")),
+      description: m(
+        msg`${{ names: rejectedNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+      ),
+    });
+  }
   store.setTerminalContexts(
     draftTarget,
     withRestored(current?.terminalContexts, snapshot.terminalContexts, (context) => context.id),
@@ -368,7 +450,7 @@ export function restoreComposerDraft(
       (record) => record.contextId,
     ),
   );
-  return images;
+  return images.filter((image) => acceptedImageIds.has(image.id));
 }
 
 export interface MultipleModelTarget {

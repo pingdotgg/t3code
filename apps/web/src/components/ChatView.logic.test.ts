@@ -34,7 +34,10 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 
 import type { Thread } from "../types";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { COMPOSER_DRAFT_STORAGE_KEY, useComposerDraftStore } from "../composerDraftStore";
+import { createMemoryStorage } from "../lib/storage";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
   getAntigravitySendBlockReason,
@@ -503,6 +506,299 @@ describe("waitForRevertedMessage", () => {
       threadContexts: [drafted, mentioned],
       environmentContexts: [machine],
     });
+  });
+
+  it("keeps failed-send and rewound attachments in memory when durable storage reads are denied without exceeding 100 stored attachments", async () => {
+    const sharedStorage = createMemoryStorage();
+    let failReads = false;
+    const flakyStorage = {
+      getItem: (key: string) => {
+        if (failReads && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          throw new DOMException("Read denied", "SecurityError");
+        }
+        return sharedStorage.getItem(key);
+      },
+      setItem: (key: string, value: string) => sharedStorage.setItem(key, value),
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.stubGlobal("window", new EventTarget());
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    let blobCounter = 0;
+    URL.createObjectURL = () => `blob:test-retry-${++blobCounter}`;
+    URL.revokeObjectURL = () => {};
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const chatViewSend = await import("./chat/chatViewSend");
+      const draftStoreMod = await import("../composerDraftStore");
+      const sessionMod = await import("../state/session");
+      const threadsMod = await import("../state/threads");
+      const registryMod = await import("../rpc/atomRegistry");
+      const store = draftStoreMod.useComposerDraftStore.getState();
+
+      const failedSendRef = {
+        environmentId,
+        threadId: ThreadId.make("failed-send-read-denied"),
+      };
+      const retryImage = {
+        type: "image" as const,
+        id: "failed-send-img-1",
+        name: "capture.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        previewUrl: "blob:original-failed-send",
+        file: new File([new Uint8Array([1, 2, 3, 4])], "capture.png", { type: "image/png" }),
+      };
+      const retryFile = {
+        type: "file" as const,
+        id: "failed-send-file-1",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+      };
+
+      // 1. Failed send restoration with storage reads denied keeps both image and file in memory.
+      failReads = true;
+      const restoredImages = chatViewSend.restoreComposerDraft(failedSendRef, {
+        draftText: "Retry this message",
+        messageText: "Retry this message",
+        replyTo: null,
+        images: [retryImage],
+        files: [retryFile],
+        attachments: [retryImage, retryFile],
+        terminalContexts: [],
+        previewAnnotations: [],
+        reviewComments: [],
+        threadContexts: [],
+        environmentContexts: [],
+      });
+      const failedDraft = store.getComposerDraft(failedSendRef);
+      expect(restoredImages.map((image) => image.id)).toEqual([retryImage.id]);
+      expect(failedDraft?.images.map((image) => image.id)).toEqual([retryImage.id]);
+      expect(failedDraft?.files.map((file) => file.id)).toEqual([retryFile.id]);
+
+      // Even if another tab filled durable storage to 100 attachments and reads later recover,
+      // persisting the draft never exceeds 100 stored attachments.
+      const failedKey = scopedThreadKey(failedSendRef);
+      sharedStorage.setItem(
+        COMPOSER_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          version: 9,
+          state: {
+            draftsByThreadKey: {
+              [failedKey]: {
+                prompt: "Other tab full",
+                attachments: [],
+                files: Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+                  id: `other-tab-file-${index}`,
+                  name: `other-${index}.txt`,
+                  mimeType: "text/plain",
+                  sizeBytes: 1,
+                })),
+              },
+            },
+            draftThreadsByThreadKey: {},
+            logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+          },
+        }),
+      );
+      failReads = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      const storedAfterRecovery = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      const savedDraft = storedAfterRecovery.state.draftsByThreadKey[failedKey];
+      expect(
+        (savedDraft.attachments?.length ?? 0) + (savedDraft.files?.length ?? 0),
+      ).toBeLessThanOrEqual(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+
+      // When storage reads succeed and another tab already holds 100 attachments, restoreComposerDraft
+      // returns only accepted images (matching the draft) instead of returning rejected clones.
+      const fullRef = {
+        environmentId,
+        threadId: ThreadId.make("failed-send-full-other-tab"),
+      };
+      const fullKey = scopedThreadKey(fullRef);
+      const currentRaw = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      currentRaw.state.draftsByThreadKey[fullKey] = {
+        prompt: "Full",
+        attachments: [],
+        files: Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+          id: `full-tab-file-${index}`,
+          name: `full-${index}.txt`,
+          mimeType: "text/plain",
+          sizeBytes: 1,
+        })),
+      };
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(currentRaw));
+      const rejectedRestore = chatViewSend.restoreComposerDraft(fullRef, {
+        draftText: "Overflow retry",
+        messageText: "Overflow retry",
+        replyTo: null,
+        images: [retryImage],
+        files: [retryFile],
+        attachments: [retryImage, retryFile],
+        terminalContexts: [],
+        previewAnnotations: [],
+        reviewComments: [],
+        threadContexts: [],
+        environmentContexts: [],
+      });
+      expect(rejectedRestore).toEqual([]);
+      expect(store.getComposerDraft(fullRef)?.images ?? []).toEqual([]);
+      expect(store.getComposerDraft(fullRef)?.files ?? []).toEqual([]);
+
+      // 2. Rewind with storage reads denied keeps the rewound turn's image and file in memory.
+      vi.useRealTimers();
+      const rewindRef = {
+        environmentId,
+        threadId: ThreadId.make("rewind-read-denied"),
+      };
+      const base = makeThreadProjectionFixture();
+      const providerThreadId = ProviderThreadId.make("provider-thread-rewind");
+      const projection = {
+        ...base,
+        thread: {
+          ...base.thread,
+          id: rewindRef.threadId,
+          environmentId,
+          projectId,
+          activeProviderThreadId: providerThreadId,
+        },
+        providerThreads: [
+          {
+            id: providerThreadId,
+            driver: "codex",
+            providerInstanceId: base.thread.providerInstanceId,
+            providerSessionId: ProviderSessionId.make("provider-session-rewind"),
+            appThreadId: base.thread.id,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 2,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: base.updatedAt,
+            updatedAt: base.updatedAt,
+          },
+        ],
+        runs: [1, 2].map((ordinal) => ({
+          id: RunId.make(`rewind-run-${ordinal}`),
+          threadId: base.thread.id,
+          ordinal,
+          providerInstanceId: base.thread.providerInstanceId,
+          modelSelection: base.thread.modelSelection,
+          providerThreadId,
+          userMessageId: MessageId.make(`rewind-msg-${ordinal}`),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "completed" as const,
+          requestedAt: base.updatedAt,
+          startedAt: base.updatedAt,
+          completedAt: base.updatedAt,
+          checkpointId: null,
+          contextHandoffId: null,
+        })),
+        messages: [],
+      } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
+      const stateAtom = Atom.make({ data: Option.some(projection) });
+      vi.spyOn(threadsMod.environmentThreadDetails, "stateAtom").mockReturnValue(
+        stateAtom as never,
+      );
+      vi.spyOn(sessionMod, "readPreparedConnection").mockReturnValue({
+        httpBaseUrl: "http://localhost",
+      } as never);
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("att-img")) {
+          return new Response(new Uint8Array([1, 2, 3]), {
+            status: 200,
+            headers: { "content-type": "image/png" },
+          });
+        }
+        return new Response("hello file", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        });
+      });
+
+      failReads = true;
+      const rewindResult = await chatViewSend.rewindToMessage({
+        message: {
+          id: MessageId.make("rewind-msg-2"),
+          role: "user",
+          runId: RunId.make("rewind-run-2"),
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          text: "Rewound prompt",
+          attachments: [
+            {
+              type: "image",
+              id: "att-img",
+              name: "screen.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+            },
+            {
+              type: "file",
+              id: "att-file",
+              name: "report.txt",
+              mimeType: "text/plain",
+              sizeBytes: 10,
+            },
+          ],
+        },
+        environmentId,
+        routeThreadRef: rewindRef,
+        threadId: rewindRef.threadId,
+        turnCount: 1,
+        restoreFiles: false,
+        checkpoint: undefined,
+        draftTarget: rewindRef,
+        composerHasPendingAttachments: false,
+        createAssetUrl: async (request) => {
+          const resource = request.input.resource;
+          const attachmentId = resource._tag === "attachment" ? resource.attachmentId : "unknown";
+          return AsyncResult.success({
+            relativeUrl: `/assets/${attachmentId}`,
+          } as never);
+        },
+        revertThreadCheckpoint: async () => {
+          registryMod.appAtomRegistry.set(stateAtom, {
+            data: Option.some({
+              ...projection,
+              providerThreads: projection.providerThreads.map((providerThread) => ({
+                ...providerThread,
+                lastRunOrdinal: 1,
+              })),
+              runs: projection.runs.map((run) =>
+                run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+              ),
+            }),
+          });
+          return AsyncResult.success(undefined);
+        },
+      });
+      fetchSpy.mockRestore();
+
+      expect(rewindResult).toEqual({ error: null, prompt: "Rewound prompt" });
+      const rewoundDraft = store.getComposerDraft(rewindRef);
+      expect(rewoundDraft?.images.map((image) => image.name)).toEqual(["screen.png"]);
+      expect(rewoundDraft?.files.map((file) => file.name)).toEqual(["report.txt"]);
+    } finally {
+      failReads = false;
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("rejects with the projected reason when the rollback fails for good", async () => {

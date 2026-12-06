@@ -1,19 +1,22 @@
 import {
   EnvironmentId,
   MessageId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
 } from "../../composerDraftStore";
+import { createMemoryStorage } from "../../lib/storage";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
 import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
@@ -189,5 +192,124 @@ describe("queued message file edits", () => {
     expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Separate draft");
     expect(store.getComposerDraft(editTarget)).toBeNull();
     expect(readAttachmentUpload(file.id)).toBeUndefined();
+  });
+
+  it("preserves the source queued edit and saved photo when another tab fills the destination draft or storage is unreadable", async () => {
+    const sharedStorage = createMemoryStorage();
+    let failReads = false;
+    const flakyStorage = {
+      getItem: (key: string) => {
+        if (failReads && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          throw new DOMException("Read denied", "SecurityError");
+        }
+        return sharedStorage.getItem(key);
+      },
+      setItem: (key: string, value: string) => sharedStorage.setItem(key, value),
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const draftMod = await import("../../composerDraftStore");
+      const queuedMod = await import("./queuedMessageEdit");
+      const store = draftMod.useComposerDraftStore.getState();
+
+      const savedPhoto = {
+        id: "queued-edit-saved-photo",
+        name: "proof.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,UFJPT0Y=",
+      };
+      const [hydratedPhoto] = draftMod.hydrateImagesFromPersisted([savedPhoto]);
+      store.setPrompt(editTarget, "Edited with saved photo");
+      store.addImages(editTarget, [hydratedPhoto!]);
+      expect(await store.syncPersistedAttachments(editTarget, [savedPhoto])).toBe("ok");
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // 1. Another tab fills threadTarget in durable storage to 100 attachments.
+      const threadKey = scopedThreadKey(threadTarget);
+      const raw = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      raw.state.draftsByThreadKey[threadKey] = {
+        prompt: "Tab B full destination",
+        attachments: [],
+        files: Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+          id: `tab-b-dest-file-${index}`,
+          name: `dest-${index}.txt`,
+          mimeType: "text/plain",
+          sizeBytes: 1,
+        })),
+      };
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(raw));
+
+      const overflowResult = queuedMod.recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        originalText: "Original message",
+        originalReplyTo: null,
+      });
+      expect(overflowResult).toBe("limit");
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Source queued edit and its saved photo remain intact in both memory and durable storage.
+      expect(store.getComposerDraft(editTarget)?.persistedAttachments).toEqual([savedPhoto]);
+      expect(store.getComposerDraft(editTarget)?.images.map((img) => img.id)).toEqual([
+        savedPhoto.id,
+      ]);
+      const storedAfterOverflow = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterOverflow.state.draftsByThreadKey[editTarget]?.attachments).toEqual([
+        savedPhoto,
+      ]);
+      expect(storedAfterOverflow.state.draftsByThreadKey[threadKey]?.files).toHaveLength(
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      );
+
+      // 2. When storage reads are denied, recovery likewise preserves the source copy instead of clearing it.
+      delete storedAfterOverflow.state.draftsByThreadKey[threadKey];
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(storedAfterOverflow));
+      failReads = true;
+      const readErrorResult = queuedMod.recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        originalText: "Original message",
+        originalReplyTo: null,
+      });
+      expect(readErrorResult).toBe("storage");
+      failReads = false;
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(store.getComposerDraft(editTarget)?.persistedAttachments).toEqual([savedPhoto]);
+      const storedAfterReadErr = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterReadErr.state.draftsByThreadKey[editTarget]?.attachments).toEqual([
+        savedPhoto,
+      ]);
+
+      // 3. Once the destination has room and storage is readable, recovery moves the photo durably.
+      const keptResult = queuedMod.recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        originalText: "Original message",
+        originalReplyTo: null,
+      });
+      expect(keptResult).toBe("kept");
+      expect(store.getComposerDraft(editTarget)).toBeNull();
+      expect(store.getComposerDraft(threadTarget)?.persistedAttachments).toEqual([savedPhoto]);
+      const storedAfterKept = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterKept.state.draftsByThreadKey[editTarget]).toBeUndefined();
+      expect(storedAfterKept.state.draftsByThreadKey[threadKey]?.attachments).toEqual([savedPhoto]);
+    } finally {
+      failReads = false;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });

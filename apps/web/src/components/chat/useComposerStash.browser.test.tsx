@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
@@ -371,5 +372,151 @@ it("restores distinct same-size files with the same name without discarding or r
   ]);
   expect(restoredDraft?.prompt).toContain(firstRef);
   expect(restoredDraft?.prompt).toContain(secondRef);
+  expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
+});
+
+it("keeps the stash entry and saved uploads intact when draft storage reads or writes fail during restore", async () => {
+  uploadMocks.releasePersistedAttachmentUpload.mockReset();
+  const target = DraftId.make("stash-storage-failure-restore");
+  const environmentId = EnvironmentId.make("stash-env");
+  using _draft = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearComposerContent(target);
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    },
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+
+  const stashedFile = {
+    type: "file" as const,
+    id: "file-stash-storage-fail",
+    name: "design.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 12,
+    file: new File(["design-bytes"], "design.pdf", { type: "application/pdf" }),
+    uploadedAttachmentId: "upload-stash-storage-fail",
+    uploadEnvironmentId: environmentId,
+  };
+  const [stashedImage] = hydrateImagesFromPersisted([
+    {
+      id: "image-stash-storage-fail",
+      name: "diagram.png",
+      mimeType: "image/png",
+      sizeBytes: 68,
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    },
+  ]);
+  const fileRef = formatInlineContextReference(fileContextReference(stashedFile));
+  const store = useComposerDraftStore.getState();
+  store.addFiles(target, [stashedFile], { appendReference: true });
+  store.addImages(target, [stashedImage!]);
+  useAttachmentUploadStore.setState({
+    uploadsByImageId: {
+      [stashedFile.id]: {
+        status: "ready",
+        environmentId,
+        attachmentId: "upload-stash-storage-fail",
+      },
+    },
+  });
+
+  const promptRef = { current: `Review ${fileRef} ` };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness
+        input={{
+          ...queuedEditInput(target, promptRef),
+          readAttachmentDraft: () => ({
+            images: useComposerDraftStore.getState().getComposerDraft(target)?.images ?? [],
+            files: useComposerDraftStore.getState().getComposerDraft(target)?.files ?? [],
+          }),
+        }}
+      />
+    </ToastProvider>,
+  );
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    const entry = usePromptStashStore.getState().entries[0];
+    expect(entry?.files?.map((file) => file.id)).toEqual([stashedFile.id]);
+    expect(entry?.attachments.map((image) => image.id)).toEqual([stashedImage!.id]);
+    expect(entry?.pendingImageCount ?? 0).toBe(0);
+  });
+  expect(promptRef.current).toBe("");
+  expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
+
+  // 1. Storage read failure on the draft store must abort restore without taking the stash entry or releasing uploads.
+  let failDraftReads = true;
+  let failDraftWrites = false;
+  const originalGetItem = Storage.prototype.getItem;
+  const originalSetItem = Storage.prototype.setItem;
+  using _getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+  ) {
+    if (failDraftReads && key === COMPOSER_DRAFT_STORAGE_KEY) {
+      throw new DOMException("Storage read denied", "SecurityError");
+    }
+    return originalGetItem.call(this, key);
+  });
+  using _setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (failDraftWrites && key === COMPOSER_DRAFT_STORAGE_KEY) {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("Local storage is unavailable or full.");
+  });
+  expect(usePromptStashStore.getState().entries).toHaveLength(1);
+  expect(usePromptStashStore.getState().entries[0]?.files?.map((file) => file.id)).toEqual([
+    stashedFile.id,
+  ]);
+  expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
+  expect(promptRef.current).toBe("");
+  expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("attachment limit");
+
+  // 2. Storage write/quota failure on the draft store must likewise preserve the stash entry and uploads intact.
+  failDraftReads = false;
+  failDraftWrites = true;
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toHaveLength(1);
+    expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
+  });
+  expect(promptRef.current).toBe("");
+  expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
+
+  // 3. Once storage recovers, restoring succeeds with both the file and image intact.
+  failDraftWrites = false;
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const restored = useComposerDraftStore.getState().getComposerDraft(target);
+  expect(restored?.files.map((file) => [file.id, file.uploadedAttachmentId])).toEqual([
+    [stashedFile.id, "upload-stash-storage-fail"],
+  ]);
+  expect(restored?.images.map((image) => image.id)).toEqual([stashedImage!.id]);
+  expect(promptRef.current).toContain(fileRef);
   expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
 });
