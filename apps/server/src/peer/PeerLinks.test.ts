@@ -269,7 +269,13 @@ it.effect("keeps a link signed in over https off plain http", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const a = yield* layerLinkingEnvironment(laptop, undefined, undefined, servedAt(b.url)).pipe(
+      const a = yield* layerLinkingEnvironment(
+        laptop,
+        undefined,
+        undefined,
+        undefined,
+        servedAt(b.url),
+      ).pipe(
         Layer.build,
         Effect.map((context) => Context.get(context, PeerLinks.PeerLinks)),
       );
