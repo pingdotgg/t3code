@@ -577,6 +577,8 @@
     ]
   ],
   "1c4e9b198e796a3b": "Liste",
+  "ec7b0cdfbad3781b": "Recherches récentes",
+  "864ca44018ff0359": "Effacer l'historique de recherche",
   "9b5fb6b0463a9e37": "Environnement",
   "51bac5d7ec223674": "Tous les environnements",
   "e5680bbaf9f83c44": "Projet",
@@ -665,22 +667,37 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En cours",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " de plus"],
+        "other": ["Afficher ", ["count"], " de plus"]
+      }
+    ]
+  ],
   "9b51a3499fc09585": "Personnalisé…",
+  "9f6b439458af058c": "Connexion",
+  "6709f3d2bb833134": "Reconnexion",
+  "7ca97056e5a14fad": "Hors ligne",
   "eaea9892f463184a": "Approbation",
   "6e1d559a3856612e": "Réponse",
   "9c1bd163f5d267d7": "Demande",
+  "a7c7e020c4e22e3b": "Configuration",
+  "a64bf8a49e0b84ca": "En cours",
+  "9842880493c5d4b3": "En attente",
   "9a8534c8e2ca9b28": "Limité",
+  "ceaaa8a697aee9fd": "Objectif",
   "52faf41995975ee3": "Terminé",
   "b5c3f1ccd2e94ddb": "Vous :",
   "94b8ad6efba40687": "Agent :",
-  "ceaaa8a697aee9fd": "Objectif",
+  "3b5b5a99c61ce092": "Réveillé",
   "1afc6188772d29dd": "Impossible de reporter le fil",
   "feb74aaaa671c005": "Cette heure de report est passée. Choisissez-en une autre.",
   "ac0e7f48d9a9bd7e": "Reporter",
   "b457763e63509c34": ["Choisir quand reporter ", ["title"]],
   "ec4f6e28432c3506": "Reporter jusqu’à",
-  "3b5b5a99c61ce092": "Réveillé",
   "d49a2e7210b8429e": "Archiver",
   "b824dc7196e552ef": ["Archiver ", ["title"]],
   "9a51a5f0242574c1": "Réveiller",
@@ -880,6 +897,7 @@
   "255cee0e782b345c": "Nouveau fil dans…",
   "a98430e73239726f": "Ajouter un projet",
   "534ca1f3a56c84db": "Ouvrir les paramètres",
+  "0e3278a840d97202": "Lignes des fils",
   "03bc8a7318d5c286": "Gérer les environnements",
   "c1d65ff684515b18": "Tâches planifiées",
   "6c6f3fe0e66aed59": "Utilisation",
@@ -913,14 +931,14 @@
   "c64ab020a8d1c210": "Modèle",
   "aaefb2f83f151149": "Par défaut",
   "0487e070e5500e83": "Ancien",
+  "7c8d8879807f87f4": "Afficher moins",
+  "31339673e5f0d894": "Afficher plus",
   "9102cb0042528fe0": "Exécution",
   "7ea4418c69b344ce": "Options",
   "3affeaee1763fbcb": "Favoris",
   "64f1aeaf473ec492": "Aucun modèle correspondant",
   "7aad45683a1c4096": "Aucun modèle favori",
   "d6fc8b1c41dc890e": "Aucun modèle disponible",
-  "056a7d2d40da10d3": "Favoris uniquement",
-  "3810eda57e4cf9bb": "Afficher les anciens modèles",
   "c5d0d5f1f2266b17": "Trouver un modèle",
   "8c56b3d0091c0616": "actuelle",
   "7b40332712128cb9": "worktree",
@@ -1511,8 +1529,6 @@
   "aab252b6f21fd9e3": "Modifier",
   "a23adc330fb9a3a3": "Afficher moins",
   "c269e209043238c5": "Afficher plus",
-  "7c8d8879807f87f4": "Afficher moins",
-  "31339673e5f0d894": "Afficher plus",
   "9ff8fea51677383d": "Vérifications terminées",
   "157fff4c984665e4": "Vérifications en échec",
   "e4069c27c3532b77": "Vérifications en cours",
@@ -2202,7 +2218,6 @@
   "82d9625338708d43": "Ouvrir les Réglages",
   "01b45ad6a6f25940": "Code QR non valide",
   "67fd501fd7aa6a46": "Le code QR scanné n’a pas été reconnu.",
-  "9f6b439458af058c": "Connexion",
   "43f4881f5172b3f8": "Touchez pour scanner",
   "fe7ed9a799b19956": [
     "Scannez le code de ",
@@ -2346,8 +2361,6 @@
     ["product"],
     ". Les détails du tunnel se mettent à jour automatiquement."
   ],
-  "4511b9ef8154582f": "Libellé",
-  "85ef3a0deeaf2ece": "Mon MacBook",
   "cecfa113874fcc15": "Disponible · Relais en ligne",
   "f2435b5aff67d882": "Le relais est hors ligne.",
   "8c90379238e33099": "Disponible · Vérification du statut du relais...",
@@ -2893,12 +2906,26 @@
   "11cb5459b77fda28": "code size",
   "561e086ad1cd4960": "coupure des mots",
   "77072a4b6cb262b4": "terminal size",
-  "0e3278a840d97202": "Lignes des fils",
   "66e03177c1329f70": "liste des fils",
+  "3e329da54aafd2e2": "personnaliser",
+  "0e1cd5ee92d5ed0c": "disposition",
   "408d9b5a26f442ea": "row layout",
+  "35434155d8f79898": "barre latérale",
+  "632bb9aa6f51568a": "carte",
+  "67a361bd7daa857e": "branche",
+  "b2be01ab9cd39f49": "worktree",
+  "b3fbb70881591bcc": "nom du projet",
+  "e4a4479ddf39a081": "environnement",
+  "49e19ccac406b144": "machine",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "tickets",
+  "951f03c1893551ea": "fournisseur",
+  "b11b50911cfd025d": "agents",
+  "517bce632fda3004": "sous-agents",
+  "362e364a5e90281f": "spacer",
+  "543dbea675886ae9": "masquer",
   "4b115c9985529af1": "hauteur de ligne",
   "a767e7723bf50c59": "density",
-  "362e364a5e90281f": "spacer",
   "b8bb7c3bbe8631d1": "Onglets de navigation",
   "ee30bebc98b8ed97": "tab bar",
   "caca33642c7a381d": "ordre des onglets",
@@ -2944,7 +2971,6 @@
   "0be5e0749250664d": "crédits d’agent",
   "2afe441fe47f1267": "branche par défaut",
   "3a572375d74f0cb9": "pull automatique",
-  "b2be01ab9cd39f49": "worktree",
   "5db0520e5047df6e": "nommage des branches",
   "99bb2928628f0d6e": "préfixe de branche",
   "e1bf0806ee9ffbe2": "sous-modules",
@@ -3096,16 +3122,17 @@
   "0406a08168fb1f93": "Milieu",
   "a115c2a37255cde3": "Bas",
   "8675caa4e8cd50ba": "Masqué",
-  "982f001ae8ae0e6c": "Ajouter des workflows dynamiques à l’app mobile",
+  "21a55baa48b25330": "Station de travail",
   "13bd2f6aaa42b18b": "Mac du studio",
-  "a8c4fb20a2f35c12": "Corriger la vérification de déploiement instable",
-  "0a1c9427cbd01f9d": "Petite question sur la barre latérale",
+  "a5a2854d7f3271de": "Aléatoire",
   "14860e8cd952d1ca": "Move left",
   "fd3cae74f96bbb15": "Move right",
   "5494c0c76b288c83": ["Move to ", ["line"]],
   "a5c5e9a93731c110": "Remove spacer",
   "6f46d1e4a4a928c3": "Hide",
   "a13bc493a12e15a3": "Aperçu",
+  "5ad5aa4104cfe16f": "Plusieurs environnements",
+  "0d53796ea75b937d": "Un environnement",
   "c68cec0232ee1b47": "Layout",
   "3148c58704cd8838": "Tap any item to move it between lines, reorder it, or change its style.",
   "847b42ce4976b73a": "No hidden items",
@@ -3486,6 +3513,7 @@
   "6cd96f5df77bdddd": "en dessous du rythme",
   "0d005f86cce397b6": "Ce fournisseur ne signale pas de limites actuellement.",
   "809a44f7d19a7a67": "Gérer l’utilisation",
+  "6742616f8bdf1698": ["Fork de ", ["title"]],
   "df92dd799e6892c1": "Impossible de confirmer la duplication",
   "56ecc44609d48e5f": "Reconnectez-vous et vérifiez la liste des fils avant de réessayer.",
   "99cecd2c46bc6ed7": "Fil dupliqué",
@@ -3818,6 +3846,7 @@
     ]
   ],
   "62f99ca5873199c0": [["open"], " ouvertes · ", ["linked"], " associées"],
+  "e24e37b097fc521a": ["Ouvrir dans ", ["editor"]],
   "6e1ce29c65b7790b": [
     [
       "count",
@@ -6123,6 +6152,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Serveurs MCP vérifiés ", ["count"], " fois"],
+        "other": ["Serveurs MCP vérifiés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"],
+        "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP configuré"],
+        "other": ["", ["count"], " serveurs MCP configurés"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de configuration de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de configuration de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP retiré"],
+        "other": ["", ["count"], " serveurs MCP retirés"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de retrait de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de retrait de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -6997,6 +7086,7 @@
   "064952735a6b1186": "Espacement",
   "671bbeb40c37e051": "Ajouter des workflows dynamiques à l’app mobile",
   "2e109cbe2e177777": "Petite question sur la barre latérale",
+  "a8c4fb20a2f35c12": "Corriger la vérification de déploiement instable",
   "d55514f06c3526dd": "Renommer les sections des paramètres",
   "5a71c832489d5820": "Accélérer le cache de build",
   "b069ded57ef01684": "Relire les textes d’accueil",
@@ -7208,7 +7298,6 @@
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
-  "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
   "b621c5f18bf15dbe": [
     "Mettez à jour T3 Code sur ",
     ["host"],
@@ -7216,7 +7305,6 @@
   ],
   "eb5348123c451d7e": [["host"], " n’est pas revenu sur une version compatible de T3 Code."],
   "967e098b5f1cd486": "Disponible",
-  "7ca97056e5a14fad": "Hors ligne",
   "e5178e2feb17b236": "Connexion...",
   "fc6c336587b4276a": "En attente d’approbation sur l’hôte",
   "ad23f0f364e5ddc1": ["Échec de la connexion. Reconnexion... Raison : ", ["error"]],
@@ -7234,7 +7322,6 @@
     ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."
   ],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
-  "29c315e16c5b92cc": "Les environnements T3 Connect ne peuvent pas être renommés ici.",
   "35ae3cbd471897be": [
     "Le profil de connexion ",
     ["connectionId"],
@@ -8148,7 +8235,6 @@
   "89e943b7b71b1bef": "Cette connexion n’a pas accès aux diagnostics et à l’utilisation.",
   "9f57a1daf0a75a15": "Historique de sessions et connexion",
   "a8c1a1e41c6653b5": "Base de données d’utilisation et clé Go",
-  "a3bf51268bc1a6eb": "Historique de conversations",
   "38d3b175ee996092": "Utilisation du compte depuis Cursor",
   "991b6ef93df44316": "Historique de sessions",
   "ffe2543835965fb9": ["Mise à jour de ", ["provider"], "…"],
@@ -9701,6 +9787,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveurs MCP listés",
+        "declined": "Liste des serveurs MCP refusée",
+        "failed": "Impossible de lister les serveurs MCP",
+        "inProgress": "Liste des serveurs MCP en cours",
+        "other": "Liste des serveurs MCP en cours",
+        "stopped": "Liste des serveurs MCP arrêtée"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP configuré",
+        "declined": "Configuration d'un serveur MCP refusée",
+        "failed": "Impossible de configurer un serveur MCP",
+        "inProgress": "Configuration d'un serveur MCP",
+        "other": "Configuration d'un serveur MCP",
+        "stopped": "Configuration d'un serveur MCP arrêtée"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP retiré",
+        "declined": "Retrait d'un serveur MCP refusé",
+        "failed": "Impossible de retirer un serveur MCP",
+        "inProgress": "Retrait d'un serveur MCP",
+        "other": "Retrait d'un serveur MCP",
+        "stopped": "Retrait d'un serveur MCP arrêté"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -10111,6 +10239,9 @@
   "4dd1e2dd1d52ded5": "Mettre à jour les préférences de l’environnement",
   "ed540e076c53684e": "Lire les thèmes",
   "d2adc348f98c2ee6": "Définir le thème",
+  "97c5edf5963a188d": "Lister les serveurs MCP",
+  "eb9a5eca00ab1289": "Configurer un serveur MCP",
+  "8c543c73a3b7c3f5": "Retirer un serveur MCP",
   "5d0073f8f89c6872": "Lancer un fil de projet",
   "4409a4deca3eda41": "Lister les projets",
   "f9e808763f69d497": "Lire un projet",
@@ -11084,7 +11215,6 @@
   "db1e3734340dd332": "Impossible d’enregistrer l’autorisation de routage des pull requests",
   "f7b7925a1f069786": "Réessayez avant de quitter cet écran.",
   "126e9cbfa92cec84": "Choisissez les environnements auxquels vous faites confiance pour partager les données des PR et utiliser l’accès à la gestion de versions des uns et des autres. Activez les deux environnements. Ne s’applique qu’à ce client.",
-  "6709f3d2bb833134": "Reconnexion",
   "98ea6718b81be04d": ["Les autorisations ont changé pour ", ["environment"]],
   "84e3d9146dd3e79f": "Cette connexion utilise encore les anciennes autorisations ; certaines actions peuvent donc ne plus être disponibles. Appairez-la à nouveau avec un nouveau lien qui a les autorisations nécessaires.",
   "c3aeaa45820bf6e8": "Compris",
@@ -11223,8 +11353,6 @@
   "002002033d8524aa": ["« ", ["title"], " » sera supprimé."],
   "1abf6226cbbaa6cb": "Abandonner",
   "12a912f709be37d3": "La tâche en attente n’a pas pu être supprimée.",
-  "ec7b0cdfbad3781b": "Recherches récentes",
-  "864ca44018ff0359": "Effacer l'historique de recherche",
   "6a66deb361123960": "Publication du commentaire",
   "75a44bdd14d5f8f2": "Commenter",
   "77a81425efc4d055": "Visibilité du commentaire",
@@ -12028,10 +12156,7 @@
     " et ne peuvent pas être modifiés ici."
   ],
   "ce2136b36f87b655": "Connectez cet environnement pour modifier ses paramètres.",
-  "21a55baa48b25330": "Station de travail",
-  "a5a2854d7f3271de": "Aléatoire",
-  "5ad5aa4104cfe16f": "Plusieurs environnements",
-  "0d53796ea75b937d": "Un environnement",
+  "982f001ae8ae0e6c": "Ajouter des workflows dynamiques à l’app mobile",
   "1b3952af39e1aec8": "Disposition",
   "68e78f511158f38e": "Maintenez un élément pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez le titre, Branche ou Environnement pour changer son affichage. Le statut d’un fil, comme En cours ou Terminé, s’affiche à la place de son heure. Si l’heure est masquée, le statut reste à la fin de la ligne du haut.",
   "6229a06c98d4204f": "Même hauteur",
@@ -12119,20 +12244,6 @@
   "fd51ab16d2e59566": "commandes modifications recherches",
   "e80fbd234b8cb902": "journal de travail",
   "3f9292c8eec80d91": "réponses finales uniquement",
-  "3e329da54aafd2e2": "personnaliser",
-  "0e1cd5ee92d5ed0c": "disposition",
-  "35434155d8f79898": "barre latérale",
-  "632bb9aa6f51568a": "carte",
-  "67a361bd7daa857e": "branche",
-  "b3fbb70881591bcc": "nom du projet",
-  "e4a4479ddf39a081": "environnement",
-  "49e19ccac406b144": "machine",
-  "9bc8966d1eed635d": "pull request",
-  "58482cb7c4347e82": "tickets",
-  "951f03c1893551ea": "fournisseur",
-  "b11b50911cfd025d": "agents",
-  "517bce632fda3004": "sous-agents",
-  "543dbea675886ae9": "masquer",
   "6bf89f76f3c14957": "onglets",
   "7dfe676a6cb0b4da": "réordonner",
   "de082c52595ec918": "masquer les onglets",
@@ -12622,7 +12733,6 @@
   "c37f986818531665": "Modifier le message en attente",
   "de5331276861cb54": "Copier le message",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
-  "6742616f8bdf1698": ["Fork de ", ["title"]],
   "5280dada1f877583": "Partager la réponse",
   "da64789fe051c23a": "Fichier",
   "bd1803359fc85c16": "La pièce jointe n’a pas pu être ouverte.",
@@ -12666,7 +12776,6 @@
   "a87c05459518cd4a": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
   "7fa8a4d836b4d075": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
   "195408eb265c7db4": "Fermer les fichiers",
-  "e24e37b097fc521a": ["Ouvrir dans ", ["editor"]],
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
   "86fd51626c947328": "Mettre l’audio en pause",
@@ -12732,7 +12841,9 @@
   "fd0e3dabf28f6c06": "Paramètres du fil",
   "92482884b20a2264": "Annuler les paramètres du fil",
   "686ff5c5493e3e5b": "Filtres de modèles",
+  "056a7d2d40da10d3": "Favoris uniquement",
   "c1899370994a56c8": "Fournisseur",
+  "3810eda57e4cf9bb": "Afficher les anciens modèles",
   "6981a79a41fb2188": "Enregistrer",
   "58ca2fa0558f5710": "Terminé",
   "44e006e05711cd76": "Option",
@@ -12844,9 +12955,6 @@
   "fcbb0fb807f28ffe": "Afficher le compte du fournisseur",
   "ee1504893044fff8": "Agrandir le fil",
   "97ef817cf428fd96": "Fermer le fil",
-  "a7c7e020c4e22e3b": "Configuration",
-  "a64bf8a49e0b84ca": "En cours",
-  "9842880493c5d4b3": "En attente",
   "d6b473a058bd2034": [
     [
       "count",
@@ -12885,16 +12993,6 @@
   "09c38219cc596953": "Développe les fils clos.",
   "e7de49df44a55333": "Abandonner",
   "4eee0e126aaba815": "Ignorer la notification Réveillé",
-  "9d9449dceadb1b2c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Afficher ", ["count"], " de plus"],
-        "other": ["Afficher ", ["count"], " de plus"]
-      }
-    ]
-  ],
   "2901319785f41e37": ["Supprimer ", ["title"]],
   "6ca37631ec036fbf": "Ouvre le brouillon dans la zone de saisie de nouvelle tâche. Balayez vers la gauche pour le supprimer.",
   "2e185af8a72e4ed3": "Envoyée dès que l’environnement se reconnecte. Ouvre la tâche pour la modifier. Balayez vers la gauche pour la supprimer.",
@@ -13476,109 +13574,176 @@
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "8c543c73a3b7c3f5": "Retirer un serveur MCP",
-  "97c5edf5963a188d": "Lister les serveurs MCP",
-  "aef5df95b3f3c660": [
+  "206e7ded56e57bd0": "Enregistré dans Photos",
+  "3ddbe29369a0f958": "La vidéo est trop volumineuse pour être partagée en tant que fichier",
+  "83eb023509d8d7e6": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la dans Photos ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
+  "9c628cb3fde9da73": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la sur votre appareil ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
+  "c8e72948aaef7156": "Enregistré",
+  "d7607321ec3bd1a8": "Enregistrer",
+  "f86e7e678621647e": "Impossible d'ajouter la machine",
+  "8b883c038d6b98a6": "Impossible de refuser la machine",
+  "c8b8bfa02ce2575d": "Machines en attente d'ajout",
+  "9a4c4e1a10272353": [
+    "Indiqué : ",
+    ["platform"],
+    " ",
+    ["arch"],
+    ", ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "e126665a344fb619": ["Vu depuis ", ["observed"]],
+  "ae12614ead202764": ["Demandé ", ["time"]],
+  "7edc09b5a4d33940": "Ajoutez-la uniquement si la machine affiche ce code.",
+  "e302302d2510a1fc": "En attente de la connexion de la machine",
+  "b62ac288a6997417": "La clé de cette demande ne correspond pas. Refusez-la.",
+  "f574e91662aef3a8": "Refuser",
+  "01a419e11bbdf6df": "Ajouter la machine",
+  "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
+  "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
+  "2bd26446508bc312": "Cette demande de machine n'existe plus.",
+  "c68e969fff89a16e": "Cette demande de machine a déjà été traitée.",
+  "6fc38d4f0413a5d5": "Trop de machines attendent pour cette adresse.",
+  "ee5ae0984a30bebf": "Le chargement des demandes de machines a expiré.",
+  "d9496b9763a7f3b3": "L'ajout de la machine a expiré.",
+  "54466884913fc9fd": "Le refus de la machine a expiré.",
+  "3fee85a44fb6e14e": "Impossible de charger les demandes de machines.",
+  "56aab9a5adf8bd92": "Impossible de charger les demandes de machines :",
+  "64d07c90396d11ae": "Impossible d'ajouter la machine.",
+  "d94081fe7365f85b": "Impossible d'ajouter la machine :",
+  "a91876ba6f77c9da": "Impossible de refuser la machine.",
+  "9d4f6d521e23b390": "Impossible de refuser la machine :",
+  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
+  "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
+  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
+  "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
+  "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
+  "d8869422c5aa73ba": "barre latérale classique",
+  "389e6062b31e2e28": "regrouper par projet",
+  "d9de4536f5f3e2f0": "dossiers de projet",
+  "84efc629c189806a": [["project"], ", a besoin de vous"],
+  "0b27c2ea7684e0ce": [["project"], ", en échec"],
+  "14f5d6a341385b4b": [["project"], ", terminé"],
+  "330909a8f9f827e3": [["project"], ", en cours"],
+  "ef49c6f22f633457": "Épinglés",
+  "aeb972e11dbabcdc": "Autres environnements",
+  "58781dc210c29b9b": "Épingler",
+  "7e5ae6b7615b70f6": "Les environnements épinglés apparaissent en premier dans les sélecteurs d’environnement.",
+  "5ad6230195833b32": ["Désépingler ", ["environment"]],
+  "d386d27d93fd803a": ["Épingler ", ["environment"]],
+  "3f48a92617b7e6ce": "Épinglés",
+  "f505b62311ba6476": "Autres environnements",
+  "3b4b7b3a42fdd919": ["Désépingler ", ["title"]],
+  "d026e4c5624bd14c": ["Épingler ", ["title"]],
+  "efe351f7ec99eea8": "Impossible de lire cette réponse.",
+  "15dd6ee655517763": "Impossible de reprendre la lecture.",
+  "a64fc1719e73c34e": "Lire à partir d'ici",
+  "96596a9c1cf43dcc": "Impossible de lire à voix haute",
+  "728880184d08afe6": [["speed"], "×"],
+  "e8390228d598643b": "Lecture à voix haute",
+  "968670dbddfefcad": "Préparation de la voix",
+  "945aec5c9eb93728": "Mettre la lecture en pause",
+  "a5f0bcfda41e0b8c": "Reprendre la lecture",
+  "ee5965c6551e270b": "Aller au passage lu",
+  "da71f3e542e592d1": "Préparation de la lecture",
+  "93efe2d31392f93f": "En pause",
+  "1651b2b4470b3502": "Lecture à voix haute",
+  "49c5e715b09877f2": ["Vitesse de lecture : ", ["speed"], "×"],
+  "60170ec8d73e9796": "Vitesse de lecture",
+  "88e63f144acff25e": "Arrêter la lecture",
+  "912fdb97fe4427d7": "Annuler la génération vocale",
+  "09b131a81b2a523b": "Impossible de lancer la connexion avec OpenRouter. Réessayez.",
+  "02157f2744ed96c4": "OpenRouter n’a pas accepté cette connexion. Reconnectez-vous.",
+  "293d38ac52586556": "Impossible de joindre OpenRouter. Réessayez.",
+  "e395a22746810e5d": "Cette connexion OpenRouter a expiré. Reconnectez-vous.",
+  "f4abbd30baa9742f": "OpenRouter n’a pas accepté ce code. Reconnectez-vous.",
+  "3b93e2367d454a12": "Code d’OpenRouter",
+  "f7fb3d2fbe739eec": "Terminer",
+  "efe494823426a7f9": "Se reconnecter",
+  "fa06965dfd9ea0d0": "Se connecter avec OpenRouter",
+  "afbadb4e8f9cf280": "Terminez la connexion sur OpenRouter, puis revenez ici.",
+  "394673f8222519ae": "ou collez une clé d’API",
+  "e26f668651d90a25": "Impossible de charger les modèles vocaux. Vérifiez la connexion à l’environnement et la configuration du serveur vocal.",
+  "d36051f565e7adbe": "Impossible de télécharger le modèle. Vérifiez la connexion et l’espace disque de l’environnement.",
+  "0a75e07822f0a9dc": "Impossible de modifier le modèle. Réessayez.",
+  "60558c23fb38674e": [
+    ["environment"],
+    " n’a pas de clé d’API ",
+    ["company"],
+    ". Ajoutez-en une sous Clé d’API vocale."
+  ],
+  "8bdac2b9db9ce1c8": [
+    ["environment"],
+    " n’a pas de clé d’API ",
+    ["company"],
+    ". Demandez à un administrateur de cet environnement d’en ajouter une."
+  ],
+  "06b1ecea7b15828d": ["Lire les réponses à voix haute avec ", ["name"], " ?"],
+  "df21c22cb39ef294": [
+    "Les réponses que vous lisez sont envoyées à ",
+    ["company"],
+    " via ",
+    ["environment"],
+    ", qui facture sa clé d’API. La clé est partagée avec la dictée."
+  ],
+  "2c4482a559531ded": "Impossible de supprimer la clé d’API.",
+  "086ef2384b10a2f5": "Les fournisseurs hébergés reçoivent le texte via l’environnement sélectionné, utilisent la facturation d’API et partagent leurs clés avec la dictée. Un modèle local s’exécute sur cet environnement. La lecture s’arrête lorsque vous quittez le fil.",
+  "261386581f512a13": "Fournisseur vocal",
+  "38a217dd7e45602f": "Environnement indisponible",
+  "dae732e30148d98c": "Désactivé",
+  "16686b85fec51704": "Voix du système",
+  "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
+  "53e6bb4bce806746": "environnement indisponible",
+  "b4ce3aedbbaf7da7": "Modèle",
+  "0bd010593ad7eac7": "Choisir un modèle",
+  "19e2a9ff13a49122": "Voix",
+  "3a00471c7a24c9ca": "Par défaut",
+  "b971c34c2a6001c1": "Vitesse",
+  "ba2f91d150210d07": "Lecture en arrière-plan",
+  "06159fe223ae0433": "Ignorer les blocs de code",
+  "95be9183d2878d55": "Arrêter l’aperçu",
+  "92d17671e6a4dff8": "Lire l’aperçu",
+  "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
+  "8ed56457c94b3078": "S’exécute sur l’environnement sélectionné : les réponses sont lues sans le quitter.",
+  "635dac88b4f0e978": ["Annuler le téléchargement de ", ["name"]],
+  "f3df412f1662e110": [["percent"], " % téléchargé"],
+  "693ea2b78c273b2a": "Installé",
+  "71c234bec79ffadf": "Synchronisation des mots",
+  "3c7e71927fd34fac": "Suit exactement chaque mot prononcé et commence la lecture pile au mot choisi. Sans elle, la surbrillance est estimée. Le modèle est réservé à un usage non commercial.",
+  "6824eba4ad58e35a": "Annuler le téléchargement de la synchronisation des mots",
+  "6914a3bab90407f8": "Supprimer le modèle de synchronisation des mots",
+  "b505803356e13d70": "Télécharger le modèle de synchronisation des mots",
+  "c35628263e6e2ba7": "Clé d’API vocale",
+  "c44bc64b55144f60": "Laissez vide pour continuer à utiliser la clé déjà enregistrée pour la dictée.",
+  "1aa522c85e766100": "Clé d’API de lecture à voix haute",
+  "c15ce71d3ff93003": "Impossible d’enregistrer la clé d’API.",
+  "0f1e41a02b11074e": "Supprimer la clé d’API partagée",
+  "822380c2ff0a8309": ["Supprimer la clé ", ["company"], " ?"],
+  "2f23198e53411826": [
+    "Toutes les personnes qui utilisent ",
+    ["company"],
+    " pour la dictée ou la lecture à voix haute sur ",
+    ["environment"],
+    " perdront l’accès."
+  ],
+  "3676d2dcea905d5c": "Sur un environnement",
+  "b41f90384de12038": ["Cloud via ", ["environment"]],
+  "5022f68899d7f68b": "Rechercher des modèles vocaux",
+  "191adbb054026bc0": "Voix de lecture à voix haute",
+  "95392c8b9041ca83": "Voix par défaut",
+  "97f5396b2104de65": "Rechercher des voix",
+  "419f24b0e03a8fc0": [
     [
       "count",
       "plural",
       {
-        "one": ["Serveurs MCP vérifiés ", ["count"], " fois"],
-        "other": ["Serveurs MCP vérifiés ", ["count"], " fois"]
+        "one": "Afficher la voix",
+        "other": ["Afficher les ", ["count"], " voix"]
       }
     ]
   ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Serveurs MCP listés",
-        "declined": "Liste des serveurs MCP refusée",
-        "failed": "Impossible de lister les serveurs MCP",
-        "inProgress": "Liste des serveurs MCP en cours",
-        "other": "Liste des serveurs MCP en cours",
-        "stopped": "Liste des serveurs MCP arrêtée"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " serveur MCP retiré"],
-        "other": ["", ["count"], " serveurs MCP retirés"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Configurer un serveur MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Serveur MCP configuré",
-        "declined": "Configuration d'un serveur MCP refusée",
-        "failed": "Impossible de configurer un serveur MCP",
-        "inProgress": "Configuration d'un serveur MCP",
-        "other": "Configuration d'un serveur MCP",
-        "stopped": "Configuration d'un serveur MCP arrêtée"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " serveur MCP configuré"],
-        "other": ["", ["count"], " serveurs MCP configurés"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Serveur MCP retiré",
-        "declined": "Retrait d'un serveur MCP refusé",
-        "failed": "Impossible de retirer un serveur MCP",
-        "inProgress": "Retrait d'un serveur MCP",
-        "other": "Retrait d'un serveur MCP",
-        "stopped": "Retrait d'un serveur MCP arrêté"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de configuration de ", ["count"], " serveur MCP"],
-        "other": ["Tentative de configuration de ", ["count"], " serveurs MCP"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de retrait de ", ["count"], " serveur MCP"],
-        "other": ["Tentative de retrait de ", ["count"], " serveurs MCP"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"],
-        "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
-      }
-    ]
-  ]
+  "172bd168010e1783": "Aucun modèle vocal ne correspond.",
+  "15cf1e5f6faf65ee": "Aucune voix ne correspond."
 }

@@ -1,9 +1,12 @@
 import {
   EnvironmentId,
   EventId,
+  MessageId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkClientPairingResult,
+  RunId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -120,6 +123,53 @@ it.effect("loads the turns before a snapshot's window once per request", () =>
     // Nothing is left to load.
     loaded.loadEarlier();
     expect(asked).toEqual(["cursor-1"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("preserves older loaded messages across a same-sequence linked snapshot refresh", () =>
+  Effect.gen(function* () {
+    const olderMessage: OrchestrationV2ConversationMessage = {
+      id: MessageId.make("msg-older"),
+      threadId: v2Projection.thread.id,
+      runId: RunId.make("run-older"),
+      nodeId: null,
+      role: "assistant",
+      text: "Earlier reply",
+      streaming: false,
+      attachments: [],
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: v2Now,
+      updatedAt: v2Now,
+    };
+    const page: OrchestrationV2ThreadHistoryPage = {
+      snapshotSequence: 1,
+      items: [],
+      messages: [olderMessage],
+      nextCursor: null,
+      hasMoreHistory: false,
+    };
+    const items = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+    const views = yield* Queue.unbounded<LinkedThreadView>();
+    yield* followLinkedThread({
+      items: Stream.fromQueue(items),
+      historyPage: () => Effect.succeed(page),
+    }).pipe(
+      Stream.runForEach((view) => Queue.offer(views, view)),
+      Effect.forkScoped,
+    );
+
+    yield* Queue.offer(items, snapshot(1, "cursor-1"));
+    const first = yield* Queue.take(views);
+    first.loadEarlier();
+    yield* Queue.take(views); // loading: true
+    const loaded = yield* Queue.take(views);
+    expect(loaded.thread.projection?.messages.some((m) => m.id === olderMessage.id)).toBe(true);
+
+    // Same-sequence snapshot refresh merges previously loaded history including messages.
+    yield* Queue.offer(items, snapshot(1, "cursor-1"));
+    const refreshed = yield* Queue.take(views);
+    expect(refreshed.thread.projection?.messages.some((m) => m.id === olderMessage.id)).toBe(true);
   }).pipe(Effect.scoped),
 );
 
