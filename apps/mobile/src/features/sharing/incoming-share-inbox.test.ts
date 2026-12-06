@@ -68,6 +68,30 @@ describe("IncomingShareInbox", () => {
     await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
     expect(buildDraft).not.toHaveBeenCalled();
     expect(cleanupReplayedPayloads).toHaveBeenCalledWith([PAYLOAD]);
+
+    await expect(inbox.consume("share-stable")).resolves.toEqual([]);
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([]);
+    expect(buildDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps the native handoff available when persistence fails and acknowledges it after retry", async () => {
+    let failWrite = true;
+    const { inbox, persisted } = createHarness({
+      writeDraft: async (value) => {
+        if (failWrite) throw new Error("disk busy");
+        persisted.set(value.id, value);
+      },
+    });
+
+    await expect(inbox.refresh({ ingestNative: true })).rejects.toThrow("disk busy");
+    expect(persisted.size).toBe(0);
+
+    failWrite = false;
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
+    expect([...persisted.values()]).toEqual([draft("share-stable")]);
+
+    await expect(inbox.consume("share-stable")).resolves.toEqual([]);
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([]);
   });
 
   it("reads the stored drafts again only for a native handoff or after a failure", async () => {

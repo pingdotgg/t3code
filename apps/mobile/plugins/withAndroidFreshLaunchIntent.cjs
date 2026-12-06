@@ -11,7 +11,14 @@ const LAUNCH_INTENT_METHOD = `
     val launchedFromHistory =
       (currentIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
     if (savedInstanceState == null && !launchedFromHistory) return
-    if (currentIntent.dataString?.contains("://expo-development-client") == true) return
+    if (currentIntent.data?.host == "expo-development-client") return
+    // Expo must read share payloads before the inbox durably persists and acknowledges them.
+    if (
+      currentIntent.action == Intent.ACTION_SEND ||
+      currentIntent.action == Intent.ACTION_SEND_MULTIPLE
+    ) {
+      return
+    }
     setIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
   }
 `;
