@@ -76,10 +76,6 @@ final class TerminalViewController: UIViewController {
         notice.directionalLayoutMargins = .init(top: 0, leading: 10, bottom: 0, trailing: 10)
 
         surface.alpha = 0
-        if navigationController is ThreadTools {
-            let buttons = ThreadTools.keyboardButtons("terminal") { [weak self] in self }
-            surface.addToolKeys(buttons.tools, buttons.thread)
-        }
         surface.onInput = { [weak self] text, reply in
             guard let self, reply || command == nil else { return }
             writer?.write(text, as: reply ? .reply : .keys)
@@ -107,9 +103,10 @@ final class TerminalViewController: UIViewController {
         show(String(localized: "Connecting…"))
     }
 
-    #if canImport(UIKit, _version: 9127.0.85)
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        surface.fitKeys(for: self)
+        #if canImport(UIKit, _version: 9127.0.85)
         guard #available(iOS 27.1, *), view.window != nil else { return }
         let clearance = WorkspaceGeometry.composerInsets(
             bounds: view.bounds, safe: view.safeAreaInsets,
@@ -117,8 +114,8 @@ final class TerminalViewController: UIViewController {
             controlsHeight: surface.keys.isHidden ? 0 : surface.keys.bounds.height,
             keyboardTop: view.keyboardLayoutGuide.layoutFrame.minY)
         if bottomLimit.constant != -clearance.bottom { bottomLimit.constant = -clearance.bottom }
+        #endif
     }
-    #endif
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -127,8 +124,8 @@ final class TerminalViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        command?.removeFromSuperview()
-        command = nil
+        // Keep the edited line with this tool. Its next attachment needs a fresh review.
+        command?.invalidate()
         disconnect()
     }
 
@@ -206,6 +203,7 @@ final class TerminalViewController: UIViewController {
     }
 
     private func attach(_ id: String, start: Bool = false) {
+        if let selection, selection != id { command?.invalidate() }
         detach()
         opened = true
         selection = id
@@ -269,6 +267,7 @@ final class TerminalViewController: UIViewController {
                 writer = TerminalWriter(rpc: rpc, target: destination, subscription: subscription) { [weak self] error in
                     self?.show(error.localizedDescription, action: String(localized: "Retry"))
                 }
+                if command != nil { surface.showPrompt() }
                 show(nil)
                 sendSizeIfNeeded()
             } else {
@@ -296,6 +295,7 @@ final class TerminalViewController: UIViewController {
 
     private func closed() {
         let previous = selection
+        command?.invalidate()
         detach()
         selection = nil
         surface.alpha = 0
@@ -310,10 +310,16 @@ final class TerminalViewController: UIViewController {
         if stopped, canOperate, let selection {
             attach(selection, start: true)
         } else if selection == nil, opened, canOperate {
-            attach(sessions.nextID, start: true)
+            startNewTerminal()
         } else {
             connect()
         }
+    }
+
+    private func startNewTerminal() {
+        // Two clients can choose the same next number before metadata catches up.
+        command?.invalidate()
+        attach(sessions.nextID + "-" + UUID().uuidString, start: true)
     }
 
     private func sendSizeIfNeeded() {
@@ -347,13 +353,7 @@ final class TerminalViewController: UIViewController {
     }
 
     private func updateControls() {
-        if let command, let writer {
-            if let attached, let chat = command.chat, command.writer == nil {
-                command.attach(writer, tab: attached, machine: chat.machineName)
-                surface.showPrompt()
-            }
-            if !canInsert(command) { command.invalidate() }
-        }
+        refreshReview()
         surface.isWritable = writer != nil && command == nil
         keyboard.isEnabled = surface.isWritable
         navigationItem.title = sessions.tabs.first(where: { $0.id == selection })?.label ?? String(localized: "Terminal")
@@ -368,8 +368,7 @@ final class TerminalViewController: UIViewController {
         if canOperate {
             choices.append(
                 UIAction(title: String(localized: "New Terminal"), image: UIImage(systemName: "plus")) { [weak self] _ in
-                    guard let self else { return }
-                    self.attach(self.sessions.nextID, start: true)
+                    self?.startNewTerminal()
                 })
         }
         navigationItem.titleMenuProvider = choices.isEmpty ? nil : { _ in UIMenu(children: choices) }
@@ -459,25 +458,60 @@ final class TerminalViewController: UIViewController {
         let review = TerminalCommandReview(code, chat: chat, socket: socket)
         command = review
         stack.addArrangedSubview(review)
-        review.cancel.addAction(UIAction { [weak self] _ in self?.endReview() }, for: .primaryActionTriggered)
+        review.cancel.addAction(UIAction { [weak self, weak review] _ in
+            if let self, let review, command === review { endReview() }
+        }, for: .primaryActionTriggered)
+        review.newTerminal.addAction(UIAction { [weak self, weak review] _ in
+            guard let self, let review, command === review, view.window != nil else { return }
+            refreshReview()
+            if review.newTerminal.isEnabled { startNewTerminal() }
+        }, for: .primaryActionTriggered)
+        review.reviewAgain.addAction(UIAction { [weak self, weak review] _ in
+            guard let self, let review, command === review, view.window != nil,
+                  let (chat, writer) = refreshReview() else { return }
+            surface.showPrompt()
+            review.reviewed(writer, in: chat)
+        }, for: .primaryActionTriggered)
         review.insert.addAction(UIAction { [weak self, weak review] _ in
-            guard let self, let review, command === review, let text = review.line else { return }
-            guard canInsert(review), view.window != nil else { review.invalidate(); return }
-            writer?.write(text, as: .insertion)
+            guard let self, let review, command === review, view.window != nil,
+                  let (chat, writer) = refreshReview(), let text = review.approvedLine(for: writer, in: chat) else { return }
+            writer.write(text, as: .insertion)
             endReview()
             surface.focus()
         }, for: .primaryActionTriggered)
+        surface.showPrompt()
         updateControls()
     }
 
-    private func canInsert(_ review: TerminalCommandReview) -> Bool {
-        guard let chat = review.chat, let writer, let attached else { return false }
-        return writer === review.writer && writer.checksProcess && writer.subscription.socketID == review.socket
-            && attached.running && attached.id == selection && attached.cwd.utf8.elementsEqual(cwd.utf8)
-            && attached.worktreePath == worktreePath && chat.thread?.worktreePath == worktreePath
-            && chat.terminalSocket == review.socket && chat.rpc === rpc && chat.threadID == sessions.threadID
-            && chat.cwd.utf8.elementsEqual(cwd.utf8) && navigationController?.topViewController === self
-            && (navigationController as? ThreadTools)?.activeSource === chat
+    private var reviewChat: ChatController? {
+        guard navigationController?.topViewController === self,
+              let chat = (navigationController as? ThreadTools)?.activeSource,
+              chat.rpc === rpc, chat.threadID == sessions.threadID, chat.terminalSocket != nil,
+              chat.thread?.worktreePath == worktreePath, chat.cwd.utf8.elementsEqual(cwd.utf8) else { return nil }
+        return chat
+    }
+
+    @discardableResult
+    func refreshReview() -> (ChatController, TerminalWriter)? {
+        guard let command else { return nil }
+        let machine = (navigationController as? ThreadTools)?.source?.machineName ?? ""
+        guard let chat = reviewChat, let writer, writer.subscription.socketID == chat.terminalSocket,
+              let attached, attached.running, attached.id == selection else {
+            command.newTerminal.isEnabled = false
+            command.wait(machine: machine, folder: cwd, noticeVisible: !notice.isHidden)
+            return nil
+        }
+        command.newTerminal.isEnabled = writer.checksProcess
+        let problem: String?
+        if !writer.checksProcess {
+            problem = String(localized: "This server cannot verify the terminal process. Copy the command instead.")
+        } else if !attached.cwd.utf8.elementsEqual(cwd.utf8) || attached.worktreePath != worktreePath {
+            problem = String(localized: "This terminal started in another folder. Choose New Terminal.")
+        } else {
+            problem = nil
+        }
+        command.show(machine: machine, tab: attached, chat: chat, writer: writer, problem: problem)
+        return problem == nil ? (chat, writer) : nil
     }
 
     private func endReview() {

@@ -66,6 +66,39 @@ final class ComposerTests: XCTestCase {
     }
 
     @MainActor
+    func testReplyKeepsItsExplicitChoiceUntilSentAndSynced() async throws {
+        let environment = UUID().uuidString
+        defer { ComposerDrafts.remove(environmentID: environment) }
+        let key = environment + "/thread/t"
+        let rpc = RPCClient(environmentID: environment)
+        let catalog = ProviderCatalog(config: ["providers": [
+            ["instanceId": "work", "models": [["slug": "swift"]]]
+        ]])
+        let picked = try XCTUnwrap(catalog.defaultSelection)
+        let other = ChatSelection(instanceId: "personal", model: "default", runtimeMode: "full-access")
+        ComposerDrafts.save(ComposerDraft(choice: picked), for: key)
+
+        let composer = ComposerViewController()
+        composer.threadID = "t"
+        composer.configure(draftID: key, rpc: rpc)
+        // The saved preview has no model. Only the project catalog has arrived.
+        composer.update(catalog: catalog, selection: nil, isRunning: false, canSend: false)
+        XCTAssertEqual(ComposerDrafts.read(key).choice, picked)
+        composer.update(catalog: catalog, selection: picked, isRunning: false, canSend: true)
+        composer.insert("Review the change")
+        composer.update(catalog: catalog, selection: other, isRunning: false, canSend: true)
+        XCTAssertEqual(composer.selection, picked)
+
+        let message = ComposerDrafts.read(key).message
+        _ = try composer.beginSend(message, threadID: "t", workspace: nil, selection: picked)
+        composer.update(catalog: catalog, selection: picked, isRunning: false, canSend: true)
+        try composer.acknowledge(message)
+        composer.update(catalog: catalog, selection: other, isRunning: false, canSend: true)
+        XCTAssertEqual(composer.selection, other)
+        await rpc.close()
+    }
+
+    @MainActor
     func testFollowUpKeepsTheDraftAndSendDestinationWhenTheTurnEnds() throws {
         let composer = ComposerViewController()
         composer.threadID = "thread"

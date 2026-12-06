@@ -127,6 +127,7 @@
 "Select at least %lld" = "Select at least %lld";
 "Send this message from %@?" = "Send this message from %@?";
 "Some settings are managed by %@." = "Some settings are managed by %@.";
+"Started in %@" = "Started in %@";
 "Stop %@" = "Stop %@";
 "Switch to %@" = "Switch to %@";
 "Switch to %@?" = "Switch to %@?";

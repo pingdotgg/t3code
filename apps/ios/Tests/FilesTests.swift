@@ -3,6 +3,22 @@ import XCTest
 @testable import T3Code
 
 final class FilesTests: XCTestCase {
+    @MainActor
+    func testCopiesOnlyBlocksReplacementAndRepairInTheSelectedCheckout() throws {
+        let machine = UUID().uuidString
+        let write: JSON = ["cwd": "/shared", "relativePath": "a", "contents": "replacement"]
+        let repair: JSON = ["cwd": "/shared", "relativePath": "a", "repair": ["contents": "repair"]]
+        let copy: JSON = ["cwd": "/shared", "relativePath": "b", "create": ["contents": "copy"]]
+        FileEdits.setCopiesOnly(true, environment: machine, cwd: "/shared")
+        XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: machine))
+        XCTAssertThrowsError(try FileEdits.checkWrite(repair, environment: machine))
+        XCTAssertNoThrow(try FileEdits.checkWrite(copy, environment: machine))
+        XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: UUID().uuidString))
+        XCTAssertNoThrow(try FileEdits.checkWrite(["cwd": "/other", "contents": "edit"], environment: machine))
+        FileEdits.setCopiesOnly(false, environment: machine, cwd: "/shared")
+        XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: machine))
+    }
+
     func testRecentEditsSurviveRelaunchAndStayInTheirCheckout() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -92,11 +92,95 @@ extension WorkspaceController {
             UIMenu(options: .displayInline, children: [paletteAction()] + menuActions([.settings])),
             UIMenu(options: .displayInline, children: menuActions([.openLink, .sharedItems]))
         ]
+        if let recent = recentThreadsMenu() { groups.insert(recent, at: 1) }
         if !review.isEmpty {
             groups.append(UIMenu(title: String(localized: "Workspace tools"), image: UIImage(named: "t3-workflow"), children: review))
         }
         groups.append(customize)
         return UIMenu(children: groups)
+    }
+
+    private var otherThreads: [MachineInbox.ID] {
+        sessions?.recentThreads.filter { $0.machine != environment.id || $0.thread != chat?.threadID } ?? []
+    }
+
+    private struct RecentThread {
+        let id: MachineInbox.ID
+        let thread: ThreadSummary
+        let project: Project
+        var directory: String { thread.worktreePath ?? project.workspaceRoot }
+        var context: ThreadTools.Context { .init(thread: id.thread, directory: directory) }
+    }
+
+    private func recentThreads(_ ids: [MachineInbox.ID]) -> [RecentThread] {
+        var rows: [MachineInbox.ID: RecentThread] = [:]
+        for (host, group) in Dictionary(grouping: ids, by: \.machine) {
+            guard let machine = sessions?.machine(host), machine.receivedShell,
+                  machine.environment.permissions.contains("orchestration:read") else { continue }
+            let shell = machine.sidebar.displayedShell
+            let wanted = Set(group.map(\.thread))
+            let matches = shell.threads.filter { wanted.contains($0.id) && $0.archivedAt == nil }
+            for thread in machine.sidebar.visibleThreads(matches) {
+                guard !shell.isCached || machine.sidebar.canOpenCachedThread(thread.id, in: shell),
+                      let project = machine.project(thread.projectId), project.raw["archivedAt"] == .null else { continue }
+                let id = MachineInbox.ID(machine: host, thread: thread.id)
+                rows[id] = RecentThread(id: id, thread: thread, project: project)
+            }
+        }
+        return ids.compactMap { rows[$0] }
+    }
+
+    func recentThreadsMenu() -> UIMenu? {
+        guard let sessions else { return nil }
+        let hosts = sessions.machines.map(\.environment)
+        let items = recentThreads(otherThreads).compactMap { row -> UIAction? in
+            guard let machine = sessions.machine(row.id.machine) else { return nil }
+            let name = MachineInbox.name(machine.environment, among: hosts)
+            let folder = row.directory.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? row.project.title
+            let tools = machine.retainedTools.first { $0.context == row.context }
+            let file = tools?.viewControllers.last { $0 is SourceFileViewController || $0 is FilesViewController }
+            let path = (file as? SourceFileViewController)?.recentFilePath
+            let offline = machine.sidebar.displayedShell.isCached ? String(localized: "Offline") : nil
+            let detail = [name, folder, path, offline].compactMap { $0 }.joined(separator: " · ")
+            let title = row.thread.title.isEmpty ? String(localized: "Untitled thread") : row.thread.title
+            let image = UIImage.workspaceIcon(tools?.selected?.label.symbol ?? "bubble.left")
+            return UIAction(title: title, subtitle: detail, image: image) { [weak self] _ in
+                self?.openRecent(row)
+            }
+        }
+        guard !items.isEmpty else { return nil }
+        return UIMenu(title: String(localized: "Recent threads"), image: UIImage(systemName: "clock.arrow.circlepath"), children: items)
+    }
+
+    var previousThreadKey: UIKeyCommand? {
+        guard !otherThreads.isEmpty else { return nil }
+        return UIKeyCommand(title: String(localized: "Previous thread"), action: #selector(previousThread),
+                            input: "p", modifierFlags: [.command, .shift])
+    }
+
+    @objc private func previousThread() {
+        if let first = recentThreads(otherThreads).first { openRecent(first) }
+    }
+
+    private func openRecent(_ row: RecentThread) {
+        // A menu can outlive a tag change, a disconnect or a move to another checkout.
+        guard let sessions, sessions.active?.visibleWorkspace === self, sessions.recentThreads.contains(row.id) else { return }
+        func current(in machine: WorkspaceController) -> ThreadSummary? {
+            guard let latest = machine.recentThreads([row.id]).first, latest.project.id == row.project.id,
+                  latest.context == row.context else {
+                machine.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
+                return nil
+            }
+            return latest.thread
+        }
+        guard let thread = current(in: self) else { return }
+        if environment.id == row.id.machine { open(thread) }
+        else {
+            sessions.select(row.id.machine) { machine in
+                guard sessions.active === machine, sessions.machine(row.id.machine) === machine else { return }
+                if let thread = current(in: machine) { machine.open(thread) }
+            }
+        }
     }
 
     func showPalette() {
@@ -351,6 +435,8 @@ extension WorkspaceController {
                 }
                 guard project(target.projectId) != nil else { throw WorkspaceError.unavailable }
                 guard let opened = open(target, linked: destination.linked) else { return }
+                // Switching machines can land on a chat that was already selected there.
+                sessions?.recordSelection(in: self)
                 if let text = destination.text { prefill(text, in: opened) }
                 if let search = destination.search { opened.find(search.query, messageID: search.messageID) }
             } catch { fail(error) }

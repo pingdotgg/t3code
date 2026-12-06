@@ -74,10 +74,9 @@ struct FileBackup: Equatable, Sendable {
         SHA256.hash(data: bytes).prefix(5).map { String(format: "%02x", $0) }.joined()
     }
 
-    var detail: String {
-        let size = bytes.count.formatted(.byteCount(style: .file, allowedUnits: .bytes))
-        return "\(size) · \(version)"
-    }
+    var size: String { bytes.count.formatted(.byteCount(style: .file, allowedUnits: .bytes)) }
+
+    var detail: String { "\(size) · \(version)" }
 
     func filename(for path: String) -> String {
         let name = LocalAsset.filename(path, mime: nil) as NSString
@@ -146,8 +145,7 @@ final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
     private enum Row: Sendable, Equatable {
-        case instructions, damage, result, exportAll, saveCopy, saveDraft, saveResult
-        case export(FileBackup)
+        case instructions, damage, result
         case choice(Choice)
         case line(Int, Choice?, FileComparison.Line, String)
     }
@@ -165,12 +163,6 @@ final class FileComparisonViewController: UITableViewController {
     var saveCopy: ((FileComparisonViewController, FileCopyViewController.Contents) -> Void)?
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
     private var canCopyResult: Bool { canResolve && !choices.contains(nil) && choices.contains { $0 != .draft } }
-    private var saveRows: [Row] {
-        var rows: [Row] = saveCopy == nil ? [] : [.saveCopy]
-        if canCopyResult { rows.append(.saveResult) }
-        rows.append(.saveDraft)
-        return rows
-    }
     private var firstChangeSection: Int { if case .repair = mode { return 1 }; return 0 }
     private var comparison = FileComparison(server: "", draft: "")
     var previewChanges: String? {
@@ -183,7 +175,7 @@ final class FileComparisonViewController: UITableViewController {
     private var resultOffsets: [Int] = []
     private var choiceRevision = 0
     private var task: Task<Void, Never>?
-    private lazy var action = UIBarButtonItem(title: nil, style: .done, target: self, action: #selector(advance))
+    private lazy var action = UIBarButtonItem(title: nil, style: .plain, target: self, action: #selector(advance))
     private lazy var codeFont = currentFont()
 
     init(path: String, folder: String, checkout: String, server: String, draft: String, writes: FileWriteOptions, mode: Mode) {
@@ -212,12 +204,7 @@ final class FileComparisonViewController: UITableViewController {
             guard let self, !Task.isCancelled else { return }
             comparison = diff
             self.sections = sections
-            if case let .repair(damage, draft, _) = mode {
-                self.sections.insert([.damage] + saveRows + [.exportAll], at: 0)
-                self.sections.append(draft.repairExports(damage).map(Row.export))
-            } else if !sections.isEmpty {
-                self.sections[0].insert(contentsOf: saveRows, at: 0)
-            }
+            if case .repair = mode { self.sections.insert([.damage], at: 0) }
             choices = Array(repeating: nil, count: diff.changes.count)
             task = nil
             if isViewLoaded { display() }
@@ -297,26 +284,80 @@ final class FileComparisonViewController: UITableViewController {
 
     private func display() {
         contentUnavailableConfiguration = nil
+        let menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] finish in finish(self?.exportActions() ?? []) }
+        ])
+        let export = UIBarButtonItem(title: String(localized: "Export"), image: UIImage(systemName: "square.and.arrow.up"),
+                                     menu: menu)
+        export.accessibilityIdentifier = "comparison.export"
+        // UIKit can fold the title and its menu into More beside the Duo clock.
+        // Keep Export reachable alongside the decision on either display.
+        var buttons = [export]
         if case .repair = mode {
             action.title = String(localized: "Repair")
-            navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [action], representativeItem: nil)
+            action.style = .done
+            buttons.append(action)
             if let previewChanges {
                 let menu = UIMenu(title: previewChanges, children: [
                     UIDeferredMenuElement.uncached { [weak self] finish in finish(self?.changeActions() ?? []) }
                 ])
                 let jump = UIBarButtonItem(title: String(localized: "Jump to change"),
                                            image: UIImage(systemName: "list.number"), menu: menu)
-                navigationItem.trailingItemGroups = [UIBarButtonItemGroup(barButtonItems: [jump], representativeItem: nil)]
+                navigationItem.trailingItemGroups.append(UIBarButtonItemGroup(barButtonItems: [jump], representativeItem: nil))
             }
         } else if comparison.changes.isEmpty {
             var empty = UIContentUnavailableConfiguration.empty()
             empty.text = String(localized: "No changes")
             contentUnavailableConfiguration = empty
         } else if canResolve {
-            navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [action], representativeItem: nil)
+            buttons.append(action)
             updateChoices()
         }
+        navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: buttons, representativeItem: nil)
         tableView.reloadData()
+    }
+
+    private func exportActions() -> [UIAction] {
+        let revision = choiceRevision
+        func item(_ title: String, detail: String? = nil, symbol: String = "square.and.arrow.down",
+                  perform: @escaping (FileComparisonViewController) -> Void) -> UIAction {
+            UIAction(title: title, subtitle: detail, image: UIImage(systemName: symbol)) { [weak self] _ in
+                guard let self, task == nil, choiceRevision == revision,
+                      navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
+                perform(self)
+            }
+        }
+
+        var actions: [UIAction] = []
+        if let saveCopy {
+            let title = canCopyResult ? String(localized: "Save result as a copy…") : String(localized: "Save draft as a copy…")
+            actions.append(item(title, detail: folder, symbol: "plus.square.on.square") { page in
+                if page.canCopyResult {
+                    page.withResult { page, text in saveCopy(page, .comparison(result: text)) }
+                } else {
+                    saveCopy(page, page.canResolve ? .comparison(result: nil) : .draft)
+                }
+            })
+        }
+        if canCopyResult {
+            actions.append(item(String(localized: "Save result to Files")) { page in
+                page.withResult { page, text in
+                    FileBackup.source(text, label: "result", hasBOM: page.writes.hasBOM).export(path: page.path, from: page)
+                }
+            })
+        }
+        actions.append(item(String(localized: "Save draft to Files")) { page in
+            FileBackup.source(page.draft, label: "draft", hasBOM: page.writes.hasBOM).export(path: page.path, from: page)
+        })
+        if case let .repair(damage, draft, _) = mode {
+            actions.append(item(String(localized: "Save all copies to Files")) { page in
+                draft.exportAll(path: page.path, using: page.writes, damage: damage, from: page)
+            })
+            for copy in draft.repairExports(damage) {
+                actions.append(item(copy.title, detail: copy.detail) { page in copy.export(path: page.path, from: page) })
+            }
+        }
+        return actions
     }
 
     private func changeActions() -> [UIAction] {
@@ -349,7 +390,7 @@ final class FileComparisonViewController: UITableViewController {
             return start
         }
         let pending = choices.contains(nil)
-        action.title = pending && choices.count > 1 ? String(localized: "Next") : String(localized: "Apply")
+        action.title = pending && choices.count > 1 ? String(localized: "Next") : String(localized: "Update Draft")
         action.isEnabled = !pending || choices.count > 1
     }
 
@@ -459,88 +500,36 @@ final class FileComparisonViewController: UITableViewController {
             content.imageProperties.tintColor = .systemOrange
             content.text = String(localized: "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft.")
             content.secondaryText = previewChanges
-        } else if isExport(row) {
-            content.image = UIImage(systemName: "square.and.arrow.down")
-            if row == .saveCopy {
-                content.image = UIImage(systemName: "plus.square.on.square")
-                content.text = canCopyResult ? String(localized: "Save a Copy…") : String(localized: "Save Draft as a Copy…")
-            } else if row == .saveDraft {
-                content.text = String(localized: "Save draft to Files")
-            } else if row == .saveResult {
-                content.text = String(localized: "Save result to Files")
-            } else if case let .export(copy) = row {
-                content.text = copy.title
-                content.secondaryText = copy.detail
-            } else {
-                content.text = String(localized: "Save all copies to Files")
-            }
-            content.textProperties.color = .systemBlue
-            content.directionalLayoutMargins.top = 12
-            content.directionalLayoutMargins.bottom = 12
-            cell.selectionStyle = .default
-            cell.accessibilityTraits = .button
         } else if case .result = row {
             content.text = String(localized: "Result")
             content.textProperties.font = .preferredFont(forTextStyle: .headline)
             cell.accessibilityTraits = .header
         } else {
-            content.text = String(localized: "Choose what to keep for each change. Apply updates only your draft.")
+            content.text = String(localized: "Choose what to keep. Save separately to update the server.")
             content.textProperties.font = .preferredFont(forTextStyle: .subheadline)
         }
         cell.contentConfiguration = content
     }
 
-    private func isExport(_ row: Row) -> Bool {
-        if case .export = row { return true }
-        return row == .exportAll || row == .saveCopy || row == .saveDraft || row == .saveResult
-    }
-
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
-        if isExport(sections[indexPath.section][indexPath.row]) { return indexPath }
         guard canResolve, case .choice = sections[indexPath.section][indexPath.row] else { return nil }
         return indexPath
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
-        let row = sections[index][indexPath.row]
-        tableView.deselectRow(at: indexPath, animated: isExport(row))
-        switch row {
-        case .saveCopy:
-            guard let saveCopy else { return }
-            if canCopyResult {
-                withResult { page, text in saveCopy(page, .comparison(result: text)) }
-            } else {
-                saveCopy(self, canResolve ? .comparison(result: nil) : .draft)
-            }
-        case .saveDraft:
-            FileBackup.source(draft, label: "draft", hasBOM: writes.hasBOM).export(path: path, from: self)
-        case .saveResult:
-            withResult { page, text in
-                FileBackup.source(text, label: "result", hasBOM: page.writes.hasBOM).export(path: page.path, from: page)
-            }
-        case .exportAll:
-            guard case let .repair(damage, draft, _) = mode else { return }
-            draft.exportAll(path: path, using: writes, damage: damage, from: self)
-        case .export(let copy):
-            copy.export(path: path, from: self)
-        case .choice(let choice):
-            if canResolve, task == nil, choices[index] != choice { select(choice, in: index) }
-        default: break
-        }
+        tableView.deselectRow(at: indexPath, animated: false)
+        guard canResolve, task == nil, case let .choice(choice) = sections[index][indexPath.row],
+              choices[index] != choice else { return }
+        select(choice, in: index)
     }
 
     private func select(_ choice: Choice, in index: Int) {
         tableView.tableHeaderView = nil
         if choices[index] != .both, choice != .both {
-            let hadResult = canCopyResult
             let previousOffsets = resultOffsets
             choices[index] = choice
             updateChoices()
-            if hadResult != canCopyResult {
-                reloadSaveRows()
-                return
-            }
             let visible = tableView.indexPathsForVisibleRows ?? []
             tableView.reconfigureRows(at: visible.filter { path in
                 let section = path.section
@@ -559,21 +548,39 @@ final class FileComparisonViewController: UITableViewController {
             choices[index] = choice
             updateChoices()
             tableView.isUserInteractionEnabled = true
-            reloadSaveRows()
+            tableView.reloadData()
             if let row = sections[index].firstIndex(of: .choice(choice)) {
                 let selected = IndexPath(row: row, section: index)
-                let target = choice == .both && index == 0 ? IndexPath(row: 0, section: index) : selected
-                tableView.scrollToRow(at: target, at: choice == .both ? .top : .none, animated: false)
-                UIAccessibility.post(notification: .layoutChanged, argument: tableView.cellForRow(at: selected))
+                tableView.scrollToRow(at: selected, at: .none, animated: false)
+                let focus = choice == .both ? revealResult(after: selected) : selected
+                UIAccessibility.post(notification: .layoutChanged, argument: tableView.cellForRow(at: focus))
             }
         }
     }
 
-    private func reloadSaveRows() {
-        // A choice in any section can make the result available at the top.
-        let previous = sections[0].prefix(while: isExport).count
-        sections[0].replaceSubrange(..<previous, with: saveRows)
-        tableView.reloadData()
+    private func revealResult(after selected: IndexPath) -> IndexPath {
+        let section = selected.section
+        func combinedLine(_ row: Row) -> Bool {
+            if case .line(_, .both, _, _) = row { return true }
+            return false
+        }
+        guard let first = sections[section].firstIndex(where: combinedLine),
+              let last = sections[section].lastIndex(where: combinedLine) else { return selected }
+        let start = IndexPath(row: first, section: section)
+        let end = IndexPath(row: last, section: section)
+        tableView.layoutIfNeeded()
+        let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
+        let available = viewport.height - tableView.rectForHeader(inSection: section).height
+        let bottom = tableView.rectForRow(at: selected).minY + available
+        if tableView.rectForRow(at: end).maxY <= bottom {
+            tableView.scrollToRow(at: end, at: .none, animated: false)
+        } else if tableView.rectForRow(at: start).maxY <= bottom {
+            tableView.scrollToRow(at: selected, at: .top, animated: false)
+        } else {
+            tableView.scrollToRow(at: start, at: .top, animated: false)
+            return start
+        }
+        return selected
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,

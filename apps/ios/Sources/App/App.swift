@@ -217,6 +217,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 window?.rootViewController = HorizontalNavigation(rootViewController: accounts(for: nil))
             }
             done()
+            if let target, target.opening == nil { sessions.recordSelection(in: target) }
         }
         if let root = window?.rootViewController, root.presentedViewController != nil {
             (root.presentedViewController as? SettingsNavigation)?.onClose = nil

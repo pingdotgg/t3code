@@ -127,28 +127,47 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
         reset()
     }
 
-    func addToolKeys(_ tools: UIButton, _ thread: UIButton) {
-        let commands = UIStackView(arrangedSubviews: [tools, thread])
-        let movement = UIStackView()
-        var row = commands
-        for button in keys.arrangedSubviews {
-            button.removeFromSuperview()
-            row.addArrangedSubview(button)
-            if button === control { row = movement }
-        }
-        for group in [commands, movement] {
-            group.distribution = .fillEqually
-            keys.addArrangedSubview(group)
-        }
-    }
+    private var toolKeys: (tools: UIButton, thread: UIButton, shortcuts: [(WorkspaceAction, UIButton)], keys: [UIView])?
 
-    func fitKeys(width: CGFloat) {
-        guard keys.arrangedSubviews.first is UIStackView else { return }
-        let wrap = width < 10 * 44
+    func fitKeys(width: CGFloat, page: UIViewController) {
+        guard !keys.isHidden, let nav = page.navigationController as? ThreadTools else { return }
+        if toolKeys == nil {
+            let current = { [weak page] in page }
+            let buttons = ThreadTools.keyboardButtons("terminal", page: current)
+            let shortcuts = [WorkspaceAction.files, .changes].map {
+                ($0, ThreadTools.keyboardShortcut($0, prefix: "terminal", page: current))
+            }
+            toolKeys = (buttons.tools, buttons.thread, shortcuts, keys.arrangedSubviews)
+        }
+        guard let toolKeys else { return }
+        let showThread = (nav.parent as? ToolPane)?.showsThread == true
+        var buttons: [UIView] = showThread ? [toolKeys.tools, toolKeys.thread] : [toolKeys.tools]
+        let slots = Int(width / 44)
+        let wrap = slots < buttons.count + toolKeys.keys.count
+        // Keep the four arrows and Hide keyboard together on the second row.
+        let movement = 5
+        let free = slots - buttons.count - toolKeys.keys.count + (wrap ? movement : 0)
+        if free > 0 {
+            buttons += toolKeys.shortcuts.filter { nav.availableTools.contains($0.0) }.prefix(free).map { $0.1 }
+        }
+        buttons += toolKeys.keys
         let axis: NSLayoutConstraint.Axis = wrap ? .vertical : .horizontal
-        guard axis != keys.axis else { return }
+        if axis == keys.axis {
+            let visible = keys.arrangedSubviews.flatMap { ($0 as? UIStackView)?.arrangedSubviews ?? [$0] }
+            if visible == buttons { return }
+        }
+        keys.arrangedSubviews.forEach { $0.removeFromSuperview() }
         keys.axis = axis
         keyHeight.constant = wrap ? 88 : 44
+        if wrap {
+            for group in [buttons.dropLast(movement), buttons.suffix(movement)] {
+                let row = UIStackView(arrangedSubviews: Array(group))
+                row.distribution = .fillEqually
+                keys.addArrangedSubview(row)
+            }
+        } else {
+            buttons.forEach { keys.addArrangedSubview($0) }
+        }
     }
 
     private func configureKeys() {

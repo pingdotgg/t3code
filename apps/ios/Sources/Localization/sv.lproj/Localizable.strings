@@ -117,7 +117,6 @@
 "Append" = "Lägg till sist";
 "Append to draft" = "Lägg till sist i utkastet";
 "Append to the existing draft?" = "Lägg till sist i det befintliga utkastet?";
-"Apply" = "Använd";
 "Approval closed" = "Godkännande avslutat";
 "Approval from %@" = "Godkännande från %@";
 "Approval request" = "Begäran om godkännande";
@@ -185,7 +184,6 @@
 "Cancel the fresh session" = "Avbryt den nya sessionen";
 "Cancel this run?" = "Avbryta den här körningen?";
 "Cancelled" = "Avbruten";
-"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Det går inte att infoga här. Kontrollera terminalen och välj ”Infoga i Terminal” igen.";
 "Category" = "Kategori";
 "Change account" = "Byt konto";
 "Change what %@ shares with the agent?" = "Ändra vad %@ delar med agenten?";
@@ -203,10 +201,11 @@
 "Check sign-in or pairing" = "Kontrollera inloggning eller parkoppling";
 "Check the latest limits." = "Kontrollera aktuella gränser.";
 "Check the previous send before changing this draft." = "Kontrollera att det förra meddelandet skickades innan du ändrar utkastet.";
-"Check the prompt. Insert sends text without Return." = "Kontrollera kommandoprompten. När du väljer ”Infoga” skickas texten utan att returtangenten trycks ned.";
+"Check the prompt. Insert sends text without Return. A program can still act immediately." = "Kontrollera kommandoprompten. ”Infoga” skickar texten utan att trycka på returtangenten. Ett program kan reagera direkt.";
 "Check the repository or pull request in the link." = "Kontrollera arkivet eller pull requesten i länken.";
 "Check the sign-in fields and try again." = "Kontrollera inloggningsuppgifterna och försök igen.";
 "Check the value and try again." = "Kontrollera värdet och försök igen.";
+"Check this terminal before inserting." = "Kontrollera terminalen innan du infogar text.";
 "Checking model…" = "Kontrollerar modellen…";
 "Checking out files" = "Checkar ut filer";
 "Checking storage…" = "Kontrollerar lagring…";
@@ -227,7 +226,7 @@
 "Choose files totaling less than 100 MB." = "Välj filer på sammanlagt mindre än 100 MB.";
 "Choose up to 20 files." = "Välj upp till 20 filer.";
 "Choose up to four shortcuts. Drag to reorder." = "Välj upp till fyra genvägar. Dra dem för att ändra ordningen.";
-"Choose what to keep for each change. Apply updates only your draft." = "Välj vad du vill behålla för varje ändring. ”Använd” uppdaterar bara ditt utkast.";
+"Choose what to keep. Save separately to update the server." = "Välj vad du vill behålla. Spara sedan för att uppdatera filen på servern.";
 "Claude config folder" = "Konfigurationsmapp för Claude";
 "Clear" = "Rensa";
 "Clear all previews" = "Rensa alla förhandsvisningar";
@@ -359,6 +358,7 @@
 "Could not update threads (%lld)" = "Det gick inte att uppdatera trådarna (%lld)";
 "Could not upload %@." = "Kunde inte ladda upp %@.";
 "Couldn’t check for active agents." = "Det gick inte att kontrollera om några agenter är aktiva.";
+"Couldn’t check the server file." = "Det gick inte att kontrollera filen på servern.";
 "Couldn’t complete this request" = "Kunde inte slutföra begäran";
 "Couldn’t confirm rewind" = "Kunde inte bekräfta återställningen";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Det gick inte att spara en lokal kopia. Kopiera dina ändringar eller välj ”Spara i Filer” innan du stänger redigeraren.";
@@ -520,6 +520,7 @@
 "Expanded" = "Utfällda";
 "Expected" = "Förväntat";
 "Expires %@" = "Går ut %@";
+"Export" = "Exportera";
 "Export cancelled" = "Exporten avbröts";
 "External sites are blocked." = "Externa webbplatser är blockerade.";
 "Failed" = "Misslyckades";
@@ -847,6 +848,8 @@
 "Offline" = "Offline";
 "Offline delivery" = "Offlineleverans";
 "Offline previews" = "Förhandsvisningar offline";
+"Offline. Showing the last copy." = "Offline. Den senaste kopian visas.";
+"Offline. Reconnect to save on the server." = "Offline. Anslut igen för att spara på servern.";
 "OK" = "OK";
 "Oldest updated" = "Äldsta uppdateringen först";
 "On" = "På";
@@ -917,6 +920,7 @@
 "Preparing triage on %@…" = "Förbereder felsökning på %@…";
 "Previous part" = "Föregående del";
 "Previous Result" = "Föregående träff";
+"Previous thread" = "Föregående tråd";
 "Processed tokens" = "Bearbetade token";
 "Product" = "Produkt";
 "Progress" = "Förlopp";
@@ -963,6 +967,7 @@
 "Receiving objects" = "Tar emot objekt";
 "Recent" = "Senaste";
 "Recent deliveries" = "Senaste leveranser";
+"Recent threads" = "Senaste trådar";
 "Recently updated" = "Nyligen uppdaterade";
 "Reconnect" = "Anslut igen";
 "Reconnect %@" = "Anslut till %@ igen";
@@ -1068,6 +1073,7 @@
 "Return to draft" = "Tillbaka till utkastet";
 "Return to project folder" = "Tillbaka till projektmappen";
 "Review" = "Granskning";
+"Review again" = "Granska igen";
 "Review approval" = "Granska begäran";
 "Review comment" = "Granskningskommentar";
 "Review copies" = "Granska kopior";
@@ -1115,11 +1121,14 @@
 "Save a Copy…" = "Spara en kopia…";
 "Save all copies to Files" = "Spara alla kopior i Filer";
 "Save Anyway" = "Spara ändå";
+"Save copies only" = "Spara bara kopior";
+"Save copies only in this checkout" = "Spara bara kopior i den här utcheckningen";
+"Save Copy…" = "Spara kopia…";
 "Save current view" = "Spara aktuell vy";
 "Save current view…" = "Spara aktuell vy…";
 "Save damaged file to Files" = "Spara skadad fil i Filer";
 "Save draft" = "Spara utkast";
-"Save Draft as a Copy…" = "Spara en kopia av utkastet…";
+"Save draft as a copy…" = "Spara en kopia av utkastet…";
 "Save draft to Files" = "Spara utkastet i Filer";
 "Save earlier damaged backup %lld to Files" = "Spara tidigare kopia %lld av den skadade filen i Filer";
 "Save earlier text backup %lld to Files" = "Spara tidigare textkopia %lld i Filer";
@@ -1132,6 +1141,7 @@
 "Save or share" = "Spara eller dela";
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
 "Save plan to workspace" = "Spara planen i arbetsytan";
+"Save result as a copy…" = "Spara en kopia av resultatet…";
 "Save result to Files" = "Spara resultatet i Filer";
 "Save to Files" = "Spara i Filer";
 "Save to workspace…" = "Spara i arbetsytan…";
@@ -1275,6 +1285,7 @@
 "Start side chat" = "Starta sidochatt";
 "Start with ~/ or enter an absolute path." = "Börja med ~/ eller ange en absolut sökväg.";
 "Start worktrees from origin" = "Skapa arbetsträd från origin";
+"Started in %@" = "Startades i %@";
 "Starts With" = "Börjar med";
 "Starts with" = "Börjar med";
 "State" = "Status";
@@ -1312,6 +1323,7 @@
 "Switched to %@" = "Växlade till %@";
 "Switched to %@. The thread could not update. %@" = "Växlade till %@. Tråden kunde inte uppdateras. %@";
 "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "Om du byter konto tas det tidigare kontots T3 Connect-anslutningar bort från den här enheten. För datorer utan direktanslutning raderas utkast, osparade filändringar och säkerhetskopior permanent. Om du vill behålla ditt arbete trycker du på ”Avbryt” och loggar in på det tidigare kontot igen.";
+"Syncing this chat…" = "Synkroniserar chatten…";
 "System" = "System";
 "T3 Code (source only)" = "T3 Code (endast källkod)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code kan läsa leverantörens sessionshistorik och kontoanvändning på hela servern. Vissa leverantörer kräver också att servern använder deras sparade inloggning.";
@@ -1404,6 +1416,7 @@
 "These repositories kept their changes" = "Ändringarna finns kvar i de här arkiven";
 "Thinking" = "Tänker";
 "This account cannot be changed." = "Det går inte att ändra det här kontot.";
+"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Här kan appen bara spara nya kopior. Om du vill ersätta filer stänger du av ”Spara bara kopior” i menyn för filnamnet.";
 "This app could not connect. Try Result or Static." = "Appen kunde inte ansluta. Prova ”Resultat” eller ”Statisk”.";
 "This attachment is unavailable" = "Bilagan är inte tillgänglig";
 "This can clear cached files for other tabs on the host." = "Det här kan även radera cachade filer för andra flikar på värddatorn.";
@@ -1450,6 +1463,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Kontot tas bort från modellväljaren på %@. Mappen och inloggningen finns kvar på servern.";
 "This removes the unfinished checkout on the host." = "Den ofullständiga arbetskopian på värddatorn tas bort.";
 "This save could overwrite changes made after the file check." = "Om du sparar nu kan ändringar som gjorts sedan filen senast kontrollerades skrivas över.";
+"This server cannot verify the terminal process. Copy the command instead." = "Servern kan inte verifiera terminalprocessen. Kopiera kommandot.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Den här servern kan inte öppna filen som text. Välj ”Spara i Filer” för att behålla en kopia av ditt utkast.";
 "This server is no longer available to your account. Refresh the list and try again." = "Ditt konto har inte längre åtkomst till servern. Uppdatera listan och försök igen.";
 "This server is offline. Start T3 Code on the host and try again." = "Servern är offline. Starta T3 Code på värddatorn och försök igen.";
@@ -1463,6 +1477,7 @@
 "This task changed on another device." = "Uppgiften ändrades på en annan enhet.";
 "This task changed on another device. Reopen it before editing." = "Uppgiften ändrades på en annan enhet. Öppna den igen innan du redigerar.";
 "This task was removed." = "Uppgiften togs bort.";
+"This terminal started in another folder. Choose New Terminal." = "Terminalen startades i en annan mapp. Välj ”Ny terminal”.";
 "This thread cannot move right now." = "Tråden kan inte flyttas just nu.";
 "This thread is in another environment." = "Tråden finns i en annan miljö.";
 "This thread is no longer available." = "Den här tråden är inte längre tillgänglig.";
@@ -1542,8 +1557,10 @@
 "Up to date" = "Uppdaterad";
 "Update branch by merging" = "Uppdatera grenen med sammanslagning";
 "Update branch by rebasing" = "Uppdatera grenen med rebase";
+"Update Draft" = "Uppdatera utkast";
 "Update queued message" = "Uppdatera köat meddelande";
 "Update saved view" = "Uppdatera sparad vy";
+"Updated from the server." = "Filen har uppdaterats från servern.";
 "URL or localhost:port" = "URL eller localhost:port";
 "Usage" = "Användning";
 "Usage access" = "Användningsåtkomst";

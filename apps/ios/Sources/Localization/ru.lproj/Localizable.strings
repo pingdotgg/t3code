@@ -117,7 +117,6 @@
 "Append" = "Добавить в конец";
 "Append to draft" = "Дополнить черновик";
 "Append to the existing draft?" = "Добавить в конец текущего черновика?";
-"Apply" = "Применить";
 "Approval closed" = "Запрос на одобрение закрыт";
 "Approval from %@" = "Подтверждение от %@";
 "Approval request" = "Запрос на одобрение";
@@ -185,7 +184,6 @@
 "Cancel the fresh session" = "Отменить новый сеанс";
 "Cancel this run?" = "Отменить этот запуск?";
 "Cancelled" = "Отменён";
-"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Сюда нельзя вставить текст. Проверьте терминал и снова выберите «Вставить в Терминал».";
 "Category" = "Категория";
 "Change account" = "Сменить аккаунт";
 "Change what %@ shares with the agent?" = "Изменить данные, которыми сервер %@ делится с агентом?";
@@ -203,10 +201,11 @@
 "Check sign-in or pairing" = "Проверьте вход в аккаунт или сопряжение";
 "Check the latest limits." = "Проверьте текущие лимиты.";
 "Check the previous send before changing this draft." = "Перед изменением черновика проверьте, отправилось ли предыдущее сообщение.";
-"Check the prompt. Insert sends text without Return." = "Проверьте приглашение командной строки. Кнопка «Вставить» отправляет текст без нажатия Return.";
+"Check the prompt. Insert sends text without Return. A program can still act immediately." = "Проверьте приглашение командной строки. «Вставить» отправляет текст без нажатия Return. Программа может сразу на него отреагировать.";
 "Check the repository or pull request in the link." = "Проверьте репозиторий или пул-реквест в ссылке.";
 "Check the sign-in fields and try again." = "Проверьте данные для входа и повторите попытку.";
 "Check the value and try again." = "Проверьте значение и повторите попытку.";
+"Check this terminal before inserting." = "Перед вставкой проверьте этот терминал.";
 "Checking model…" = "Проверка модели…";
 "Checking out files" = "Извлечение файлов";
 "Checking storage…" = "Проверка хранилища…";
@@ -227,7 +226,7 @@
 "Choose files totaling less than 100 MB." = "Выберите файлы общим размером менее 100 МБ.";
 "Choose up to 20 files." = "Выберите до 20 файлов.";
 "Choose up to four shortcuts. Drag to reorder." = "Выберите до четырёх команд. Перетаскивайте их, чтобы изменить порядок.";
-"Choose what to keep for each change. Apply updates only your draft." = "Для каждого изменения выберите, что оставить. Кнопка «Применить» обновит только черновик.";
+"Choose what to keep. Save separately to update the server." = "Выберите, что оставить. Затем сохраните файл, чтобы обновить его на сервере.";
 "Claude config folder" = "Папка конфигурации Claude";
 "Clear" = "Очистить";
 "Clear all previews" = "Удалить все превью";
@@ -359,6 +358,7 @@
 "Could not update threads (%lld)" = "Не удалось обновить треды (%lld)";
 "Could not upload %@." = "Не удалось отправить %@.";
 "Couldn’t check for active agents." = "Не удалось проверить, есть ли активные агенты.";
+"Couldn’t check the server file." = "Не удалось проверить файл на сервере.";
 "Couldn’t complete this request" = "Не удалось выполнить запрос";
 "Couldn’t confirm rewind" = "Не удалось подтвердить откат";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Не удалось сохранить локальную копию. Перед выходом скопируйте правки или выберите „Сохранить в «Файлы»“.";
@@ -520,6 +520,7 @@
 "Expanded" = "Развёрнуты";
 "Expected" = "Ожидалось";
 "Expires %@" = "Истекает %@";
+"Export" = "Экспортировать";
 "Export cancelled" = "Экспорт отменён";
 "External sites are blocked." = "Доступ к внешним сайтам заблокирован.";
 "Failed" = "Ошибка";
@@ -847,6 +848,8 @@
 "Offline" = "Не в сети";
 "Offline delivery" = "Доставка офлайн";
 "Offline previews" = "Офлайн-превью";
+"Offline. Showing the last copy." = "Нет подключения. Показана последняя копия.";
+"Offline. Reconnect to save on the server." = "Нет подключения. Подключитесь снова, чтобы сохранить файл на сервере.";
 "OK" = "OK";
 "Oldest updated" = "Давно не обновлявшиеся";
 "On" = "Вкл.";
@@ -917,6 +920,7 @@
 "Preparing triage on %@…" = "Подготовка диагностики на %@…";
 "Previous part" = "Предыдущая часть";
 "Previous Result" = "Предыдущее совпадение";
+"Previous thread" = "Предыдущий тред";
 "Processed tokens" = "Обработанные токены";
 "Product" = "Продукт";
 "Progress" = "Ход работы";
@@ -963,6 +967,7 @@
 "Receiving objects" = "Получение объектов";
 "Recent" = "Недавние";
 "Recent deliveries" = "Последние доставки";
+"Recent threads" = "Недавние треды";
 "Recently updated" = "Недавно обновлённые";
 "Reconnect" = "Подключиться снова";
 "Reconnect %@" = "Снова подключиться к %@";
@@ -1068,6 +1073,7 @@
 "Return to draft" = "Вернуться к черновику";
 "Return to project folder" = "Вернуться в папку проекта";
 "Review" = "Нужно ревью";
+"Review again" = "Проверить снова";
 "Review approval" = "Проверить запрос";
 "Review comment" = "Комментарий ревью";
 "Review copies" = "Просмотреть копии";
@@ -1115,11 +1121,14 @@
 "Save a Copy…" = "Сохранить копию…";
 "Save all copies to Files" = "Сохранить все копии в «Файлы»";
 "Save Anyway" = "Всё равно сохранить";
+"Save copies only" = "Сохранять только копии";
+"Save copies only in this checkout" = "Сохранять только копии в этом рабочем каталоге";
+"Save Copy…" = "Сохранить копию…";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
 "Save draft" = "Сохранить черновик";
-"Save Draft as a Copy…" = "Сохранить копию черновика…";
+"Save draft as a copy…" = "Сохранить копию черновика…";
 "Save draft to Files" = "Сохранить черновик в «Файлы»";
 "Save earlier damaged backup %lld to Files" = "Сохранить предыдущую копию № %lld повреждённого файла в «Файлы»";
 "Save earlier text backup %lld to Files" = "Сохранить предыдущую копию текста № %lld в «Файлы»";
@@ -1132,6 +1141,7 @@
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
 "Save plan to workspace" = "Сохранить план в рабочую область";
+"Save result as a copy…" = "Сохранить копию результата…";
 "Save result to Files" = "Сохранить результат в «Файлы»";
 "Save to Files" = "Сохранить в «Файлы»";
 "Save to workspace…" = "Сохранить в рабочую область…";
@@ -1275,6 +1285,7 @@
 "Start side chat" = "Начать боковой чат";
 "Start with ~/ or enter an absolute path." = "Начните с ~/ или введите абсолютный путь.";
 "Start worktrees from origin" = "Создавать рабочие деревья от origin";
+"Started in %@" = "Терминал запущен в папке %@";
 "Starts With" = "Начинается с";
 "Starts with" = "Начинается с";
 "State" = "Состояние";
@@ -1312,6 +1323,7 @@
 "Switched to %@" = "Переключено на %@";
 "Switched to %@. The thread could not update. %@" = "Переключено на %@. Не удалось обновить тред. %@";
 "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "При смене аккаунта с этого устройства будут удалены подключения T3 Connect предыдущего аккаунта. Для компьютеров без прямого подключения черновики, несохранённые изменения в файлах и резервные копии будут удалены безвозвратно. Чтобы сохранить свою работу, нажмите «Отмена» и снова войдите в предыдущий аккаунт.";
+"Syncing this chat…" = "Синхронизация чата…";
 "System" = "Как в системе";
 "T3 Code (source only)" = "T3 Code (только исходный код)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code сможет читать историю сеансов и данные об использовании аккаунта этого провайдера на всём сервере. Некоторые провайдеры также требуют, чтобы сервер использовал сохранённые данные входа.";
@@ -1404,6 +1416,7 @@
 "These repositories kept their changes" = "В этих репозиториях изменения сохранились";
 "Thinking" = "Думает";
 "This account cannot be changed." = "Этот аккаунт нельзя изменить.";
+"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Здесь приложение может сохранять только новые копии. Чтобы заменять файлы, отключите «Сохранять только копии» в меню имени файла.";
 "This app could not connect. Try Result or Static." = "Приложению не удалось подключиться. Выберите «Результат» или «Статика».";
 "This attachment is unavailable" = "Вложение недоступно";
 "This can clear cached files for other tabs on the host." = "При этом могут удалиться и кешированные файлы других вкладок на хосте.";
@@ -1450,6 +1463,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Аккаунт исчезнет из списка выбора модели на %@. Папка останется на сервере, а сеанс входа сохранится.";
 "This removes the unfinished checkout on the host." = "При отмене неполная рабочая копия на хосте будет удалена.";
 "This save could overwrite changes made after the file check." = "При сохранении можно перезаписать изменения, внесённые после последней проверки файла.";
+"This server cannot verify the terminal process. Copy the command instead." = "Этот сервер не может проверить процесс терминала. Скопируйте команду.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
 "This server is no longer available to your account. Refresh the list and try again." = "Этот сервер больше не доступен для вашей учётной записи. Обновите список и попробуйте ещё раз.";
 "This server is offline. Start T3 Code on the host and try again." = "Сервер не в сети. Запустите T3 Code на хосте и попробуйте ещё раз.";
@@ -1463,6 +1477,7 @@
 "This task changed on another device." = "Задача изменена на другом устройстве.";
 "This task changed on another device. Reopen it before editing." = "Задача изменена на другом устройстве. Откройте её заново перед редактированием.";
 "This task was removed." = "Задача удалена.";
+"This terminal started in another folder. Choose New Terminal." = "Этот терминал запущен в другой папке. Выберите «Новый терминал».";
 "This thread cannot move right now." = "Сейчас нельзя перенести этот тред.";
 "This thread is in another environment." = "Этот тред в другом окружении.";
 "This thread is no longer available." = "Этот тред больше недоступен.";
@@ -1542,8 +1557,10 @@
 "Up to date" = "Последняя версия";
 "Update branch by merging" = "Обновить ветку слиянием";
 "Update branch by rebasing" = "Обновить ветку перебазированием";
+"Update Draft" = "Обновить черновик";
 "Update queued message" = "Обновить сообщение в очереди";
 "Update saved view" = "Обновить сохранённое представление";
+"Updated from the server." = "Файл обновлён с сервера.";
 "URL or localhost:port" = "URL или localhost:порт";
 "Usage" = "Использование";
 "Usage access" = "Доступ к использованию";

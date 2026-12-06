@@ -117,7 +117,6 @@
 "Append" = "Ajouter à la fin";
 "Append to draft" = "Ajouter à la fin du brouillon";
 "Append to the existing draft?" = "Ajouter à la fin du brouillon actuel ?";
-"Apply" = "Appliquer";
 "Approval closed" = "Approbation close";
 "Approval from %@" = "Approbation de %@";
 "Approval request" = "Demande d’approbation";
@@ -185,7 +184,6 @@
 "Cancel the fresh session" = "Annuler la nouvelle session";
 "Cancel this run?" = "Annuler cette exécution ?";
 "Cancelled" = "Annulée";
-"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Insertion impossible ici. Vérifiez le terminal et choisissez à nouveau « Insérer dans Terminal ».";
 "Category" = "Catégorie";
 "Change account" = "Changer de compte";
 "Change what %@ shares with the agent?" = "Modifier les informations que %@ partage avec l’agent ?";
@@ -203,10 +201,11 @@
 "Check sign-in or pairing" = "Vérifiez la connexion au compte ou le jumelage";
 "Check the latest limits." = "Vérifier les limites actuelles.";
 "Check the previous send before changing this draft." = "Avant de modifier ce brouillon, vérifiez si le message précédent a été envoyé.";
-"Check the prompt. Insert sends text without Return." = "Vérifiez l’invite de commande. « Insérer » envoie le texte sans appuyer sur Retour.";
+"Check the prompt. Insert sends text without Return. A program can still act immediately." = "Vérifiez l’invite de commande. « Insérer » envoie le texte sans la touche Retour. Un programme peut réagir immédiatement.";
 "Check the repository or pull request in the link." = "Vérifiez le dépôt ou la pull request du lien.";
 "Check the sign-in fields and try again." = "Vérifiez les champs de connexion et réessayez.";
 "Check the value and try again." = "Vérifiez la valeur et réessayez.";
+"Check this terminal before inserting." = "Vérifiez ce terminal avant l’insertion.";
 "Checking model…" = "Vérification du modèle…";
 "Checking out files" = "Extraction des fichiers";
 "Checking storage…" = "Vérification du stockage…";
@@ -227,7 +226,7 @@
 "Choose files totaling less than 100 MB." = "Choisissez des fichiers de moins de 100 Mo au total.";
 "Choose up to 20 files." = "Choisissez jusqu’à 20 fichiers.";
 "Choose up to four shortcuts. Drag to reorder." = "Choisissez jusqu’à quatre raccourcis. Faites-les glisser pour changer leur ordre.";
-"Choose what to keep for each change. Apply updates only your draft." = "Pour chaque modification, choisissez ce que vous voulez garder. « Appliquer » modifie uniquement votre brouillon.";
+"Choose what to keep. Save separately to update the server." = "Choisissez ce que vous voulez garder. Enregistrez ensuite pour mettre à jour le fichier sur le serveur.";
 "Claude config folder" = "Dossier de configuration de Claude";
 "Clear" = "Effacer";
 "Clear all previews" = "Effacer tous les aperçus";
@@ -359,6 +358,7 @@
 "Could not update threads (%lld)" = "Impossible de mettre à jour les fils (%lld)";
 "Could not upload %@." = "Impossible d’envoyer %@.";
 "Couldn’t check for active agents." = "Impossible de vérifier si des agents sont actifs.";
+"Couldn’t check the server file." = "Impossible de vérifier le fichier sur le serveur.";
 "Couldn’t complete this request" = "Impossible de terminer cette demande";
 "Couldn’t confirm rewind" = "Retour en arrière non confirmé";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Impossible de conserver une copie locale. Avant de quitter l’éditeur, copiez vos modifications ou utilisez « Enregistrer dans Fichiers ».";
@@ -520,6 +520,7 @@
 "Expanded" = "Développés";
 "Expected" = "Résultat attendu";
 "Expires %@" = "Expire le %@";
+"Export" = "Exporter";
 "Export cancelled" = "Exportation annulée";
 "External sites are blocked." = "L’accès aux sites externes est bloqué.";
 "Failed" = "Échec";
@@ -847,6 +848,8 @@
 "Offline" = "Hors ligne";
 "Offline delivery" = "Envoi hors ligne";
 "Offline previews" = "Aperçus hors ligne";
+"Offline. Showing the last copy." = "Hors ligne. La dernière copie est affichée.";
+"Offline. Reconnect to save on the server." = "Hors ligne. Reconnectez-vous pour enregistrer sur le serveur.";
 "OK" = "OK";
 "Oldest updated" = "Mise à jour la plus ancienne";
 "On" = "Activé";
@@ -917,6 +920,7 @@
 "Preparing triage on %@…" = "Préparation du diagnostic sur %@…";
 "Previous part" = "Partie précédente";
 "Previous Result" = "Résultat précédent";
+"Previous thread" = "Fil précédent";
 "Processed tokens" = "Tokens traités";
 "Product" = "Produit";
 "Progress" = "Progression";
@@ -963,6 +967,7 @@
 "Receiving objects" = "Réception des objets";
 "Recent" = "Apps récentes";
 "Recent deliveries" = "Envois récents";
+"Recent threads" = "Fils récents";
 "Recently updated" = "Mise à jour la plus récente";
 "Reconnect" = "Se reconnecter";
 "Reconnect %@" = "Se reconnecter à %@";
@@ -1068,6 +1073,7 @@
 "Return to draft" = "Revenir au brouillon";
 "Return to project folder" = "Revenir au dossier du projet";
 "Review" = "Revue";
+"Review again" = "Revérifier";
 "Review approval" = "Examiner la demande";
 "Review comment" = "Commentaire de revue";
 "Review copies" = "Voir les copies";
@@ -1115,11 +1121,14 @@
 "Save a Copy…" = "Enregistrer une copie…";
 "Save all copies to Files" = "Enregistrer toutes les copies dans Fichiers";
 "Save Anyway" = "Enregistrer quand même";
+"Save copies only" = "Enregistrer uniquement des copies";
+"Save copies only in this checkout" = "Enregistrer uniquement des copies dans ce checkout";
+"Save Copy…" = "Enregistrer la copie…";
 "Save current view" = "Enregistrer la vue actuelle";
 "Save current view…" = "Enregistrer la vue actuelle…";
 "Save damaged file to Files" = "Enregistrer le fichier endommagé dans Fichiers";
 "Save draft" = "Enregistrer le brouillon";
-"Save Draft as a Copy…" = "Enregistrer une copie du brouillon…";
+"Save draft as a copy…" = "Enregistrer une copie du brouillon…";
 "Save draft to Files" = "Enregistrer le brouillon dans Fichiers";
 "Save earlier damaged backup %lld to Files" = "Enregistrer l’ancienne sauvegarde n° %lld du fichier endommagé dans Fichiers";
 "Save earlier text backup %lld to Files" = "Enregistrer l’ancienne sauvegarde n° %lld du texte dans Fichiers";
@@ -1132,6 +1141,7 @@
 "Save or share" = "Enregistrer ou partager";
 "Save original HTML to Files" = "Enregistrer le HTML d’origine dans Fichiers";
 "Save plan to workspace" = "Enregistrer le plan dans l’espace de travail";
+"Save result as a copy…" = "Enregistrer une copie du résultat…";
 "Save result to Files" = "Enregistrer le résultat dans Fichiers";
 "Save to Files" = "Enregistrer dans Fichiers";
 "Save to workspace…" = "Enregistrer dans l’espace de travail…";
@@ -1275,6 +1285,7 @@
 "Start side chat" = "Démarrer une discussion annexe";
 "Start with ~/ or enter an absolute path." = "Commencez par ~/ ou saisissez un chemin absolu.";
 "Start worktrees from origin" = "Créer les arbres de travail depuis origin";
+"Started in %@" = "Démarré dans %@";
 "Starts With" = "Commence par";
 "Starts with" = "Commence par";
 "State" = "État";
@@ -1312,6 +1323,7 @@
 "Switched to %@" = "Passage à %@";
 "Switched to %@. The thread could not update. %@" = "Passage à %@. Impossible de mettre à jour le fil. %@";
 "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "Le changement de compte supprimera de cet appareil les connexions T3 Connect du compte précédent. Pour les machines sans connexion directe, les brouillons, les modifications de fichiers non enregistrées et les sauvegardes seront définitivement supprimés. Pour conserver votre travail, touchez « Annuler » et reconnectez-vous au compte précédent.";
+"Syncing this chat…" = "Synchronisation de la conversation…";
 "System" = "Système";
 "T3 Code (source only)" = "T3 Code (code source uniquement)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code peut lire l’historique des sessions et l’utilisation du compte de ce fournisseur sur tout le serveur. Certains fournisseurs exigent aussi que le serveur utilise la connexion enregistrée.";
@@ -1404,6 +1416,7 @@
 "These repositories kept their changes" = "Ces dépôts ont conservé leurs modifications";
 "Thinking" = "Réflexion";
 "This account cannot be changed." = "Ce compte ne peut pas être modifié.";
+"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Ici, cette app peut uniquement enregistrer de nouvelles copies. Pour remplacer des fichiers, désactivez « Enregistrer uniquement des copies » dans le menu du nom du fichier.";
 "This app could not connect. Try Result or Static." = "L’app n’a pas pu se connecter. Essayez « Résultat » ou « Statique ».";
 "This attachment is unavailable" = "La pièce jointe est indisponible";
 "This can clear cached files for other tabs on the host." = "Cela peut aussi effacer les fichiers en cache d’autres onglets de l’hôte.";
@@ -1450,6 +1463,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Le compte sera retiré du sélecteur de modèles sur %@. Le dossier et sa session seront conservés sur le serveur.";
 "This removes the unfinished checkout on the host." = "La copie de travail incomplète sera supprimée de l’hôte.";
 "This save could overwrite changes made after the file check." = "L’enregistrement risque d’écraser les modifications apportées depuis la dernière vérification du fichier.";
+"This server cannot verify the terminal process. Copy the command instead." = "Ce serveur ne peut pas vérifier le processus du terminal. Copiez la commande.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Ce serveur ne peut pas ouvrir le fichier en mode texte. Utilisez « Enregistrer dans Fichiers » pour conserver une copie de votre brouillon.";
 "This server is no longer available to your account. Refresh the list and try again." = "Votre compte n’a plus accès à ce serveur. Actualisez la liste et réessayez.";
 "This server is offline. Start T3 Code on the host and try again." = "Ce serveur est hors ligne. Lancez T3 Code sur l’hôte et réessayez.";
@@ -1463,6 +1477,7 @@
 "This task changed on another device." = "Cette tâche a changé sur un autre appareil.";
 "This task changed on another device. Reopen it before editing." = "Cette tâche a changé sur un autre appareil. Rouvrez-la avant de la modifier.";
 "This task was removed." = "Cette tâche a été supprimée.";
+"This terminal started in another folder. Choose New Terminal." = "Ce terminal a démarré dans un autre dossier. Choisissez « Nouveau terminal ».";
 "This thread cannot move right now." = "Ce fil ne peut pas être déplacé pour le moment.";
 "This thread is in another environment." = "Ce fil se trouve dans un autre environnement.";
 "This thread is no longer available." = "Ce fil n’est plus disponible.";
@@ -1542,8 +1557,10 @@
 "Up to date" = "À jour";
 "Update branch by merging" = "Mettre à jour la branche par fusion";
 "Update branch by rebasing" = "Mettre à jour la branche par rebasage";
+"Update Draft" = "Mettre à jour le brouillon";
 "Update queued message" = "Mettre à jour le message en file d’attente";
 "Update saved view" = "Mettre à jour la vue enregistrée";
+"Updated from the server." = "Fichier mis à jour depuis le serveur.";
 "URL or localhost:port" = "URL ou localhost:port";
 "Usage" = "Utilisation";
 "Usage access" = "Accès à l'utilisation";

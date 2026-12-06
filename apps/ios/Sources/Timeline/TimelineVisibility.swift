@@ -36,6 +36,10 @@ enum ToolVisibility: String, CaseIterable {
 extension TimelineItem {
     enum DisplayKind { case ordinary, successfulTool, otherTool, progress, reply, finalAnswer }
 
+    // The request can already say “Stopped by user” while the run is still active.
+    // Keep it for steering and history. Only the result belongs in chat and Find.
+    var isInterruptRequest: Bool { kind == .system && raw["type"] == "run_interrupt_request" }
+
     var displayKind: DisplayKind {
         if kind == .reasoning || raw["type"] == "todo_list" || raw["type"] == "checkpoint" { return .progress }
         if kind == .assistant {
@@ -99,6 +103,7 @@ struct TimelineFilter {
     }
 
     func includes(_ item: TimelineItem) -> Bool {
+        if item.isInterruptRequest { return false }
         if mode == .showAll || item.id == revealed { return true }
         switch item.displayKind {
         case .ordinary, .finalAnswer: return true

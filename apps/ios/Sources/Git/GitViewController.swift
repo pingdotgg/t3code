@@ -9,7 +9,7 @@ final class GitViewController: UITableViewController {
     private var cwd: String
     private let project: Project?
     private var reviewProjectID: String?
-    private let threadID: String?
+    private var threadID: String?
     private let environment: SavedEnvironment
     private var permissions: Set<String> { environment.permissions }
     private var turns: [GitTurn] = []
@@ -64,6 +64,13 @@ final class GitViewController: UITableViewController {
     deinit {
         subscription?.cancel()
         folderRequest?.cancel()
+    }
+
+    func promote(to thread: ThreadSummary) {
+        guard threadID == nil else { return }
+        threadID = thread.id
+        if isRunning != thread.isRunning { isRunning = thread.isRunning }
+        else if isViewLoaded { render() }
     }
 
     func update(cwd: String) {
@@ -527,14 +534,14 @@ extension GitViewController {
         let picker = GitBranchViewController(
             rpc: rpc, cwd: cwd, projectRoot: threadID == nil ? nil : project?.workspaceRoot,
             currentBranch: branch, isRepo: local["isRepo"].bool == true
-        ) { [weak self, cwd] choice in
-            guard let self, canSwitch, self.cwd == cwd else { return }
-            run(String(localized: "Changing checkout…")) { try await self.changeCheckout(choice) }
+        ) { [weak self, cwd, threadID] choice in
+            guard let self, canSwitch, self.cwd == cwd, self.threadID == threadID else { return }
+            run(String(localized: "Changing checkout…")) { try await self.changeCheckout(choice, threadID: threadID) }
         }
         present(UINavigationController(rootViewController: picker), animated: true)
     }
 
-    private func changeCheckout(_ choice: GitBranchChoice) async throws -> String {
+    private func changeCheckout(_ choice: GitBranchChoice, threadID: String?) async throws -> String {
         let original = cwd
         let root = project?.workspaceRoot ?? cwd
         let target: GitWorkspace
@@ -545,7 +552,7 @@ extension GitViewController {
             if create { input["switchRef"] = true }
             let result = try await rpc.call(create ? "vcs.createRef" : "vcs.switchRef", input)
             guard original == cwd else { return String(localized: "The thread moved during checkout.") }
-            return await recordBranch(result["refName"].string ?? name)
+            return await recordBranch(result["refName"].string ?? name, threadID: threadID)
         case .worktree(let base, let branch):
             let created = try await rpc.call(
                 "vcs.createWorktree",
@@ -573,7 +580,7 @@ extension GitViewController {
         return String(localized: "Using \(path)")
     }
 
-    private func recordBranch(_ branch: String) async -> String {
+    private func recordBranch(_ branch: String, threadID: String?) async -> String {
         if let threadID {
             do {
                 try await ChatCommands(rpc: rpc).setBranch(threadID: threadID, branch: branch)
@@ -608,7 +615,8 @@ extension GitViewController {
             if !draft.paths.isEmpty { input["filePaths"] = .array(draft.paths.map(JSON.string)) }
             if !draft.message.isEmpty { input["commitMessage"] = .string(draft.message) }
         }
-        run(String(localized: "Working…")) { [cwd] in
+        // A draft can receive its thread ID while this operation is running.
+        run(String(localized: "Working…")) { [cwd, threadID] in
             let progress = try await self.rpc.stream("git.runStackedAction", input)
             // The server links the pull request to the thread after the final progress event.
             var outcome: String?
@@ -623,14 +631,14 @@ extension GitViewController {
                         self.failedCommit = (
                             name, GitCommitDraft(message: draft.message, paths: draft.paths, newBranch: false)
                         )
-                        _ = await self.recordBranch(name)
+                        _ = await self.recordBranch(name, threadID: threadID)
                     }
                 case "action_finished":
                     let toast = event["result"]["toast"]
                     outcome = [toast["title"].string, toast["description"].string].compactMap { $0 }.joined(separator: "\n")
                     if draft != nil { self.failedCommit = nil }
                     if self.cwd == cwd, let name = event["result"]["branch"]["name"].string {
-                        outcome = [outcome, await self.recordBranch(name)].compactMap { $0 }.joined(separator: "\n")
+                        outcome = [outcome, await self.recordBranch(name, threadID: threadID)].compactMap { $0 }.joined(separator: "\n")
                     }
                 default: break
                 }

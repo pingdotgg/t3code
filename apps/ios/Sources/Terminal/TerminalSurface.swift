@@ -68,8 +68,8 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
 
     required init?(coder: NSCoder) { nil }
 
-    func addToolKeys(_ tools: UIButton, _ thread: UIButton) {
-        keyboard.addToolKeys(tools, thread)
+    func fitKeys(for page: UIViewController) {
+        keyboard.fitKeys(width: bounds.width, page: page)
     }
 
     override var accessibilityValue: String? {
@@ -91,7 +91,6 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        keyboard.fitKeys(width: bounds.width)
         viewport.frame = bounds
         scroll.frame = bounds
         if bounds.size != lastSize || traitCollection.displayScale != lastScale {

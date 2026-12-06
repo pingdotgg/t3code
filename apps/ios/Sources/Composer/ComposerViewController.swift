@@ -154,7 +154,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         var destination = ComposerDrafts.read(draftID)
         destination.text = [destination.text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
         destination.attachments += draft.attachments
-        destination.choice = destination.choice ?? draft.choice
+        if destination.choice == nil {
+            destination.choice = draft.choice
+            destination.choiceSubmitted = draft.choiceSubmitted
+        }
         destination.freshContext = destination.freshContext ?? draft.freshContext
         draft = destination
         ComposerDrafts.save(.init(), for: oldID)
@@ -176,16 +179,22 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    func beginSend(_ message: DraftMessage, threadID: String?, workspace: JSON?) throws -> PendingSend {
+    func beginSend(_ message: DraftMessage, threadID: String?, workspace: JSON?,
+                   selection: ChatSelection? = nil) throws -> PendingSend {
         guard let target else { throw WorkspaceError.unavailable }
         guard ComposerDrafts.read(target.id) == draft else { throw CancellationError() }
+        let choiceSubmitted: Bool? = selection != nil && draft.choice == selection ? true : nil
+        let pending: PendingSend
         if let previous = draft.pendingSend, previous.message == message, previous.workspace == workspace,
            threadID == nil || threadID == previous.threadID {
-            return previous
+            if draft.choiceSubmitted == choiceSubmitted { return previous }
+            pending = previous
+        } else {
+            pending = PendingSend(threadID: threadID ?? UUID().uuidString, workspace: workspace, message: message)
         }
         let previousFiles = draft.pendingSend?.message.attachments ?? []
-        let pending = PendingSend(threadID: threadID ?? UUID().uuidString, workspace: workspace, message: message)
         draft.workspace = workspace
+        draft.choiceSubmitted = choiceSubmitted
         draft.pendingSend = pending
         ComposerDrafts.save(draft, for: target.id)
         // The server can commit before the normal draft debounce fires.
@@ -283,7 +292,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     func update(catalog: ProviderCatalog?, selection: ChatSelection?, isRunning: Bool, canSend: Bool,
                 catalogReady: Bool = true, supportsSteer: Bool? = nil, redirectingApproval: Bool = false) {
-        let selection = (selection ?? catalog?.defaultSelection).flatMap { choice in
+        let selection = selection.flatMap { choice in
             threadID == nil && catalog?.matchesConfiguredModel(choice) == false ? nil : choice
         }
         let steer = supportsSteer == true
@@ -304,10 +313,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         running = isRunning
         enabled = canSend
         if provider?.checkingModels != true { confirmedDuringDiscovery = false }
-        if threadID != nil, draft.edit == nil, draft.choice != nil, draft.choice == selection {
-            draft.choice = nil
-            save()
-        } else if threadID == nil, let target, draft.modelHint != modelHint, ComposerDrafts.read(target.id) == draft {
+        if let target, canFollowThread || (threadID == nil && draft.modelHint != modelHint),
+           ComposerDrafts.read(target.id) == draft {
             save()
         }
         modelPicker?.update(catalog: catalogReady ? catalog : nil, selection: displayedModel, problem: problem)
@@ -584,6 +591,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         return DraftModel(instanceId: provider.id, model: model.id, name: model.name, providerName: provider.name)
     }
 
+    private var canFollowThread: Bool {
+        threadID != nil && enabled && draft.choiceSubmitted == true && draft.choice == current &&
+            draft.pendingSend == nil && draft.text.isEmpty && draft.attachments.isEmpty
+    }
+
     // An empty draft has no stored hint. If typing starts during discovery, remember
     // the displayed destination so a different default still needs confirmation.
     private var pendingHint: DraftModel? {
@@ -601,6 +613,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
 
     private func save() {
+        if canFollowThread {
+            draft.choice = nil
+            draft.choiceSubmitted = nil
+        } else if draft.pendingSend == nil && (!draft.text.isEmpty || !draft.attachments.isEmpty) {
+            draft.choiceSubmitted = nil
+        }
         let hadHint = draft.modelHint != nil
         draft.modelHint = modelHint
         if let target { ComposerDrafts.save(draft, for: target.id + (draft.edit == nil ? "" : "/edit")) }
@@ -684,6 +702,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         guard var value = initial ?? selection else { return }
         change(&value)
         draft.choice = value
+        draft.choiceSubmitted = nil
         save()
         renderControls()
         suggest(force: true)
@@ -694,8 +713,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private var displayedModel: ModelPickerController.Display {
         if let choice = selection {
             let checking = threadID == nil && catalogReady && provider?.checkingModels == true && !confirmedDuringDiscovery
+            let name = model?.name ?? draft.modelHint?.name ?? choice.model
             return .init(key: ComposerModelKey(choice.instanceId, choice.model),
-                         name: model?.name ?? draft.modelHint?.name ?? choice.model, checking: checking)
+                         name: name == "default" ? String(localized: "Default") : name, checking: checking)
         }
         if let prior = pendingHint {
             return .init(key: ComposerModelKey(prior.instanceId, prior.model), name: prior.name, checking: catalogReady)
@@ -705,12 +725,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
 
     @objc private func showModels() {
-        guard let target, !savingEdit, presentedViewController == nil else { return }
+        guard let target, !savingEdit, threadID == nil || enabled, presentedViewController == nil else { return }
         let list = ModelPickerController(catalog: catalogReady ? catalog : nil, selection: displayedModel, problem: catalogProblem,
                                          environment: environmentID, rpc: target.rpc)
         modelPicker = list
         list.onSelect = { [weak self, draftIdentity] provider, model in
-            guard let self, self.draftIdentity == draftIdentity, catalogReady, let catalog,
+            guard let self, self.draftIdentity == draftIdentity, threadID == nil || enabled, catalogReady, let catalog,
                   catalog.providers.contains(provider), provider.models.contains(model) else {
                 throw ComposerProblem("The model or its settings changed. Check the model before sending.")
             }
@@ -783,7 +803,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         models.accessibilityValue = [account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        models.isEnabled = !savingEdit && catalog?.providers.isEmpty == false
+        models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
         stop.isHidden = !running || draft.edit != nil
         stop.isEnabled = enabled && !stopping
         stop.accessibilityValue = destination

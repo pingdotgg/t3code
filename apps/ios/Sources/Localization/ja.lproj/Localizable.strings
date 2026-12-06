@@ -117,7 +117,6 @@
 "Append" = "末尾に追加";
 "Append to draft" = "下書きに追記";
 "Append to the existing draft?" = "既存の下書きの末尾に追加しますか？";
-"Apply" = "適用";
 "Approval closed" = "承認受付終了";
 "Approval from %@" = "%@ からの承認";
 "Approval request" = "承認リクエスト";
@@ -185,7 +184,6 @@
 "Cancel the fresh session" = "新規セッションをキャンセル";
 "Cancel this run?" = "この実行をキャンセルしますか？";
 "Cancelled" = "キャンセル済み";
-"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "ここには挿入できません。ターミナルを確認し、もう一度「ターミナルに挿入」を選んでください。";
 "Category" = "カテゴリ";
 "Change account" = "アカウントを切り替える";
 "Change what %@ shares with the agent?" = "%@ がエージェントと共有する内容を変更しますか？";
@@ -203,10 +201,11 @@
 "Check sign-in or pairing" = "ログインまたはペアリングを確認してください";
 "Check the latest limits." = "最新の上限を確認します。";
 "Check the previous send before changing this draft." = "下書きを変更する前に、前のメッセージが送信されたか確認してください。";
-"Check the prompt. Insert sends text without Return." = "プロンプトを確認してください。「挿入」は Return キーを押さずにテキストを送信します。";
+"Check the prompt. Insert sends text without Return. A program can still act immediately." = "プロンプトを確認してください。「挿入」は Return キーを押さずにテキストを送信します。プログラムがすぐに反応する場合があります。";
 "Check the repository or pull request in the link." = "リンク先のリポジトリまたはプルリクエストを確認してください。";
 "Check the sign-in fields and try again." = "サインインの入力内容を確認して、もう一度お試しください。";
 "Check the value and try again." = "値を確認して再試行してください。";
+"Check this terminal before inserting." = "挿入する前にこのターミナルを確認してください。";
 "Checking model…" = "モデルを確認中…";
 "Checking out files" = "ファイルをチェックアウトしています";
 "Checking storage…" = "ストレージを確認中…";
@@ -227,7 +226,7 @@
 "Choose files totaling less than 100 MB." = "ファイルの合計を100 MB未満にしてください。";
 "Choose up to 20 files." = "ファイルは20個まで選択できます。";
 "Choose up to four shortcuts. Drag to reorder." = "ショートカットを最大4つ選択できます。ドラッグして並べ替えられます。";
-"Choose what to keep for each change. Apply updates only your draft." = "変更ごとに残す内容を選んでください。「適用」で更新されるのは下書きだけです。";
+"Choose what to keep. Save separately to update the server." = "残す内容を選んでください。サーバー上のファイルを更新するには、その後で保存してください。";
 "Claude config folder" = "Claude の設定フォルダー";
 "Clear" = "クリア";
 "Clear all previews" = "すべてのプレビューを削除";
@@ -359,6 +358,7 @@
 "Could not update threads (%lld)" = "スレッドを更新できませんでした（%lld 件）";
 "Could not upload %@." = "%@ をアップロードできませんでした。";
 "Couldn’t check for active agents." = "作業中のエージェントがいるか確認できませんでした。";
+"Couldn’t check the server file." = "サーバー上のファイルを確認できませんでした。";
 "Couldn’t complete this request" = "リクエストを完了できませんでした";
 "Couldn’t confirm rewind" = "巻き戻しを確認できませんでした";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "ローカルにコピーを保存できませんでした。エディタを閉じる前に、編集内容をコピーするか、『「ファイル」に保存』を選んでください。";
@@ -520,6 +520,7 @@
 "Expanded" = "展開";
 "Expected" = "期待した動作";
 "Expires %@" = "%@ に期限切れ";
+"Export" = "書き出す";
 "Export cancelled" = "書き出しをキャンセルしました";
 "External sites are blocked." = "外部サイトへの接続はブロックされています。";
 "Failed" = "失敗";
@@ -847,6 +848,8 @@
 "Offline" = "オフライン";
 "Offline delivery" = "オフライン配信";
 "Offline previews" = "オフラインプレビュー";
+"Offline. Showing the last copy." = "オフラインです。前回のコピーを表示しています。";
+"Offline. Reconnect to save on the server." = "オフラインです。サーバに保存するには再接続してください。";
 "OK" = "OK";
 "Oldest updated" = "更新日が古い順";
 "On" = "オン";
@@ -917,6 +920,7 @@
 "Preparing triage on %@…" = "%@ で問題の調査を準備中…";
 "Previous part" = "前のパート";
 "Previous Result" = "前の検索結果";
+"Previous thread" = "前のスレッド";
 "Processed tokens" = "処理済みトークン";
 "Product" = "プロダクト";
 "Progress" = "進捗";
@@ -963,6 +967,7 @@
 "Receiving objects" = "オブジェクトを受信しています";
 "Recent" = "最近使ったアプリ";
 "Recent deliveries" = "最近の配信";
+"Recent threads" = "最近のスレッド";
 "Recently updated" = "更新日が新しい順";
 "Reconnect" = "再接続";
 "Reconnect %@" = "%@ に再接続";
@@ -1068,6 +1073,7 @@
 "Return to draft" = "下書きに戻る";
 "Return to project folder" = "プロジェクトフォルダに戻る";
 "Review" = "要レビュー";
+"Review again" = "再確認";
 "Review approval" = "承認リクエストを確認";
 "Review comment" = "レビューコメント";
 "Review copies" = "バックアップを確認";
@@ -1115,11 +1121,14 @@
 "Save a Copy…" = "コピーを保存…";
 "Save all copies to Files" = "すべてのコピーを「ファイル」に保存";
 "Save Anyway" = "そのまま保存";
+"Save copies only" = "コピーのみ保存";
+"Save copies only in this checkout" = "このチェックアウトではコピーのみ保存";
+"Save Copy…" = "コピーを保存…";
 "Save current view" = "現在のビューを保存";
 "Save current view…" = "現在のビューを保存…";
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
 "Save draft" = "下書きを保存";
-"Save Draft as a Copy…" = "下書きのコピーを保存…";
+"Save draft as a copy…" = "下書きのコピーを保存…";
 "Save draft to Files" = "下書きを「ファイル」に保存";
 "Save earlier damaged backup %lld to Files" = "破損したファイルの以前のバックアップ %lld を「ファイル」に保存";
 "Save earlier text backup %lld to Files" = "以前のテキストのバックアップ %lld を「ファイル」に保存";
@@ -1132,6 +1141,7 @@
 "Save or share" = "保存または共有";
 "Save original HTML to Files" = "元の HTML を「ファイル」に保存";
 "Save plan to workspace" = "プランをワークスペースに保存";
+"Save result as a copy…" = "結果のコピーを保存…";
 "Save result to Files" = "結果を「ファイル」に保存";
 "Save to Files" = "「ファイル」に保存";
 "Save to workspace…" = "ワークスペースに保存…";
@@ -1275,6 +1285,7 @@
 "Start side chat" = "サイドチャットを開始";
 "Start with ~/ or enter an absolute path." = "~/ で始めるか、絶対パスを入力してください。";
 "Start worktrees from origin" = "origin からワークツリーを作成";
+"Started in %@" = "%@ で起動";
 "Starts With" = "前方一致";
 "Starts with" = "で始まる";
 "State" = "状態";
@@ -1312,6 +1323,7 @@
 "Switched to %@" = "%@ に切り替えました";
 "Switched to %@. The thread could not update. %@" = "%@ に切り替えましたが、スレッドを更新できませんでした。%@";
 "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切り替えると、以前のアカウントの T3 Connect 接続がこのデバイスから削除されます。直接接続がないマシンの下書き、ファイルの未保存の変更、バックアップは完全に削除されます。作業内容を残すには、「キャンセル」をタップして以前のアカウントでサインインし直してください。";
+"Syncing this chat…" = "このチャットを同期中…";
 "System" = "システム";
 "T3 Code (source only)" = "T3 Code（ソースコードのみ）";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code はサーバー全体でこのプロバイダーのセッション履歴とアカウント使用状況を読み取れます。一部のプロバイダーでは、サーバーが保存済みのログイン情報も使用します。";
@@ -1404,6 +1416,7 @@
 "These repositories kept their changes" = "次のリポジトリには変更が残っています";
 "Thinking" = "思考中";
 "This account cannot be changed." = "このアカウントは変更できません。";
+"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "このアプリでは、ここに新しいコピーのみ保存できます。ファイルを上書きするには、ファイル名のメニューで「コピーのみ保存」をオフにしてください。";
 "This app could not connect. Try Result or Static." = "このアプリは接続できませんでした。「結果」か「静的表示」をお試しください。";
 "This attachment is unavailable" = "添付ファイルを利用できません";
 "This can clear cached files for other tabs on the host." = "ホスト上の他のタブのキャッシュファイルも削除されることがあります。";
@@ -1450,6 +1463,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@ のモデル選択画面からアカウントを削除します。サーバー上のフォルダーとサインイン状態は維持されます。";
 "This removes the unfinished checkout on the host." = "ホスト上の未完了のチェックアウトを削除します。";
 "This save could overwrite changes made after the file check." = "保存すると、ファイルの確認後に加えられた変更を上書きする可能性があります。";
+"This server cannot verify the terminal process. Copy the command instead." = "このサーバーではターミナルのプロセスを確認できません。コマンドをコピーしてください。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "このサーバーではファイルをテキストとして開けません。下書きのコピーを残すには、『「ファイル」に保存』を選んでください。";
 "This server is no longer available to your account. Refresh the list and try again." = "このアカウントではこのサーバーを利用できません。リストを更新して再試行してください。";
 "This server is offline. Start T3 Code on the host and try again." = "このサーバーはオフラインです。ホストで T3 Code を起動して再試行してください。";
@@ -1463,6 +1477,7 @@
 "This task changed on another device." = "別のデバイスでタスクが変更されました。";
 "This task changed on another device. Reopen it before editing." = "別のデバイスでタスクが変更されました。開き直してから編集してください。";
 "This task was removed." = "このタスクは削除されました。";
+"This terminal started in another folder. Choose New Terminal." = "このターミナルは別のフォルダで起動しました。「新しいターミナル」を選んでください。";
 "This thread cannot move right now." = "このスレッドは今は移動できません。";
 "This thread is in another environment." = "このスレッドは別の環境にあります。";
 "This thread is no longer available." = "このスレッドは利用できなくなりました。";
@@ -1542,8 +1557,10 @@
 "Up to date" = "最新の状態です";
 "Update branch by merging" = "マージでブランチを更新";
 "Update branch by rebasing" = "リベースでブランチを更新";
+"Update Draft" = "下書きを更新";
 "Update queued message" = "キュー内のメッセージを更新";
 "Update saved view" = "保存済みビューを更新";
+"Updated from the server." = "サーバーの内容に更新しました。";
 "URL or localhost:port" = "URL または localhost:ポート";
 "Usage" = "使用量";
 "Usage access" = "使用状況へのアクセス";

@@ -117,7 +117,6 @@
 "Append" = "追加";
 "Append to draft" = "追加到草稿";
 "Append to the existing draft?" = "追加到现有草稿末尾？";
-"Apply" = "应用";
 "Approval closed" = "审批已结束";
 "Approval from %@" = "来自 %@ 的审批";
 "Approval request" = "审批请求";
@@ -185,7 +184,6 @@
 "Cancel the fresh session" = "取消新会话";
 "Cancel this run?" = "要取消此运行吗？";
 "Cancelled" = "已取消";
-"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "无法在此处插入。请检查终端，然后再次选择“插入到终端”。";
 "Category" = "分类";
 "Change account" = "切换账户";
 "Change what %@ shares with the agent?" = "更改 %@ 与智能体共享的内容？";
@@ -203,10 +201,11 @@
 "Check sign-in or pairing" = "检查登录或配对状态";
 "Check the latest limits." = "查看最新限额。";
 "Check the previous send before changing this draft." = "修改草稿前，请确认上一条消息是否已发送。";
-"Check the prompt. Insert sends text without Return." = "请检查命令提示符。“插入”只发送文本，不发送回车键。";
+"Check the prompt. Insert sends text without Return. A program can still act immediately." = "请检查命令提示符。“插入”只发送文本，不发送回车键。程序仍可能立即作出响应。";
 "Check the repository or pull request in the link." = "检查链接中的仓库或拉取请求。";
 "Check the sign-in fields and try again." = "请检查登录信息后重试。";
 "Check the value and try again." = "请检查该值并重试。";
+"Check this terminal before inserting." = "插入前请检查此终端。";
 "Checking model…" = "正在检查模型…";
 "Checking out files" = "正在检出文件";
 "Checking storage…" = "正在检查存储空间…";
@@ -227,7 +226,7 @@
 "Choose files totaling less than 100 MB." = "所选文件总大小须小于 100 MB。";
 "Choose up to 20 files." = "最多可选择 20 个文件。";
 "Choose up to four shortcuts. Drag to reorder." = "最多选择四个快捷操作。拖动可调整顺序。";
-"Choose what to keep for each change. Apply updates only your draft." = "逐项选择要保留的内容。点按“应用”只会更新草稿。";
+"Choose what to keep. Save separately to update the server." = "选择要保留的内容。要更新服务器上的文件，请在此之后保存。";
 "Claude config folder" = "Claude 配置文件夹";
 "Clear" = "清除";
 "Clear all previews" = "清除所有预览";
@@ -359,6 +358,7 @@
 "Could not update threads (%lld)" = "无法更新会话（%lld）";
 "Could not upload %@." = "无法上传 %@。";
 "Couldn’t check for active agents." = "无法确认是否有正在工作的智能体。";
+"Couldn’t check the server file." = "无法检查服务器上的文件。";
 "Couldn’t complete this request" = "无法完成请求";
 "Couldn’t confirm rewind" = "无法确认回退";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "无法在本机保存副本。离开前，请复制你的修改或选择「保存到“文件”」。";
@@ -520,6 +520,7 @@
 "Expanded" = "展开";
 "Expected" = "预期行为";
 "Expires %@" = "%@ 到期";
+"Export" = "导出";
 "Export cancelled" = "已取消导出";
 "External sites are blocked." = "已阻止访问外部网站。";
 "Failed" = "失败";
@@ -847,6 +848,8 @@
 "Offline" = "离线";
 "Offline delivery" = "离线投递";
 "Offline previews" = "离线预览";
+"Offline. Showing the last copy." = "已离线。当前显示上次的副本。";
+"Offline. Reconnect to save on the server." = "已离线。请重新连接以保存到服务器。";
 "OK" = "确定";
 "Oldest updated" = "按更新时间从早到晚";
 "On" = "开启";
@@ -917,6 +920,7 @@
 "Preparing triage on %@…" = "正在 %@ 上准备问题诊断…";
 "Previous part" = "上一段";
 "Previous Result" = "上一个结果";
+"Previous thread" = "上一个会话";
 "Processed tokens" = "已处理的 token";
 "Product" = "产品";
 "Progress" = "进度";
@@ -963,6 +967,7 @@
 "Receiving objects" = "正在接收对象";
 "Recent" = "最近任务";
 "Recent deliveries" = "最近投递";
+"Recent threads" = "最近的会话";
 "Recently updated" = "按更新时间从晚到早";
 "Reconnect" = "重新连接";
 "Reconnect %@" = "重新连接到 %@";
@@ -1068,6 +1073,7 @@
 "Return to draft" = "返回草稿";
 "Return to project folder" = "返回项目文件夹";
 "Review" = "待审查";
+"Review again" = "重新检查";
 "Review approval" = "审核批准请求";
 "Review comment" = "审查评论";
 "Review copies" = "查看副本";
@@ -1115,11 +1121,14 @@
 "Save a Copy…" = "保存副本…";
 "Save all copies to Files" = "将所有副本保存到“文件”";
 "Save Anyway" = "仍然保存";
+"Save copies only" = "仅保存副本";
+"Save copies only in this checkout" = "在此工作副本中只另存为新文件";
+"Save Copy…" = "保存副本…";
 "Save current view" = "保存当前视图";
 "Save current view…" = "保存当前视图…";
 "Save damaged file to Files" = "将损坏的文件保存到“文件”";
 "Save draft" = "保存草稿";
-"Save Draft as a Copy…" = "保存草稿副本…";
+"Save draft as a copy…" = "保存草稿副本…";
 "Save draft to Files" = "将草稿保存到“文件”";
 "Save earlier damaged backup %lld to Files" = "将损坏文件的较早备份 %lld 保存到“文件”";
 "Save earlier text backup %lld to Files" = "将较早的文本备份 %lld 保存到“文件”";
@@ -1132,6 +1141,7 @@
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
+"Save result as a copy…" = "保存结果副本…";
 "Save result to Files" = "将结果保存到“文件”";
 "Save to Files" = "保存到“文件”";
 "Save to workspace…" = "保存到工作区…";
@@ -1275,6 +1285,7 @@
 "Start side chat" = "发起侧聊";
 "Start with ~/ or enter an absolute path." = "请以 ~/ 开头或输入绝对路径。";
 "Start worktrees from origin" = "从 origin 创建工作树";
+"Started in %@" = "启动目录为 %@";
 "Starts With" = "开头为";
 "Starts with" = "开头为";
 "State" = "状态";
@@ -1312,6 +1323,7 @@
 "Switched to %@" = "已切换到 %@";
 "Switched to %@. The thread could not update. %@" = "已切换到 %@，但无法更新会话。%@";
 "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "切换后，此设备将移除上一个账户的 T3 Connect 连接。没有直连的机器所对应的草稿、未保存的文件更改和恢复副本将被永久删除。如需保留工作内容，请轻点“取消”，然后重新登录上一个账户。";
+"Syncing this chat…" = "正在同步此会话…";
 "System" = "跟随系统";
 "T3 Code (source only)" = "T3 Code（仅源代码）";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code 可以读取整个服务器上此提供商的会话历史和账户用量。部分提供商还要求服务器使用已保存的登录信息。";
@@ -1404,6 +1416,7 @@
 "These repositories kept their changes" = "以下仓库保留了更改";
 "Thinking" = "正在思考";
 "This account cannot be changed." = "无法更改此账户。";
+"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "此 App 在这里仅可另存新副本。要覆盖文件，请在文件名菜单中关闭“仅保存副本”。";
 "This app could not connect. Try Result or Static." = "此应用无法连接。请尝试切换到“结果”或“静态”。";
 "This attachment is unavailable" = "附件不可用";
 "This can clear cached files for other tabs on the host." = "这也可能清除主机上其他标签页的缓存文件。";
@@ -1450,6 +1463,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "此操作会从 %@ 的模型选择器中移除该账户。服务器上会保留该文件夹及其登录状态。";
 "This removes the unfinished checkout on the host." = "这会删除主机上未完成的工作副本。";
 "This save could overwrite changes made after the file check." = "现在保存可能会覆盖上次检查文件后所做的更改。";
+"This server cannot verify the terminal process. Copy the command instead." = "此服务器无法验证终端进程。请复制命令。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "此服务器无法以文本形式打开该文件。请选择「保存到“文件”」以保留草稿副本。";
 "This server is no longer available to your account. Refresh the list and try again." = "你的账号已无法访问此服务器。请刷新列表后重试。";
 "This server is offline. Start T3 Code on the host and try again." = "此服务器已离线。请在主机上启动 T3 Code 后重试。";
@@ -1463,6 +1477,7 @@
 "This task changed on another device." = "此任务已在其他设备上更改。";
 "This task changed on another device. Reopen it before editing." = "此任务已在其他设备上更改。请重新打开后再编辑。";
 "This task was removed." = "此任务已移除。";
+"This terminal started in another folder. Choose New Terminal." = "此终端在其他文件夹中启动。请选择“新建终端”。";
 "This thread cannot move right now." = "此会话目前无法迁移。";
 "This thread is in another environment." = "此会话位于其他环境。";
 "This thread is no longer available." = "这个会话已不可用。";
@@ -1542,8 +1557,10 @@
 "Up to date" = "已是最新版本";
 "Update branch by merging" = "通过合并更新分支";
 "Update branch by rebasing" = "通过变基更新分支";
+"Update Draft" = "更新草稿";
 "Update queued message" = "更新排队消息";
 "Update saved view" = "更新已保存视图";
+"Updated from the server." = "已从服务器更新文件。";
 "URL or localhost:port" = "网址或 localhost:端口";
 "Usage" = "用量";
 "Usage access" = "用量访问";

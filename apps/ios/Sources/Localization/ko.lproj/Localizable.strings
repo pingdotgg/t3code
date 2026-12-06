@@ -117,7 +117,6 @@
 "Append" = "끝에 추가";
 "Append to draft" = "초안 끝에 추가";
 "Append to the existing draft?" = "기존 초안 끝에 추가할까요?";
-"Apply" = "적용";
 "Approval closed" = "승인 종료";
 "Approval from %@" = "%@의 승인 요청";
 "Approval request" = "승인 요청";
@@ -185,7 +184,6 @@
 "Cancel the fresh session" = "새 세션 취소";
 "Cancel this run?" = "이 실행을 취소할까요?";
 "Cancelled" = "취소됨";
-"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "여기에는 삽입할 수 없습니다. 터미널을 확인한 후 ‘터미널에 삽입’을 다시 선택하세요.";
 "Category" = "범주";
 "Change account" = "계정 전환";
 "Change what %@ shares with the agent?" = "%@ 서버가 에이전트와 공유하는 정보를 변경할까요?";
@@ -203,10 +201,11 @@
 "Check sign-in or pairing" = "로그인 또는 페어링 확인";
 "Check the latest limits." = "최신 한도를 확인하세요.";
 "Check the previous send before changing this draft." = "초안을 변경하기 전에 이전 메시지가 전송되었는지 확인하세요.";
-"Check the prompt. Insert sends text without Return." = "명령 프롬프트를 확인하세요. ‘삽입’은 Return 키를 누르지 않고 텍스트를 보냅니다.";
+"Check the prompt. Insert sends text without Return. A program can still act immediately." = "명령 프롬프트를 확인하세요. ‘삽입’은 Return 키를 누르지 않고 텍스트를 보냅니다. 프로그램이 즉시 반응할 수 있습니다.";
 "Check the repository or pull request in the link." = "링크의 저장소나 풀 리퀘스트를 확인하세요.";
 "Check the sign-in fields and try again." = "로그인 정보를 확인하고 다시 시도하세요.";
 "Check the value and try again." = "값을 확인하고 다시 시도하세요.";
+"Check this terminal before inserting." = "삽입하기 전에 이 터미널을 확인하세요.";
 "Checking model…" = "모델 확인 중…";
 "Checking out files" = "파일 체크아웃 중";
 "Checking storage…" = "저장 공간 확인 중…";
@@ -227,7 +226,7 @@
 "Choose files totaling less than 100 MB." = "파일의 총 크기가 100MB 미만이어야 합니다.";
 "Choose up to 20 files." = "파일을 최대 20개까지 선택하세요.";
 "Choose up to four shortcuts. Drag to reorder." = "바로 가기를 최대 4개까지 선택하세요. 드래그하여 순서를 바꿀 수 있습니다.";
-"Choose what to keep for each change. Apply updates only your draft." = "변경 사항마다 유지할 내용을 선택하세요. ‘적용’을 탭하면 초안만 바뀝니다.";
+"Choose what to keep. Save separately to update the server." = "유지할 내용을 선택하세요. 서버 파일을 업데이트하려면 그다음에 저장하세요.";
 "Claude config folder" = "Claude 설정 폴더";
 "Clear" = "지우기";
 "Clear all previews" = "모든 미리 보기 삭제";
@@ -359,6 +358,7 @@
 "Could not update threads (%lld)" = "스레드를 업데이트하지 못했습니다(%lld개)";
 "Could not upload %@." = "%@을(를) 업로드할 수 없습니다.";
 "Couldn’t check for active agents." = "작업 중인 에이전트가 있는지 확인하지 못했습니다.";
+"Couldn’t check the server file." = "서버 파일을 확인하지 못했습니다.";
 "Couldn’t complete this request" = "요청을 완료할 수 없습니다";
 "Couldn’t confirm rewind" = "되돌리기를 확인할 수 없습니다";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "기기에 사본을 저장할 수 없습니다. 나가기 전에 수정 내용을 복사하거나 ‘파일 앱에 저장’을 선택하세요.";
@@ -520,6 +520,7 @@
 "Expanded" = "펼침";
 "Expected" = "기대한 동작";
 "Expires %@" = "%@에 만료";
+"Export" = "내보내기";
 "Export cancelled" = "내보내기를 취소했습니다";
 "External sites are blocked." = "외부 사이트 접속이 차단되어 있습니다.";
 "Failed" = "실패";
@@ -847,6 +848,8 @@
 "Offline" = "오프라인";
 "Offline delivery" = "오프라인 전송";
 "Offline previews" = "오프라인 미리 보기";
+"Offline. Showing the last copy." = "오프라인입니다. 마지막 사본을 표시합니다.";
+"Offline. Reconnect to save on the server." = "오프라인입니다. 서버에 저장하려면 다시 연결하세요.";
 "OK" = "확인";
 "Oldest updated" = "업데이트가 오래된 순";
 "On" = "켜짐";
@@ -917,6 +920,7 @@
 "Preparing triage on %@…" = "%@에서 문제 진단 준비 중…";
 "Previous part" = "이전 구간";
 "Previous Result" = "이전 검색 결과";
+"Previous thread" = "이전 스레드";
 "Processed tokens" = "처리된 토큰";
 "Product" = "제품";
 "Progress" = "진행 상황";
@@ -963,6 +967,7 @@
 "Receiving objects" = "개체 받는 중";
 "Recent" = "최근 앱";
 "Recent deliveries" = "최근 전송";
+"Recent threads" = "최근 스레드";
 "Recently updated" = "최근 업데이트순";
 "Reconnect" = "다시 연결";
 "Reconnect %@" = "%@에 다시 연결";
@@ -1068,6 +1073,7 @@
 "Return to draft" = "초안으로 돌아가기";
 "Return to project folder" = "프로젝트 폴더로 돌아가기";
 "Review" = "검토 필요";
+"Review again" = "다시 확인";
 "Review approval" = "승인 요청 검토";
 "Review comment" = "검토 댓글";
 "Review copies" = "사본 확인";
@@ -1115,11 +1121,14 @@
 "Save a Copy…" = "사본 저장…";
 "Save all copies to Files" = "모든 사본을 파일 앱에 저장";
 "Save Anyway" = "그래도 저장";
+"Save copies only" = "사본만 저장";
+"Save copies only in this checkout" = "이 체크아웃에서는 사본만 저장";
+"Save Copy…" = "사본 저장…";
 "Save current view" = "현재 보기 저장";
 "Save current view…" = "현재 보기 저장…";
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
 "Save draft" = "초안 저장";
-"Save Draft as a Copy…" = "초안 사본 저장…";
+"Save draft as a copy…" = "초안 사본 저장…";
 "Save draft to Files" = "초안을 파일 앱에 저장";
 "Save earlier damaged backup %lld to Files" = "손상된 파일의 이전 백업 %lld번을 파일 앱에 저장";
 "Save earlier text backup %lld to Files" = "이전 텍스트 백업 %lld번을 파일 앱에 저장";
@@ -1132,6 +1141,7 @@
 "Save or share" = "저장 또는 공유";
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
+"Save result as a copy…" = "결과 사본 저장…";
 "Save result to Files" = "결과를 파일 앱에 저장";
 "Save to Files" = "파일 앱에 저장";
 "Save to workspace…" = "작업 영역에 저장…";
@@ -1275,6 +1285,7 @@
 "Start side chat" = "사이드 채팅 시작";
 "Start with ~/ or enter an absolute path." = "~/로 시작하거나 절대 경로를 입력하세요.";
 "Start worktrees from origin" = "origin에서 작업 트리 시작";
+"Started in %@" = "%@ 폴더에서 시작함";
 "Starts With" = "시작 부분 일치";
 "Starts with" = "다음으로 시작";
 "State" = "상태";
@@ -1312,6 +1323,7 @@
 "Switched to %@" = "%@로 전환했습니다";
 "Switched to %@. The thread could not update. %@" = "%@로 전환했지만 스레드를 업데이트하지 못했습니다. %@";
 "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "계정을 전환하면 이 기기에서 이전 계정의 T3 Connect 연결이 삭제됩니다. 직접 연결이 없는 기기의 초안, 저장하지 않은 파일 변경 사항, 복구용 사본은 영구적으로 삭제됩니다. 작업 내용을 유지하려면 ‘취소’를 탭하고 이전 계정으로 다시 로그인하세요.";
+"Syncing this chat…" = "이 채팅 동기화 중…";
 "System" = "시스템";
 "T3 Code (source only)" = "T3 Code(소스 코드만 해당)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code가 서버 전체에서 이 제공업체의 세션 기록과 계정 사용량을 읽을 수 있습니다. 일부 제공업체는 서버가 저장된 로그인 정보도 사용하도록 요구합니다.";
@@ -1404,6 +1416,7 @@
 "These repositories kept their changes" = "다음 저장소의 변경 사항은 유지되었습니다";
 "Thinking" = "생각 중";
 "This account cannot be changed." = "이 계정은 변경할 수 없습니다.";
+"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "여기에서는 앱으로 새 사본만 저장할 수 있습니다. 파일을 덮어쓰려면 파일 이름 메뉴에서 ‘사본만 저장’을 끄세요.";
 "This app could not connect. Try Result or Static." = "앱에서 연결하지 못했습니다. ‘결과’ 또는 ‘정적’을 선택해 보세요.";
 "This attachment is unavailable" = "첨부 파일을 사용할 수 없습니다";
 "This can clear cached files for other tabs on the host." = "호스트의 다른 탭에 캐시된 파일도 삭제될 수 있습니다.";
@@ -1450,6 +1463,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@의 모델 선택 목록에서 계정을 제거합니다. 서버의 폴더와 로그인 상태는 유지됩니다.";
 "This removes the unfinished checkout on the host." = "호스트에서 완료되지 않은 체크아웃을 삭제합니다.";
 "This save could overwrite changes made after the file check." = "지금 저장하면 파일을 확인한 후에 변경된 내용을 덮어쓸 수 있습니다.";
+"This server cannot verify the terminal process. Copy the command instead." = "이 서버에서는 터미널 프로세스를 확인할 수 없습니다. 명령을 복사하세요.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "이 서버에서는 파일을 텍스트로 열 수 없습니다. 초안의 사본을 보관하려면 ‘파일 앱에 저장’을 선택하세요.";
 "This server is no longer available to your account. Refresh the list and try again." = "이 계정에서 더 이상 이 서버를 사용할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.";
 "This server is offline. Start T3 Code on the host and try again." = "서버가 오프라인입니다. 호스트에서 T3 Code를 시작한 후 다시 시도하세요.";
@@ -1463,6 +1477,7 @@
 "This task changed on another device." = "다른 기기에서 이 작업이 변경되었습니다.";
 "This task changed on another device. Reopen it before editing." = "다른 기기에서 이 작업이 변경되었습니다. 다시 연 후 편집하세요.";
 "This task was removed." = "이 작업은 삭제되었습니다.";
+"This terminal started in another folder. Choose New Terminal." = "이 터미널은 다른 폴더에서 시작되었습니다. ‘새 터미널’을 선택하세요.";
 "This thread cannot move right now." = "지금은 이 스레드를 이동할 수 없습니다.";
 "This thread is in another environment." = "이 스레드는 다른 환경에 있습니다.";
 "This thread is no longer available." = "이 스레드를 더 이상 사용할 수 없습니다.";
@@ -1542,8 +1557,10 @@
 "Up to date" = "최신 상태";
 "Update branch by merging" = "병합으로 브랜치 업데이트";
 "Update branch by rebasing" = "리베이스로 브랜치 업데이트";
+"Update Draft" = "초안 업데이트";
 "Update queued message" = "대기열 메시지 업데이트";
 "Update saved view" = "저장된 보기 업데이트";
+"Updated from the server." = "서버의 내용으로 업데이트했습니다.";
 "URL or localhost:port" = "URL 또는 localhost:포트";
 "Usage" = "사용량";
 "Usage access" = "사용량 접근";

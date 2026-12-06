@@ -59,6 +59,7 @@ private actor TimelineSearchIndex {
         var target: String?
         for item in items {
             guard !Task.isCancelled else { return ([], nil) }
+            if item.isInterruptRequest { continue }
             if let entryID, target == nil, item.id == entryID || item.raw["messageId"].string == entryID { target = item.id }
             guard !item.text.isEmpty else { continue }
             let text: String

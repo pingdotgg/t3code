@@ -404,10 +404,14 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             }
             let first = select("one")
             let editor = UIViewController()
-            workspace.showTool(.files) { editor }
-            await layout(workspace)
+            workspace.showTool(.files) { UIViewController() }
             let tools = try XCTUnwrap(first.threadTools)
+            tools.pushViewController(editor, animated: false)
+            await layout(workspace)
+            workspace.showTool(.files) { UIViewController() }
             _ = select("two")
+            workspace.showTool(.changes) { UIViewController() }
+            _ = select("three")
             await layout(workspace)
             XCTAssertNil(editor.viewIfLoaded?.window)
             XCTAssertNil(tools.activeSource)

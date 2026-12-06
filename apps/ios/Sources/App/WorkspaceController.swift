@@ -62,13 +62,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var inspector: WorkspaceColumn? { columns?.inspector }
     var hasInspector: Bool { inspector != nil }
     private weak var parkedTool: ThreadTools?
-    // Keep one previous tool stack per machine, without retaining the transcript or its composer.
-    private var recentTools: (project: String, tools: ThreadTools, reopen: Bool)?
+    // Keep a few editors and their Undo history without retaining whole conversations.
+    private var recentTools: [(project: String, tools: ThreadTools)] = []
 
     var retainedTools: [ThreadTools] {
-        var tools = openChats.compactMap(\.threadTools)
-        if let recentTools { tools.append(recentTools.tools) }
-        return tools
+        openChats.compactMap(\.threadTools) + recentTools.map(\.tools)
     }
     var hiddenTool: WorkspaceAction? {
         if let columns { return columns.hiddenTool }
@@ -315,7 +313,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             switch action {
             case .archive(let archive):
                 try await commands.setArchived(threadID: thread.id, archived: archive)
-                if archive, self?.recentTools?.tools.context?.thread == thread.id { self?.recentTools = nil }
+                if archive { self?.recentTools.removeAll { $0.tools.context?.thread == thread.id } }
                 if archive, self?.chat?.threadID == thread.id { self?.showPlaceholder(); self?.recordSelection(nil) }
             case .pin(let value): try await self?.pin(thread, pinned: value)
             case .settle(let value): try await commands.setSettled(thread, settled: value)
@@ -404,8 +402,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         cancelOpening()
         guard let project = project(thread.projectId) else { reportFailure(WorkspaceError.unavailable); return nil }
         let existing = openChats.first { $0.threadID == thread.id }
-        let target = existing ?? ChatController(workspace: self, project: project, thread: thread)
-        showChat(target, linked: linked)
+        let directory = thread.worktreePath ?? project.workspaceRoot
+        if let existing, existing.project.id == project.id, existing.cwd.utf8.elementsEqual(directory.utf8),
+           existing.thread?.archivedAt == thread.archivedAt {
+            showChat(existing, linked: linked)
+            return existing
+        }
+        // A linked page can miss a checkout change while off screen. Replace it instead of keeping two owners.
+        let target = ChatController(workspace: self, project: project, thread: thread)
+        showChat(target, linked: linked && existing == nil)
         return target
     }
 
@@ -417,13 +422,20 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if let text { next.insert(text) }
     }
 
-    private func rememberTools() {
-        guard let chat, let id = chat.threadID, let tools = chat.threadTools, tools.context?.thread == id else { return }
-        recentTools = (chat.project.id, tools, inspector === tools || parkedTool === tools)
-        chat.threadTools = nil
-        chat.git = nil
+    private func rememberTools(_ page: ChatController, detached: Bool = true) {
+        guard let tools = page.threadTools else { return }
+        if page === chat {
+            tools.reopenOnReturn = inspector === tools || parkedTool === tools
+            parkedTool = nil
+        }
+        // A draft can still be waiting for its first send. Leave it attached until it has a thread ID.
+        guard detached, !stopped, let thread = page.thread, thread.archivedAt == nil, tools.context?.thread == thread.id else { return }
+        recentTools.removeAll { $0.tools.context?.thread == thread.id }
+        recentTools.insert((page.project.id, tools), at: 0)
+        if recentTools.count > 3 { recentTools.removeLast() }
+        page.threadTools = nil
+        page.git = nil
         tools.source = nil
-        parkedTool = nil
     }
 
     func showChat(_ controller: ChatController, linked: Bool) {
@@ -435,8 +447,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             revealChat()
             return
         }
-        let previous = recentTools
-        if !linked, chat !== controller { rememberTools() }
+        let previous = recentTools.firstIndex { $0.tools.context?.thread == controller.threadID }
+            .map { recentTools.remove(at: $0) }
+        // Linked pages below the destination stay on UIKit's Back stack and keep their own tools.
+        var removing = !linked
+        for page in openChats {
+            if page === controller { removing = true; continue }
+            if let id = controller.threadID, page.threadID == id { continue }
+            rememberTools(page, detached: removing)
+        }
         closeInspector()
         let visible = chat?.viewIfLoaded?.window != nil
         if linked, chat != nil {
@@ -450,24 +469,28 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         showing(controller)
         if !linked || !visible { revealChat() }
-        guard let previous, let thread = controller.thread, let context = previous.tools.context,
-              context.thread == thread.id else { return }
-        if recentTools?.tools === previous.tools { recentTools = nil }
         // showing() refreshes the project root. Check it before reattaching an editor or terminal.
-        guard chat === controller, controller.threadTools == nil, thread.archivedAt == nil,
-              previous.project == controller.project.id, controller.project.raw["archivedAt"] == .null,
-              context.directory.utf8.elementsEqual(controller.cwd.utf8) else { return }
-        previous.tools.source = controller
-        controller.threadTools = previous.tools
-        controller.git = previous.tools.git
-        controller.git?.isRunning = thread.isRunning
-        guard previous.reopen else { return }
-        if canShowInspector, !linked {
-            presentInspector(previous.tools)
-        } else {
-            parkedTool = previous.tools
-            controller.viewIfLoaded?.setNeedsLayout()
+        if let previous, let thread = controller.thread, chat === controller, controller.threadTools == nil,
+           previous.tools.source == nil, previous.tools.viewIfLoaded?.window == nil, thread.archivedAt == nil,
+           previous.project == thread.projectId, previous.project == controller.project.id,
+           controller.project.raw["archivedAt"] == .null,
+           previous.tools.context == .init(thread: thread.id, directory: controller.cwd) {
+            previous.tools.source = controller
+            controller.threadTools = previous.tools
+            controller.git = previous.tools.git
+            controller.git?.isRunning = thread.isRunning
+            parkReturningTools(controller)
         }
+        if canShowInspector, !linked, let parkedTool, parkedTool.source === controller {
+            presentInspector(parkedTool)
+        }
+    }
+
+    private func parkReturningTools(_ controller: ChatController) {
+        guard let tools = controller.threadTools, tools.reopenOnReturn else { return }
+        tools.reopenOnReturn = false
+        parkedTool = tools
+        controller.viewIfLoaded?.setNeedsLayout()
     }
 
     // A collapsed split can reparent the chat while the detail stack is offscreen.
@@ -477,17 +500,20 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         controller.setConnectionMessage(connectionMessage)
         selectedChat = controller
         closeInspector()
+        parkReturningTools(controller)
         recordSelection(controller.threadID)
     }
 
     func selectCreated(_ id: String, from controller: ChatController) {
-        guard chat === controller else { return }
-        recordSelection(id)
+        controller.threadTools?.promote(from: controller)
+        if chat === controller { recordSelection(id) }
+        else if !openChats.contains(controller) { rememberTools(controller) }
     }
 
     private func recordSelection(_ id: String?) {
         guard !stopped else { return }
         sidebar.select(threadID: id, draft: id == nil ? chat : nil)
+        sessions?.recordSelection(in: self)
         sessions?.changed(self)
         if let id, let thread = chat?.thread, thread.id == id {
             HomeShortcuts.update(environment: environment, thread: thread)
@@ -522,7 +548,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             guard let self, let controller, chat === controller, columns == nil, isCollapsed,
                   controller.viewIfLoaded?.window == nil, primaryNavigation.viewIfLoaded?.window != nil else { return }
             saveReadingPosition()
-            rememberTools()
+            rememberTools(controller)
             showPlaceholder()
             recordSelection(nil)
         }
@@ -536,13 +562,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func showTool(_ action: WorkspaceAction, from source: ChatController? = nil, replacing: Bool = false,
-                  preserveStack: Bool = false, make: () -> UIViewController) {
+                  make: () -> UIViewController) {
         guard let source = source ?? chat, source === chat else { return }
         let nav = source.threadTools ?? ThreadTools(workspace: self)
         source.threadTools = nav
         nav.source = source
-        nav.select(action, context: .init(thread: source.threadID, directory: source.cwd),
-                   replacing: replacing, preserveStack: preserveStack, make: make)
+        nav.select(action, context: .init(thread: source.threadID, directory: source.cwd), replacing: replacing, make: make)
         presentInspector(nav)
     }
 
@@ -678,9 +703,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         else { sessions?.changed(self) }
                         if let target = pendingThread { openThread(target) }
                         if projectsChanged {
-                            if let recentTools, project(recentTools.project)?.raw["archivedAt"] != .null {
-                                self.recentTools = nil
-                            }
+                            recentTools.removeAll { project($0.project)?.raw["archivedAt"] != .null }
                             chat?.updateProject()
                         }
                         restoreIfNeeded()
@@ -753,7 +776,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        recentTools = nil
+        recentTools.removeAll()
         parkedTool = nil
         for page in openChats where page.threadTools !== inspector && page.threadTools?.viewIfLoaded?.window == nil {
             page.threadTools = nil
@@ -794,7 +817,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
-        recentTools = nil
+        recentTools.removeAll()
         sidebar.stop()
         if let child = presentedViewController as? WorkspaceController, child.sessions == nil { child.stop() }
         cancelOpening()
@@ -811,6 +834,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard presentedViewController == nil else { return nil }
         var keys = [UIKeyCommand(title: String(localized: "Command palette"), action: #selector(shortcutPalette),
                                  input: "k", modifierFlags: .command)]
+        if let previousThreadKey { keys.append(previousThreadKey) }
         if parentMachine != nil {
             keys.append(UIKeyCommand(title: String(localized: "Close"), action: #selector(closeVisit),
                                      input: "w", modifierFlags: .command))

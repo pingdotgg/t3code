@@ -117,7 +117,6 @@
 "Append" = "Anhängen";
 "Append to draft" = "An Entwurf anhängen";
 "Append to the existing draft?" = "An den vorhandenen Entwurf anhängen?";
-"Apply" = "Anwenden";
 "Approval closed" = "Freigabe abgeschlossen";
 "Approval from %@" = "Genehmigung von %@";
 "Approval request" = "Freigabeanfrage";
@@ -185,7 +184,6 @@
 "Cancel the fresh session" = "Neue Sitzung abbrechen";
 "Cancel this run?" = "Diese Ausführung abbrechen?";
 "Cancelled" = "Abgebrochen";
-"Cannot insert here. Check the terminal and choose Insert in Terminal again." = "Hier ist kein Einfügen möglich. Prüfe das Terminal und wähle erneut „Im Terminal einfügen“.";
 "Category" = "Kategorie";
 "Change account" = "Konto wechseln";
 "Change what %@ shares with the agent?" = "Ändern, was %@ mit dem Agenten teilt?";
@@ -203,10 +201,11 @@
 "Check sign-in or pairing" = "Anmeldung oder Kopplung prüfen";
 "Check the latest limits." = "Aktuelle Limits prüfen.";
 "Check the previous send before changing this draft." = "Prüfe vor dem Bearbeiten dieses Entwurfs, ob die letzte Nachricht gesendet wurde.";
-"Check the prompt. Insert sends text without Return." = "Prüfe die Eingabeaufforderung. „Einfügen“ sendet den Text, ohne die Eingabetaste zu drücken.";
+"Check the prompt. Insert sends text without Return. A program can still act immediately." = "Prüfe die Eingabeaufforderung. „Einfügen“ sendet den Text, ohne die Eingabetaste zu drücken. Ein Programm kann sofort darauf reagieren.";
 "Check the repository or pull request in the link." = "Prüfe das Repository oder den Pull Request im Link.";
 "Check the sign-in fields and try again." = "Prüfe die Anmeldedaten und versuche es erneut.";
 "Check the value and try again." = "Prüfe den Wert und versuche es erneut.";
+"Check this terminal before inserting." = "Prüfe dieses Terminal vor dem Einfügen.";
 "Checking model…" = "Modell wird geprüft…";
 "Checking out files" = "Dateien werden ausgecheckt";
 "Checking storage…" = "Speicher wird geprüft…";
@@ -227,7 +226,7 @@
 "Choose files totaling less than 100 MB." = "Wähle Dateien mit zusammen weniger als 100 MB.";
 "Choose up to 20 files." = "Wähle bis zu 20 Dateien.";
 "Choose up to four shortcuts. Drag to reorder." = "Wähle bis zu vier Schnellzugriffe. Ziehe sie in die gewünschte Reihenfolge.";
-"Choose what to keep for each change. Apply updates only your draft." = "Wähle für jede Änderung, was du behalten möchtest. „Anwenden“ ändert nur deinen Entwurf.";
+"Choose what to keep. Save separately to update the server." = "Wähle aus, was du behalten möchtest. Speichere danach, um die Datei auf dem Server zu aktualisieren.";
 "Claude config folder" = "Claude-Konfigurationsordner";
 "Clear" = "Löschen";
 "Clear all previews" = "Alle Vorschauen löschen";
@@ -359,6 +358,7 @@
 "Could not update threads (%lld)" = "Threads konnten nicht aktualisiert werden (%lld)";
 "Could not upload %@." = "%@ konnte nicht hochgeladen werden.";
 "Couldn’t check for active agents." = "Es konnte nicht geprüft werden, ob Agenten aktiv sind.";
+"Couldn’t check the server file." = "Die Datei auf dem Server konnte nicht geprüft werden.";
 "Couldn’t complete this request" = "Anfrage konnte nicht abgeschlossen werden";
 "Couldn’t confirm rewind" = "Zurücksetzen nicht bestätigt";
 "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Es konnte keine lokale Kopie gespeichert werden. Kopiere deine Änderungen oder wähle »In „Dateien“ sichern«, bevor du den Editor schließt.";
@@ -520,6 +520,7 @@
 "Expanded" = "Ausgeklappt";
 "Expected" = "Erwartet";
 "Expires %@" = "Läuft am %@ ab";
+"Export" = "Exportieren";
 "Export cancelled" = "Export abgebrochen";
 "External sites are blocked." = "Externe Websites sind gesperrt.";
 "Failed" = "Fehlgeschlagen";
@@ -847,6 +848,8 @@
 "Offline" = "Offline";
 "Offline delivery" = "Offline-Zustellung";
 "Offline previews" = "Offline-Vorschauen";
+"Offline. Showing the last copy." = "Offline. Die letzte Kopie wird angezeigt.";
+"Offline. Reconnect to save on the server." = "Offline. Stelle die Verbindung wieder her, um auf dem Server zu speichern.";
 "OK" = "OK";
 "Oldest updated" = "Am längsten nicht aktualisiert";
 "On" = "An";
@@ -917,6 +920,7 @@
 "Preparing triage on %@…" = "Diagnose auf %@ wird vorbereitet…";
 "Previous part" = "Vorheriger Teil";
 "Previous Result" = "Vorheriger Treffer";
+"Previous thread" = "Vorheriger Thread";
 "Processed tokens" = "Verarbeitete Tokens";
 "Product" = "Produkt";
 "Progress" = "Fortschritt";
@@ -963,6 +967,7 @@
 "Receiving objects" = "Objekte werden empfangen";
 "Recent" = "Letzte Apps";
 "Recent deliveries" = "Letzte Zustellungen";
+"Recent threads" = "Zuletzt geöffnete Threads";
 "Recently updated" = "Kürzlich aktualisiert";
 "Reconnect" = "Erneut verbinden";
 "Reconnect %@" = "Erneut mit %@ verbinden";
@@ -1068,6 +1073,7 @@
 "Return to draft" = "Zurück zum Entwurf";
 "Return to project folder" = "Zurück zum Projektordner";
 "Review" = "Prüfen";
+"Review again" = "Erneut prüfen";
 "Review approval" = "Anfrage prüfen";
 "Review comment" = "Review-Kommentar";
 "Review copies" = "Kopien prüfen";
@@ -1115,11 +1121,14 @@
 "Save a Copy…" = "Kopie speichern…";
 "Save all copies to Files" = "Alle Kopien in „Dateien“ sichern";
 "Save Anyway" = "Trotzdem speichern";
+"Save copies only" = "Nur Kopien speichern";
+"Save copies only in this checkout" = "In diesem Checkout nur Kopien speichern";
+"Save Copy…" = "Kopie speichern…";
 "Save current view" = "Aktuelle Ansicht speichern";
 "Save current view…" = "Aktuelle Ansicht speichern…";
 "Save damaged file to Files" = "Beschädigte Datei in „Dateien“ sichern";
 "Save draft" = "Entwurf speichern";
-"Save Draft as a Copy…" = "Kopie des Entwurfs speichern…";
+"Save draft as a copy…" = "Kopie des Entwurfs speichern…";
 "Save draft to Files" = "Entwurf in „Dateien“ sichern";
 "Save earlier damaged backup %lld to Files" = "Früheres Backup %lld der beschädigten Datei in „Dateien“ sichern";
 "Save earlier text backup %lld to Files" = "Früheres Text-Backup %lld in „Dateien“ sichern";
@@ -1132,6 +1141,7 @@
 "Save or share" = "Speichern oder teilen";
 "Save original HTML to Files" = "Original-HTML in „Dateien“ sichern";
 "Save plan to workspace" = "Plan im Arbeitsbereich speichern";
+"Save result as a copy…" = "Kopie des Ergebnisses speichern…";
 "Save result to Files" = "Ergebnis in „Dateien“ sichern";
 "Save to Files" = "In „Dateien“ sichern";
 "Save to workspace…" = "Im Arbeitsbereich speichern…";
@@ -1275,6 +1285,7 @@
 "Start side chat" = "Nebenchat starten";
 "Start with ~/ or enter an absolute path." = "Beginne mit ~/ oder gib einen absoluten Pfad ein.";
 "Start worktrees from origin" = "Worktrees von origin aus erstellen";
+"Started in %@" = "Gestartet in %@";
 "Starts With" = "Beginnt mit";
 "Starts with" = "Beginnt mit";
 "State" = "Status";
@@ -1312,6 +1323,7 @@
 "Switched to %@" = "Gewechselt zu %@";
 "Switched to %@. The thread could not update. %@" = "Zu %@ gewechselt. Der Thread konnte nicht aktualisiert werden. %@";
 "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts, unsaved file edits and recovery copies. Cancel to sign in again and keep your work." = "Beim Wechsel werden die T3 Connect-Verbindungen des bisherigen Kontos von diesem Gerät entfernt. Bei Rechnern ohne direkte Verbindung werden Entwürfe, nicht gespeicherte Dateiänderungen und Sicherungskopien endgültig gelöscht. Um deine Arbeit zu behalten, tippe auf „Abbrechen“ und melde dich erneut mit dem bisherigen Konto an.";
+"Syncing this chat…" = "Chat wird synchronisiert…";
 "System" = "System";
 "T3 Code (source only)" = "T3 Code (nur Quellcode)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code kann den Sitzungsverlauf und die Kontonutzung dieses Anbieters auf dem gesamten Server lesen. Bei einigen Anbietern muss der Server auch die gespeicherte Anmeldung verwenden.";
@@ -1404,6 +1416,7 @@
 "These repositories kept their changes" = "Diese Repositorys behielten ihre Änderungen";
 "Thinking" = "Denkt nach";
 "This account cannot be changed." = "Dieses Konto kann nicht geändert werden.";
+"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Diese App kann hier nur neue Kopien speichern. Deaktiviere „Nur Kopien speichern“ im Dateinamenmenü, um Dateien zu ersetzen.";
 "This app could not connect. Try Result or Static." = "Die App konnte keine Verbindung herstellen. Wähle „Ergebnis“ oder „Statisch“.";
 "This attachment is unavailable" = "Der Anhang ist nicht verfügbar";
 "This can clear cached files for other tabs on the host." = "Dabei können auch zwischengespeicherte Dateien anderer Tabs auf dem Host gelöscht werden.";
@@ -1450,6 +1463,7 @@
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Das Konto wird aus der Modellauswahl auf %@ entfernt. Der Ordner und die Anmeldung bleiben auf dem Server erhalten.";
 "This removes the unfinished checkout on the host." = "Der unvollständige Checkout auf dem Host wird gelöscht.";
 "This save could overwrite changes made after the file check." = "Beim Speichern können Änderungen seit der letzten Dateiprüfung überschrieben werden.";
+"This server cannot verify the terminal process. Copy the command instead." = "Dieser Server kann den Terminalprozess nicht prüfen. Kopiere den Befehl.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Dieser Server kann die Datei nicht als Text öffnen. Wähle »In „Dateien“ sichern«, um eine Kopie deines Entwurfs zu behalten.";
 "This server is no longer available to your account. Refresh the list and try again." = "Dein Konto hat keinen Zugriff mehr auf diesen Server. Aktualisiere die Liste und versuche es erneut.";
 "This server is offline. Start T3 Code on the host and try again." = "Dieser Server ist offline. Starte T3 Code auf dem Host und versuche es erneut.";
@@ -1463,6 +1477,7 @@
 "This task changed on another device." = "Diese Aufgabe wurde auf einem anderen Gerät geändert.";
 "This task changed on another device. Reopen it before editing." = "Diese Aufgabe wurde auf einem anderen Gerät geändert. Öffne sie vor dem Bearbeiten erneut.";
 "This task was removed." = "Diese Aufgabe wurde entfernt.";
+"This terminal started in another folder. Choose New Terminal." = "Dieses Terminal wurde in einem anderen Ordner gestartet. Wähle „Neues Terminal“.";
 "This thread cannot move right now." = "Dieser Thread kann derzeit nicht verschoben werden.";
 "This thread is in another environment." = "Dieser Thread befindet sich in einer anderen Umgebung.";
 "This thread is no longer available." = "Dieser Thread ist nicht mehr verfügbar.";
@@ -1542,8 +1557,10 @@
 "Up to date" = "Auf dem neuesten Stand";
 "Update branch by merging" = "Branch per Merge aktualisieren";
 "Update branch by rebasing" = "Branch per Rebase aktualisieren";
+"Update Draft" = "Entwurf aktualisieren";
 "Update queued message" = "Nachricht in der Warteschlange aktualisieren";
 "Update saved view" = "Gespeicherte Ansicht aktualisieren";
+"Updated from the server." = "Vom Server aktualisiert.";
 "URL or localhost:port" = "URL oder localhost:Port";
 "Usage" = "Nutzung";
 "Usage access" = "Nutzungszugriff";

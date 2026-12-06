@@ -9,11 +9,17 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private var saved: [WorkspaceAction: [UIViewController]] = [:]
     var activeTool: WorkspaceAction? { parent is ToolPane ? selected : nil }
     private(set) var selected: WorkspaceAction?
+    private(set) var availableTools: [WorkspaceAction] = []
     private(set) var context: Context?
     private(set) var isVisible = false
+    var reopenOnReturn = false
 
     var git: GitViewController? {
-        (selected == .changes ? viewControllers : saved[.changes])?.first as? GitViewController
+        stack(.changes).first as? GitViewController
+    }
+
+    var isReviewingCommand: Bool {
+        (stack(.terminal).first as? TerminalViewController)?.isReviewingCommand == true
     }
 
     // A returning thread can attach these tools to a new chat controller.
@@ -26,6 +32,10 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     struct Context: Equatable {
         let thread: String?
         let directory: String
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.thread == rhs.thread && lhs.directory.utf8.elementsEqual(rhs.directory.utf8)
+        }
     }
 
     init(workspace: WorkspaceController) {
@@ -55,17 +65,21 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
-    func select(_ action: WorkspaceAction, context: Context, replacing: Bool, preserveStack: Bool = false,
-                make: () -> UIViewController) {
+    func promote(from draft: ChatController) {
+        guard source === draft, let thread = draft.thread, thread.projectId == draft.project.id,
+              context == Context(thread: nil, directory: draft.cwd) else { return }
+        context = Context(thread: thread.id, directory: draft.cwd)
+        git?.promote(to: thread)
+        updateButtons()
+    }
+
+    func select(_ action: WorkspaceAction, context: Context, replacing: Bool, make: () -> UIViewController) {
         if self.context != context {
             saved.removeAll()
             selected = nil
             self.context = context
         }
-        if selected == action && !replacing {
-            if !preserveStack, viewIfLoaded?.window != nil { popToRootViewController(animated: true) }
-            return
-        }
+        if selected == action && !replacing { return }
         if let selected, selected != action {
             (topViewController as? SourceFileViewController)?.rememberEditorFocus()
             saved[selected] = viewControllers
@@ -89,8 +103,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         selected = action
         source?.viewIfLoaded?.setNeedsLayout()
         if let root = next.first { configureNavigation(root) }
-        updateButtons()
         setViewControllers(next, animated: false)
+        updateButtons()
     }
 
     private func stack(_ action: WorkspaceAction) -> [UIViewController] {
@@ -154,7 +168,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         for action in Self.tools {
             guard let editor = stack(action).compactMap({ $0 as? SourceFileViewController })
                 .first(where: { $0.resumeIfEditing(path: path, cwd: chat.cwd) }) else { continue }
-            workspace.showTool(action, from: chat, preserveStack: true) { editor }
+            workspace.showTool(action, from: chat) { editor }
             return takeEditor(editor, from: self, action: action, replacingReader: false)
         }
         return false
@@ -167,8 +181,12 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateCloseButton()
+    }
+
+    func updateCloseButton() {
         guard let file = topViewController, file is SourceFileViewController || file is FileComparisonViewController,
-              let window = view.window, let close = file.navigationItem.leftBarButtonItem,
+              let window = viewIfLoaded?.window, let close = file.navigationItem.leftBarButtonItem,
               close.accessibilityIdentifier == "tools.close" else { return }
         // Keep Close in the filename menu when Back already takes a slot.
         let narrow = view.bounds.width < 560 || window.traitCollection.horizontalSizeClass == .compact
@@ -179,24 +197,42 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     func updateButtons() {
         guard let pane = parent as? ToolPane else { return }
         let available = workspace?.availableActions(for: source) ?? []
-        let actions = Self.tools.filter { available.contains($0) || $0 == selected }
+        let next = Self.tools.filter { available.contains($0) }
+        if next != availableTools {
+            availableTools = next
+            topViewController?.viewIfLoaded?.setNeedsLayout()
+        }
+        let actions = Self.tools.filter { availableTools.contains($0) || $0 == selected }
         pane.showSwitcher(actions, selected: selected) { [weak self] action in self?.run(action) }
+        (topViewController as? TerminalViewController)?.refreshReview()
+    }
+
+    private static func keyboardButton(_ name: String, _ image: UIImage?, _ id: String) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
+        config.image = image
+        let button = UIButton(configuration: config)
+        button.tintColor = .label
+        button.accessibilityIdentifier = id
+        button.accessibilityLabel = name
+        button.largeContentTitle = name
+        button.showsLargeContentViewer = true
+        return button
+    }
+
+    static func keyboardShortcut(_ tool: WorkspaceAction, prefix: String, page: @escaping () -> UIViewController?) -> UIButton {
+        let label = tool.label
+        let button = keyboardButton(label.title, .workspaceIcon(label.symbol), prefix + "." + tool.rawValue)
+        button.addAction(UIAction { _ in
+            guard let page = page(), page.viewIfLoaded?.window != nil, let tools = page.navigationController as? ThreadTools,
+                  tools.topViewController === page, let chat = tools.activeSource else { return }
+            chat.workspace?.runTool(tool, from: chat)
+        }, for: .primaryActionTriggered)
+        return button
     }
 
     static func keyboardButtons(_ prefix: String, page: @escaping () -> UIViewController?) -> (tools: UIButton, thread: UIButton) {
-        func button(_ name: String, _ image: UIImage?, _ id: String) -> UIButton {
-            var config = UIButton.Configuration.plain()
-            config.contentInsets = .zero
-            config.image = image
-            let button = UIButton(configuration: config)
-            button.tintColor = .label
-            button.accessibilityIdentifier = prefix + "." + id
-            button.accessibilityLabel = name
-            button.largeContentTitle = name
-            button.showsLargeContentViewer = true
-            return button
-        }
-        let tools = button(String(localized: "Tools"), UIImage(systemName: "square.grid.2x2"), "tools")
+        let tools = keyboardButton(String(localized: "Tools"), UIImage(systemName: "square.grid.2x2"), prefix + ".tools")
         tools.showsMenuAsPrimaryAction = true
         tools.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in
             guard let page = page(), let chat = (page.navigationController as? ThreadTools)?.activeSource else {
@@ -205,7 +241,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
             }
             done([menu(for: chat, from: page)])
         }])
-        let thread = button(String(localized: "Thread"), UIImage(named: "t3-message-square"), "thread")
+        let thread = keyboardButton(String(localized: "Thread"), UIImage(named: "t3-message-square"), prefix + ".thread")
         thread.addAction(UIAction { _ in showThread(from: page()) }, for: .primaryActionTriggered)
         return (tools, thread)
     }
@@ -228,7 +264,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         let current = chat.threadTools?.activeTool ?? chat.workspace?.hiddenTool
         let available = chat.workspace?.availableActions(for: chat) ?? []
         var actions: [UIAction] = []
-        if let page {
+        if let page, (page.navigationController?.parent as? ToolPane)?.showsThread == true {
             actions.append(UIAction(title: String(localized: "Thread"), image: UIImage(named: "t3-message-square")) {
                 [weak page] _ in showThread(from: page)
             })
@@ -239,7 +275,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
                                     state: tool == current ? .on : .off) { [weak chat] _ in
                 guard let chat, let workspace = chat.workspace, workspace.chat === chat,
                       chat.cwd.utf8.elementsEqual(directory.utf8) else { return }
-                // Selecting the current tool must not pop an editor back to the file list.
                 if workspace.hiddenTool == tool { workspace.resumeTool() }
                 else if chat.threadTools?.activeTool != tool { workspace.runTool(tool, from: chat) }
             })

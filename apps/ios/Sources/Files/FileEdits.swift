@@ -6,6 +6,33 @@ actor FileEdits {
     static let maximumBytes = 1024 * 1024
     static let shared = FileEdits(root: URL.applicationSupportDirectory.appending(path: "FileEdits"))
     static let didChange = Notification.Name("FileEdits.didChange")
+    static let protectionChanged = Notification.Name("FileEdits.protectionChanged")
+
+    struct OriginalProtected: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu.")
+        }
+    }
+
+    // The same checkout can appear in several conversations on one machine.
+    static func copiesOnly(environment: String, cwd: String) -> Bool {
+        UserDefaults.standard.stringArray(forKey: "copyOnly/" + digest(environment))?.contains(digest(cwd)) == true
+    }
+
+    static func checkWrite(_ payload: JSON, environment: String) throws {
+        guard let cwd = payload["cwd"].string else { throw WorkspaceError.unavailable }
+        guard copiesOnly(environment: environment, cwd: cwd) else { return }
+        guard payload["create"]["contents"].string != nil, payload.object?["contents"] == nil,
+              payload.object?["repair"] == nil else { throw OriginalProtected() }
+    }
+
+    @MainActor static func setCopiesOnly(_ enabled: Bool, environment: String, cwd: String) {
+        let key = "copyOnly/" + digest(environment)
+        var folders = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        if enabled { folders.insert(digest(cwd)) } else { folders.remove(digest(cwd)) }
+        UserDefaults.standard.set(Array(folders), forKey: key)
+        NotificationCenter.default.post(name: protectionChanged, object: nil)
+    }
 
     struct BackupLimitReached: Error {}
 
@@ -358,6 +385,7 @@ actor FileEdits {
 
     func remove(environment: String) async throws {
         let machine = Self.digest(environment)
+        UserDefaults.standard.removeObject(forKey: "copyOnly/" + machine)
         // An editor can outlive its account while a write is in flight.
         removed[machine] = .now
         prepared.remove(machine)

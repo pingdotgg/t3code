@@ -5,15 +5,21 @@ final class SourceKeys: UIScrollView {
     private let resume: UIButton
     private let tools: UIButton
     private let thread: UIButton
+    private let shortcuts: [(WorkspaceAction, UIButton)]
     private let undo = UIButton()
     private let redo = UIButton()
+    private let indent = UIButton()
     private let brackets = UIButton()
     private var pairs: [UIButton] = []
     let bottom: NSLayoutConstraint
 
     init(editor: InlineSourceTextView, container: UIView) {
         self.editor = editor
-        (tools, thread) = ThreadTools.keyboardButtons("file") { [weak editor] in editor?.file }
+        let page = { [weak editor] in editor?.file }
+        (tools, thread) = ThreadTools.keyboardButtons("file", page: page)
+        shortcuts = [WorkspaceAction.terminal, .changes].map {
+            ($0, ThreadTools.keyboardShortcut($0, prefix: "file", page: page))
+        }
         var config = UIButton.Configuration.plain()
         config.imagePadding = 8
         resume = UIButton(configuration: config, primaryAction: editor.showKeyboard)
@@ -58,17 +64,22 @@ final class SourceKeys: UIScrollView {
         }
         row.addArrangedSubview(tools)
         row.addArrangedSubview(thread)
+        for (_, button) in shortcuts { row.addArrangedSubview(button) }
         symbol(nil, "arrow.uturn.backward", button: undo) { $0.file?.undoEdit() }
         symbol(nil, "arrow.uturn.forward", button: redo) { $0.file?.redoEdit() }
         undo.accessibilityIdentifier = "file.undo"
         redo.accessibilityIdentifier = "file.redo"
-        symbol(String(localized: "Indent"), "increase.indent") { $0.indentSelection() }
+        let indentAction = action { $0.indentSelection() }
+        indentAction.title = String(localized: "Indent")
+        indentAction.image = UIImage(systemName: "increase.indent")
+        key(indent, indentAction.title, image: indentAction.image)
+        indent.addAction(indentAction, for: .primaryActionTriggered)
         let choices = [(String(localized: "Parentheses"), "(", ")"),
                        (String(localized: "Square brackets"), "[", "]"),
                        (String(localized: "Braces"), "{", "}")]
-        let names = ListFormatter.localizedString(byJoining: choices.map { $0.0 })
+        let names = ListFormatter.localizedString(byJoining: [indentAction.title] + choices.map { $0.0 })
         key(brackets, names, image: UIImage(systemName: "curlybraces"))
-        var menu: [UIAction] = []
+        var menu = [indentAction]
         for (label, open, close) in choices {
             let wrap = action { $0.wrapSelection(open, close) }
             wrap.title = "\(open)\(close)  \(label)"
@@ -119,13 +130,20 @@ final class SourceKeys: UIScrollView {
     }
 
     private func fitKeys(width: CGFloat, file: SourceFileViewController?) {
-        let showTools = (file?.navigationController as? ThreadTools)?.source != nil
+        let nav = file?.navigationController as? ThreadTools
+        let showTools = nav?.activeSource != nil
         let showThread = file?.threadPane != nil
-        // Keep Undo and Thread within reach even when the row has to scroll.
-        // Redo also lives in the filename menu.
-        let available = Int(width / 44) - 5 - (showTools ? 1 : 0) - (showThread ? 1 : 0)
-        let grouped = available <= pairs.count
-        let hideRedo = available < 2
+        // Reserve Undo, the edit menu, both arrows and Hide. Indent is also
+        // in the edit menu and Redo is always in the filename menu.
+        var free = Int(width / 44) - 5 - (showTools ? 1 : 0) - (showThread ? 1 : 0)
+        for (tool, button) in shortcuts {
+            let show = free > 0 && showTools && nav?.availableTools.contains(tool) == true
+            if button.isHidden == show { button.isHidden = !show }
+            if show { free -= 1 }
+        }
+        let grouped = free < pairs.count + 1
+        let hideRedo = free < 1
+        if indent.isHidden != (free < 2) { indent.isHidden = free < 2 }
         if tools.isHidden == showTools { tools.isHidden = !showTools }
         if thread.isHidden == showThread { thread.isHidden = !showThread }
         if redo.isHidden != hideRedo { redo.isHidden = hideRedo }

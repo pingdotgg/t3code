@@ -9,6 +9,7 @@ final class WorkspaceSessions {
     private(set) var saved: [SavedEnvironment] = []
     private(set) var machines: [WorkspaceController] = []
     private(set) weak var active: WorkspaceController?
+    private(set) var recentThreads: [MachineInbox.ID] = []
     private var inbox: MachinesViewController?
     private var singleMachine: Bool
     var configure: ((WorkspaceController) -> Void)?
@@ -98,6 +99,7 @@ final class WorkspaceSessions {
             configure?(controller)
             return controller
         }
+        recentThreads.removeAll { machine($0.machine) == nil }
         for machine in machines {
             machine.start()
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
@@ -112,10 +114,25 @@ final class WorkspaceSessions {
         active = nil
         for machine in machines { machine.stop() }
         machines.removeAll()
+        recentThreads.removeAll()
+    }
+
+    func recordSelection(in workspace: WorkspaceController) {
+        // Each machine restores its own chat, even when another machine is on screen.
+        guard active?.visibleWorkspace === workspace, machine(workspace.environment.id) === workspace,
+              let thread = workspace.chat?.threadID else { return }
+        let id = MachineInbox.ID(machine: workspace.environment.id, thread: thread)
+        guard recentThreads.first != id else { return }
+        recentThreads.removeAll { $0 == id }
+        recentThreads.insert(id, at: 0)
+        if recentThreads.count > 8 { recentThreads.removeLast() }
     }
 
     func display(_ controller: WorkspaceController?) {
-        if active !== controller { active?.setInbox(nil) }
+        if active !== controller {
+            if let active { recordSelection(in: active.visibleWorkspace) }
+            active?.setInbox(nil)
+        }
         active = controller
         defaults.set(controller?.environment.id, forKey: "activeEnvironment")
         updateInbox()

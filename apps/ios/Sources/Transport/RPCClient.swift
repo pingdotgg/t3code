@@ -119,6 +119,8 @@ actor RPCClient {
         -> (Int, AsyncThrowingStream<RPCRequest.Delivery, Error>)
     {
         try Task.checkCancellation()
+        // A confirmation or local backup can outlive a change to the checkout setting.
+        if method == "projects.writeFile" { try FileEdits.checkWrite(payload, environment: environmentID) }
         guard status != .closed else { throw CancellationError() }
         nextID += 1
         let id = nextID

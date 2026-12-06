@@ -38,6 +38,8 @@ struct ComposerDraft: Codable, Equatable {
     var text = ""
     var attachments: [ComposerAttachment] = []
     var choice: ChatSelection?
+    // A send can finish before the chat reports its new model, even across a relaunch.
+    var choiceSubmitted: Bool?
     var modelHint: DraftModel?
     var freshContext: Bool?
     var edit: QueuedEdit?

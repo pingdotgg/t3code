@@ -1,18 +1,20 @@
 import UIKit
 
 final class TerminalCommandReview: UIStackView, UITextViewDelegate {
-    weak var chat: ChatController?
-    let socket: Int
-    private(set) weak var writer: TerminalWriter?
+    private weak var chat: ChatController?
+    private var socket: Int
+    private weak var writer: TerminalWriter?
     let field = UITextView()
     let cancel = UIButton(configuration: .plain())
+    let newTerminal = UIButton(configuration: .plain())
+    let reviewAgain = UIButton(configuration: .plain())
     let insert = UIButton(configuration: .plain())
     private let target = UILabel()
     private let hint = UILabel()
-    private var changed = false
+    private var ready = false
 
-    var line: String? {
-        guard !changed, writer != nil, field.markedTextRange == nil, TerminalInput.canInsert(field.text) else { return nil }
+    private var line: String? {
+        guard field.markedTextRange == nil, TerminalInput.canInsert(field.text) else { return nil }
         return field.text
     }
 
@@ -54,9 +56,17 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         addArrangedSubview(hint)
 
         cancel.configuration?.title = String(localized: "Cancel")
+        newTerminal.configuration?.title = String(localized: "New Terminal")
+        newTerminal.accessibilityIdentifier = "terminal.new"
+        reviewAgain.configuration?.title = String(localized: "Review again")
+        reviewAgain.accessibilityIdentifier = "terminal.reviewAgain"
         insert.configuration?.title = String(localized: "Insert")
         insert.accessibilityIdentifier = "terminal.insert"
-        let actions = UIStackView(arrangedSubviews: [cancel, UIView(), insert])
+        for button in [cancel, newTerminal, reviewAgain, insert] {
+            button.configuration?.contentInsets = .init(top: 4, leading: 8, bottom: 4, trailing: 8)
+            button.configuration?.titleLineBreakMode = .byWordWrapping
+        }
+        let actions = UIStackView(arrangedSubviews: [cancel, newTerminal, UIView(), reviewAgain, insert])
         actions.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         addArrangedSubview(actions)
         update()
@@ -66,28 +76,62 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
 
     func textViewDidChange(_ textView: UITextView) { update() }
 
-    func attach(_ writer: TerminalWriter, tab: TerminalTab, machine: String) {
-        guard !changed, self.writer == nil else { return }
-        self.writer = writer
-        target.text = visibleApprovalText("\(machine) · \(tab.id)\n\(tab.cwd)")
+    func wait(machine: String, folder: String, noticeVisible: Bool) {
+        target.text = visibleApprovalText("\(machine)\n\(folder)")
+        ready = false
+        if hint.isHidden != noticeVisible { hint.isHidden = noticeVisible }
+        hint.textColor = .secondaryLabel
+        hint.text = String(localized: "Connecting…")
         update()
     }
 
+    func show(machine: String, tab: TerminalTab, chat: ChatController, writer: TerminalWriter, problem: String?) {
+        let folder = String(localized: "Started in \(tab.cwd)")
+        target.text = visibleApprovalText("\(machine) · \(tab.id)\n\(folder)")
+        ready = problem == nil
+        if hint.isHidden { hint.isHidden = false }
+        if let problem {
+            hint.textColor = .systemOrange
+            hint.text = problem
+        } else if self.chat === chat, socket == writer.subscription.socketID, self.writer == nil || self.writer === writer {
+            self.writer = writer
+        } else {
+            invalidate()
+            return
+        }
+        update()
+    }
+
+    func reviewed(_ writer: TerminalWriter, in chat: ChatController) {
+        guard ready else { return }
+        self.chat = chat
+        socket = writer.subscription.socketID
+        self.writer = writer
+        update()
+    }
+
+    func approvedLine(for writer: TerminalWriter, in chat: ChatController) -> String? {
+        guard ready, self.chat === chat, self.writer === writer, socket == writer.subscription.socketID else { return nil }
+        return line
+    }
+
     func invalidate() {
-        changed = true
+        chat = nil
+        writer = nil
         update()
     }
 
     private func update() {
-        insert.isEnabled = line != nil
+        let needsReview = ready && chat == nil
+        if reviewAgain.isHidden == needsReview { reviewAgain.isHidden = !needsReview }
+        if insert.isHidden != needsReview { insert.isHidden = needsReview }
+        insert.isEnabled = ready && writer != nil && chat != nil && line != nil
+        guard ready else { return }
         hint.textColor = .secondaryLabel
-        if changed {
-            hint.textColor = .systemOrange
-            hint.text = String(localized: "Cannot insert here. Check the terminal and choose Insert in Terminal again.")
-        } else if writer == nil {
-            hint.text = String(localized: "Connecting…")
+        if needsReview {
+            hint.text = String(localized: "Check this terminal before inserting.")
         } else if insert.isEnabled {
-            hint.text = String(localized: "Check the prompt. Insert sends text without Return.")
+            hint.text = String(localized: "Check the prompt. Insert sends text without Return. A program can still act immediately.")
         } else {
             hint.textColor = .systemOrange
             hint.text = String(localized: "Use one line of visible text.")

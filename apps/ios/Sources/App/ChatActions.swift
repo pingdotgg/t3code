@@ -47,11 +47,12 @@ extension ChatController {
         while responder != nil && !(responder is TimelineViewController) { responder = responder?.next }
         guard let timeline = responder as? TimelineViewController, let chat = timeline.parent as? ChatController,
               chat.timeline === timeline, let socket = chat.terminalSocket,
-              (chat.threadTools?.topViewController as? TerminalViewController)?.isReviewingCommand != true
+              chat.threadTools?.isReviewingCommand != true
         else { return nil }
         let directory = chat.cwd
         let thread = chat.threadID
-        return UIAction(title: String(localized: "Insert in Terminal…"), subtitle: "\(chat.machineName) · \(directory)",
+        let checkout = directory.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? directory
+        return UIAction(title: String(localized: "Insert in Terminal…"), subtitle: visibleApprovalText("\(chat.machineName) · \(checkout)"),
                         image: UIImage(named: "t3-terminal")) { [weak chat] _ in
             guard let chat, chat.threadID == thread, chat.terminalSocket == socket,
                   chat.cwd.utf8.elementsEqual(directory.utf8) else { return }
@@ -63,6 +64,7 @@ extension ChatController {
     func actions() -> [UIMenuElement] {
         guard let workspace else { return [] }
         var items = tools()
+        if let recent = workspace.recentThreadsMenu() { items.insert(recent, at: 0) }
         let reading = workspace.menuActions([.find, .messages], from: self)
         if !reading.isEmpty { items.append(UIMenu(options: .displayInline, children: reading)) }
         let common = UIMenu(options: .displayInline, children: [workspace.paletteAction(from: self)])
@@ -182,7 +184,7 @@ extension ChatController {
     }
 
     func changes(workingTree: Bool = false) {
-        workspace?.showTool(.changes, from: self, preserveStack: workingTree) {
+        workspace?.showTool(.changes, from: self) {
             let controller = GitViewController(rpc: rpc, environment: environment, cwd: cwd,
                                                threadID: threadID, checkpoints: detail?.checkpoints ?? [], project: project)
             controller.isRunning = thread?.isRunning == true

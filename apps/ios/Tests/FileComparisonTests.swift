@@ -70,7 +70,7 @@ final class FileComparisonTests: XCTestCase {
         let reconnecting = String(localized: "Reconnecting…")
         let retry = WorkspaceDocument.saveFailure(RPCError(reconnecting), attemptedWrite: true)
         XCTAssertFalse(retry.contains(reconnecting))
-        XCTAssertEqual(WorkspaceDocument.saveFailure(RPCError(reconnecting), attemptedWrite: false), retry)
+        XCTAssertNotEqual(WorkspaceDocument.saveFailure(RPCError(reconnecting), attemptedWrite: false), retry)
         let certificate = RPCError("Check the certificate")
         XCTAssertTrue(WorkspaceDocument.saveFailure(certificate, attemptedWrite: true).contains(certificate.message))
         let denied = RPCError("Permission denied", detail: ["_tag": "ProjectWriteFileError"])

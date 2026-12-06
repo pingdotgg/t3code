@@ -145,6 +145,9 @@ final class ChatController: UIViewController {
         actionButton.title = String(localized: "Thread actions")
         actionButton.accessibilityLabel = actionButton.title
         actionButton.accessibilityIdentifier = "thread.actions"
+        showList.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.workspace?.recentThreadsMenu()?.children ?? [])
+        }])
         filesButton.accessibilityLabel = String(localized: "Files")
         filesButton.accessibilityIdentifier = "thread.files"
         filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
@@ -509,7 +512,7 @@ final class ChatController: UIViewController {
                 refreshComposer()
                 try composer.validateLaunch(submission.selection)
             }
-            attempt = try composer.beginSend(message, threadID: threadID, workspace: target)
+            attempt = try composer.beginSend(message, threadID: threadID, workspace: target, selection: submission.selection)
             if let thread {
                 try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
                     attachments: uploads, delivery: submission.delivery, freshContext: message.freshContext, messageID: attempt.messageID)
@@ -599,7 +602,7 @@ final class ChatController: UIViewController {
         detail = next
         thread = next.thread
         let subscriptionChanged = old?.subscription != next.subscription
-        if old?.isCached != next.isCached { updateBanner() }
+        if subscriptionChanged || old?.isCached != next.isCached { updateBanner() }
         let runningChanged = old?.thread.isRunning != next.thread.isRunning
         if subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
@@ -679,8 +682,6 @@ final class ChatController: UIViewController {
         let status: String?
         if let bannerMessage {
             status = finding ? bannerMessage : nil
-        } else if detail != nil, activeSubscription == nil {
-            status = String(localized: "Loading thread…")
         } else if !prompts.isHidden {
             status = String(localized: "Needs attention")
         } else {
@@ -738,8 +739,15 @@ final class ChatController: UIViewController {
         refreshComposer()
     }
 
+    private var syncingThread: Bool {
+        streamError == nil && connectionMessage == nil && thread != nil &&
+            workspace?.shellReady == true && activeSubscription == nil
+    }
+
     private var bannerMessage: String? {
-        streamError ?? connectionMessage ?? (showingCache ? String(localized: "Showing saved messages") : nil)
+        if let error = streamError ?? connectionMessage { return error }
+        if syncingThread { return String(localized: "Syncing this chat…") }
+        return showingCache ? String(localized: "Showing saved messages") : nil
     }
 
     private func updateBanner() {
@@ -750,14 +758,17 @@ final class ChatController: UIViewController {
         banner.isHidden = message == nil
         updateHeading()
         guard let message else { return }
+        let syncing = syncingThread
         var config = UIButton.Configuration.plain()
         config.title = message
-        config.image = UIImage(systemName: "arrow.clockwise")
+        config.image = UIImage(systemName: syncing ? "hourglass" : "arrow.clockwise")
         config.imagePadding = 8
         config.titleLineBreakMode = .byTruncatingTail
-        config.baseForegroundColor = .systemOrange
+        config.baseForegroundColor = syncing ? .label : .systemOrange
         banner.configuration = config
-        banner.accessibilityHint = String(localized: "Retry connection")
+        banner.isUserInteractionEnabled = !syncing
+        banner.accessibilityTraits = syncing ? .staticText : .button
+        banner.accessibilityHint = syncing ? nil : String(localized: "Retry connection")
     }
 
     func refreshComposer() {
@@ -769,8 +780,15 @@ final class ChatController: UIViewController {
         composer.view.isHidden = !canCompose
         let catalog = workspace?.catalog?.forProject(project)
         goal.catalog = catalog
-        let choice = catalog?.selection(modelSelection: thread?.modelSelection,
-                                        runtimeMode: thread?.runtimeMode, interactionMode: thread?.interactionMode)
+        // Saved previews omit the model. Only new chats inherit the project default.
+        let choice: ChatSelection?
+        if let thread {
+            choice = thread.modelSelection.flatMap {
+                catalog?.selection(modelSelection: $0, runtimeMode: thread.runtimeMode, interactionMode: thread.interactionMode)
+            }
+        } else {
+            choice = catalog?.defaultSelection
+        }
         composer.threadID = threadID
         updateDirectory()
         composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
