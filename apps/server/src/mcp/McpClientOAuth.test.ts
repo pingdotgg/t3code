@@ -474,5 +474,24 @@ it.effect("offers a sign-in only where one can start, without a client to regist
       status === "signedOut" && Exit.isFailure(started),
       "status reports a sign-in to offer, but starting it fails for want of a client",
     );
+    assert.strictEqual(status, "noSignIn");
+    // A client ID makes the sign-in startable, so it is offered again.
+    const withClient: ResolvedMcpServer = {
+      name: server.name,
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [{ name: "Authorization", value: "Bearer saved", sensitive: true }],
+        oauth: { clientId: "registered-by-hand" },
+      },
+    };
+    assert.strictEqual(yield* oauth.status(withClient), "signedOut");
+    assert.isTrue(Exit.isSuccess(yield* Effect.exit(oauth.start(withClient))));
+    // Without the header a sign-in is the only way in, and starting it says what is missing.
+    const headerless: ResolvedMcpServer = {
+      name: server.name,
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(headerless), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
