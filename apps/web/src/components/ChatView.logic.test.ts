@@ -10,6 +10,7 @@ import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
+  snapshotComposerSend,
 } from "./ChatView.logic";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
@@ -853,5 +854,26 @@ describe("resolveThreadErrorBanner", () => {
     },
   ])("$name", ({ input, expected }) => {
     expect(resolveThreadErrorBanner(input)).toEqual(expected);
+  });
+});
+
+describe("snapshotComposerSend", () => {
+  const contents = (prompt: string) => ({
+    prompt,
+    images: [],
+    files: [],
+    terminalContexts: [],
+    sendableTerminalContexts: [],
+    previewAnnotations: [],
+    reviewComments: [],
+    threadContexts: [],
+    environmentContexts: [],
+    replyTo: null,
+  });
+
+  it("keeps the first line's indentation of a multi-line message", () => {
+    const fragment = '    if ready:\n        print("go")';
+    expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
+    expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
   });
 });

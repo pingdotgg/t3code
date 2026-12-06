@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
+import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
 import { fetch } from "expo/fetch";
 import { useGT } from "gt-react-native";
@@ -119,6 +119,21 @@ export function PullRequestMedia(props: {
         <FilePreviewModal source={image} onRequestClose={() => setImage(null)} />
       </>
     );
+  const videoMime =
+    videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ?? "video/mp4";
+  const videoActionsSource = {
+    reference: mediaUrlReference(props.url),
+    name,
+    mimeType: videoMime,
+    ...media.source,
+  };
+  const videoPreviewSource: VideoPreviewSource = {
+    type: "media",
+    ...media.source,
+    name,
+    mimeType: videoMime,
+    actionsSource: videoActionsSource,
+  };
   return (
     <View style={props.compact ? { width: 176 } : undefined}>
       {props.compact ? (
@@ -126,17 +141,9 @@ export function PullRequestMedia(props: {
           name={name}
           sourceIdentifier={props.url}
           thumbnailSource={visible ? media.uri : null}
+          actionsSource={{ ...videoActionsSource, sourceIdentifier: props.url }}
           style={{ width: 176, height: 112, borderRadius: 16 }}
-          onPress={() =>
-            setVideo({
-              type: "media",
-              ...media.source,
-              name,
-              mimeType:
-                videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ??
-                "video/mp4",
-            })
-          }
+          onPress={() => setVideo(videoPreviewSource)}
         />
       ) : (
         <MediaVideoPlayer
@@ -147,6 +154,7 @@ export function PullRequestMedia(props: {
           thumbnailVisible={visible}
           visible={visible}
           resolvePlaybackUri={media.resolvePlaybackUri}
+          actionsSource={videoActionsSource}
         />
       )}
       <VideoPreviewModal source={video} onRequestClose={() => setVideo(null)} />
