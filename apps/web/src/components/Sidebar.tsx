@@ -2149,18 +2149,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
     (settledCount === 0 || scopedProjectGroups.length > 0);
-  const showEmptyState = useComposerDraftStore(
-    (store) =>
-      canShowEmptyState &&
-      !Object.entries(store.draftThreadsByThreadKey).some(
-        ([draftKey, session]) =>
-          session.promotedTo == null &&
-          (scopedProjectKeys === null ||
-            scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
-          (draftTerminalLabel(session, draftTerminalLabels) !== null ||
-            composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
-      ),
-  );
+  const showEmptyState = canShowEmptyState && draftIds.length === 0;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],

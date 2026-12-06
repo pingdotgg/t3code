@@ -196,7 +196,7 @@ function McpServerRows({
   );
   const notice =
     editDisabledReason === undefined ? null : (
-      <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
+      <p className="px-4 py-2 text-meta text-muted-foreground first:rounded-t-xl">
         {editDisabledReason}
       </p>
     );
@@ -264,7 +264,7 @@ function McpServerRows({
           <div
             aria-hidden
             className={cn(
-              "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
+              "hidden border-b border-border/50 px-4 py-2 text-meta text-muted-foreground/75 @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
               !hasTopBanner && "rounded-t-xl",
               SUBGRID_ROW,
             )}
@@ -284,7 +284,7 @@ function McpServerRows({
                   <h3
                     key={`group:${group}`}
                     className={cn(
-                      "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
+                      "px-4 pt-2.5 pb-1 text-meta text-muted-foreground @min-[42rem]/tools-table:col-span-full",
                       groupIndex > 0 && "border-t border-border/50",
                     )}
                   >
@@ -329,7 +329,7 @@ function McpGatewayOffRow({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
-      <p className="min-w-0 text-xs text-muted-foreground">
+      <p className="min-w-0 text-meta text-muted-foreground">
         {impact === "sign-in" ? (
           <T>The MCP gateway is off, so you can't sign in here.</T>
         ) : impact === "use" ? (
@@ -658,7 +658,7 @@ function McpServerNoteBadge({ note }: { readonly note: McpServerNote }) {
       render={
         <span
           tabIndex={0}
-          className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-meta leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
       label={detail}
@@ -731,7 +731,9 @@ function mcpServerNoteCopy(
 function ServerAddressText({ summary }: { readonly summary: string }) {
   return (
     <SharedTooltipTrigger
-      render={<span className="block truncate font-mono text-xs leading-5 text-muted-foreground" />}
+      render={
+        <span className="block truncate font-mono text-meta leading-5 text-muted-foreground" />
+      }
       label={summary}
       align="start"
       variant="code"
@@ -900,7 +902,7 @@ function AgentMcpServerRows({
         <div
           aria-hidden
           className={cn(
-            "hidden border-b border-border/50 px-4 py-2 text-xs font-normal text-muted-foreground/75 first:rounded-t-xl @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
+            "hidden border-b border-border/50 px-4 py-2 text-meta text-muted-foreground/75 first:rounded-t-xl @min-[42rem]/tools-table:grid @min-[42rem]/tools-table:items-center",
             SUBGRID_ROW,
           )}
         >
@@ -947,7 +949,7 @@ function AgentMcpServerRows({
                 {summary !== undefined ? (
                   <ServerAddressText summary={summary} />
                 ) : server.unsupported === "sse" ? (
-                  <span className="block truncate text-xs leading-5 text-muted-foreground">
+                  <span className="block truncate text-meta leading-5 text-muted-foreground">
                     <T>SSE transport</T>
                   </span>
                 ) : null}
@@ -958,7 +960,7 @@ function AgentMcpServerRows({
                   render={
                     <span
                       tabIndex={0}
-                      className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-xs text-meta leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                   label={detailSources}
@@ -973,7 +975,7 @@ function AgentMcpServerRows({
                 {added ? (
                   <SharedTooltipTrigger
                     render={
-                      <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
+                      <span className="inline-flex cursor-default items-center gap-1 text-meta leading-5 text-muted-foreground" />
                     }
                     label={gt`Already in T3 Code.`}
                   >
@@ -985,7 +987,7 @@ function AgentMcpServerRows({
                     render={
                       <span
                         tabIndex={0}
-                        className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-meta leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
                     label={gt`Uses SSE, which T3 Code doesn't support.`}
@@ -1039,7 +1041,7 @@ function McpServerTitle({
         render={
           <span
             className={cn(
-              "min-w-0 truncate text-sm leading-5 font-medium",
+              "min-w-0 truncate text-label leading-5",
               dimmed ? "text-muted-foreground" : "text-foreground",
             )}
           />

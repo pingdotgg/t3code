@@ -341,7 +341,8 @@ export function WelcomePage({
               {projectsOpen ? (
                 <span />
               ) : (
-                <span className="text-sm text-muted-foreground/60">
+                <span className="text-body text-muted-foreground/60">
+                  {/* oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated Welcome status string, asserted by WelcomePage test. */}
                   {gt`Projects · after your first agent is ready`}
                 </span>
               )}
@@ -798,7 +799,7 @@ function AgentsSection({
             </p>
           ) : null}
           {notes.map((note) => (
-            <p key={note} className="pl-8 text-xs text-muted-foreground">
+            <p key={note} className="pl-8 text-meta text-muted-foreground">
               {note}
             </p>
           ))}
@@ -809,7 +810,7 @@ function AgentsSection({
               </RowIcon>
               <span
                 className={cn(
-                  "text-sm group-hover:text-foreground",
+                  "text-body group-hover:text-foreground",
                   listsAgents ? "text-muted-foreground" : "text-foreground",
                 )}
               >
@@ -835,7 +836,7 @@ function AgentsSection({
                   <RowIcon>
                     <ACPRegistryIcon className="size-4" />
                   </RowIcon>
-                  <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+                  <span className="min-w-0 flex-1 text-body text-muted-foreground">
                     <T>More agents in the ACP Registry</T>
                   </span>
                   <Button

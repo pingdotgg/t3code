@@ -85,6 +85,7 @@ function DiskTooltip({
     summaryDetail = gt`${{ used: totalUsed }} / ${{ total: totalCapacity }} used (${{ percent: storage.allUsedPercent }}%)`;
   } else if (singleDiskMatchesGauge) {
     summaryHeadline = gt`${{ free: totalFree }} free of ${{ total: totalCapacity }}`;
+    // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated disk summary string.
     summaryDetail = gt`${{ percent: storage.allUsedPercent }}% used · 1 disk · ${{ name: storage.disks[0]!.displayName }}`;
   } else {
     summaryHeadline = gt`${{ free: primaryFree }} free of ${{ total: primaryTotal }}`;
@@ -97,7 +98,8 @@ function DiskTooltip({
         <>
           <span className="text-error-foreground">
             {warningFree !== null
-              ? gt`Almost out of disk space · ${{ free: warningFree }} free`
+              ? // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated disk pressure warning.
+                gt`Almost out of disk space · ${{ free: warningFree }} free`
               : gt`Almost out of disk space`}
           </span>
           <span className="text-muted-foreground">
@@ -107,7 +109,8 @@ function DiskTooltip({
       ) : diskPressure === "elevated" ? (
         <span className="text-warning-foreground">
           {warningFree !== null
-            ? gt`Running low on disk space · ${{ free: warningFree }} free`
+            ? // oxlint-disable-next-line t3code/no-dot-separated-text -- Main's translated disk pressure warning.
+              gt`Running low on disk space · ${{ free: warningFree }} free`
             : gt`Running low on disk space`}
         </span>
       ) : null}
@@ -128,7 +131,7 @@ function DiskTooltip({
               <span className="flex min-w-0 items-baseline gap-1.5">
                 <span className="truncate text-foreground">{disk.displayName}</span>
                 {disk.isT3Storage ? (
-                  <span className="shrink-0 text-3xs text-muted-foreground">T3</span>
+                  <span className="shrink-0 text-caption text-muted-foreground">T3</span>
                 ) : null}
               </span>
               <span className="whitespace-nowrap text-end text-foreground/80">

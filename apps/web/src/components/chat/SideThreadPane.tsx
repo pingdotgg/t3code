@@ -213,7 +213,7 @@ export default function SideThreadPane(props: {
           )}
         </p>
       ) : loadFailure !== null && thread === null ? (
-        <p className="p-3 text-xs text-muted-foreground">
+        <p className="p-3 text-meta text-muted-foreground">
           <T>Could not load this thread</T>
         </p>
       ) : (renderState === "loading" || renderState === "failed") && thread === null ? null : (

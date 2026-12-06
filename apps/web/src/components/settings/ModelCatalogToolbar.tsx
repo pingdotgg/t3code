@@ -131,7 +131,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
                   </MenuCheckboxItem>
                 ))}
                 {visibleLanguages.length === 0 && (
-                  <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                  <p className="px-2 py-1.5 text-body text-muted-foreground">
                     <T>No languages match.</T>
                   </p>
                 )}

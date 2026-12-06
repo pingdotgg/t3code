@@ -438,7 +438,7 @@ export function CloudVoiceConfiguration({
           </DialogPanel>
         )}
         {error && (
-          <p className="px-6 text-sm text-destructive" role="alert">
+          <p className="px-6 text-body text-destructive" role="alert">
             {error}
           </p>
         )}

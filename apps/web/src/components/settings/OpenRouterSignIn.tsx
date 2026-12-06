@@ -127,7 +127,7 @@ export function OpenRouterSignIn({
           </Button>
         </div>
         {error && (
-          <p className="text-sm text-destructive" role="alert">
+          <p className="text-body text-destructive" role="alert">
             {error}
           </p>
         )}
@@ -148,13 +148,13 @@ export function OpenRouterSignIn({
           {phase.kind === "waiting" ? gt`Sign in again` : gt`Sign in with OpenRouter`}
         </Button>
         {phase.kind === "waiting" && (
-          <p className="text-sm text-muted-foreground" role="status">
+          <p className="text-body text-muted-foreground" role="status">
             {gt`Finish signing in on OpenRouter, then come back here.`}
           </p>
         )}
       </div>
       {error && (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="text-body text-destructive" role="alert">
           {error}
         </p>
       )}
@@ -167,7 +167,7 @@ export function OpenRouterSignIn({
 function OrPasteKey() {
   const gt = useGT();
   return (
-    <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+    <p className="flex items-center gap-3 text-meta text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
       {gt`or paste an API key`}
     </p>
   );

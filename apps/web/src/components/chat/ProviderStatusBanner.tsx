@@ -219,7 +219,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       gt`this computer`;
     return (
       <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
-        <Alert role="status" surface="glass" controlAlignment="first-line">
+        <Alert role="status" surface="floating" controlAlignment="first-line">
           <InfoIcon />
           <AlertTitle>
             {setup === "install"
