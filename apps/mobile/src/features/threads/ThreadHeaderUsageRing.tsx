@@ -20,9 +20,9 @@ function colorOf(style: ReturnType<typeof useResolveClassNames>): string {
 
 export function ThreadHeaderUsageRing(props: {
   /** Remaining quota percentage (0-100). */
-  readonly percent: number;
-  readonly windowLabel: string;
-  readonly driver?: ServerProvider["driver"];
+  readonly percent: number | null;
+  readonly windowLabel?: string | undefined;
+  readonly driver?: ServerProvider["driver"] | undefined;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -33,15 +33,25 @@ export function ThreadHeaderUsageRing(props: {
   const dangerArc = colorOf(useResolveClassNames("text-danger-foreground"));
   const providerKind = props.driver ? usageProviderKind(props.driver) : null;
   const normalArc = providerKind ? quotaColors[providerKind] : fallbackArc;
-  const clamped = Math.round(Math.max(0, Math.min(100, props.percent)));
-  const dashOffset = CIRCUMFERENCE * (1 - clamped / 100);
+  const clamped =
+    props.percent === null ? null : Math.round(Math.max(0, Math.min(100, props.percent)));
+  const dashOffset = CIRCUMFERENCE * (1 - (clamped ?? 0) / 100);
   const trackColor = themeColorWithAlpha(foreground, 0.2);
-  const arcColor = clamped <= 10 ? dangerArc : clamped <= 25 ? warningArc : normalArc;
+  const arcColor =
+    clamped !== null && clamped <= 10
+      ? dangerArc
+      : clamped !== null && clamped <= 25
+        ? warningArc
+        : normalArc;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`Usage limits: ${{ label: props.windowLabel }}, ${{ percent: clamped }}% left`}
+      accessibilityLabel={
+        clamped === null || !props.windowLabel
+          ? gt`Usage limits`
+          : gt`Usage limits: ${{ label: props.windowLabel }}, ${{ percent: clamped }}% left`
+      }
       hitSlop={{ left: 6, right: 6 }}
       onPress={props.onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
@@ -56,7 +66,7 @@ export function ThreadHeaderUsageRing(props: {
             strokeWidth={STROKE_WIDTH}
             fill="none"
           />
-          {clamped > 0 ? (
+          {clamped !== null && clamped > 0 ? (
             <Circle
               cx={CENTER}
               cy={CENTER}
@@ -77,9 +87,9 @@ export function ThreadHeaderUsageRing(props: {
             numberOfLines={1}
             allowFontScaling={false}
             className="text-header-foreground"
-            style={[styles.label, clamped >= 100 ? styles.labelCompact : null]}
+            style={[styles.label, clamped !== null && clamped >= 100 ? styles.labelCompact : null]}
           >
-            {clamped}
+            {clamped ?? "–"}
           </Text>
         </View>
       </View>

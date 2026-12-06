@@ -92,6 +92,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { useInterruptedComposerFocus } from "./use-interrupted-composer-focus";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -734,18 +735,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const onEditorFocusChange = props.onEditorFocusChange;
+  const interruptedFocus = useInterruptedComposerFocus({
+    editorRef: inputRef,
+    draftKey: composerDraftKey,
+    hidden: props.hidden === true,
+    onBlur: () => {
+      setIsFocused(false);
+      settingsSheetPresentation.onEditorFocusChange(false);
+      onEditorFocusChange?.(false);
+    },
+  });
   const handleFocus = () => {
+    interruptedFocus.onFocus();
     setIsFocused(true);
     setAnimatedDraftKey(composerDraftKey);
     settingsSheetPresentation.onEditorFocusChange(true);
     onEditorFocusChange?.(true);
   };
 
-  const handleBlur = () => {
-    setIsFocused(false);
-    settingsSheetPresentation.onEditorFocusChange(false);
-    onEditorFocusChange?.(false);
-  };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || props.modelSwitcherOpen || sendBlockedReason !== null) return;
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
@@ -1396,7 +1403,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }}
                     placeholder={props.placeholder}
                     onFocus={handleFocus}
-                    onBlur={handleBlur}
+                    onBlur={interruptedFocus.onBlur}
                     enterBehavior={showPresetRail ? "send" : undefined}
                     onSubmit={(alternate) => {
                       if (showPresetRail) {

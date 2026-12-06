@@ -5,15 +5,12 @@ import { Platform, Pressable } from "react-native";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
+import { ComposerAttachmentPopover } from "./ComposerAttachmentPopover";
 
 const ATTACHMENT_MENU_ACTIONS: MenuAction[] = [
   { id: "photos", title: msg("Photos"), image: "photo" },
   { id: "files", title: msg("Files"), image: "doc" },
 ];
-// iOS puts the first action nearest the button, so a menu that opens upward lists them reversed.
-const UPWARD_ATTACHMENT_MENU_ACTIONS =
-  Platform.OS === "ios" ? [...ATTACHMENT_MENU_ACTIONS].reverse() : ATTACHMENT_MENU_ACTIONS;
-
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
@@ -26,6 +23,28 @@ export function ComposerAttachmentButton(props: {
   const gt = useGT();
   const m = useMessages();
   const { scale } = useAndroidControlSizing();
+  const plus = (
+    <SymbolView
+      name="plus"
+      size={Math.round((props.size === "large" ? 26 : 20) * scale)}
+      weight="regular"
+      tintColorClassName="accent-icon"
+      type="monochrome"
+    />
+  );
+  if (Platform.OS === "ios" && props.opensUpward && !props.disabled && props.supportsFiles) {
+    return (
+      <ComposerAttachmentPopover
+        label={gt`Add attachment`}
+        actions={[
+          { id: "photos", title: gt`Photos`, icon: "photo", pick: props.onPickMedia },
+          { id: "files", title: gt`Files`, icon: "doc", pick: props.onPickFiles },
+        ]}
+      >
+        {plus}
+      </ComposerAttachmentPopover>
+    );
+  }
   const button = (
     <Pressable
       accessibilityLabel={gt`Add attachment`}
@@ -35,13 +54,7 @@ export function ComposerAttachmentButton(props: {
       disabled={props.disabled}
       onPress={props.supportsFiles ? undefined : () => void props.onPickMedia()}
     >
-      <SymbolView
-        name="plus"
-        size={Math.round((props.size === "large" ? 26 : 20) * scale)}
-        weight="regular"
-        tintColorClassName="accent-icon"
-        type="monochrome"
-      />
+      {plus}
     </Pressable>
   );
 
@@ -54,9 +67,7 @@ export function ComposerAttachmentButton(props: {
       accessible
       accessibilityLabel={gt`Add attachment`}
       accessibilityRole="button"
-      actions={(props.opensUpward ? UPWARD_ATTACHMENT_MENU_ACTIONS : ATTACHMENT_MENU_ACTIONS).map(
-        (action) => ({ ...action, title: m(action.title) }),
-      )}
+      actions={ATTACHMENT_MENU_ACTIONS.map((action) => ({ ...action, title: m(action.title) }))}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "photos") {
           void props.onPickMedia();

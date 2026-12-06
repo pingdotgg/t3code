@@ -1478,9 +1478,11 @@ export function appendComposerDraftAttachments(
   let duplicates: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    // An image shows as a thumbnail in the strip, so it never gets an inline reference.
+    // Images and videos show in the attachment strip without inline references.
     const needsReference = (attachment: DraftComposerAttachment) =>
-      options?.appendReference === true && attachment.type !== "image";
+      options?.appendReference === true &&
+      attachment.type !== "image" &&
+      videoMimeType(attachment) === null;
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];
       const unique = options?.restore

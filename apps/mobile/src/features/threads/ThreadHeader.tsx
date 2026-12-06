@@ -19,6 +19,7 @@ import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { Toolbar } from "../../components/ui/Toolbar";
@@ -47,7 +48,6 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly projectTitle?: string | null | undefined;
-  readonly isWorking?: boolean | undefined;
   readonly providers?: readonly ServerProvider[] | undefined;
   readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
   readonly modelSelection?: ModelSelection | null | undefined;
@@ -68,6 +68,8 @@ export function ThreadHeader(props: {
   const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const environmentRuntime = useRemoteEnvironmentRuntime(environmentId);
+  const isConnected = environmentRuntime?.connectionState === "connected";
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const hiddenUsageLimitWindows = AsyncResult.isSuccess(preferencesResult)
@@ -83,27 +85,29 @@ export function ThreadHeader(props: {
     usageLimitSources: effectiveUsageLimitSources,
     hiddenWindows,
   });
-  const shouldRefreshLimits = needsModelHeaderUsageRefresh(
+  const refreshMinute = needsModelHeaderUsageRefresh(
     effectiveProviders,
     props.modelSelection,
     now,
     { usageLimitSources: effectiveUsageLimitSources, hiddenWindows },
-  );
+  )
+    ? now
+    : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches missing or expired usage limits when a thread opens so the header usage ring stays populated
   useEffect(() => {
-    if (!shouldRefreshLimits || !props.gitControls.environmentId) return;
+    if (!isConnected || refreshMinute === null || !props.gitControls.environmentId) return;
     void refreshEnvironmentLimits(registry, environmentId, { automatic: true });
-  }, [environmentId, props.gitControls.environmentId, registry, shouldRefreshLimits]);
+  }, [environmentId, isConnected, refreshMinute, props.gitControls.environmentId, registry]);
 
-  const usageRing = usage ? (
+  const usageRing = (
     <ThreadHeaderUsageRing
-      percent={usage.percent}
-      windowLabel={usage.windowLabel}
-      driver={usage.driver}
+      percent={usage?.percent ?? null}
+      windowLabel={usage?.windowLabel}
+      driver={usage?.driver}
       onPress={() => navigation.navigate("ThreadUsageLimits")}
     />
-  ) : null;
+  );
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const openWorkspaceOverview =
@@ -193,7 +197,7 @@ export function ThreadHeader(props: {
       statusSubtitle={props.subtitle || null}
       projectTitle={props.projectTitle}
       branchName={branchName}
-      isWorking={props.isWorking === true}
+      isConnected={isConnected}
       onPress={openWorkspaceOverview}
       accessibilityHint={openWorkspaceOverview ? gt`Opens workspace details` : undefined}
     />
@@ -210,7 +214,10 @@ export function ThreadHeader(props: {
         props.subtitle,
         props.projectTitle ?? null,
         branchName,
-        props.isWorking === true,
+        isConnected,
+        usage?.percent ?? null,
+        usage?.windowLabel ?? null,
+        usage?.driver ?? null,
         openWorkspaceOverview !== undefined,
       ]}
       onBackToList={goBack}

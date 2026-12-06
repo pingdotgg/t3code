@@ -1,4 +1,5 @@
 import { use } from "react";
+import { useGT } from "gt-react-native";
 import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -12,12 +13,13 @@ interface ThreadHeaderTitleProps {
   readonly statusSubtitle?: string | null;
   readonly projectTitle?: string | null;
   readonly branchName?: string | null;
-  readonly isWorking?: boolean;
+  readonly isConnected?: boolean;
   readonly onPress?: () => void;
   readonly accessibilityHint?: string;
 }
 
 export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
+  const gt = useGT();
   const { width: windowWidth } = useWindowDimensions();
   const settledWidth = useWorkspaceSettledContentWidth();
   const headerItemsWidth = use(HeaderItemsWidthContext);
@@ -32,6 +34,7 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
   const projectText = props.projectTitle?.trim() || null;
   const branchText = props.branchName?.trim() || null;
   const hasMetadata = statusText !== null || projectText !== null || branchText !== null;
+  const accessibilityLabel = `${props.title}, ${props.isConnected ? gt`Connected` : gt`Offline`}`;
 
   const content = (
     <View
@@ -56,7 +59,7 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
             isCenteredNativeSlot ? styles.centeredRow : styles.leadingRow,
           ]}
         >
-          {props.isWorking ? (
+          {props.isConnected ? (
             <View className="size-1.5 shrink-0 rounded-full bg-adaptive-emerald-600-400" />
           ) : null}
           {statusText !== null ? (
@@ -111,13 +114,17 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
   );
 
   if (!props.onPress) {
-    return content;
+    return (
+      <View accessible accessibilityLabel={accessibilityLabel}>
+        {content}
+      </View>
+    );
   }
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.title}
+      accessibilityLabel={accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
       onPress={props.onPress}
       hitSlop={4}
