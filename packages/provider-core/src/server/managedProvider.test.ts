@@ -782,9 +782,9 @@ describe("makeManagedServerProvider", () => {
           yield* (yield* Deferred.await(staleEnrichment))();
           assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");
           // A different credential is a different account even when the read names no email.
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           assert.strictEqual((yield* provider.getSnapshot).auth.label, "Pro");
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           const rekeyed = yield* provider.getSnapshot;
           assert.deepStrictEqual(rekeyed.usageLimits, secondKeyFailure);
           assert.isUndefined(rekeyed.auth.label);

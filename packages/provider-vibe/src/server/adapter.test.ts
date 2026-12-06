@@ -594,7 +594,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         Effect.map((provider) => provider.usageLimits?.windows[0]?.usedPercent),
       );
       yield* snapshot.refresh;
-      yield* snapshot.refreshUsage!;
+      yield* snapshot.refreshUsage!();
       expect(accountReads).toEqual([]);
       const modelSelection = { instanceId, model: "mistral-large" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -641,7 +641,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           expect(Option.isSome(yield* Fiber.join(firstSample))).toBe(true);
 
           usage = 40;
-          yield* snapshot.refreshUsage!;
+          yield* snapshot.refreshUsage!();
           expect(yield* readUsage).toBe(40);
 
           const configReadsBeforeResume = configReads;
@@ -656,32 +656,32 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           expect(yield* readUsage).toBe(55);
 
           usage = undefined;
-          yield* snapshot.refreshUsage!;
+          yield* snapshot.refreshUsage!();
           expect(yield* readUsage).toBe(55);
           for (const response of ["unavailable", "no-budget"] as const) {
             accountResponse = response;
-            yield* snapshot.refreshUsage!;
+            yield* snapshot.refreshUsage!();
             expect(yield* readUsage).toBe(55);
             expect((yield* snapshot.getSnapshot).auth.status).toBe("authenticated");
           }
           accountId = "another-vibe-user";
-          yield* snapshot.refreshUsage!;
+          yield* snapshot.refreshUsage!();
           expect((yield* snapshot.getSnapshot).usageLimits).toMatchObject({
             windows: [],
             unavailable: { reason: "unsupported" },
           });
           accountResponse = "unauthorized";
-          yield* snapshot.refreshUsage!;
+          yield* snapshot.refreshUsage!();
           expect((yield* snapshot.getSnapshot).auth.status).toBe("unauthenticated");
           accountResponse = undefined;
           usage = 60;
-          yield* snapshot.refreshUsage!;
+          yield* snapshot.refreshUsage!();
           expect((yield* snapshot.getSnapshot).auth.status).toBe("authenticated");
           expect(yield* readUsage).toBe(60);
         }),
       );
       const readsBeforeRefresh = accountReads.length;
-      yield* snapshot.refreshUsage!;
+      yield* snapshot.refreshUsage!();
       expect(accountReads).toHaveLength(readsBeforeRefresh);
       expect(accountReads.every((id) => id === "native-session")).toBe(true);
       expect(sessionStarts).toBe(1);
