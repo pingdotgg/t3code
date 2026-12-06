@@ -278,8 +278,7 @@ export function ThreadListSelectionBar(props: {
         }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Pressable
-            onPress={props.onCancel}
+          <View
             layout={{
               width: 36,
               height: 36,
@@ -288,7 +287,13 @@ export function ThreadListSelectionBar(props: {
             }}
           >
             <Icon name="xmark" size={16} color={theme.icon} />
-          </Pressable>
+            <MenuOverlay
+              items={[]}
+              onSelect={() => {}}
+              onPress={props.onCancel}
+              accessibilityTitle={m(msg("Cancel selection"))}
+            />
+          </View>
           <Text
             fontSize={14}
             fontWeight="semibold"
