@@ -603,4 +603,17 @@ describe("skipUnchangedThreadShells", () => {
         expect(sent).toEqual([1, 3]);
       }),
   );
+
+  it.effect("sends shell updates when runningSubagentCount changes during an active run", () =>
+    Effect.gen(function* () {
+      const sent = yield* run([
+        updated(1, shell("a", { updatedAt: at(0) })),
+        updated(2, shell("a", { updatedAt: at(100), runningSubagentCount: 2 })),
+        updated(3, shell("a", { updatedAt: at(200), runningSubagentCount: 2 })),
+        updated(4, shell("a", { updatedAt: at(300), runningSubagentCount: 1 })),
+        updated(5, shell("a", { updatedAt: at(400) })),
+      ]);
+      expect(sent).toEqual([1, 2, 4, 5]);
+    }),
+  );
 });
