@@ -2455,6 +2455,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           authMethod.type !== undefined &&
           authMethod.type !== "agent"
         ) {
+          if (
+            authRequiredError._tag === "AcpRequestError" &&
+            (authRequiredError.method === "session/load" ||
+              authRequiredError.method === "session/resume")
+          )
+            return yield* authRequiredError;
           return yield* new EffectAcpErrors.AcpTransportError({
             detail: `ACP authentication method "${authMethod.id}" requires ${authMethod.type} authentication, which cannot run inside a headless provider session`,
             cause: authMethod,

@@ -656,17 +656,18 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const startResult = yield* Effect.result(runtime.start());
       if (Result.isFailure(startResult)) {
         const initialized = yield* Ref.get(initialization);
-        const canReadSessions =
+        const read =
           startResult.failure._tag === "AcpRequestError" &&
           startResult.failure.code === -32000 &&
-          initialized?.agentCapabilities?.sessionCapabilities?.list != null &&
-          (yield* Effect.isSuccess(runtime.listSessions()));
+          initialized?.agentCapabilities?.sessionCapabilities?.list != null
+            ? yield* Effect.result(runtime.listSessions())
+            : undefined;
         return yield* acpRegistryProbeFailure(
-          startResult.failure,
+          read && Result.isFailure(read) ? read.failure : startResult.failure,
           normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
           yield* Ref.get(authActionRef),
           initialized,
-          canReadSessions,
+          read !== undefined && Result.isSuccess(read),
         );
       }
       const started = startResult.success;

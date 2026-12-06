@@ -74,7 +74,7 @@ const lastPrintedLines = (output: string): string => {
 
 type Runtime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
-  "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
+  "initialize" | "authenticate" | "start" | "listSessions" | "handleElicitation" | "logout"
 >;
 
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
@@ -340,6 +340,28 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const method = initialized.authMethods?.find((method) => method.id === methodId);
         if (!method)
           return yield* failure("start", "The agent no longer advertises this sign-in method.");
+        const verify = Effect.fn("AcpRegistryAuth.verify")(function* (
+          session: Runtime,
+          message: string,
+        ) {
+          const result = yield* Effect.result(session.start());
+          if (result._tag === "Success") return;
+          if (
+            initialized.agentCapabilities?.sessionCapabilities?.list != null &&
+            isAcpRequestError(result.failure) &&
+            result.failure.code === -32000
+          ) {
+            yield* session
+              .listSessions()
+              .pipe(
+                Effect.mapError((cause) =>
+                  failure("verify", "The provider could not list sessions after sign-in.", cause),
+                ),
+              );
+            return;
+          }
+          return yield* failure("verify", message, result.failure);
+        });
         if (method.type === "terminal") {
           yield* Scope.close(runtimeScope, Exit.void);
           yield* runTerminal(resolved, method, context).pipe(Effect.scoped);
@@ -347,17 +369,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // the ACP process reads the credentials its login command persisted.
           const verifiedRuntime = yield* makeRuntime(resolved.spawn);
           yield* context.verifying;
-          yield* verifiedRuntime
-            .start()
-            .pipe(
-              Effect.mapError((cause) =>
-                failure(
-                  "verify",
-                  "The provider could not create a session after terminal sign-in.",
-                  cause,
-                ),
-              ),
-            );
+          yield* verify(
+            verifiedRuntime,
+            "The provider could not create a session after terminal sign-in.",
+          );
         } else {
           if (method.type === undefined || method.type === "agent") {
             if (!runtime.authenticate)
@@ -373,13 +388,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // Legacy env_var methods use the secret-backed environment fields in
           // provider settings. Never send their ID to authenticate.
           yield* context.verifying;
-          yield* runtime
-            .start()
-            .pipe(
-              Effect.mapError((cause) =>
-                failure("verify", "The provider could not create a session after sign-in.", cause),
-              ),
-            );
+          yield* verify(runtime, "The provider could not create a session after sign-in.");
         }
       }),
     );

@@ -544,7 +544,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3] }, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3] }, authMethods: process.argv[3] ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
     send(readFileSync(process.argv[3], "utf8") === "valid"
@@ -850,7 +850,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       displayName: identity.displayName,
       enabled: true,
       environment: token === undefined ? [] : [{ name: "TOKEN", value: token, sensitive: true }],
-      config: decodeSettings({ agentId: "test-agent" }),
+      config: decodeSettings({
+        agentId: "test-agent",
+        authMethodId: token === undefined ? "" : "login",
+      }),
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
         ...catalogWithInspection({
