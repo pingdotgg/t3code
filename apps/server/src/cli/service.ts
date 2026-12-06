@@ -1,6 +1,7 @@
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +15,8 @@ import * as BootService from "../cloud/bootService.ts";
 import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
@@ -142,7 +145,17 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
       targetVersion: packageJson.version,
     });
   }
-  const plan = yield* service.install(options);
+  const policy = yield* ManagedPolicy.ManagedPolicy;
+  const mirror = managedUpdateMirror(policy.document);
+  const refusal = managedUpdateRefusal(policy.document, cliReleaseChannelOf(packageJson.version));
+  const plan = yield* service.install({
+    ...options,
+    updates: {
+      ...(mirror === undefined ? {} : { releaseBaseUrl: mirror.feedUrl }),
+      requirePublishedRelease: mirror !== undefined,
+      ...(refusal === undefined ? {} : { refusal }),
+    },
+  });
   return {
     changed: true,
     previouslyInstalled: status.installed,
@@ -232,7 +245,9 @@ const runServiceCommand = Effect.fn("cli.service.run")(function* <A, E, R>(
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel);
-  return yield* run.pipe(Effect.provide(Layer.merge(layer(config), ServerConfig.layer(config))));
+  return yield* run.pipe(
+    Effect.provide(Layer.mergeAll(layer(config), ServerConfig.layer(config), ManagedPolicy.layer)),
+  );
 });
 
 const serviceReconcileFlags = {
