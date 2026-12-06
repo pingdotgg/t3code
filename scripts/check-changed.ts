@@ -384,12 +384,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
   }
   for (const test of [...docReaderTests(files), ...packageReaderTests(affected)]) tests.add(test);
-  const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
-  // would drop every other test. An app is skipped when the main step already
-  // runs its coverage file unfiltered. File filters mirror each coverage test.
+  // would drop every other test. Changed coverage suites run unfiltered here
+  // so selected source cases still require report validation. File filters mirror each suite.
   const compilerApps = [
     {
       test: "apps/web/src/reactCompilerCoverage.test.ts",
@@ -411,13 +410,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     },
   ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
     const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
-    if (changed.length === 0 || tests.has(test)) return [];
+    if (changed.length === 0) return [];
     const names = changed
       .filter((file) => present.includes(file))
       .map((file) => `compiles ${escapeRegExp(name(file))}$`);
     const pattern = [...names, ...always];
-    return pattern.length > 0 ? [{ test, names, pattern }] : [];
+    return pattern.length > 0 ? [{ test, names, pattern, unfiltered: tests.has(test) }] : [];
   });
+
+  const { vitestTests, nodeTests } = splitTests(
+    [...tests].filter(
+      (test) => !compilerApps.some((app) => app.test === test.replaceAll("\\", "/")),
+    ),
+  );
 
   // knip:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
@@ -532,8 +537,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         "test",
         "run",
         ...compilerApps.map((app) => app.test),
-        "-t",
-        compilerApps.flatMap((app) => app.pattern).join("|"),
+        ...(compilerApps.some((app) => app.unfiltered)
+          ? []
+          : ["-t", compilerApps.flatMap((app) => app.pattern).join("|")]),
         "--reporter=default",
         "--reporter=json",
         `--outputFile.json=${reportPath}`,

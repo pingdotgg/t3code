@@ -449,7 +449,7 @@ function launcherFixture(compilerCase?: "matching" | "missing" | "skipped" | "pa
     import { spawnSync } from 'node:child_process';
     const args = process.argv.slice(2);
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
-    if (args[0] === 'test' && args.includes('-t') && process.env.REAL_VP) {
+    if (args[0] === 'test' && process.env.REAL_VP) {
       const result = spawnSync(process.execPath, [process.env.REAL_VP, ...args, '--config', 'vite.config.ts'], { stdio: 'inherit' });
       process.exit(result.status ?? 1);
     }
@@ -595,14 +595,36 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
-it.each(["matching", "missing", "skipped", "partial"] as const)(
-  "verifies executed compiler targets when cases are %s",
-  (mode) => {
+it.each(
+  ([false, true] as const).flatMap((suiteChanged) =>
+    (["matching", "missing", "skipped", "partial"] as const).map((mode) => ({
+      mode,
+      suiteChanged,
+    })),
+  ),
+)(
+  "verifies executed compiler targets when cases are $mode and suiteChanged is $suiteChanged",
+  ({ mode, suiteChanged }) => {
     using project = launcherFixture(mode);
     project.write("apps/web/src/Example.tsx", "export const Example = 2;");
     if (mode === "partial") project.write("apps/web/src/Other.tsx", "export const Other = 2;");
+    if (suiteChanged) {
+      const suite = "apps/web/src/reactCompilerCoverage.test.ts";
+      project.write(suite, NodeFS.readFileSync(NodePath.join(project.root, suite), "utf8") + "\n");
+    }
     const result = project.run();
     expect(result.status, result.stdout + result.stderr).toBe(mode === "matching" ? 0 : 1);
+    const compilerRuns = project
+      .calls()
+      .filter(
+        ({ args }) =>
+          args[0] === "test" &&
+          args.some(
+            (arg) => arg.replaceAll("\\", "/") === "apps/web/src/reactCompilerCoverage.test.ts",
+          ),
+      );
+    expect(compilerRuns).toHaveLength(1);
+    expect(compilerRuns[0]?.args.includes("-t")).toBe(!suiteChanged);
     if (mode !== "matching") {
       expect(result.stdout).toContain("Compiler cases did not pass");
       expect(
