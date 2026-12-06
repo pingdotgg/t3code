@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { applyPendingServerSettingsWrites } from "@t3tools/client-runtime/state/pending-settings-writes";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { useLocale, useMessages } from "gt-react-native";
@@ -16,11 +18,11 @@ import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { pendingMobileSettingsWritesAtom } from "./pending-server-settings";
 import { toggleSettingsEnvironment } from "./settings-environment-filter.logic";
+import type { SettingsTarget } from "./settings-scoped-server";
 
-export type SettingsTarget = EnvironmentPresentation & {
-  readonly serverConfig: NonNullable<EnvironmentPresentation["serverConfig"]>;
-};
+export type { SettingsTarget };
 
 // Several mounted Settings components read the scope at once (the list, its header, a page and
 // its editor), so share the derived lists across them for the same inputs.
@@ -129,13 +131,18 @@ export function useSettingsEnvironmentFilter() {
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
     selection;
   const { environments } = useEnvironments();
+  const pendingWrites = useAtomValue(pendingMobileSettingsWritesAtom);
   const projects = useProjects();
   const groupingSettings = useMobileProjectGroupingSettings();
   const groupingMode = groupingSettings.sidebarProjectGroupingMode;
   const messages = useMessages();
   const locale = useLocale();
   const projectGroups = settingsProjectGroups(projects, groupingMode, messages, locale);
-  const availableTargets = connectedSettingsTargets(environments);
+  const connectedTargets = connectedSettingsTargets(environments);
+  const availableTargets = useMemo(
+    () => applyPendingServerSettingsWrites(connectedTargets, pendingWrites),
+    [connectedTargets, pendingWrites],
+  );
   const selectedTargets = useMemo(
     () =>
       availableTargets.filter(

@@ -45,7 +45,6 @@ export function BranchNamingSettings(props: {
     const draft = drafts.current[field];
     delete drafts.current[field];
     const saved = savedValue(field);
-    // Save even while disabled; the route queues behind pending writes and checks access.
     if (draft === undefined || draft.over !== saved) return {};
     const value = draft.text.trim();
     return saved === null || value !== saved ? { [field]: value } : {};
@@ -53,7 +52,6 @@ export function BranchNamingSettings(props: {
   const send = (patch: ServerSettingsPatch) => {
     if (Object.keys(patch).length > 0) props.onChange(patch);
   };
-  // One patch, because the screen drops writes while another is in flight.
   const saveDrafts = useEffectEvent(() =>
     send({ ...take("branchNamePrefix"), ...take("branchNameInstructions") }),
   );
