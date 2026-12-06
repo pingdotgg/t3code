@@ -3141,6 +3141,31 @@ it.live("a click on a native select offers its options to the viewer and takes i
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("scrolling the page withdraws an offered select menu", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // Its options are placed at the select's old spot, so a scroll must not leave them there.
+      const { page, viewer, click, output } = yield* realSelectPage(
+        `<div style="height: 3000px">
+          <select style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
+            <option>One</option><option>Two</option>
+          </select>
+        </div>`,
+      );
+      yield* click(140, 75);
+      const offers = yield* output("selectMenu");
+      expect(offers).toHaveLength(1);
+      yield* viewer.input({ type: "wheel", x: 140, y: 300, deltaX: 0, deltaY: 400, modifiers: 0 });
+      yield* Effect.promise(() =>
+        expect.poll(() => page.evaluate("window.scrollY")).toBeGreaterThan(0),
+      );
+      expect(yield* output("selectMenuClosed"), "the scrolled-away menu is withdrawn").toEqual([
+        { _tag: "selectMenuClosed", id: offers[0]!.id },
+      ]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
   Effect.scoped(
     Effect.gen(function* () {
