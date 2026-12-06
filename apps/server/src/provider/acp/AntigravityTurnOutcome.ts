@@ -65,6 +65,10 @@ const RETRY_DELAY =
   /\bretryDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}])/;
 // Antigravity 1.5 may state the reset only in the message: "... Resets in 4m42s.".
 const RESETS_IN = /\bResets in ((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?!\w|\.\d)/;
+// The Go harness fetches BAIC admin controls while it constructs the executor. A cold fetch
+// can outrun its deadline and fail the turn before the model runs.
+const BAIC_CONFIG_TIMEOUT =
+  /failed to fetch BAIC admin controls: fetching BAIC config: context deadline exceeded/;
 const GO_DURATION_PART = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)/g;
 const GO_DURATION_UNIT_MS: Record<string, number> = {
   ns: 1e-6,
@@ -263,6 +267,18 @@ function turnFailure(
         verificationUrl: verification.metadata?.validation_url,
       }),
     );
+  }
+  if (BAIC_CONFIG_TIMEOUT.test(text)) {
+    return {
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message: "Antigravity's BAIC config fetch timed out.",
+        code: "BAIC_CONFIG_TIMEOUT",
+        retryable: true,
+      }),
+      threadDisposition: "reusable",
+      resumeWith: "continue",
+    };
   }
   if (apiError === null) {
     return reusable(

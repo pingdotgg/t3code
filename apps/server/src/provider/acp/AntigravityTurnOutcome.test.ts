@@ -73,6 +73,14 @@ const verificationError = (url: string | undefined, compact = false) => {
 const MISSING_SIGNATURE_ERROR = errorPayload(
   'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0.thinking.signature: Field required"},"request_id":"req_vrtx_test"}, Status: INVALID_ARGUMENT, Details: []',
 );
+// agy fetches BAIC admin controls while it constructs the executor; a cold fetch can time out.
+const BAIC_CONFIG_TIMEOUT_ERROR = errorPayload(
+  "failed to construct executor: failed to fetch BAIC admin controls: fetching BAIC config: context deadline exceeded",
+);
+// Another executor timeout has no BAIC fetch behind it and keeps the generic fallback.
+const UNRELATED_TIMEOUT_ERROR = errorPayload(
+  "failed to construct executor: fetching model config: context deadline exceeded",
+);
 const INVALID_SIGNATURE_ERROR = errorPayload(
   'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid `signature` in `thinking` block"}}, Status: INVALID_ARGUMENT, Details: []',
 );
@@ -271,6 +279,34 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "Bad Gateway: Failed to connect to backend API",
           retryable: true,
         },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, BAIC_CONFIG_TIMEOUT_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "provider_error",
+            message: "Antigravity's BAIC config fetch timed out.",
+            code: "BAIC_CONFIG_TIMEOUT",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        },
+      );
+      // Only the BAIC config fetch retries; another executor timeout stays generic.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, UNRELATED_TIMEOUT_ERROR],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "Antigravity stopped this turn because of an error.",
+          code: null,
+          retryable: null,
+        }),
       );
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
