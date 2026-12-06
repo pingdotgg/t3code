@@ -24386,5 +24386,12 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "c2debd923c524455": "Lokalnie",
+  "39b9bfb370c09c5b": "Zdalnie",
+  "f51f6ffa2b270167": ["Wysłano z ", ["origin"]],
+  "657c81c416af9af0": "Kopiuj szczegóły nadawcy",
+  "8f3ce2c81a8f1367": "Informuje agentów, z jakiego urządzenia i połączenia wysłano każdą wiadomość, aby linki działały tam, gdzie jesteś, i pokazuje nadawcę w menu kontekstowym wiadomości.",
+  "88d7330e38e21263": "Udostępniaj agentom kontekst nadawcy",
+  "ba746e34175a062b": "beta wysłano z urządzenie klient zdalny tailnet localhost źródło prawy przycisk menu kontekstowe"
 }

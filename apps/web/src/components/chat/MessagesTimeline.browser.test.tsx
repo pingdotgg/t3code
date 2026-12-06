@@ -1936,3 +1936,57 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
 });
+it("shows where a user message came from in its right-click context menu", async () => {
+  const sentFrom =
+    "User sent this message from T3 Code mobile on iOS (phone) to this machine (Mainbook) via T3 Connect. The user is remote, so localhost URLs will not work for them.";
+  await using screen = await renderTimeline([
+    message("Check the dev server", { sentFrom }, "message-1"),
+    message("Plain message", {}, "message-2"),
+  ]);
+  const bubbles = screen.container.querySelectorAll<HTMLElement>("[data-user-message-bubble]");
+  expect(bubbles).toHaveLength(2);
+
+  // Without sentFrom, right-click stays untouched for the browser's default menu.
+  const plainEvent = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  await act(() => {
+    bubbles[1]!.dispatchEvent(plainEvent);
+  });
+  expect(plainEvent.defaultPrevented).toBe(false);
+
+  // With sentFrom, right-click opens the context menu showing the sender summary and reach.
+  const sentFromEvent = new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 120,
+    clientY: 120,
+  });
+  await act(() => {
+    bubbles[0]!.dispatchEvent(sentFromEvent);
+  });
+  expect(sentFromEvent.defaultPrevented).toBe(true);
+  await vi.waitFor(() => {
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu!.textContent).toContain(
+      "Sent from T3 Code mobile on iOS (phone) → Mainbook via T3 Connect",
+    );
+    expect(menu!.textContent).toContain("Remote");
+    expect(menu!.textContent).toContain("Copy sender details");
+  });
+  await userEvent.keyboard("{Escape}");
+
+  // Keyboard users can also open the sender context menu via Shift+F10 on the message's action bar.
+  const copyButtons = screen.getByRole("button", { name: "Copy message" }).elements();
+  expect(copyButtons.length).toBeGreaterThanOrEqual(1);
+  (copyButtons[0] as HTMLElement).focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  await vi.waitFor(() => {
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu!.textContent).toContain(
+      "Sent from T3 Code mobile on iOS (phone) → Mainbook via T3 Connect",
+    );
+    expect(menu!.textContent).toContain("Copy sender details");
+  });
+  await userEvent.keyboard("{Escape}");
+});
