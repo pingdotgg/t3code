@@ -829,8 +829,13 @@ describe("checkpoint ref cleanup", () => {
     runCleanupTest(
       Effect.gen(function* () {
         const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture();
-        const root = yield* addThread("root", { deleted: true });
-        const intermediate = yield* addThread("intermediate", { deleted: true, source: "root" });
+        // Long sources: a fork taken early still shows turns older than the source's latest 50.
+        const root = yield* addThread("root", { deleted: true, turns: 60 });
+        const intermediate = yield* addThread("intermediate", {
+          deleted: true,
+          source: "root",
+          turns: 60,
+        });
         const child = yield* addThread("child", { archived: true, source: "intermediate" });
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([...root, ...intermediate, ...child].sort());

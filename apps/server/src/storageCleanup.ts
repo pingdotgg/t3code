@@ -2190,7 +2190,17 @@ const make = Effect.gen(function* () {
       FROM candidates t
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
-      WHERE NOT t.retained OR t.latest_ordinal > ${CHECKPOINT_RETAINED_TURNS}
+      WHERE NOT t.retained
+        OR (
+          t.latest_ordinal > ${CHECKPOINT_RETAINED_TURNS}
+          -- A kept fork shows its source's turns up to where it forked, however old they are.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads fork
+            JOIN retained_checkpoint_threads retained ON retained.thread_id = fork.thread_id
+            WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+              AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = t.thread_id
+          )
+        )
     `.pipe(NodeSqliteClient.readOnly);
     // Per folder and ref prefix, the first ordinal that stays. Infinity drops the whole scope.
     const targets = new Map<string, Map<string, number>>();
