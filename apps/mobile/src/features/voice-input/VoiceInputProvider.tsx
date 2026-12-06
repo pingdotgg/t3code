@@ -27,7 +27,7 @@ import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
-import { voiceRouteAtom } from "./voiceDestination";
+import { availableServerVoiceOptionsAtom, voiceRouteAtom } from "./voiceDestination";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   acquireAudioSession,
@@ -130,29 +130,29 @@ export const voiceInputAtom = Atom.make((get) => {
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
       audioToken = token;
-      try {
-        const current = registry.get(mobilePreferencesAtom);
-        const preferences = AsyncResult.isSuccess(current)
-          ? current.value
-          : await Effect.runPromise(
-              AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
-                Effect.orElseSucceed(() => null),
-              ),
-            );
-        recordingMicrophoneOrder = preferences
-          ? deviceMicrophoneOrder(preferences.microphones)
-          : null;
-        const builtInMicFirst =
-          Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
-        await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
-      } catch (error) {
-        await releaseAudioSession(token).catch(() => {});
-        throw error;
-      }
+      const current = registry.get(mobilePreferencesAtom);
+      const preferences = AsyncResult.isSuccess(current)
+        ? current.value
+        : await Effect.runPromise(
+            AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
+              Effect.orElseSucceed(() => null),
+            ),
+          );
+      recordingMicrophoneOrder = preferences
+        ? deviceMicrophoneOrder(preferences.microphones)
+        : null;
+      const builtInMicFirst =
+        Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+      await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
     },
     releaseRecording: async () => {
-      if (audioToken) await releaseAudioSession(audioToken);
-      audioToken = null;
+      try {
+        if (audioToken) await releaseAudioSession(audioToken);
+      } finally {
+        audioToken = null;
+        recordingMicrophoneOrder = null;
+        recorder.release();
+      }
     },
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
@@ -176,10 +176,14 @@ export const voiceInputAtom = Atom.make((get) => {
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const serverVoiceOptions = useAtomValue(availableServerVoiceOptionsAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return {
     ...snapshot,
-    isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
+    isTranscriberAvailable,
+    serverVoiceOptions,
+    isAvailable:
+      isTranscriberAvailable || serverVoiceOptions.length > 0 || getNativeShowcaseScene() !== null,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

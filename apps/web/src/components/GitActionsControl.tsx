@@ -1468,10 +1468,7 @@ function CheckoutGitActionsControl({
               </span>
               {changesBaseLabel ? (
                 <SharedTooltipTrigger
-                  // A squeezed details card drops the base to keep its rows short.
-                  render={
-                    <span className="min-w-0 truncate text-muted-foreground in-data-thread-details-squeezed:hidden" />
-                  }
+                  render={<span className="min-w-0 truncate text-muted-foreground" />}
                   label={changesBaseLabel}
                   className="max-w-96 break-words"
                 >

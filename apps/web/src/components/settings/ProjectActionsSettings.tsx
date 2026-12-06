@@ -115,10 +115,17 @@ export function ProjectActionsSettings() {
     }
   };
 
+  const isEnvironmentScope = scope.kind !== "project" && scope.kind !== "checkout";
+
   return (
     <SettingsSection
       id="project-actions"
-      title={gt`Actions`}
+      title={isEnvironmentScope ? gt`Default actions` : gt`Actions`}
+      description={
+        isEnvironmentScope
+          ? gt`Inherited by every project on this environment unless overridden.`
+          : undefined
+      }
       headerAction={
         importableScripts.length > 0 ? (
           <Menu>
@@ -167,8 +174,16 @@ export function ProjectActionsSettings() {
     >
       {mixed ? (
         <SettingsRow
-          title={gt`Different actions across checkouts`}
-          description={gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`}
+          title={
+            isEnvironmentScope
+              ? gt`Different default actions across environments`
+              : gt`Different actions across checkouts`
+          }
+          description={
+            isEnvironmentScope
+              ? gt`Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.`
+              : gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`
+          }
         />
       ) : (
         <ProjectActionsList
@@ -184,7 +199,11 @@ export function ProjectActionsSettings() {
         mixed={mixed}
         leading={<PlusIcon />}
         title={gt`Add action`}
-        description={gt`Runs in this checkout or its worktree, with an optional shortcut.`}
+        description={
+          isEnvironmentScope
+            ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
+            : gt`Runs in this checkout or its worktree, with an optional shortcut.`
+        }
         onResetOverride={() => void persist(() => null)}
         control={
           <Button

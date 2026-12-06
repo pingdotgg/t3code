@@ -98,7 +98,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Füge unter Einstellungen → Versionskontrolle & Issues ein Bitbucket-Token hinzu.",
   "6af062189346cfa1": [
     "Installiere die Origin CLI mit ",
     ["install"],
@@ -7495,10 +7494,6 @@
   "55ea72d3bd6f2b84": ["Stopp erzwingen beendet die Prozesse von ", ["name"], " und dessen Turn."],
   "59e5d2811cc6d5c8": "Stopp erzwingen",
   "88f29e56d5447e8d": "Wird gestoppt...",
-  "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
-  "3525064e6cf55976": ["Arbeitsspeicher bremst Agents auf ", ["count"], " Rechnern aus"],
-  "a7bebb258ce00a08": [["count"], " Rechnern geht der Speicherplatz aus"],
-  "363c45212a7c270b": [["count"], " Rechner sind überlastet"],
   "847ec2ad5b53f900": "Arbeitsspeicher bremst Agents aus",
   "4da3405f90f44f9a": ["Arbeitsspeicher bremst Agents auf ", ["name"], " aus"],
   "73c1c19ec2b2398d": "Speicherplatz fast voll",
@@ -11495,8 +11490,6 @@
   "c09ec4b564598a2f": "Neu starten",
   "1c536540feb64924": "Nachricht in der Warteschlange aktualisieren",
   "3d99040e64e890ed": "Zeigt den vollständigen Pi-Status",
-  "fb9c21fffbf9a7a4": ["Agenten öffnen, ", ["agents"]],
-  "da53e8b2e6b0f117": "Öffnet die Subagenten dieser Runde",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -11578,6 +11571,10 @@
   "f58539dda26ef3a3": "Thread verschoben",
   "bec2ae5558e973aa": "von einem anderen Rechner",
   "50f167ba2a9765f4": "Kontextübergabe",
+  "29bb51c0edcdcbf8": "Kontextübergabe fehlgeschlagen",
+  "300ec1d00a839e77": "Modellwechsel",
+  "915c92ecde05b381": "Ausstehend",
+  "8e87a705b94895b2": "Läuft",
   "fcbb0fb807f28ffe": "Anbieterkonto anzeigen",
   "ee1504893044fff8": "Thread maximieren",
   "97ef817cf428fd96": "Thread schließen",
@@ -11684,7 +11681,6 @@
   "9fcf43f2644e7fe9": "Unterstützte Anbieter genehmigen Routineaktionen; andere fragen weiterhin nach.",
   "782f53e41d8cb118": "Vollzugriff",
   "6420d1b544e25bc0": "Befehle und Änderungen ohne Nachfrage erlauben.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Vom Anbieter verwalteter Agent",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
@@ -12157,7 +12153,6 @@
   "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
   "e530f384a0d19632": "Diktieren abbrechen",
   "f03e8cc5b9869a42": "Diktieren beenden",
-  "27462e1470f4846e": "Spracheingabe wird vorbereitet",
   "90a904efa41ed1d8": "Mikrofoneinstellungen öffnen",
   "7b24d6356be51736": "Diktieren starten",
   "acceb71163899fef": "Entwurf",
@@ -12172,7 +12167,6 @@
   "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
   "392ddd7038b5cc2b": "Wird vorbereitet",
   "357e12a1c75e47a0": ["Aufnahme ", ["time"]],
-  "ab3942bf93ba68fc": "Wird transkribiert",
   "d5c3087874b4aaba": "Die Antwort konnte nicht gesendet werden",
   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
   "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
@@ -13274,7 +13268,6 @@
   "dd49d96a064a7fc3": "In Antwort zitieren",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "63fb55da2b0d1aa9": "Eingereihte Nachricht wird bearbeitet",
-  "4fd2650e76e97386": "Wird transkribiert",
   "59d08d0655f9c685": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",
   "0da821c9ea7d44c7": "Keine passenden Pull Requests.",
   "007de9a4cd3083c7": "Verknüpfte Computer konnten nicht geladen werden.",
@@ -13564,5 +13557,82 @@
     " verbunden. Warst du das nicht, entferne sie in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
   ],
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
-  "864ca44018ff0359": "Suchverlauf löschen"
+  "864ca44018ff0359": "Suchverlauf löschen",
+  "2c33eb32e7783729": "Standard",
+  "19920805b657c0be": "Flach",
+  "84db847b832b0931": "Weich",
+  "b6256356b0d37964": "Glanz",
+  "49c1eadf9a6cd202": "Akzentglanz",
+  "6da5d86f463c0bb9": "Kontur",
+  "904aef75ef50c49e": "Stil",
+  "6f7afa24cd7fc7c1": "Thread-Aktivität",
+  "7e4cf6538aa2cf20": "Vorschauen",
+  "fa35e73ba929cbdd": "Browser öffnen",
+  "5e87a2953ceaeb2f": "Gerät anzeigen",
+  "989d64cad53e883b": "Thread-Aktivität, erfordert Aufmerksamkeit",
+  "4afa6e15fb2984d8": "Wird transkribiert…",
+  "785964287bb2bb17": [["count"], " Mal wiederholt"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Rechner"],
+        "other": [["count"], " Rechner"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "Hohe Speicherauslastung",
+  "676ccd5d97f3bdfc": "Wenig Speicherplatz",
+  "7dc250688f771cd6": "Hohe Auslastung",
+  "e9257be85e7c50a6": "Systembelastung",
+  "5dc1983b124a8cc9": "Läuft",
+  "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Nebenchat"],
+        "other": [["count"], " Nebenchats"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Vorschau"],
+        "other": [["count"], " Vorschauen"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Wähle in Einstellungen → Spracheingabe einen Transkriptionsanbieter, um auf diesem Gerät zu diktieren.",
+  "a5ac44b4401b2128": "Warnung",
+  "388098f78c6ed7ea": "Warnungen",
+  "1ca13c28e1b22eec": ["Warnung ×", ["count"]],
+  "7f9082282b6178fe": "Warnung",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung"],
+        "other": [["count"], " Warnungen"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Warnung anzeigen: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung anzeigen"],
+        "other": [["count"], " Warnungen anzeigen"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

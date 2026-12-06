@@ -15,6 +15,7 @@ import {
 
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
@@ -66,7 +67,12 @@ export function ComposerInlineControl(props: {
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className={cn(
+          "h-[44px] flex-row items-center gap-2 rounded-xl active:bg-subtle",
+          props.iconOnly && props.showChevron === false
+            ? "min-w-[40px] justify-center px-2.5"
+            : "px-2",
+        )}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
@@ -295,6 +301,8 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
+  const { primaryFill } = useAppearancePreferences().surfaceTokens;
+  const accentFill = props.variant === "primary" && !props.disabled ? primaryFill : undefined;
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
   const fadeIcon = props.disabled === true && props.variant !== "danger";
   return (
@@ -310,7 +318,7 @@ export function ComposerActionButton(props: {
       onTouchStart={props.onTouchStart}
     >
       <View
-        style={{ width: circleSize, height: circleSize }}
+        style={{ width: circleSize, height: circleSize, backgroundColor: accentFill }}
         className={cn(
           "items-center justify-center rounded-full",
           props.variant === "danger"
@@ -330,12 +338,15 @@ export function ComposerActionButton(props: {
             name={props.icon}
             size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
             weight="semibold"
+            tintColor={accentFill ? "#ffffff" : undefined}
             tintColorClassName={
-              props.variant === "danger"
-                ? "accent-danger-foreground"
-                : props.disabled
-                  ? "accent-foreground"
-                  : "accent-primary-foreground"
+              accentFill
+                ? undefined
+                : props.variant === "danger"
+                  ? "accent-danger-foreground"
+                  : props.disabled
+                    ? "accent-foreground"
+                    : "accent-primary-foreground"
             }
             type="monochrome"
           />

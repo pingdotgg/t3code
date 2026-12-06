@@ -95,7 +95,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Adicione um token do Bitbucket em Configurações → Controle de versão e issues.",
   "6af062189346cfa1": ["Instale a CLI do Origin com ", ["install"], " e execute ", ["login"], "."],
   "795d518c8f085157": [
     "Instale o ",
@@ -7421,10 +7420,6 @@
   "55ea72d3bd6f2b84": ["Forçar a parada encerra os processos de ", ["name"], " e o turno dele."],
   "59e5d2811cc6d5c8": "Forçar parada",
   "88f29e56d5447e8d": "Parando...",
-  "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
-  "3525064e6cf55976": ["A memória está deixando os agentes lentos em ", ["count"], " máquinas"],
-  "a7bebb258ce00a08": [["count"], " máquinas estão quase sem espaço em disco"],
-  "363c45212a7c270b": [["count"], " máquinas estão sobrecarregadas"],
   "847ec2ad5b53f900": "A memória está deixando os agentes lentos",
   "4da3405f90f44f9a": ["A memória está deixando os agentes lentos em ", ["name"]],
   "73c1c19ec2b2398d": "Quase sem espaço em disco",
@@ -11459,8 +11454,6 @@
   "c09ec4b564598a2f": "Reiniciar",
   "1c536540feb64924": "Atualizar mensagem na fila",
   "3d99040e64e890ed": "Mostra o status completo do Pi",
-  "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
-  "da53e8b2e6b0f117": "Abre os subagentes deste turno",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -11537,6 +11530,10 @@
   "f58539dda26ef3a3": "Thread movida",
   "bec2ae5558e973aa": "de outra máquina",
   "50f167ba2a9765f4": "Transferência de contexto",
+  "29bb51c0edcdcbf8": "Falha na transferência de contexto",
+  "300ec1d00a839e77": "Troca de modelo",
+  "915c92ecde05b381": "Pendente",
+  "8e87a705b94895b2": "Em execução",
   "fcbb0fb807f28ffe": "Mostrar conta do provedor",
   "ee1504893044fff8": "Maximizar thread",
   "97ef817cf428fd96": "Fechar thread",
@@ -11643,7 +11640,6 @@
   "9fcf43f2644e7fe9": "Os provedores compatíveis aprovam ações rotineiras; os outros continuam perguntando.",
   "782f53e41d8cb118": "Acesso total",
   "6420d1b544e25bc0": "Permite comandos e edições sem perguntar.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agente gerenciado pelo provedor",
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
@@ -12119,7 +12115,6 @@
   "a3edb5a4f8bb2dce": "Dispensar erro da entrada de voz",
   "e530f384a0d19632": "Cancelar ditado",
   "f03e8cc5b9869a42": "Concluir ditado",
-  "27462e1470f4846e": "Preparando a entrada de voz",
   "90a904efa41ed1d8": "Abrir configurações do microfone",
   "7b24d6356be51736": "Iniciar ditado",
   "acceb71163899fef": "Rascunho",
@@ -12134,7 +12129,6 @@
   "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",
   "392ddd7038b5cc2b": "Preparando",
   "357e12a1c75e47a0": ["Gravando ", ["time"]],
-  "ab3942bf93ba68fc": "Transcrevendo",
   "d5c3087874b4aaba": "Não foi possível enviar a resposta",
   "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
   "b309ef79a47395cb": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",
@@ -13225,7 +13219,6 @@
   "dd49d96a064a7fc3": "Citar na resposta",
   "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
   "63fb55da2b0d1aa9": "Editando mensagem da fila",
-  "4fd2650e76e97386": "Transcrevendo",
   "59d08d0655f9c685": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
   "0da821c9ea7d44c7": "Nenhum pull request correspondente.",
   "007de9a4cd3083c7": "Não foi possível carregar as máquinas vinculadas.",
@@ -13514,5 +13507,82 @@
     ". Se não foi você, remova-os em Configurações → Acesso no T3 Code de cada computador."
   ],
   "ec7b0cdfbad3781b": "Pesquisas recentes",
-  "864ca44018ff0359": "Limpar histórico de pesquisa"
+  "864ca44018ff0359": "Limpar histórico de pesquisa",
+  "2c33eb32e7783729": "Padrão",
+  "19920805b657c0be": "Plano",
+  "84db847b832b0931": "Suave",
+  "b6256356b0d37964": "Brilho",
+  "49c1eadf9a6cd202": "Brilho de destaque",
+  "6da5d86f463c0bb9": "Contorno",
+  "904aef75ef50c49e": "Estilo",
+  "6f7afa24cd7fc7c1": "Atividade da conversa",
+  "7e4cf6538aa2cf20": "Pré-visualizações",
+  "fa35e73ba929cbdd": "Abrir navegador",
+  "5e87a2953ceaeb2f": "Ver dispositivo",
+  "989d64cad53e883b": "Atividade da conversa, requer atenção",
+  "4afa6e15fb2984d8": "Transcrevendo…",
+  "785964287bb2bb17": ["Repetido ", ["count"], " vezes"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " máquina"],
+        "other": [["count"], " máquinas"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "Memória alta",
+  "676ccd5d97f3bdfc": "Pouco espaço em disco",
+  "7dc250688f771cd6": "Carga alta",
+  "e9257be85e7c50a6": "Pressão do sistema",
+  "5dc1983b124a8cc9": "Em execução",
+  "969c6dfdfacd5f51": "Requer atenção",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat paralelo"],
+        "other": [["count"], " chats paralelos"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pré-visualização"],
+        "other": [["count"], " pré-visualizações"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Escolha um provedor de transcrição em Configurações → Voz para ditar neste dispositivo.",
+  "a5ac44b4401b2128": "Aviso",
+  "388098f78c6ed7ea": "Avisos",
+  "1ca13c28e1b22eec": ["Aviso ×", ["count"]],
+  "7f9082282b6178fe": "Aviso",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aviso"],
+        "other": [["count"], " avisos"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Mostrar aviso: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " aviso"],
+        "other": ["Mostrar ", ["count"], " avisos"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

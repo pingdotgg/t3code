@@ -2,7 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveHandoffEndpoints,
-  resolveModelSwitchChange,
+  resolveThreadSwitchNote,
+  switchNoteDetails,
+  type HandoffSwitchItem,
+  type SwitchNote,
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -13,12 +16,12 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   type EnvironmentId,
-  type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2ProjectedTurnItem,
   type ProviderInstanceId,
   resolveEnvironmentMachineKind,
   type ServerProvider,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -56,7 +59,6 @@ function handoffEndpointsAtom(
   });
 }
 
-/** Shared horizontal rule divider with optional icon, label, and detail row. */
 export function ThreadContextDivider(props: {
   readonly label: string;
   readonly icon?: string;
@@ -69,24 +71,38 @@ export function ThreadContextDivider(props: {
   return (
     <View
       layout={{
-        gap: 4,
-        paddingLeft: 16,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: 20,
         paddingRight: 16,
-        paddingTop: 8,
-        paddingBottom: 8,
+        paddingTop: 4,
+        paddingBottom: 4,
       }}
     >
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
-        {props.icon === undefined ? null : <Icon name={props.icon} size={12} color={color} />}
-        <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
+      {props.icon === undefined ? null : (
+        <View layout={{ width: 20 }}>
+          <Icon
+            name={props.icon}
+            size={13}
+            color={props.failed ? theme.danger : theme.iconSubtle}
+          />
+        </View>
+      )}
+      <View
+        layout={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+      >
+        <Text
+          fontSize={12}
+          fontWeight="medium"
+          color={color}
+          numberOfLines={props.failed ? 0 : 2}
+          layout={{ flexShrink: 1 }}
+        >
           {props.label}
         </Text>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+        {props.children}
       </View>
-      {props.children === undefined ? null : (
-        <View layout={{ alignItems: "center" }}>{props.children}</View>
-      )}
     </View>
   );
 }
@@ -153,28 +169,68 @@ export function ThreadMovedDivider(props: {
   );
 }
 
-/** A same-harness model or effort change. Shows only what changed. */
-export function ThreadModelSwitchDivider(props: {
+const noHandoffThread = Atom.make(null);
+
+export function UserMessageSwitchNote(props: {
   readonly environmentId: EnvironmentId;
-  readonly modelSwitch: OrchestrationV2ModelSwitch;
+  readonly sourceThreadId: ThreadId;
+  readonly source: OrchestrationV2ModelSwitch | HandoffSwitchItem;
 }) {
+  const m = useMessages();
+  const theme = useTheme();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const change = resolveModelSwitchChange(props.modelSwitch, providers);
-  if (change === null) return null;
-  const describe = (selection: ModelSelection, effort: string | undefined) => {
-    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName =
-      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
-      model?.name ??
-      selection.model;
-    return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
-  };
-  const { from, to } = props.modelSwitch;
+  const thread = useAtomValue(
+    "type" in props.source
+      ? environmentThreadDetails.quietThreadAtom(
+          scopeThreadRef(props.environmentId, props.sourceThreadId),
+        )
+      : noHandoffThread,
+  );
+  const note = resolveThreadSwitchNote(props.source, thread?.projection, providers);
+  if (note === null) return null;
+
+  const detail = switchNoteDetails(note, m);
+  const color = note.handoffStatus === "failed" ? theme.danger : theme.muted;
+  const endpoint = ({ provider, instanceId, providerName, label }: SwitchNote["to"]) => (
+    <View layout={{ flexDirection: "row", alignItems: "center", flexShrink: 1, gap: 4 }}>
+      {note.providerChanged ? (
+        <ProviderInstanceIcon
+          driver={provider?.driver ?? instanceId}
+          iconUrl={provider?.iconUrl}
+          size={14}
+          displayName={providerName}
+          accentColor={provider?.accentColor}
+          showBadge={note.showAccountNames}
+        />
+      ) : null}
+      {label ? (
+        <Text fontSize={12} numberOfLines={1} color={color} layout={{ flexShrink: 1 }}>
+          {label}
+        </Text>
+      ) : null}
+    </View>
+  );
   return (
-    <ThreadContextDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-    />
+    <Pressable
+      layout={{ flexDirection: "row", alignItems: "center", gap: 4, marginRight: 2 }}
+      onPress={() => alert(detail.title, detail.transition)}
+    >
+      {note.providerChanged || note.modelChanged || note.effortChanged ? (
+        <>
+          {note.from ? (
+            <>
+              {endpoint(note.from)}
+              <Icon name="arrow.right" size={12} color={color} />
+            </>
+          ) : null}
+          {endpoint(note.to)}
+        </>
+      ) : (
+        <Text fontSize={12} color={color}>
+          {detail.title}
+        </Text>
+      )}
+    </Pressable>
   );
 }
 

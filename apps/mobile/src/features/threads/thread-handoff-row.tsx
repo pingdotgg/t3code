@@ -3,7 +3,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveHandoffEndpoints,
-  resolveModelSwitchChange,
+  resolveThreadSwitchNote,
+  switchNoteDetails,
+  type HandoffSwitchItem,
+  type SwitchNote,
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -15,14 +18,14 @@ import {
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import type {
   EnvironmentId,
-  ModelSelection,
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
   ProviderInstanceId,
   ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -31,6 +34,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { environmentThreadDetails } from "../../state/threads";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEnvironments } from "../../state/environments";
+import { cn } from "../../lib/cn";
 import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
 
@@ -91,7 +95,7 @@ export function ThreadMovedDivider(props: {
         iconColor={props.iconColor}
         label={from !== undefined && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
       >
-        <View className="flex-row flex-wrap items-center justify-center gap-1.5">
+        <View className="flex-row flex-wrap items-center gap-1.5">
           {from === undefined ? (
             <Text className="text-xs text-foreground-muted">{gt`from another machine`}</Text>
           ) : (
@@ -109,30 +113,71 @@ export function ThreadMovedDivider(props: {
   );
 }
 
-/** A same-harness model or effort change. Shows only what changed. */
-export function ThreadModelSwitchDivider(props: {
+const noHandoffThread = Atom.make(null);
+
+export function UserMessageSwitchNote(props: {
   environmentId: EnvironmentId;
-  modelSwitch: OrchestrationV2ModelSwitch;
-  iconColor: ColorValue;
+  sourceThreadId: ThreadId;
+  source: OrchestrationV2ModelSwitch | HandoffSwitchItem;
+  surfaceColor: string;
 }) {
+  const m = useMessages();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const change = resolveModelSwitchChange(props.modelSwitch, providers);
-  if (change === null) return null;
-  const describe = (selection: ModelSelection, effort: string | undefined) => {
-    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName =
-      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
-      model?.name ??
-      selection.model;
-    return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
-  };
-  const { from, to } = props.modelSwitch;
+  const thread = useAtomValue(
+    "type" in props.source
+      ? environmentThreadDetails.quietThreadAtom(
+          scopeThreadRef(props.environmentId, props.sourceThreadId),
+        )
+      : noHandoffThread,
+  );
+  const note = resolveThreadSwitchNote(props.source, thread?.projection, providers);
+  if (note === null) return null;
+
+  const detail = switchNoteDetails(note, m);
+  const color =
+    note.handoffStatus === "failed" ? "text-danger-foreground" : "text-foreground-muted";
+  const endpoint = ({ provider, instanceId, providerName, label }: SwitchNote["to"]) => (
+    <View className="shrink flex-row items-center gap-1">
+      {note.providerChanged ? (
+        <ProviderInstanceIcon
+          provider={provider?.driver ?? instanceId}
+          iconUrl={provider?.iconUrl ?? null}
+          size={14}
+          displayName={providerName}
+          {...(provider?.accentColor ? { accentColor: provider.accentColor } : {})}
+          showBadge={note.showAccountNames}
+          surfaceColor={props.surfaceColor}
+        />
+      ) : null}
+      {label ? (
+        <Text numberOfLines={1} className={cn("shrink text-xs", color)}>
+          {label}
+        </Text>
+      ) : null}
+    </View>
+  );
   return (
-    <ThreadContextDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-      iconColor={props.iconColor}
-    />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${detail.title}. ${detail.transition}`}
+      className="mt-1 max-w-full flex-row items-center gap-1 self-end pr-0.5"
+      hitSlop={{ top: 6, bottom: 6 }}
+      onPress={() => Dialog.alert(detail.title, detail.transition)}
+    >
+      {note.providerChanged || note.modelChanged || note.effortChanged ? (
+        <>
+          {note.from ? (
+            <>
+              {endpoint(note.from)}
+              <Text className={cn("text-xs", color)}>→</Text>
+            </>
+          ) : null}
+          {endpoint(note.to)}
+        </>
+      ) : (
+        <Text className={cn("text-xs", color)}>{detail.title}</Text>
+      )}
+    </Pressable>
   );
 }
 
@@ -197,7 +242,7 @@ export function ThreadHandoffDivider(props: {
       iconColor={props.iconColor}
       failed={props.failed}
     >
-      <View className="flex-row flex-wrap items-center justify-center gap-1.5">
+      <View className="flex-row flex-wrap items-center gap-1.5">
         {endpoints.from.map((endpoint, index) => (
           <View
             key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}

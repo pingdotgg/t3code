@@ -10,6 +10,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
@@ -33,7 +34,7 @@ import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { timelineGapDevApi } from "./TimelineGapRecorder";
@@ -3118,5 +3119,191 @@ describe("MessagesTimeline work rows", () => {
       expect(bounds.bottom).toBeLessThanOrEqual(visible.bottom);
     });
     expect(screen.text()).toContain("Latest result stays outside the fold.");
+  });
+
+  it("renders calm user and assistant terminal status captions without badge pills", async () => {
+    const at = DateTime.makeUnsafe("2026-06-01T00:00:00.000Z");
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("user_message", {
+          id: "u-cancelled",
+          messageId: MessageId.make("u-cancelled"),
+          status: "cancelled",
+          text: "Wait, stop that",
+          attachments: [],
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }),
+        v2Item("assistant_message", {
+          id: "a-failed",
+          messageId: MessageId.make("a-failed"),
+          status: "failed",
+          text: "Partial reply",
+          streaming: false,
+          attachments: [],
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(entries);
+    await vi.waitFor(() => expect(screen.text()).toContain("Wait, stop that"));
+    const userStatus = screen.container.querySelector<HTMLElement>(
+      '[data-user-message-status="cancelled"]',
+    );
+    expect(userStatus?.textContent).toBe("Cancelled");
+    expect(userStatus?.className).not.toContain("bg-error-tint");
+    expect(userStatus?.className).toContain("text-dim-foreground");
+
+    const assistantStatus = screen.container.querySelector<HTMLElement>(
+      '[data-assistant-message-status="failed"]',
+    );
+    expect(assistantStatus?.textContent).toBe("Failed");
+    expect(assistantStatus?.className).not.toContain("bg-badge-neutral");
+    expect(assistantStatus?.className).toContain("text-error-foreground");
+  });
+
+  it("deduplicates repeated warnings, cleans MCP server display names, and wraps compaction failures", async () => {
+    using _permission = vi
+      .spyOn(threadEnvironment.mcpSignInStart, "permissionAtom")
+      .mockReturnValue(Atom.make(true) as never);
+    const runId = RunId.make("run-notices");
+    const at = DateTime.makeUnsafe("2026-06-01T00:00:00.000Z");
+    const warning = (id: string): OrchestrationV2ProjectedTurnItem =>
+      v2Item("system_notice", {
+        id,
+        runId,
+        message: "MCP server disconnected unexpectedly.",
+        status: "completed",
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+      });
+    const signInItem: OrchestrationV2ProjectedTurnItem = v2Item("system_notice", {
+      id: "mcp-signin",
+      runId,
+      providerThreadId: ProviderThreadId.make("provider-thread-1"),
+      message: 'MCP server "plugin:figma:figma" requires authentication.',
+      mcpSignIn: { server: "plugin:figma:figma" },
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const compactionItem: OrchestrationV2ProjectedTurnItem = v2Item("compaction", {
+      id: "compact-fail",
+      runId,
+      status: "failed",
+      summary: "Compaction failed because the provider timed out waiting for the summary response.",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [warning("w1"), warning("w2"), warning("w3"), signInItem, compactionItem],
+      optimisticMessages: [],
+    });
+
+    await using screen = await renderTimeline(entries, {
+      isWorking: true,
+      activeTurnStartedAt: "2026-06-01T00:00:00.000Z",
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: "2026-06-01T00:00:00.000Z",
+        completedAt: null,
+      },
+    });
+    await vi.waitFor(() => expect(screen.text()).toContain("×3"));
+    expect(screen.container.querySelectorAll('[data-work-entry-repeat-count="3"]')).toHaveLength(1);
+    expect(screen.text()).toContain('MCP server "figma" requires authentication.');
+    expect(screen.text()).not.toContain("plugin:figma:figma");
+    const signInButton = screen.button("Sign in to figma");
+    expect(signInButton.tagName).toBe("BUTTON");
+    expect(signInButton.textContent).toBe("Sign in");
+    expect(screen.text()).toContain(
+      "Compaction failed because the provider timed out waiting for the summary response.",
+    );
+    expect(screen.container.querySelector(".wrap-anywhere")).toBeNull();
+  });
+
+  it("surfaces non-fatal working warnings on the Working header popover without cluttering the live work log", async () => {
+    using _fold = withTurnWorkFold();
+    using _permission = vi
+      .spyOn(threadEnvironment.mcpSignInStart, "permissionAtom")
+      .mockReturnValue(Atom.make(true) as never);
+    const runId = RunId.make("run-working-warnings");
+    const at = DateTime.makeUnsafe("2026-06-01T00:00:00.000Z");
+    const branchWarning = v2Item("system_notice", {
+      id: "branch-rename-warn",
+      runId,
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const signInItem = v2Item("system_notice", {
+      id: "mcp-signin-keep",
+      runId,
+      providerThreadId: ProviderThreadId.make("provider-thread-1"),
+      message: 'MCP server "plugin:figma:figma" requires authentication.',
+      mcpSignIn: { server: "plugin:figma:figma" },
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("user_message", {
+          id: "u1",
+          messageId: MessageId.make("u1"),
+          runId,
+          text: "Ship the polish fixes",
+          attachments: [],
+          status: "completed",
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }),
+        branchWarning,
+        signInItem,
+      ],
+      optimisticMessages: [],
+    });
+
+    await using screen = await renderTimeline(entries, {
+      isWorking: true,
+      activeTurnStartedAt: "2026-06-01T00:00:00.000Z",
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: "2026-06-01T00:00:00.000Z",
+        completedAt: null,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-working-bar-warnings="1"]')).not.toBeNull(),
+    );
+    expect(screen.text()).not.toContain(
+      "Could not rename the worktree branch, so it stays t3/tmp.",
+    );
+    expect(screen.text()).toContain('MCP server "figma" requires authentication.');
+
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-working-bar-warnings="1"]',
+    )!;
+    expect(trigger.textContent).toContain("Branch not renamed");
+    await click(trigger);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Could not rename the worktree branch, so it stays t3/tmp.",
+      ),
+    );
   });
 });

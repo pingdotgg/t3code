@@ -85,7 +85,6 @@
     ["command"],
     "."
   ],
-  "9596ea2497ab3328": "Add a Bitbucket token in Settings → Source control & issues.",
   "6af062189346cfa1": ["Install the Origin CLI with ", ["install"], ", then run ", ["login"], "."],
   "795d518c8f085157": [
     "Install ",
@@ -7274,10 +7273,6 @@
   "55ea72d3bd6f2b84": ["Force stop kills ", ["name"], "'s processes and ends its turn."],
   "59e5d2811cc6d5c8": "Force stop",
   "88f29e56d5447e8d": "Stopping...",
-  "c153f5c952ec25fd": [["count"], " machines need attention"],
-  "3525064e6cf55976": ["Memory is slowing agents on ", ["count"], " machines"],
-  "a7bebb258ce00a08": [["count"], " machines are almost out of disk space"],
-  "363c45212a7c270b": [["count"], " machines are overloaded"],
   "847ec2ad5b53f900": "Memory is slowing agents down",
   "4da3405f90f44f9a": ["Memory is slowing agents on ", ["name"]],
   "73c1c19ec2b2398d": "Almost out of disk space",
@@ -11263,8 +11258,6 @@
   "c09ec4b564598a2f": "Restart",
   "1c536540feb64924": "Update queued message",
   "3d99040e64e890ed": "Shows the full Pi status",
-  "fb9c21fffbf9a7a4": ["Open agents, ", ["agents"]],
-  "da53e8b2e6b0f117": "Opens this turn's subagents",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -11340,6 +11333,10 @@
   "f58539dda26ef3a3": "Thread moved",
   "bec2ae5558e973aa": "from another machine",
   "50f167ba2a9765f4": "Context handoff",
+  "29bb51c0edcdcbf8": "Context handoff failed",
+  "300ec1d00a839e77": "Model switch",
+  "915c92ecde05b381": "Pending",
+  "8e87a705b94895b2": "Running",
   "fcbb0fb807f28ffe": "Show provider account",
   "ee1504893044fff8": "Maximize thread",
   "97ef817cf428fd96": "Close thread",
@@ -11446,7 +11443,6 @@
   "9fcf43f2644e7fe9": "Supported providers approve routine actions; others still ask.",
   "782f53e41d8cb118": "Full access",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
@@ -11919,7 +11915,6 @@
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "e530f384a0d19632": "Cancel dictation",
   "f03e8cc5b9869a42": "Finish dictation",
-  "27462e1470f4846e": "Preparing voice input",
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
   "acceb71163899fef": "Draft",
@@ -11934,7 +11929,6 @@
   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
   "392ddd7038b5cc2b": "Preparing",
   "357e12a1c75e47a0": ["Recording ", ["time"]],
-  "ab3942bf93ba68fc": "Transcribing",
   "d5c3087874b4aaba": "Could not send the answer",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
@@ -13025,7 +13019,6 @@
   "dd49d96a064a7fc3": "Quote in reply",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
   "63fb55da2b0d1aa9": "Editing queued message",
-  "4fd2650e76e97386": "Transcribing",
   "59d08d0655f9c685": "This connection cannot control this task. You can still edit your draft.",
   "0da821c9ea7d44c7": "No matching pull requests.",
   "007de9a4cd3083c7": "Could not load linked machines.",
@@ -13311,5 +13304,82 @@
     ". If this was not you, remove them in Settings → Access in T3 Code on each computer."
   ],
   "ec7b0cdfbad3781b": "Recent searches",
-  "864ca44018ff0359": "Clear search history"
+  "864ca44018ff0359": "Clear search history",
+  "2c33eb32e7783729": "Standard",
+  "19920805b657c0be": "Flat",
+  "84db847b832b0931": "Soft",
+  "b6256356b0d37964": "Gloss",
+  "49c1eadf9a6cd202": "Accent gloss",
+  "6da5d86f463c0bb9": "Outline",
+  "904aef75ef50c49e": "Style",
+  "6f7afa24cd7fc7c1": "Thread activity",
+  "7e4cf6538aa2cf20": "Previews",
+  "fa35e73ba929cbdd": "View browser",
+  "5e87a2953ceaeb2f": "View device",
+  "989d64cad53e883b": "Thread activity, needs attention",
+  "4afa6e15fb2984d8": "Transcribing…",
+  "785964287bb2bb17": ["Repeated ", ["count"], " times"],
+  "7de5e681d2cb7dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " machine"],
+        "other": [["count"], " machines"]
+      }
+    ]
+  ],
+  "7d8b2932ec87f090": "High memory",
+  "676ccd5d97f3bdfc": "Low disk space",
+  "7dc250688f771cd6": "High load",
+  "e9257be85e7c50a6": "System pressure",
+  "5dc1983b124a8cc9": "Running",
+  "969c6dfdfacd5f51": "Needs attention",
+  "335c96010fc1e5a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " side chat"],
+        "other": [["count"], " side chats"]
+      }
+    ]
+  ],
+  "2e10e674de7e474e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preview"],
+        "other": [["count"], " previews"]
+      }
+    ]
+  ],
+  "74a8b74b9b313558": "Choose a transcription provider in Settings → Voice to dictate on this device.",
+  "a5ac44b4401b2128": "Warning",
+  "388098f78c6ed7ea": "Warnings",
+  "1ca13c28e1b22eec": ["Warning ×", ["count"]],
+  "7f9082282b6178fe": "Warning",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " warning"],
+        "other": [["count"], " warnings"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Show warning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " warning"],
+        "other": ["Show ", ["count"], " warnings"]
+      }
+    ]
+  ],
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues."
 }

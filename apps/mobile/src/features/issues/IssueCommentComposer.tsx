@@ -254,10 +254,7 @@ export function IssueCommentComposer(props: {
             </View>
           ) : (
             <>
-              <ComposerDictationError
-                error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
-                onDismiss={voiceInput.cancel}
-              />
+              <ComposerDictationError state={voiceInput.state} onDismiss={voiceInput.cancel} />
               {props.audiences ? (
                 <ComposerDictationDraftContent compact hidden={dictating}>
                   <View className="px-3.5 pt-3 pb-1">{editor}</View>

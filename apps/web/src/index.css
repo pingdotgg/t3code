@@ -1676,13 +1676,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     color-mix(in oklab, var(--contrast-border) 70%, transparent)
   );
 }
-/* Inline divider hairlines, in neutral or danger tone. */
-@utility surface-divider-rule {
-  background-color: var(--divider-rule, var(--contrast-border));
-}
-@utility surface-divider-rule-danger {
-  background-color: var(--divider-rule-danger, color-mix(in srgb, var(--error) 30%, transparent));
-}
 @utility surface-floating-hover {
   background: var(--floating-hover-background, var(--floating-fill, var(--background)));
   border-color: var(--floating-hover-border, var(--floating-stroke, var(--contrast-border)));
@@ -4564,11 +4557,12 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --pill-rim: var(--ss-none);
     --pill-shadow: 0px 1px 3px 0px rgb(0 0 0 / 0.122);
     --tray-fill: linear-gradient(
-      oklch(from var(--ss-background) calc(l + 0.015) c h),
-      oklch(from var(--ss-background) calc(l + 0.015) c h)
+      180deg in srgb,
+      oklch(from var(--ss-background) min(calc(l + 0.022), 1) c h) 0%,
+      oklch(from var(--ss-background) calc(l + 0.008) c h) 100%
     );
     --tray-stroke: rgb(0 0 0 / 0.031);
-    --tray-shadow: none;
+    --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55);
     --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.082);
   }
 
@@ -4624,11 +4618,12 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --pill-rim: var(--ss-none);
     --pill-shadow: 0px 1px 3px 0px rgb(0 0 0 / 0.6);
     --tray-fill: linear-gradient(
-      oklch(from var(--ss-background) calc(l + 0.026) c h),
-      oklch(from var(--ss-background) calc(l + 0.026) c h)
+      180deg in srgb,
+      oklch(from var(--ss-background) calc(l + 0.036) c h) 0%,
+      oklch(from var(--ss-background) calc(l + 0.018) c h) 100%
     );
     --tray-stroke: rgb(255 255 255 / 0.051);
-    --tray-shadow: none;
+    --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
     --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4);
   }
 
@@ -4688,11 +4683,12 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --pill-foreground: rgb(255 255 255);
     --pill-icon: rgb(255 255 255);
     --tray-fill: linear-gradient(
-      oklch(from var(--ss-background) calc(l + 0.015) c h),
-      oklch(from var(--ss-background) calc(l + 0.015) c h)
+      180deg in srgb,
+      oklch(from var(--ss-background) min(calc(l + 0.022), 1) c h) 0%,
+      oklch(from var(--ss-background) calc(l + 0.008) c h) 100%
     );
     --tray-stroke: rgb(0 0 0 / 0.031);
-    --tray-shadow: none;
+    --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55);
     --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.082);
   }
 
@@ -4752,11 +4748,12 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --pill-foreground: rgb(255 255 255);
     --pill-icon: rgb(255 255 255);
     --tray-fill: linear-gradient(
-      oklch(from var(--ss-background) calc(l + 0.026) c h),
-      oklch(from var(--ss-background) calc(l + 0.026) c h)
+      180deg in srgb,
+      oklch(from var(--ss-background) calc(l + 0.036) c h) 0%,
+      oklch(from var(--ss-background) calc(l + 0.018) c h) 100%
     );
     --tray-stroke: rgb(255 255 255 / 0.051);
-    --tray-shadow: none;
+    --tray-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
     --composer-shadow: 0px 1px 2px 0px rgb(0 0 0 / 0.4);
   }
 
@@ -5306,9 +5303,8 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     );
     --thumb-shadow: 0 0 #0000;
     --well-switch-fill: var(--raised-fill);
-    --well-fill: var(--raised-fill);
-    --bubble-fill: var(--well-fill);
-    --composer-fill: var(--well-fill);
+    --bubble-fill: var(--style-container-fill);
+    --composer-fill: var(--style-container-fill);
     --kbd-on-destructive-foreground: #fff;
     --popover-rim: var(--ss-none);
     --card-rim: var(--ss-none);
@@ -5356,9 +5352,8 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     );
     --thumb-shadow: 0 0 #0000;
     --well-switch-fill: var(--raised-fill);
-    --well-fill: var(--raised-fill);
-    --bubble-fill: var(--well-fill);
-    --composer-fill: var(--well-fill);
+    --bubble-fill: var(--style-container-fill);
+    --composer-fill: var(--style-container-fill);
     --kbd-on-destructive-foreground: #fff;
     --kbd-lit-foreground: #fff;
     --kbd-lit-fill: #00000026;
@@ -5392,7 +5387,7 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --sidebar-row-selected-rim: transparent;
   }
 
-  /* The hard split belongs to controls; containers carry a quieter two-stop face. */
+  /* The hard split belongs to single-line controls; multi-row containers and wells carry a smooth vertical sheen with a soft top rim. */
   :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"]) > body,
   [data-surface-preview="aqua-gloss-full"],
   [data-surface-preview="aqua-blue"],
@@ -5418,6 +5413,46 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --command-footer-fill: var(--style-container-fill);
     --table-header-fill: var(--style-container-fill);
     --bubble-fill: var(--style-container-fill);
+    --composer-banner-fill: var(--style-container-fill);
+    --well-fill: linear-gradient(
+      180deg in srgb,
+      light-dark(
+          oklch(from var(--ss-background) calc(l - 0.012) c h),
+          oklch(from var(--ss-background) calc(l + 0.048) c h)
+        )
+        0%,
+      light-dark(
+          oklch(from var(--ss-background) calc(l - 0.032) c h),
+          oklch(from var(--ss-background) calc(l + 0.024) c h)
+        )
+        100%
+    );
+    --well-rim: linear-gradient(
+      180deg in srgb,
+      light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.09)),
+      light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.04))
+    );
+    --well-shadow:
+      inset 0 1px 0 light-dark(rgb(255 255 255 / 0.65), rgb(255 255 255 / 0.07)),
+      var(--raised-shadow);
+  }
+
+  /* Single-line picker triggers keep the Aqua split while multi-row wells and inputs stay smooth. */
+  :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
+    :where(
+      [data-slot="select-trigger"],
+      [data-slot="combobox-trigger"],
+      [data-settings-picker]
+    ).surface-well:not([data-surface-preview] *),
+  :is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"])
+    :where(
+      [data-slot="select-trigger"],
+      [data-slot="combobox-trigger"],
+      [data-settings-picker]
+    ).surface-well {
+    --well-fill: var(--raised-fill);
+    --well-rim: var(--raised-rim);
+    --well-shadow: var(--raised-shadow);
   }
 
   :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
@@ -5452,7 +5487,7 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
   }
 }
 
-/* On the near-black sidebar the well's split sits close to the chrome, or its top half glares. */
+/* On the near-black sidebar the well keeps a gentle vertical sheen instead of glaring. */
 /* The sidebar is a [data-chrome-scope], so the dark variant also covers light, black chrome. */
 @layer material {
   :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
@@ -5462,9 +5497,7 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       --well-fill: linear-gradient(
         180deg in srgb,
         oklch(from var(--ss-background) calc(l + 0.045) c h) 0%,
-        oklch(from var(--ss-background) calc(l + 0.03) c h) 50%,
-        oklch(from var(--ss-background) calc(l - 0.01) c h) 50%,
-        oklch(from var(--ss-background) calc(l + 0.005) c h) 100%
+        oklch(from var(--ss-background) calc(l + 0.015) c h) 100%
       );
     }
   }
@@ -7033,6 +7066,14 @@ body {
 }
 
 @layer components {
+  .chat-composer-backdrop {
+    background: linear-gradient(
+      to bottom,
+      transparent 0%,
+      var(--background) min(28%, 2.25rem),
+      var(--background) 100%
+    );
+  }
   .chat-composer-lane {
     padding-inline-start: calc(
       env(safe-area-inset-left) + 0.75rem + var(--chat-lane-inset-start, 0px)

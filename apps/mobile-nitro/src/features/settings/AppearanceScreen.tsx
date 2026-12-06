@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SURFACE_STYLES, type ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  MOBILE_SURFACE_STYLE_LABEL,
+  MOBILE_SURFACE_STYLE_LABELS,
+} from "@t3tools/shared/mobileSurfaceStyle";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -49,6 +53,10 @@ const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: strin
   { id: "light", label: msg({ context: "light appearance" })`Light` },
   { id: "dark", label: msg({ context: "dark appearance" })`Dark` },
 ];
+const SURFACE_STYLE_CHOICES = SURFACE_STYLES.map((id) => ({
+  id,
+  label: MOBILE_SURFACE_STYLE_LABELS[id],
+}));
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
   grove: msg({ context: "color theme name" })`Grove`,
@@ -172,13 +180,39 @@ function ModeCard(props: {
   const theme = useTheme();
   const panes: ReadonlyArray<MobileThemeAppearance> =
     props.mode === "auto" ? ["light", "dark"] : [props.mode];
+  const card = theme.surfaceTokens.card;
+  const bordered = card.borderColor !== "transparent";
+  const shadowOpacity = theme.surfaceTokens.shadowOpacity;
   return (
     <Pressable
       onPress={() => void savePreferences({ theme: props.mode })}
-      layout={{ flex: 1, gap: 8, padding: 8, borderWidth: props.selected ? 2 : 1 }}
+      layout={{
+        flex: 1,
+        gap: 8,
+        padding: 8,
+        borderWidth: props.selected ? 2 : bordered ? 1 : 0,
+      }}
       style={{
-        background: props.selected ? theme.subtle : theme.groupedCard,
-        borderColor: props.selected ? theme.primary : theme.border,
+        background: props.selected
+          ? (theme.surfaceTokens.selectionFill ?? theme.subtle)
+          : card.backgroundColor,
+        ...(props.selected
+          ? { borderColor: theme.primary }
+          : bordered
+            ? { borderColor: card.borderColor }
+            : {}),
+        ...(!props.selected && shadowOpacity > 0
+          ? {
+              boxShadow: [
+                {
+                  offsetX: 0,
+                  offsetY: 1,
+                  blurRadius: 3,
+                  color: `rgba(0, 0, 0, ${shadowOpacity})`,
+                },
+              ],
+            }
+          : {}),
         cornerRadius: 24,
       }}
     >
@@ -295,6 +329,9 @@ function ThemeCard(props: {
   readonly darkSelected: boolean;
 }) {
   const theme = useTheme();
+  const card = theme.surfaceTokens.card;
+  const bordered = card.borderColor !== "transparent";
+  const shadowOpacity = theme.surfaceTokens.shadowOpacity;
   return (
     <Pressable
       onPress={() => void savePreferences({ lightThemeId: props.id, darkThemeId: props.id })}
@@ -305,9 +342,25 @@ function ThemeCard(props: {
         paddingBottom: 16,
         paddingLeft: 8,
         paddingRight: 8,
-        borderWidth: 1,
+        borderWidth: bordered ? 1 : 0,
       }}
-      style={{ background: theme.groupedCard, borderColor: theme.border, cornerRadius: 24 }}
+      style={{
+        background: card.backgroundColor,
+        ...(bordered ? { borderColor: card.borderColor } : {}),
+        ...(shadowOpacity > 0
+          ? {
+              boxShadow: [
+                {
+                  offsetX: 0,
+                  offsetY: 1,
+                  blurRadius: 3,
+                  color: `rgba(0, 0, 0, ${shadowOpacity})`,
+                },
+              ],
+            }
+          : {}),
+        cornerRadius: 24,
+      }}
     >
       <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
         <Orb
@@ -589,6 +642,16 @@ export function AppearanceScreen() {
           ))}
         </View>
       </View>
+
+      <GroupedSection key="style">
+        <FontMenuRow
+          icon="slider.horizontal.3"
+          label={m(MOBILE_SURFACE_STYLE_LABEL)}
+          choices={SURFACE_STYLE_CHOICES}
+          selected={preferences.surfaceStyle}
+          onSelect={(surfaceStyle) => void savePreferences({ surfaceStyle })}
+        />
+      </GroupedSection>
 
       <View key="themes" layout={{ gap: 12 }}>
         <SectionLabel>{m(msg("Themes"))}</SectionLabel>

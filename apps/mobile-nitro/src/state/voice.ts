@@ -1,4 +1,7 @@
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import {
+  connectionCatalogDisplayUrl,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   cancelEnvironmentSpeechModelDownload,
@@ -131,6 +134,35 @@ export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
 
 /** The environment's prepared connection while it can proxy cloud speech transcription. */
 export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
+
+export interface AvailableServerVoiceOption {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly displayUrl: string | null;
+  readonly supportsLocal: boolean;
+  readonly supportsCloud: boolean;
+}
+
+export const availableServerVoiceOptionsAtom = Atom.make(
+  (get): ReadonlyArray<AvailableServerVoiceOption> => {
+    const presentationsAtom = environmentPresentations.presentationsAtom;
+    if (!presentationsAtom) return [];
+    const options: AvailableServerVoiceOption[] = [];
+    for (const [environmentId, presentation] of get(presentationsAtom)) {
+      const supportsLocal = get(voiceConnectionAtom(environmentId)) !== null;
+      const supportsCloud = get(cloudVoiceConnectionAtom(environmentId)) !== null;
+      if (!supportsLocal && !supportsCloud) continue;
+      options.push({
+        environmentId,
+        label: presentation.entry.target.label,
+        displayUrl: connectionCatalogDisplayUrl(presentation.entry),
+        supportsLocal,
+        supportsCloud,
+      });
+    }
+    return options;
+  },
+).pipe(Atom.withLabel("nitro:available-server-voice-options"));
 
 export function runSpeech<A, E>(
   effect: Effect.Effect<A, E, HttpClient.HttpClient>,

@@ -76,7 +76,6 @@
     ["command"],
     " 启用 Azure DevOps 支持。"
   ],
-  "9596ea2497ab3328": "请在“设置 → 版本控制与 issue”中添加 Bitbucket token。",
   "6af062189346cfa1": ["请使用 ", ["install"], " 安装 Origin CLI，然后运行 ", ["login"], "。"],
   "795d518c8f085157": [
     "请从 ",
@@ -8819,8 +8818,6 @@
   "5f1018e6ac1d0b37": "文件…",
   "5170ee5a3814cc69": "文件夹…",
   "7f8baa751c911108": "提示详情",
-  "40a8b4e2270637a2": ["显示完整标题：", ["title"]],
-  "2deeb2e7526036bb": "显示标题详情",
   "366e6c777b0ab795": ["显示详情：", ["title"]],
   "270f946b0b1a240b": "显示提示详情",
   "6088a58ddd9117da": "关闭警告",
@@ -9406,42 +9403,6 @@
   "03914ba40a674f65": "暂缓",
   "015a485547489ae6": "暂无消息",
   "70267e0b78c1df51": "发送一条消息开始对话。",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " token"
-  ],
-  "1ef62b9636671aea": [
-    "上下文已压缩 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " token"
-  ],
   "5a7a20dddd3eac02": "已由你停止。目前的改动已保留。",
   "f148ef5e6af03d2a": "已由你停止。",
   "5e304d3afa0b58f1": "被引导打断",
@@ -9803,8 +9764,6 @@
   "d4b2f7ee5a355f8b": "工作区",
   "01c4c228140e4c4d": ["移动", ["name"]],
   "3ed9c97f8d57c3ee": "会话详情",
-  "ace3070cbeb32e31": "收起",
-  "bc685a9fc8b4f416": "显示全部详情",
   "43c5fbd02c6f330a": "收起",
   "28d123ab4d64cf98": [
     "再显示 ",
@@ -10583,9 +10542,9 @@
   "576dfa37e05731fb": "打开分叉",
   "1e18736c5a0b0c8f": ["位于 ", ["environment"]],
   "173bb3a942561a0e": "全新上下文",
-  "230ae77373738579": ["上下文交接失败：", ["providers"]],
-  "e8b7470ad999dfd4": ["上下文交接：", ["providers"]],
   "50f167ba2a9765f4": "上下文交接",
+  "29bb51c0edcdcbf8": "上下文交接失败",
+  "300ec1d00a839e77": "模型切换",
   "ff8499f923b0d7d6": "会话移自",
   "f58539dda26ef3a3": "会话已移动",
   "bec2ae5558e973aa": "来自另一台机器",
@@ -15366,8 +15325,6 @@
     " 的设置 → 共享与访问中或使用 `t3 auth pairing create` 创建配对码，然后在此输入。"
   ],
   "b8202934a70c3f04": "将其他环境与此客户端配对。",
-  "6376c778fad07067": "输入后端主机和配对码。",
-  "b9ef8b708adba03c": "使用本地 SSH 配置、认证代理和隧道连接后端。",
   "e147ee6a5a38e6cd": "主机",
   "5e11277c0af743da": "在这里粘贴完整的配对 URL，即可自动填写两个字段。",
   "4573320c3e8ab4b7": "此机器属于你的 T3 Connect 账户。可将其用作备用线路。",
@@ -15625,7 +15582,6 @@
   "1565dfce5dec4b82": "创建配对链接",
   "b40e476b23c85e10": "生成一次性链接，让其他设备与此后端配对，成为已授权的客户端。",
   "f9688fef8cc2ff10": "客户端名称（可选）",
-  "f65d50129cd76fd7": "限制已配对客户端可以执行的操作。",
   "4e3d361728cb9b37": "只读",
   "e9b142be5c4b1e9a": "请至少选择一项权限。",
   "3ac47fc45cfe7327": "此客户端可以为其他设备创建或撤销访问权限。",
@@ -17677,8 +17633,6 @@
   "8b7fa7359bc5eed1": "正在启动登录…",
   "7d01ccd5023dea7a": "正在检查凭据并加载模型…",
   "1930483bf4818623": "正在检查你的账户…",
-  "134a7d9754fc2217": "在下方终端中完成登录。",
-  "effd613ec02d2f4c": "在下方输入凭据。",
   "0739a81c1e02a6b3": "已登录",
   "87db335d17f1a59a": "正在查找登录方式…",
   "706a381ab54273c1": "提供方未提供应用内登录。请按提供方文档完成设置。",
@@ -17715,23 +17669,8 @@
   ],
   "f507d41f66760d83": "提供方默认",
   "366e370da9d8b04c": "打开浏览器",
-  "50c877d9fa8db3ec": "复制登录链接",
   "663df6ba60de573b": "打开文档",
   "78a1a02732fc74e8": "退出登录",
-  "cc3ba9e67fbfaf2b": [
-    "在浏览器中输入代码",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "。"
-  ],
   "a11d2816a2b3106c": "正在加载登录终端…",
   "b2f7638eb3def111": "如果最后的 localhost 页面无法加载，请在此粘贴完整 URL。",
   "3cc17a9a8be985ae": ["安装 ", ["version"]],
@@ -17944,20 +17883,13 @@
   "1a0c999db1e9896a": "添加提供方",
   "b99dc41dd7b736f7": "导入对话",
   "4cf0b3f33d06a841": "Antigravity 设置",
-  "adee23dfba3ea5b5": "运行此提供方的设备。",
   "c5dc359ae97ce1e9": "无法设置",
   "a7480b33edca5a5a": "提供方设置为只读。",
   "4a5322248e3eb6a1": "需要更新",
   "27d6b47d06fe4af6": "请更新此环境以管理 Antigravity。",
   "fd92bce32a0965f3": "正在检查 Antigravity 运行环境。",
-  "194825587b4774fd": ["正在下载 ", ["downloaded"], " MB，共 ", ["total"], " MB。"],
-  "d072dc45541c7eba": "正在解压 Antigravity。",
-  "4a5552a96b6b96c3": "正在检查下载的运行环境。",
-  "0d638292306b307d": "已安装。",
   "1ec29f1f7d559e0f": "配置的 Antigravity 运行环境不可用。",
   "df1177f86abd8b79": "尚未检查配置的 Antigravity 运行环境。",
-  "c43633124300955f": ["需下载 ", ["size"], " MB。"],
-  "a910641d182b4244": "未安装。",
   "cd5668bfc4cbc581": "提供方设置失败，请重试。",
   "5eea4fa67809479c": "提供方设置失败。",
   "fb5a760be0ab6e2c": [
@@ -17966,7 +17898,6 @@
     " 移除下载的 Antigravity 运行环境吗？Google 登录和会话历史会保留。"
   ],
   "f4bdaf05eef27e2a": "正在移除运行环境",
-  "74c54131272cc171": "安装和管理 Antigravity。",
   "d272c89b1bd1efcf": "下载 Antigravity",
   "0f617530b2649b5d": "正在取消安装",
   "69c610cad71bf4d5": "正在启动安装",
@@ -17977,8 +17908,6 @@
   "9171a17ebce5bfc3": "安装 Antigravity",
   "d7e47f109b65f645": "移除下载的运行环境",
   "1608adbee6a360c8": "启用 Antigravity",
-  "38ba1e4df20cf7d1": "使用下方的自定义可执行文件路径。安装后仍保留此路径。",
-  "562e6d8722eaec1e": "无法自动安装。请设置可执行文件路径或使用其他环境。",
   "b66d68c080ce9070": "取消安装",
   "5970e844f127f37f": "移除下载的运行环境",
   "b539d9ac22f1d10e": "重新获取设置状态",
@@ -20782,7 +20711,6 @@
   "975137f883225ea8": "只能将文件夹添加为项目",
   "b1334089f58d4000": "将文件拖入会话即可添加附件。",
   "ba96aa0a018ba351": "拖入文件夹以添加项目",
-  "48fd5559566d388a": "关闭通知",
   "8331636ba4228be0": [["agent"], "（共享）"],
   "c153f5c952ec25fd": [["count"], " 台机器需要处理"],
   "3525064e6cf55976": ["内存正在拖慢 ", ["count"], " 台机器上的智能体"],
@@ -22477,5 +22405,88 @@
   "d0a704131bf21945": "工具 tools mcp 服务器 添加 编辑 移除 登录 退出 oauth 网关 连接器 令牌 撤销",
   "152ac21fae301582": "导入 mcp 服务器 claude codex grok cursor kiro antigravity 配置",
   "ec7b0cdfbad3781b": "最近搜索",
-  "864ca44018ff0359": "清除搜索记录"
+  "864ca44018ff0359": "清除搜索记录",
+  "fd25c8d176c008db": "设置",
+  "7789ed6a9b244af2": "继续设置",
+  "26cea7c025b1dea9": "更多提供方",
+  "5e2cb91cb9c14d53": "复制登录码时剪贴板 API 不可用。",
+  "322a341dda9b9155": "无法将登录码复制到剪贴板。",
+  "8342e3be5bb4c806": "在终端中完成登录。",
+  "d7a1456937180eea": "请输入凭据以继续。",
+  "e98ebd11ebec2476": "无法复制登录码。",
+  "6c86e26724a99441": ["已在 ", ["environment"], " 上连接。"],
+  "bee84fa7c1f543ec": ["连接 ", ["provider"]],
+  "0f76020eb2fe072e": ["登录 ", ["provider"]],
+  "879a3c0a70f2aa5e": "登录方式",
+  "c0f63af3ae9fdbd3": "在下方终端中完成登录。",
+  "6116ff8c803b19a0": "在下方输入凭据。",
+  "13726afc309fe46b": "请在浏览器中输入此代码以完成登录。",
+  "7e4fdc0b903457a6": "在浏览器中批准访问权限，然后返回此处继续。",
+  "ba58f96850068f18": "取消登录",
+  "22942b9942375098": "继续登录",
+  "2759e59d5eb877ed": "正在下载 Antigravity",
+  "b5fe9ff94127216a": "正在解压 Antigravity",
+  "81c869a8f4debf4e": "正在验证运行时",
+  "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
+  "cb78e2584edf76d0": [["downloaded"], " MB"],
+  "3528948a99f538e0": "第 2 步，共 3 步",
+  "86849ebaa6288e61": "第 3 步，共 3 步",
+  "9a6fcef05b4d56b8": ["正在 ", ["environment"], " 上安装…"],
+  "c52036972256f4c9": "使用下方的自定义可执行文件路径。安装后仍保留此路径。",
+  "e763aafce331988f": ["已在 ", ["environment"], " 上安装（", ["version"], "）。"],
+  "2564a0031bef1263": ["已在 ", ["environment"], " 上安装。"],
+  "1c2f22e4471e3cbd": "无法自动安装。请设置可执行文件路径或使用其他环境。",
+  "6fe68ff73147fb8d": ["未安装（需下载 ", ["size"], " MB）。"],
+  "31c07816677612d9": ["未在 ", ["environment"], " 上安装。"],
+  "8dc09776a34c9c0d": ["在 ", ["environment"], " 上启用 Antigravity 以进行安装和登录。"],
+  "1f0d16c16667a461": "正在准备安装和登录选项…",
+  "63df00e96bb046c8": "暂时跳过",
+  "dd575299e43430f9": "登录前请先在上方安装 Antigravity。",
+  "70b79414be412f63": "失败",
+  "855e01a0fb6d14ca": "已中断",
+  "cf2f2aed7760e863": "已取消",
+  "1b308e4857934eaf": "失败",
+  "e7e4a4d89b62114b": "已中断",
+  "5a6dccf26aa79b2b": "已取消",
+  "785964287bb2bb17": ["重复了 ", ["count"], " 次"],
+  "1ca13c28e1b22eec": ["警告 ×", ["count"]],
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 条警告"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["显示警告：", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["显示 ", ["count"], " 条警告"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "警告",
+  "f9e27dc70d3744a4": "警告",
+  "7448152d3d28bbdc": "Add a Bitbucket token below to enable Bitbucket pull requests and issues.",
+  "60adb9ac8a8e147c": "Connection method",
+  "8c042fc344058cd8": "View threads, files, diagnostics, and terminals without making changes.",
+  "ee9b1cfcb78e5d5d": "Full client access to threads, terminals, settings, and source control.",
+  "46543aff7b50a031": "Custom permission selection.",
+  "479fc31f9576501c": "Permission preset",
+  "d49d7d323ef0bbfa": [["selected"], "/", ["total"]],
+  "e66a7be3b25ae8b9": "Customize permissions",
+  "3e3b7d420e31bd65": ["Scale: 0–", ["max"], "%"],
+  "5eb60a2950bb0967": "CPU average & peak",
+  "53504c3ce6a2d7d3": "Default actions",
+  "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",
+  "4ff06f666ff94b22": "Different default actions across environments",
+  "03e4c00ee227b46d": "Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.",
+  "eafd7a8385a152ce": "Runs in each project's checkout or worktree, with an optional shortcut.",
+  "497f922ae69a05a5": ["Peak CPU ", ["cpu"], "%"],
+  "353f746c318930d5": ["Peak I/O ", ["io"]],
+  "e91f0a573bf74809": "Sign in to a supported provider to view subscription limits here."
 }

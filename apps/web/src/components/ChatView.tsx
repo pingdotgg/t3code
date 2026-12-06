@@ -192,6 +192,8 @@ import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useTheme } from "../hooks/useTheme";
+import { selectFocusedTab } from "../layout/layoutModel";
+import { useLayoutStore } from "../layout/layoutStore";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -2785,8 +2787,12 @@ export default function ChatView(props: ChatViewProps) {
             threadRef: activeThreadRef,
             title: activeThread?.title ?? "",
             openPanelPullRequestUrl,
-            pullRequests: activeThread?.pullRequests,
-            linkedPullRequestUrl: linkedThreadPullRequest?.url ?? null,
+            pullRequests: (activeThreadShell ?? activeThread)?.pullRequests,
+            linkedPullRequestUrl:
+              linkedThreadPullRequest?.url ??
+              activeThreadShell?.branchPullRequest?.url ??
+              activeThread?.branchPullRequest?.url ??
+              null,
             hostedAppUrl: configuredHostedAppUrl(),
           },
           messages,
@@ -3340,6 +3346,21 @@ export default function ChatView(props: ChatViewProps) {
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
       "thread.copyReference": ({ event }) => {
+        if (!layoutPaneFocusedRef.current) {
+          const focusedContent = selectFocusedTab(useLayoutStore.getState().layout)?.content;
+          if (focusedContent?.kind === "surface") {
+            const { threadRef, surfaceId } = focusedContent;
+            if (
+              selectThreadRightPanelState(
+                useRightPanelStore.getState().byThreadKey,
+                threadRef,
+              ).surfaces.find((surface) => surface.id === surfaceId)?.kind === "pull-request"
+            ) {
+              return false;
+            }
+          }
+        }
+        if (activeThreadReferenceCopyTarget === null) return false;
         if (!event.repeat) copyActiveThreadReference();
       },
       "chat.find": () => {
@@ -4251,6 +4272,13 @@ export default function ChatView(props: ChatViewProps) {
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
               }
             >
+              {isDraftHeroState ? null : (
+                <div
+                  aria-hidden
+                  data-chat-composer-backdrop="true"
+                  className="chat-composer-backdrop pointer-events-none absolute inset-x-0 top-0 bottom-0 z-0"
+                />
+              )}
               {isDraftHeroState ? (
                 // A short split pane has no room above the composer.
                 <div className="chat-composer-lane flex min-h-0 w-full flex-1 items-center overflow-hidden py-4 [@container_draft-hero_(max-height:440px)]:hidden">
@@ -4270,7 +4298,10 @@ export default function ChatView(props: ChatViewProps) {
                   </div>
                 </div>
               ) : null}
-              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
+              <div
+                ref={draftHeroTransitionGroupRef}
+                className="chat-composer-lane relative z-10 w-full"
+              >
                 <div
                   data-chat-composer-stack="true"
                   data-sidebar-slide-track="center"
