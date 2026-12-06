@@ -8,7 +8,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
-import { DESKTOP_ID } from "../ids.ts";
+import { DESKTOP_ID, DISPLAY_NAME, PRODUCT } from "../ids.ts";
+import { EDITS, reworded } from "../reword.mjs";
 
 const HERE = import.meta.dirname;
 const NEEDED = [
@@ -29,7 +30,7 @@ const run = (command: string, args: ReadonlyArray<string>, env: Record<string, s
 function app(
   folder: string,
   texts: ReadonlyArray<string>,
-  { id = DESKTOP_ID, words = "Invincible needs this", feed = false } = {},
+  { id = DESKTOP_ID, words = "Invincible needs this", feed = false, shown = "Invincible" } = {},
 ): string {
   const at = NodePath.join(folder, "Invincible.app");
   const contents = NodePath.join(at, "Contents");
@@ -58,7 +59,9 @@ function app(
     NodeFS.copyFileSync("/usr/bin/true", path);
     NodeFS.chmodSync(path, 0o755);
   };
+  // electron-builder names the app, its program and what it shows after the product: Invincible.
   bundle(contents, id, "Invincible", {
+    CFBundleDisplayName: shown,
     NSHumanReadableCopyright: "theirs",
     ...Object.fromEntries(texts.map((key) => [key, words])),
   });
@@ -148,3 +151,136 @@ NodeTest.test("signing looks before and after", () => {
     NodeFS.readFileSync(NodePath.join(HERE, "plist.sh"), "utf8").includes(`ID=${DESKTOP_ID}`),
   );
 });
+
+/** The bundle's names as macOS reads them: what it shows (localized), and the bundle's own. */
+function names(at: string) {
+  const read = run("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    `ObjC.import("Foundation");
+const bundle = $.NSBundle.bundleWithPath(${JSON.stringify(at)});
+const of = (dictionary, key) => ObjC.unwrap(dictionary.objectForKey(key));
+JSON.stringify([bundle.localizedInfoDictionary, bundle.infoDictionary].map((dictionary) =>
+  ["CFBundleDisplayName", "CFBundleName", "CFBundleExecutable", "CFBundleIdentifier"].map((key) => of(dictionary, key))));`,
+  ]);
+  NodeAssert.equal(read.status, 0, read.stderr);
+  const [shown, own] = JSON.parse(read.stdout) as Array<Array<string>>;
+  return { shown: shown!.slice(0, 2), own: own! };
+}
+const named = (at: string) => run("/bin/bash", [NodePath.join(HERE, "display-name.sh"), at]);
+
+NodeTest.test(
+  "macOS shows the app as Invincible Wrangler; its file, names, program and id stay, and it signs as before",
+  mac,
+  () =>
+    inFolder((folder) => {
+      const at = app(folder, NEEDED);
+      const done = named(at);
+      NodeAssert.equal(done.status, 0, done.stderr);
+      NodeAssert.deepEqual(names(at), {
+        shown: [DISPLAY_NAME, DISPLAY_NAME],
+        own: [PRODUCT, PRODUCT, PRODUCT, DESKTOP_ID],
+      });
+      NodeAssert.equal(NodePath.basename(at), `${PRODUCT}.app`);
+      // What tells Finder the app has a localized name (Apple's Information Property List reference).
+      NodeAssert.equal(
+        run("/usr/libexec/PlistBuddy", [
+          "-c",
+          "Print :LSHasLocalizedDisplayName",
+          `${at}/Contents/Info.plist`,
+        ]).stdout.trim(),
+        "true",
+      );
+      const signedNow = signed(at);
+      NodeAssert.equal(signedNow.status, 0, signedNow.stderr);
+      NodeAssert.equal(run("/usr/bin/codesign", ["--verify", "--deep", "--strict", at]).status, 0);
+      NodeAssert.deepEqual(names(at).shown, [DISPLAY_NAME, DISPLAY_NAME]);
+      // The name is sealed with the rest: changed after signing, the app no longer verifies.
+      NodeFS.writeFileSync(
+        NodePath.join(at, "Contents/Resources/en.lproj/InfoPlist.strings"),
+        '"CFBundleDisplayName" = "Someone Else";\n',
+      );
+      NodeAssert.notEqual(
+        run("/usr/bin/codesign", ["--verify", "--deep", "--strict", at]).status,
+        0,
+      );
+    }),
+);
+
+NodeTest.test(
+  "the name is refused where macOS wouldn't show it, or where the app has words of its own there",
+  mac,
+  () =>
+    inFolder((folder) => {
+      const renamed = named(app(NodePath.join(folder, "a"), NEEDED, { shown: "Invincible 2" }));
+      NodeAssert.notEqual(renamed.status, 0);
+      NodeAssert.match(renamed.stderr, /CFBundleDisplayName isn't Invincible/);
+      const at = app(NodePath.join(folder, "b"), NEEDED);
+      NodeFS.mkdirSync(NodePath.join(at, "Contents/Resources/de.lproj"));
+      NodeFS.writeFileSync(NodePath.join(at, "Contents/Resources/de.lproj/InfoPlist.strings"), "");
+      const theirs = named(at);
+      NodeAssert.notEqual(theirs.status, 0);
+      NodeAssert.match(theirs.stderr, /has an InfoPlist\.strings of its own/);
+    }),
+);
+
+NodeTest.test(
+  "electron-builder's afterPack runs upstream's, then names the Mac app, and only the Mac app",
+  mac,
+  async () => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "invincible-pack-"));
+    const before = process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE;
+    // Upstream's half prepares a compile cache by running the bundle, which a made-up app hasn't: it skips an untrusted one.
+    process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE = "true";
+    try {
+      const afterPack = (await import("./after-pack.cjs")).default;
+      const at = app(folder, NEEDED);
+      const context = (platform: string) => ({
+        appOutDir: folder,
+        electronPlatformName: platform,
+        arch: 3,
+        packager: { appInfo: { productFilename: PRODUCT }, executableName: "invapp" },
+      });
+      await afterPack(context("linux"));
+      NodeAssert.ok(!NodeFS.existsSync(NodePath.join(at, "Contents/Resources/en.lproj")));
+      await afterPack(context("darwin"));
+      NodeAssert.deepEqual(names(at).shown, [DISPLAY_NAME, DISPLAY_NAME]);
+    } finally {
+      if (before === undefined) delete process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE;
+      else process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE = before;
+      NodeFS.rmSync(folder, { recursive: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "both Mac builds package with the fork's afterPack, which says the fork's name",
+  () => {
+    const root = NodePath.join(HERE, "../..");
+    const read = (file: string) => NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+    const [edit] = EDITS;
+    const built = reworded(read(edit!.file), edit!.file);
+    NodeAssert.equal(built.split(edit!.to).length, 2);
+    NodeAssert.ok(!built.includes(edit!.from));
+    NodeAssert.throws(
+      () => reworded(read(edit!.file).replace(edit!.from, ""), edit!.file),
+      /is there 0 times/,
+    );
+    // Anything else is only reworded.
+    NodeAssert.equal(
+      reworded('const a = "T3 Code";', "scripts/other.ts"),
+      'const a = "Invincible";',
+    );
+    for (const build of ["fork/mac/build.sh", "fork/mini-build.sh"])
+      NodeAssert.ok(read(build).includes(`node fork/reword.mjs ${edit!.file} `), build);
+    NodeAssert.match(
+      read("fork/mac/after-pack.cjs"),
+      /require\("\.\.\/\.\.\/scripts\/prepare-server-compile-cache\.cjs"\)/,
+    );
+    NodeAssert.ok(
+      NodeFS.existsSync(NodePath.join(root, "scripts/prepare-server-compile-cache.cjs")),
+    );
+    NodeAssert.ok(read("fork/mac/display-name.sh").includes(`NAME="${DISPLAY_NAME}"`));
+  },
+);
