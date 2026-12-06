@@ -429,7 +429,9 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
 }
 
-type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
+type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput & {
+  readonly terminalAuthentication?: boolean;
+};
 
 export interface AcpRegistryConfigurationProbeResult {
   readonly probe: AcpRegistryProbeResult;
@@ -777,7 +779,7 @@ export const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.make
         spawn: resolved.spawn,
         cwd: input.cwd,
         clientCapabilities: {
-          auth: { terminal: false },
+          auth: { terminal: input.terminalAuthentication ?? false },
           elicitation: { url: {} },
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,

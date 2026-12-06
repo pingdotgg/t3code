@@ -64,6 +64,7 @@ import {
   setAcpRegistryProvider,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
@@ -653,6 +654,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
+    const terminalAuthentication = Option.isSome(
+      yield* Effect.serviceOption(PtyAdapter.PtyAdapter),
+    );
     const host = yield* ProviderHost.ProviderHost;
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
@@ -823,6 +827,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         const initialized = yield* makeAcpRegistryManagementRuntime({
           ...readinessInput,
           cwd: host.paths.cwd,
+          terminalAuthentication,
         }).pipe(
           Effect.flatMap((runtime) => runtime.initialize()),
           Effect.scoped,

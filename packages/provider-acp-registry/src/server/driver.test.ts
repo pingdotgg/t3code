@@ -12,6 +12,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -539,12 +540,13 @@ import { readFileSync, appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
+    const offersLogin = process.argv[3] && (params.clientInfo?.name !== "t3-code-session-manager" || params.clientCapabilities?.auth?.terminal);
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3] }, authMethods: process.argv[3] ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3] }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
     send(readFileSync(process.argv[3], "utf8") === "valid"
@@ -918,14 +920,17 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.invalidateCaches ?? Effect.void;
         expect(yield* open(instance)).toBe(false);
         expect(yield* open(yield* create("old"))).toBe(false);
-        const restored = yield* create("new");
+        const restored = yield* create("new").pipe(
+          Effect.provide(Layer.mock(PtyAdapter.PtyAdapter)({})),
+        );
         const refreshed = yield* restored.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.nativeSessions?.canLoad === true),
           Stream.runHead,
           Effect.forkScoped({ startImmediately: true }),
         );
         yield* restored.snapshot.refresh;
-        yield* Fiber.join(refreshed);
+        const snapshot = yield* Fiber.join(refreshed);
+        expect(Option.getOrThrow(snapshot).setup?.canAuthenticate).toBe(true);
         expect(yield* open(restored)).toBe(true);
         expect(yield* fs.exists(credential + ".created")).toBe(false);
       }),
