@@ -85,6 +85,7 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 ) {}
 
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
+export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
 
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
@@ -1162,11 +1163,12 @@ function recordServingProject(
   refreshes: PullRequestRefreshRevisionFamily,
   environmentId: EnvironmentId,
   input: PullRequestRef,
-  resolvedProjectId: ProjectId,
+  resolvedProjectId: ProjectId | undefined,
 ): void {
   const map = servingProjectsFor(refreshes);
   const key = refRefreshKey(environmentId, input);
   map.delete(key);
+  if (resolvedProjectId === undefined) return;
   map.set(key, resolvedProjectId);
   if (map.size > SERVING_PROJECT_CACHE_LIMIT) {
     const oldest = map.keys().next().value;
@@ -1357,7 +1359,10 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
   refreshes = createPullRequestRefreshAtomFamily(runtime),
   onAnswer?: QueryAnswerHandler<PullRequestRef, PullRequestSummary>,
 ) {
-  const routedRequest = createPullRequestRouter();
+  const routedRequest = createPullRequestRouter({
+    onServingProject: (environmentId, reference, projectId) =>
+      recordServingProject(refreshes, environmentId, reference, projectId),
+  });
   const refRefreshTrigger = refRefreshTriggerFor(refreshes);
   const label = "environment-data:pull-requests:linked-summary";
   const persistence = persistQuery(PullRequestSummary);
@@ -1372,10 +1377,7 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       idleTtlMs: LINKED_PULL_REQUEST_IDLE_TTL_MS,
       refreshTrigger: refRefreshTrigger,
       isFinal: (summary) => summary.state === "merged",
-      onAnswer: (target, value, registry) =>
-        Effect.sync(() => {
-          recordServingProject(refreshes, target.environmentId, target.input, value.projectId);
-        }).pipe(Effect.andThen(() => onAnswer?.(target, value, registry) ?? Effect.void)),
+      ...(onAnswer === undefined ? {} : { onAnswer }),
     }),
     {
       label,
@@ -1516,7 +1518,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     }).pipe(Atom.withEquality(sameData));
   });
   const commandScheduler = createAtomCommandScheduler();
-  const routedRequest = createPullRequestRouter();
+  const routedRequest = createPullRequestRouter({
+    onServingProject: (environmentId, reference, projectId) =>
+      recordServingProject(refreshes, environmentId, reference, projectId),
+  });
   const serialPerEnvironment = {
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -1527,7 +1532,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       persistence: persistQuery(PullRequestActivity),
       tag: WS_METHODS.pullRequestsActivity,
       execute: (input) => routedRequest(WS_METHODS.pullRequestsActivity, input),
-      staleTimeMs: 60_000,
+      staleTimeMs: PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
       refreshTrigger: refRefreshTrigger,
     }),
   );
@@ -1552,7 +1557,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {
-            recordServingProject(refreshes, target.environmentId, target.input, value.projectId);
             // Cache reads bypass onAnswer, and server freshness stays separate from local readbacks.
             registry.update(detailAnswers(target), (previous) => ({
               value,
@@ -1645,10 +1649,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           execute: (input) => routedRequest(WS_METHODS.pullRequestsPreview, input),
           staleTimeMs: 60_000,
           refreshTrigger: refRefreshTrigger,
-          onAnswer: (target, value) =>
-            Effect.sync(() => {
-              recordServingProject(refreshes, target.environmentId, target.input, value.projectId);
-            }),
         }),
         {
           label,

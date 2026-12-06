@@ -8,6 +8,8 @@ import {
   type PullRequestReviewThread,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
@@ -43,6 +45,7 @@ import {
   allowsSinglePullRequestMerge,
   pullRequestTabUsesActivity,
   shouldLoadPullRequestActivity,
+  shouldRefreshPullRequestActivityRead,
   buildPullRequestTimeline,
   writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
@@ -1164,6 +1167,45 @@ describe("shouldLoadPullRequestActivity", () => {
         hasTimelineReveal: true,
         backgroundThread: true,
       }),
+    ).toBe(false);
+  });
+});
+
+describe("shouldRefreshPullRequestActivityRead", () => {
+  it("refreshes settled failures and expired successes while reusing fresh or in-flight reads", () => {
+    const staleTimeMs = 60_000;
+    const now = 100_000;
+    const freshSuccess = AsyncResult.success("fresh", { timestamp: now - staleTimeMs + 1 });
+    const expiredSuccess = AsyncResult.success("stale", { timestamp: now - staleTimeMs });
+
+    expect(shouldRefreshPullRequestActivityRead(AsyncResult.initial(false), staleTimeMs, now)).toBe(
+      false,
+    );
+    expect(shouldRefreshPullRequestActivityRead(AsyncResult.initial(true), staleTimeMs, now)).toBe(
+      false,
+    );
+    expect(shouldRefreshPullRequestActivityRead(freshSuccess, staleTimeMs, now)).toBe(false);
+    expect(shouldRefreshPullRequestActivityRead(expiredSuccess, staleTimeMs, now)).toBe(true);
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.success("stale", { timestamp: now - staleTimeMs, waiting: true }),
+        staleTimeMs,
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.failure(Cause.fail(new Error("boom"))),
+        staleTimeMs,
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.failure(Cause.fail(new Error("boom")), { waiting: true }),
+        staleTimeMs,
+        now,
+      ),
     ).toBe(false);
   });
 });

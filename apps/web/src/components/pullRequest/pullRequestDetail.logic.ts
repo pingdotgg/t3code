@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
+import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   GitCommandError,
@@ -1819,6 +1820,16 @@ export function shouldLoadPullRequestActivity(input: {
     }
   }
   return false;
+}
+
+export function shouldRefreshPullRequestActivityRead(
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+  now = Date.now(),
+): boolean {
+  if (result.waiting) return false;
+  if (result._tag === "Failure") return true;
+  return result._tag === "Success" && now - result.timestamp >= staleTimeMs;
 }
 
 const OBSERVATION_STAMPS = new Set(["observedAt", "readAt"]);

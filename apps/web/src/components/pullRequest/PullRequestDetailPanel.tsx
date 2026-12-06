@@ -4,6 +4,7 @@ import {
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
+import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
@@ -167,6 +168,7 @@ import {
   type PullRequestFinding,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
+  shouldRefreshPullRequestActivityRead,
 } from "./pullRequestDetail.logic";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -1513,7 +1515,10 @@ export function PullRequestDetailPanel({
     void (async () => {
       const activityAtom = pullRequestEnvironment.activity({ environmentId, input: reference });
       const fetched = await executeAtomQuery(appAtomRegistry, activityAtom, {
-        refresh: appAtomRegistry.get(activityAtom)._tag === "Failure",
+        refresh: shouldRefreshPullRequestActivityRead(
+          appAtomRegistry.get(activityAtom),
+          PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
+        ),
         reportFailure: false,
         signal: controller.signal,
       });

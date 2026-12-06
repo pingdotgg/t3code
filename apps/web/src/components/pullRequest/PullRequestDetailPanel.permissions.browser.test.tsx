@@ -1,4 +1,6 @@
 import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
@@ -91,6 +93,8 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   useAtomCommand: (() => command) as never,
 }));
 import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
@@ -183,6 +187,10 @@ function setup() {
   executeQuery.mockReset();
   newThread.mockReset();
   prepareThread.mockReset();
+  appAtomRegistry.set(
+    pullRequestEnvironment.activity({ environmentId, input: detail }),
+    AsyncResult.initial(false),
+  );
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
@@ -344,8 +352,43 @@ it("does not request a host refresh for a missing reveal anchor while the thread
   });
 });
 
-it("surfaces activity load failure on Fix findings without emitting an empty handoff and keeps it retryable", async () => {
+it("surfaces activity load failure on Fix findings, refreshes expired cached activity, and keeps retries working", async () => {
   setup();
+  const now = 100_000;
+  using _now = vi.spyOn(Date, "now").mockReturnValue(now);
+  const activityAtom = pullRequestEnvironment.activity({ environmentId, input: detail });
+  const freshFindingActivity = {
+    comments: [],
+    commentCount: 1,
+    commentsTruncated: false,
+    reviewThreads: [
+      {
+        id: "thread-1",
+        path: "src/app.ts",
+        line: 5,
+        side: "right" as const,
+        isResolved: false,
+        isOutdated: false,
+        comments: [
+          {
+            id: "comment-1",
+            author: { login: "reviewer", name: null, avatarUrl: null },
+            body: "fix null guard",
+            createdAt: "2026-09-01T00:00:00Z",
+            url: null,
+          },
+        ],
+      },
+    ],
+    commits: [],
+  };
+  const emptyActivity = {
+    comments: [],
+    commentCount: 0,
+    commentsTruncated: false,
+    reviewThreads: [],
+    commits: [],
+  };
   executeQuery
     .mockResolvedValueOnce({
       _tag: "Failure",
@@ -353,41 +396,11 @@ it("surfaces activity load failure on Fix findings without emitting an empty han
     })
     .mockResolvedValueOnce({
       _tag: "Success",
-      value: {
-        comments: [],
-        commentCount: 1,
-        commentsTruncated: false,
-        reviewThreads: [
-          {
-            id: "thread-1",
-            path: "src/app.ts",
-            line: 5,
-            side: "right",
-            isResolved: false,
-            isOutdated: false,
-            comments: [
-              {
-                id: "comment-1",
-                author: { login: "reviewer", name: null, avatarUrl: null },
-                body: "fix null guard",
-                createdAt: "2026-09-01T00:00:00Z",
-                url: null,
-              },
-            ],
-          },
-        ],
-        commits: [],
-      },
+      value: freshFindingActivity,
     })
     .mockResolvedValueOnce({
       _tag: "Success",
-      value: {
-        comments: [],
-        commentCount: 0,
-        commentsTruncated: false,
-        reviewThreads: [],
-        commits: [],
-      },
+      value: emptyActivity,
     });
 
   await using screen = await render(<ToastProvider>{panel(true)}</ToastProvider>);
@@ -401,7 +414,11 @@ it("surfaces activity load failure on Fix findings without emitting an empty han
   await expect.element(page.getByText("Host rate limited")).toBeVisible();
   expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
 
-  // Second click (retry): succeeds with a review thread -> handoff includes the loaded finding.
+  // Second click with expired cached success: forces a refresh instead of reusing stale cached activity.
+  appAtomRegistry.set(
+    activityAtom,
+    AsyncResult.success(emptyActivity, { timestamp: now - PULL_REQUEST_ACTIVITY_STALE_TIME_MS }),
+  );
   await openActions();
   const retryItem = page.getByRole("menuitem", { name: "Fix findings in this thread" });
   await expect.element(retryItem).toBeVisible();
@@ -418,8 +435,20 @@ it("surfaces activity load failure on Fix findings without emitting an empty han
       ]),
     );
   });
+  expect(executeQuery).toHaveBeenNthCalledWith(
+    2,
+    appAtomRegistry,
+    activityAtom,
+    expect.objectContaining({ refresh: true }),
+  );
 
-  // Third click: successful empty activity response still builds the handoff cleanly.
+  // Third click with fresh cached success: reuses the fresh cache without forcing refresh.
+  appAtomRegistry.set(
+    activityAtom,
+    AsyncResult.success(emptyActivity, {
+      timestamp: now - PULL_REQUEST_ACTIVITY_STALE_TIME_MS + 1,
+    }),
+  );
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   await openActions();
   await page.getByRole("menuitem", { name: "Fix findings in this thread" }).click();
@@ -427,4 +456,10 @@ it("surfaces activity load failure on Fix findings without emitting an empty han
     const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
     expect(draft?.prompt).toContain(detail.url);
   });
+  expect(executeQuery).toHaveBeenNthCalledWith(
+    3,
+    appAtomRegistry,
+    activityAtom,
+    expect.objectContaining({ refresh: false }),
+  );
 });

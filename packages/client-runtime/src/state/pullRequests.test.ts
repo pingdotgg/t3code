@@ -343,6 +343,7 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
   diffLoader: PullRequestDiffLoader.PullRequestDiffLoader["Service"] = {
     load: () => Effect.die("unused"),
   },
+  routingPermissions?: typeof PullRequestRoutingPermissions.Service,
 ) {
   const originTarget = localOrigin
     ? new PrimaryConnectionTarget({
@@ -412,6 +413,9 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
       Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, diffLoader),
       Layer.succeed(EnvironmentQueryStore, queryStore),
+      ...(routingPermissions === undefined
+        ? []
+        : [Layer.succeed(PullRequestRoutingPermissions, routingPermissions)]),
     ),
   );
   const atoms = createPullRequestEnvironmentAtoms(runtime, onAnswer);
@@ -2953,6 +2957,208 @@ it.effect(
         );
         expect(activityReads).toBe(3);
         expect(previewCardReads).toBe(2);
+      }),
+    ),
+);
+
+it.effect(
+  "keeps cross-project linked summaries refreshable after alternate-routed rewrites and narrows on origin fallback",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const subscribed = yield* Deferred.make<void>();
+        const p1 = ProjectId.make("project-1");
+        const p2 = ProjectId.make("project-2");
+        const p3 = ProjectId.make("project-3");
+        const p4 = ProjectId.make("project-4");
+        const crossRef = {
+          projectId: p1,
+          host: "github.example.com",
+          repository: "external/oss",
+          number: 9,
+        };
+        let alternateAvailable = true;
+        let alternateReads = 0;
+        let originReads = 0;
+        const originClient = actionReplyClient({
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+            Stream.unwrap(
+              PubSub.subscribe(signals).pipe(
+                Effect.tap(() => Deferred.succeed(subscribed, undefined)),
+                Effect.map((subscription) => Stream.fromSubscription(subscription)),
+              ),
+            ),
+          [WS_METHODS.pullRequestsRouting]: () =>
+            Effect.succeed({
+              host: "github.example.com",
+              provider: "github",
+              viewer: "maria",
+              accountId: "123",
+              projectTitle: "Origin checkout P2",
+              workspaceRoot: "/srv/p2",
+            }),
+          [WS_METHODS.pullRequestsSummary]: () =>
+            Effect.sync(() => {
+              originReads += 1;
+              // Origin serves the cross-project PR through same-host checkout p2.
+              return {
+                ...actionReference,
+                projectId: p2,
+                repository: crossRef.repository,
+                number: crossRef.number,
+                state: "open",
+                observedAt: 200 + originReads,
+              };
+            }),
+          [WS_METHODS.pullRequestsReportState]: () => Effect.void,
+        });
+        const localClient = actionReplyClient({
+          [WS_METHODS.pullRequestsRoutingIdentity]: () =>
+            Effect.succeed({
+              host: "github.example.com",
+              provider: "github",
+              viewer: "maria",
+              accountId: "123",
+            }),
+          [WS_METHODS.pullRequestsSummary]: () =>
+            alternateAvailable
+              ? Effect.sync(() => {
+                  alternateReads += 1;
+                  return {
+                    ...actionReference,
+                    projectId: ProjectId.make("local-project"),
+                    repository: crossRef.repository,
+                    number: crossRef.number,
+                    state: "open",
+                    observedAt: 100 + alternateReads,
+                  };
+                })
+              : Effect.fail(
+                  new PullRequestOperationError({
+                    operation: "summary",
+                    detail: "alternate unavailable",
+                  }),
+                ),
+        });
+        const { atoms, registry, runtime } = yield* makeTestRuntime(
+          originClient,
+          localClient,
+          false,
+          {},
+          null,
+          undefined,
+          trustedRouting,
+        );
+        const linkedSummaries = createLinkedPullRequestSummaryAtomFamily(runtime, atoms.refreshes);
+        const summaryAtom = linkedSummaries({
+          environmentId: TARGET.environmentId,
+          input: crossRef,
+        });
+        const unmountSummary = registry.mount(summaryAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountSummary));
+        const routedSummary = yield* Effect.promise(() => executeAtomQuery(registry, summaryAtom));
+        expect(routedSummary._tag).toBe("Success");
+        if (routedSummary._tag === "Success") {
+          expect(routedSummary.value.projectId).toBe(p1);
+        }
+        yield* Deferred.await(subscribed);
+        const publishRefresh = makeRefreshStreamDriver(
+          signals,
+          registry,
+          atoms.refreshes({ environmentId: TARGET.environmentId, input: {} }),
+        );
+        expect(alternateReads).toBe(1);
+        expect(originReads).toBe(0);
+
+        // Alternate-routed reply was rewritten to presentation projectId p1, so origin's serving
+        // project stays unknown and a turn refresh from same-host checkout p2 (different repo) refreshes it.
+        yield* publishRefresh(
+          {
+            revision: 1,
+            scope: {
+              projectId: p2,
+              projectIds: [p2],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
+          },
+          1,
+          [summaryAtom],
+        );
+        expect(alternateReads).toBe(2);
+        expect(originReads).toBe(0);
+
+        // Different-host turns stay excluded even while origin's serving project is unknown.
+        yield* publishRefresh(
+          {
+            revision: 2,
+            scope: {
+              projectId: p4,
+              projectIds: [p4],
+              repositories: [{ host: "gitlab.example.com", repository: "acme/ops" }],
+            },
+            reason: "turn",
+          },
+          2,
+          [summaryAtom],
+        );
+        expect(alternateReads).toBe(2);
+        expect(originReads).toBe(0);
+
+        // When the alternate fails and origin answers via fallback checkout p2, origin's true
+        // serving project p2 is recorded (not overwritten with p1).
+        alternateAvailable = false;
+        yield* publishRefresh(
+          {
+            revision: 3,
+            scope: {
+              projectId: p2,
+              projectIds: [p2],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
+          },
+          3,
+          [summaryAtom],
+        );
+        expect(originReads).toBe(1);
+        const fallbackResult = registry.get(summaryAtom);
+        expect(fallbackResult._tag).toBe("Success");
+        if (fallbackResult._tag === "Success") {
+          expect(fallbackResult.value.projectId).toBe(p2);
+        }
+
+        // Now unrelated same-host p3 is excluded while serving project p2 still refreshes.
+        yield* publishRefresh(
+          {
+            revision: 4,
+            scope: {
+              projectId: p3,
+              projectIds: [p3],
+              repositories: [{ host: "github.example.com", repository: "acme/other" }],
+            },
+            reason: "turn",
+          },
+          4,
+          [summaryAtom],
+        );
+        expect(originReads).toBe(1);
+
+        yield* publishRefresh(
+          {
+            revision: 5,
+            scope: {
+              projectId: p2,
+              projectIds: [p2],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
+          },
+          5,
+          [summaryAtom],
+        );
+        expect(originReads).toBe(2);
       }),
     ),
 );
