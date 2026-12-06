@@ -537,6 +537,19 @@ describe("watchAntigravityPromptOutcome", () => {
           { reportProgress: true, ignoreErrorAtOrBefore: ignoredNewestIdx },
         ),
       );
+      // An unreadable SQLite baseline (e.g. SQLITE_BUSY) must mark baselineUnavailable so callers
+      // can keep a prior usable watcher instead of silently downgrading to typedOnly.
+      const lockConnection = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        lockConnection.exec("BEGIN EXCLUSIVE");
+        const lockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+        assert.isTrue(lockedCheck.baselineUnavailable);
+      } finally {
+        lockConnection.exec("ROLLBACK");
+        lockConnection.close();
+      }
+      const unlockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      assert.isUndefined(unlockedCheck.baselineUnavailable);
       // A later planner response after a 404 must not retroactively mark that 404 as resumable.
       const earlyNotFound = yield* turn([
         [USER_INPUT, input],

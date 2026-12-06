@@ -16,9 +16,12 @@ import {
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { createAntigravityPromptSteerBoundary } from "../../provider/acp/AntigravityProtocol.ts";
+import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { assert, beforeAll, describe, it } from "@effect/vitest";
 import {
@@ -7633,240 +7636,335 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const selfInvocation = yield* resolveSelfInvocation();
-      const mockAgentPath = yield* bundledMockAgentPath;
-      const protocolEvents = yield* Queue.bounded<EffectAcpProtocol.AcpProtocolLogEvent>(256);
-      const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
-        [];
-      const instanceId = ProviderInstanceId.make("acp-test");
-      const childSessionId = "019f44a6-4820-7402-925d-bc862ee711dd";
-      let subagentPhase: "spawn" | "complete" = "spawn";
-      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          enablePostSettleContinuation: true,
-          extractSubagentUpdate: (toolCall) =>
-            toolCall.toolCallId !== "tool-call-generic-1"
-              ? undefined
-              : subagentPhase === "spawn"
-                ? {
-                    nativeTaskId: "task-generic-1",
-                    prompt: "background subagent",
-                    title: "background subagent",
-                    model: null,
-                    status: "running",
-                    childSessionId,
-                    result: null,
-                  }
-                : {
-                    nativeTaskId: "task-generic-1",
-                    prompt: "",
-                    title: null,
-                    model: null,
-                    status: "completed",
-                    childSessionId,
-                    result: "SUB_DONE",
+  it.effect.each([
+    "eager completion before attach",
+    "child completes during next turn baseline capture",
+  ] as const)(
+    "projects completed-root carryover eagerly and drain cannot resurrect it (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const protocolEvents = yield* Queue.bounded<EffectAcpProtocol.AcpProtocolLogEvent>(256);
+        const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+          [];
+        const pauseEntered = yield* Deferred.make<void>();
+        const pauseRelease = yield* Deferred.make<void>();
+        const isBaselineCaptureRace = mode === "child completes during next turn baseline capture";
+        let watchCalls = 0;
+        let promptCalls = 0;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const childSessionId = "019f44a6-4820-7402-925d-bc862ee711dd";
+        let subagentPhase: "spawn" | "complete" = "spawn";
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            enablePostSettleContinuation: true,
+            ...(isBaselineCaptureRace
+              ? {
+                  watchPromptOutcome: () => {
+                    const id = ++watchCalls;
+                    if (id === 2) {
+                      return Deferred.succeed(pauseEntered, undefined).pipe(
+                        Effect.andThen(Deferred.await(pauseRelease)),
+                        Effect.as(() => Effect.succeed("completed" as const)),
+                      );
+                    }
+                    return Effect.succeed(() => Effect.succeed("completed" as const));
                   },
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner,
-            mockAgentPath,
-            environment: { T3_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
-            protocolEvents,
-            wrapRuntime: (runtime) => ({
-              ...runtime,
-              handleSessionUpdate: (handler) =>
-                Effect.sync(() => {
-                  sessionUpdateHandler = handler;
-                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                }
+              : {}),
+            extractSubagentUpdate: (toolCall) =>
+              toolCall.toolCallId !== "tool-call-generic-1"
+                ? undefined
+                : subagentPhase === "spawn"
+                  ? {
+                      nativeTaskId: "task-generic-1",
+                      prompt: "background subagent",
+                      title: "background subagent",
+                      model: null,
+                      status: "running",
+                      childSessionId,
+                      result: null,
+                    }
+                  : {
+                      nativeTaskId: "task-generic-1",
+                      prompt: "",
+                      title: null,
+                      model: null,
+                      status: "completed",
+                      childSessionId,
+                      result: "SUB_DONE",
+                    },
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
+              protocolEvents,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                ...(isBaselineCaptureRace
+                  ? {
+                      prompt: (payload, promptOptions) => {
+                        promptCalls += 1;
+                        if (promptCalls === 1) {
+                          return runtime.prompt(payload, promptOptions);
+                        }
+                        return Effect.succeed({ stopReason: "end_turn" as const });
+                      },
+                    }
+                  : {}),
+              }),
             }),
-          }),
-        },
-        selfInvocation,
-        continuationRequests: {
-          offer: (request) =>
-            Effect.sync(() => {
-              continuationRequests.push(request);
-            }),
-        },
-      });
-      const threadId = ThreadId.make("thread-acp-completed-root-eager-carryover");
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make(
-          "provider-session-acp-completed-root-eager-carryover",
-        ),
-        modelSelection,
-        runtimePolicy,
-      });
-      if (runtime.hasPendingBackgroundWork === undefined) {
-        return yield* Effect.die(
-          "ACP runtime must expose hasPendingBackgroundWork when post-settle continuation is enabled.",
+          },
+          selfInvocation,
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                continuationRequests.push(request);
+              }),
+          },
+        });
+        const threadId = ThreadId.make(
+          `thread-acp-completed-root-eager-carryover-${mode.replaceAll(" ", "-")}`,
         );
-      }
-      const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      yield* runtime.events.pipe(
-        Stream.runForEach((event) => Queue.offer(events, event)),
-        Effect.forkScoped,
-      );
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn(
-        makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now }),
-      );
-      yield* Stream.fromQueue(protocolEvents).pipe(
-        Stream.filter(
-          (event) =>
-            event.direction === "incoming" &&
-            event.stage === "raw" &&
-            typeof event.payload === "string" &&
-            event.payload.includes('"stopReason"'),
-        ),
-        Stream.runHead,
-      );
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust("1 second");
-
-      const firstProviderTurnId = idAllocator.derive.providerTurn({
-        driver: ACP_TEST_DRIVER,
-        nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
-      });
-      let firstTerminalStatus: string | null = null;
-      while (firstTerminalStatus === null) {
-        const event = yield* Queue.take(events);
-        if (event.type === "turn.terminal" && event.providerTurnId === firstProviderTurnId) {
-          firstTerminalStatus = event.status;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            `provider-session-acp-completed-root-eager-carryover-${mode.replaceAll(" ", "-")}`,
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        if (runtime.hasPendingBackgroundWork === undefined) {
+          return yield* Effect.die(
+            "ACP runtime must expose hasPendingBackgroundWork when post-settle continuation is enabled.",
+          );
         }
-      }
-      assert.equal(firstTerminalStatus, "completed");
-      assert.isTrue(yield* hasPendingBackgroundWork);
-      assert.isDefined(sessionUpdateHandler, "session update handler must be wired");
+        const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now }),
+        );
+        yield* Stream.fromQueue(protocolEvents).pipe(
+          Stream.filter(
+            (event) =>
+              event.direction === "incoming" &&
+              event.stage === "raw" &&
+              typeof event.payload === "string" &&
+              event.payload.includes('"stopReason"'),
+          ),
+          Stream.runHead,
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("1 second");
 
-      // Grok reports spawn ACKs as completed tools with running subagents and non-empty prompts.
-      yield* sessionUpdateHandler!({
-        sessionId: "mock-session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "tool-call-generic-1",
-          title: "spawn_subagent",
-          kind: "other",
-          status: "completed",
-          rawInput: {
-            description: "background subagent",
-            prompt: "background subagent",
-            subagent_type: "general-purpose",
+        const firstProviderTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        let firstTerminalStatus: string | null = null;
+        while (firstTerminalStatus === null) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === firstProviderTurnId) {
+            firstTerminalStatus = event.status;
+          }
+        }
+        assert.equal(firstTerminalStatus, "completed");
+        assert.isTrue(yield* hasPendingBackgroundWork);
+        assert.isDefined(sessionUpdateHandler, "session update handler must be wired");
+
+        if (isBaselineCaptureRace) {
+          // Start Turn 2 and complete the carried-over subagent while Turn 2's baseline read is in flight.
+          const turn2Fiber = yield* runtime
+            .startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal: 2,
+              }),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(pauseEntered);
+          subagentPhase = "complete";
+          yield* sessionUpdateHandler!({
+            sessionId: childSessionId,
+            update: {
+              sessionUpdate: "tool_call_update" as const,
+              toolCallId: "tool-call-generic-1",
+              title: "background subagent",
+              kind: "other" as const,
+              status: "completed" as const,
+              rawOutput: { content: "SUB_DONE" },
+            },
+          });
+          yield* Deferred.succeed(pauseRelease, undefined);
+          yield* Fiber.join(turn2Fiber);
+          const turn2Id = idAllocator.derive.providerTurn({
+            driver: ACP_TEST_DRIVER,
+            nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:2"),
+          });
+          const turn2Events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+          while (true) {
+            const event = yield* Queue.take(events);
+            turn2Events.push(event);
+            if (event.type === "turn.terminal" && event.providerTurnId === turn2Id) {
+              assert.equal(event.status, "completed");
+              break;
+            }
+          }
+          assert.isTrue(
+            turn2Events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "subagent" &&
+                event.turnItem.status === "completed",
+            ),
+            "carryover completion arriving during async baseline capture must still match its owner",
+          );
+          assert.isFalse(yield* hasPendingBackgroundWork);
+          return;
+        }
+
+        // Grok reports spawn ACKs as completed tools with running subagents and non-empty prompts.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "tool-call-generic-1",
+            title: "spawn_subagent",
+            kind: "other",
+            status: "completed",
+            rawInput: {
+              description: "background subagent",
+              prompt: "background subagent",
+              subagent_type: "general-purpose",
+            },
+            rawOutput: {
+              type: "Text",
+              text: [
+                "Subagent started in background.",
+                `subagent_id: ${childSessionId}`,
+                "type: general-purpose",
+                "description: background subagent",
+                "",
+                `Use get_command_or_subagent_output with task_ids=["${childSessionId}"] and timeout_ms to wait for results.`,
+              ].join("\n"),
+            },
           },
-          rawOutput: {
-            type: "Text",
-            text: [
-              "Subagent started in background.",
-              `subagent_id: ${childSessionId}`,
-              "type: general-purpose",
-              "description: background subagent",
-              "",
-              `Use get_command_or_subagent_output with task_ids=["${childSessionId}"] and timeout_ms to wait for results.`,
-            ].join("\n"),
+        });
+
+        subagentPhase = "complete";
+        yield* sessionUpdateHandler!({
+          sessionId: childSessionId,
+          update: {
+            sessionUpdate: "tool_call_update" as const,
+            toolCallId: "tool-call-generic-1",
+            title: "background subagent",
+            kind: "other" as const,
+            status: "completed" as const,
+            rawOutput: { content: "SUB_DONE" },
           },
-        },
-      });
+        });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
 
-      subagentPhase = "complete";
-      yield* sessionUpdateHandler!({
-        sessionId: childSessionId,
-        update: {
-          sessionUpdate: "tool_call_update" as const,
-          toolCallId: "tool-call-generic-1",
-          title: "background subagent",
-          kind: "other" as const,
-          status: "completed" as const,
-          rawOutput: { content: "SUB_DONE" },
-        },
-      });
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-
-      let eagerCompletedUpdates = 0;
-      let eagerRunningUpdates = 0;
-      let polled = yield* Queue.poll(events);
-      while (Option.isSome(polled)) {
-        const event = polled.value;
-        if (event.type === "turn_item.updated" && event.turnItem.type === "subagent") {
-          if (event.turnItem.status === "completed") eagerCompletedUpdates += 1;
-          if (event.turnItem.status === "running") eagerRunningUpdates += 1;
+        let eagerCompletedUpdates = 0;
+        let eagerRunningUpdates = 0;
+        let polled = yield* Queue.poll(events);
+        while (Option.isSome(polled)) {
+          const event = polled.value;
+          if (event.type === "turn_item.updated" && event.turnItem.type === "subagent") {
+            if (event.turnItem.status === "completed") eagerCompletedUpdates += 1;
+            if (event.turnItem.status === "running") eagerRunningUpdates += 1;
+          }
+          polled = yield* Queue.poll(events);
         }
+        assert.equal(eagerCompletedUpdates, 1, "completed root must project before any attach");
+        assert.equal(eagerRunningUpdates, 0);
+        assert.lengthOf(continuationRequests, 1);
+        assert.isTrue(yield* hasPendingBackgroundWork, "buffered spawn ACK still requires a drain");
+
+        const continuationNow = yield* DateTime.now;
+        const continuationInput = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: continuationNow,
+          ordinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+          messageText: "Background task completed.",
+        });
+        yield* runtime.startTurn(continuationInput);
+        yield* Effect.yieldNow;
+        let replayedLineages = 0;
+        let replayedSubagentUpdates = 0;
+        let replayedTurnItems = 0;
         polled = yield* Queue.poll(events);
-      }
-      assert.equal(eagerCompletedUpdates, 1, "completed root must project before any attach");
-      assert.equal(eagerRunningUpdates, 0);
-      assert.lengthOf(continuationRequests, 1);
-      assert.isTrue(yield* hasPendingBackgroundWork, "buffered spawn ACK still requires a drain");
-
-      const continuationNow = yield* DateTime.now;
-      const continuationInput = makeTurnInput({
-        threadId,
-        providerThread,
-        instanceId,
-        runtimePolicy,
-        now: continuationNow,
-        ordinal: 2,
-        messageCreatedBy: "agent",
-        messageCreationSource: "provider",
-        messageText: "Background task completed.",
-      });
-      yield* runtime.startTurn(continuationInput);
-      yield* Effect.yieldNow;
-      let replayedLineages = 0;
-      let replayedSubagentUpdates = 0;
-      let replayedTurnItems = 0;
-      polled = yield* Queue.poll(events);
-      while (Option.isSome(polled)) {
-        const event = polled.value;
-        if (event.type === "app_thread.created") {
-          replayedLineages += 1;
+        while (Option.isSome(polled)) {
+          const event = polled.value;
+          if (event.type === "app_thread.created") {
+            replayedLineages += 1;
+          }
+          if (
+            event.type === "subagent.updated" &&
+            event.subagent.runId === continuationInput.runId
+          ) {
+            replayedSubagentUpdates += 1;
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.runId === continuationInput.runId
+          ) {
+            replayedTurnItems += 1;
+          }
+          polled = yield* Queue.poll(events);
         }
-        if (event.type === "subagent.updated" && event.subagent.runId === continuationInput.runId) {
-          replayedSubagentUpdates += 1;
-        }
-        if (
-          event.type === "turn_item.updated" &&
-          event.turnItem.runId === continuationInput.runId
-        ) {
-          replayedTurnItems += 1;
-        }
-        polled = yield* Queue.poll(events);
-      }
-      assert.equal(replayedLineages, 0, "buffered spawn ACK must not create a second lineage");
-      assert.equal(
-        replayedSubagentUpdates,
-        0,
-        "buffered spawn ACK must not re-open the terminal subagent",
-      );
-      assert.equal(
-        replayedTurnItems,
-        0,
-        "buffered spawn ACK must not create a continuation-owned turn item",
-      );
-      assert.isFalse(yield* hasPendingBackgroundWork);
-    }).pipe(Effect.provide(layerTest)),
+        assert.equal(replayedLineages, 0, "buffered spawn ACK must not create a second lineage");
+        assert.equal(
+          replayedSubagentUpdates,
+          0,
+          "buffered spawn ACK must not re-open the terminal subagent",
+        );
+        assert.equal(
+          replayedTurnItems,
+          0,
+          "buffered spawn ACK must not create a continuation-owned turn item",
+        );
+        assert.isFalse(yield* hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect(
@@ -9727,6 +9825,8 @@ describe("AcpAdapterV2", () => {
     "outcome baseline capture",
     "live check timeout",
     "wake failure written during snapshot",
+    "wake failure written between snapshot and baseline",
+    "continuous wake traffic bounds admission",
   ] as const)("preserves a wake failure for the queued continuation (%s)", (mode) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -9745,6 +9845,7 @@ describe("AcpAdapterV2", () => {
       let promptCalls = 0;
       let turn2CheckCalls = 0;
       let turn2BaselineSawWakeFailure = false;
+      let remainingContinuousWakeChunks = 10;
       const badGateway = {
         class: "provider_error",
         code: "502",
@@ -9774,6 +9875,27 @@ describe("AcpAdapterV2", () => {
                 Effect.as(() => Effect.succeed("completed" as const)),
               );
             }
+            if (mode === "wake failure written between snapshot and baseline" && id === 2) {
+              // Simulate SQLite recording the wake 502 after the initial snapshot read clean
+              // and right before Turn 2's baseline read, with no second ACP notification.
+              wakeFailed = true;
+            }
+            if (mode === "continuous wake traffic bounds admission" && id >= 2) {
+              return Effect.gen(function* () {
+                if (id <= 4 && remainingContinuousWakeChunks > 0) {
+                  remainingContinuousWakeChunks -= 1;
+                  yield* sessionUpdateHandler!({
+                    sessionId: "mock-session-1",
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: `wake-${remainingContinuousWakeChunks}` },
+                    },
+                  }).pipe(Effect.forkDetach);
+                  yield* Effect.yieldNow;
+                }
+                return () => Effect.succeed("completed" as const);
+              });
+            }
             const baselineSawWakeFailure = wakeFailed;
             if (id === 2) {
               turn2BaselineSawWakeFailure = baselineSawWakeFailure;
@@ -9793,6 +9915,24 @@ describe("AcpAdapterV2", () => {
                 }
                 // If Turn 2 captured its baseline before snapshotBufferedWakeFailure wrote the
                 // 502, Turn 2's watcher would see the stale 502 and fail the user turn.
+                return Effect.succeed(
+                  !baselineSawWakeFailure && wakeFailed
+                    ? ({
+                        failure: badGateway,
+                        threadDisposition: "reusable",
+                        evidenceId: 3,
+                      } as const)
+                    : ("completed" as const),
+                );
+              }
+              if (mode === "wake failure written between snapshot and baseline") {
+                if (id === 1 && wakeFailed) {
+                  return Effect.succeed({
+                    failure: badGateway,
+                    threadDisposition: "reusable",
+                    evidenceId: 3,
+                  } as const);
+                }
                 return Effect.succeed(
                   !baselineSawWakeFailure && wakeFailed
                     ? ({
@@ -9905,9 +10045,14 @@ describe("AcpAdapterV2", () => {
       );
       assert.equal((yield* awaitTurnEvents(1)).terminal.status, "completed");
 
-      if (mode === "live check timeout" || mode === "wake failure written during snapshot") {
+      if (
+        mode === "live check timeout" ||
+        mode === "wake failure written during snapshot" ||
+        mode === "wake failure written between snapshot and baseline" ||
+        mode === "continuous wake traffic bounds admission"
+      ) {
         wakeBuffered = true;
-        if (mode === "live check timeout") {
+        if (mode === "live check timeout" || mode === "continuous wake traffic bounds admission") {
           wakeFailed = true;
         }
         yield* sessionUpdateHandler!({
@@ -9932,6 +10077,13 @@ describe("AcpAdapterV2", () => {
           assert.isTrue(
             turn2BaselineSawWakeFailure,
             "Turn 2 must snapshot buffered wake failures before capturing its own outcome baseline",
+          );
+        }
+        if (mode === "continuous wake traffic bounds admission") {
+          assert.isAtMost(
+            watchCalls,
+            5,
+            "continuous wake traffic must bound optimistic retries and finish serialized attach",
           );
         }
       } else {
@@ -11394,6 +11546,7 @@ describe("AcpAdapterV2", () => {
     "wake 502 recorded during precheck when post-baseline read is unreadable",
     "wake 502 recorded during precheck when baseline watcher times out",
     "clean precheck with timed-out baseline watcher still catches later wake 502",
+    "real Antigravity watcher falls back on SQLITE_BUSY and catches later wake 502",
     "wake 502 recorded before baseline read with notifications after soft interrupt",
     "resumable 404 wake during baseline read retries directly",
     "resumable 404 recorded before baseline read with notifications after soft interrupt",
@@ -11432,6 +11585,46 @@ describe("AcpAdapterV2", () => {
         mode === "prior 502 with clean wake output during precheck" ||
         mode === "same-shape wake failure with new evidenceId";
       let wakeFailed = false;
+      const isRealAntigravityBusyMode =
+        mode === "real Antigravity watcher falls back on SQLITE_BUSY and catches later wake 502";
+      const fs = yield* FileSystem.FileSystem;
+      const pathService = yield* Path.Path;
+      const realProfileDir = isRealAntigravityBusyMode
+        ? yield* fs.makeTempDirectoryScoped()
+        : undefined;
+      const realAntigravitySessionId = "e6aba774-5472-4277-b6ee-27b2e05570a7";
+      const realDbPath =
+        realProfileDir === undefined
+          ? undefined
+          : pathService.join(
+              realProfileDir,
+              "antigravity-acp",
+              "conversations",
+              `${realAntigravitySessionId}.db`,
+            );
+      let realNextStepIndex = 0;
+      const appendRealSteps = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(realDbPath!);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+          for (const [type, payload] of steps) {
+            insert.run(realNextStepIndex++, type, payload);
+          }
+        } finally {
+          database.close();
+        }
+      };
+      if (realProfileDir !== undefined) {
+        yield* fs.makeDirectory(
+          pathService.join(realProfileDir, "antigravity-acp", "conversations"),
+          { recursive: true },
+        );
+        appendRealSteps([[15, Buffer.from("Initial turn reply")]]);
+      }
+      let realLockConnection: NodeSqlite.DatabaseSync | undefined;
       const pausesDuringPrecheck =
         mode === "prior failure stays isolated on mid-precheck completion" ||
         mode === "prior 502 with clean wake output during precheck" ||
@@ -11456,6 +11649,7 @@ describe("AcpAdapterV2", () => {
         mode === "wake 502 recorded during precheck when post-baseline read is unreadable" ||
         mode === "wake 502 recorded during precheck when baseline watcher times out" ||
         mode === "clean precheck with timed-out baseline watcher still catches later wake 502" ||
+        isRealAntigravityBusyMode ||
         mode === "wake 502 recorded before baseline read with notifications after soft interrupt" ||
         mode ===
           "resumable 404 recorded before baseline read with notifications after soft interrupt";
@@ -11567,8 +11761,27 @@ describe("AcpAdapterV2", () => {
                 },
               }
             : {}),
-          watchPromptOutcome: () => {
+          watchPromptOutcome: (_sessionId, turnStart) => {
             const id = ++watchCalls;
+            if (isRealAntigravityBusyMode) {
+              if (id === 2) {
+                return Deferred.succeed(pauseEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(pauseRelease)),
+                  Effect.andThen(
+                    watchAntigravityPromptOutcome(
+                      realProfileDir!,
+                      realAntigravitySessionId,
+                      turnStart,
+                    ),
+                  ),
+                );
+              }
+              return watchAntigravityPromptOutcome(
+                realProfileDir!,
+                realAntigravitySessionId,
+                turnStart,
+              );
+            }
             if (id === 2) {
               if (
                 mode === "wake 502 recorded during precheck when baseline watcher times out" ||
@@ -11776,7 +11989,12 @@ describe("AcpAdapterV2", () => {
           { requestId: "req-soft-perm", method: "session/request_permission" },
         ).pipe(Effect.forkScoped);
       } else if (isPostInterruptWakeNotification) {
-        if (
+        if (isRealAntigravityBusyMode) {
+          // Hold an exclusive SQLite lock during the soft interrupt's fresh baseline read so
+          // watchAntigravityPromptOutcome hits SQLITE_BUSY and returns baselineUnavailable.
+          realLockConnection = new NodeSqlite.DatabaseSync(realDbPath!);
+          realLockConnection.exec("BEGIN EXCLUSIVE");
+        } else if (
           mode !== "clean precheck with timed-out baseline watcher still catches later wake 502"
         ) {
           // Record the wake failure in the session log before watchPromptOutcome reads S_2,
@@ -11834,7 +12052,25 @@ describe("AcpAdapterV2", () => {
       }
       yield* Fiber.join(softInterruptFiber);
       if (isPostInterruptWakeNotification) {
-        if (
+        if (isRealAntigravityBusyMode) {
+          try {
+            realLockConnection?.exec("ROLLBACK");
+          } finally {
+            realLockConnection?.close();
+            realLockConnection = undefined;
+          }
+          appendRealSteps([
+            [
+              17,
+              Buffer.concat([
+                Buffer.from([0x0a, 0x24]),
+                Buffer.from(
+                  "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad Gateway, Status: 502 Bad Gateway, Details: []",
+                ),
+              ]),
+            ],
+          ]);
+        } else if (
           mode === "clean precheck with timed-out baseline watcher still catches later wake 502"
         ) {
           // Wake fails after the soft interrupt timed out creating its fresh watcher.
@@ -12544,21 +12780,33 @@ describe("AcpAdapterV2", () => {
     "existing background command when deferred retry usage_update check times out",
     "existing background command when deferred retry usage_update check is inconclusive",
     "existing background command when retry prompt check is inconclusive",
+    "existing background command when retry baseline watcher times out",
     "immediate retry end_turn when outcome check is inconclusive",
+    "immediate retry end_turn when baseline watcher times out",
     "automatic retry separates late error chunk across usage_update",
     "automatic retry separates entirely late error chunk across usage_update",
+    "automatic retry with user steer after late error chunk",
   ] as const)("handles automatic outcome retry recovery accurately (%s)", (mode) =>
     Effect.gen(function* () {
       const isExistingBgRetryMode = mode.startsWith("existing background command");
       const isInconclusivePromptCheck =
         mode === "existing background command when retry prompt check is inconclusive";
+      const isTimedOutBgRetryBaseline =
+        mode === "existing background command when retry baseline watcher times out";
+      const isTimedOutImmediateRetryBaseline =
+        mode === "immediate retry end_turn when baseline watcher times out";
       const isImmediateInconclusiveRetry =
-        mode === "immediate retry end_turn when outcome check is inconclusive";
+        mode === "immediate retry end_turn when outcome check is inconclusive" ||
+        isTimedOutImmediateRetryBaseline;
       const isLateErrorChunkRetry =
         mode === "automatic retry separates late error chunk across usage_update" ||
-        mode === "automatic retry separates entirely late error chunk across usage_update";
+        mode === "automatic retry separates entirely late error chunk across usage_update" ||
+        mode === "automatic retry with user steer after late error chunk";
       const isEntirelyLateErrorChunkRetry =
-        mode === "automatic retry separates entirely late error chunk across usage_update";
+        mode === "automatic retry separates entirely late error chunk across usage_update" ||
+        mode === "automatic retry with user steer after late error chunk";
+      const isUserSteerAfterLateErrorChunk =
+        mode === "automatic retry with user steer after late error chunk";
       const isOverlappingUsageCheckMode =
         mode ===
         "existing background command when a second usage_update completes before a pending 502 check";
@@ -12576,8 +12824,10 @@ describe("AcpAdapterV2", () => {
       let elicitationHandler: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
       let capturedRuntimeInput: AcpAdapterV2RuntimeInput | undefined;
       const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const retryWatchEntered = yield* Deferred.make<void>();
       const retryPromptStarted = yield* Deferred.make<void>();
       const retryPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const userSteerPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
       const promptSettledWithBg = yield* Deferred.make<void>();
       const usageCheckEntered = yield* Deferred.make<void>();
       const usageCheckRelease = yield* Deferred.make<void>();
@@ -12585,7 +12835,8 @@ describe("AcpAdapterV2", () => {
       let retryChecks = 0;
       let promptCalls = 0;
       let bgStepAppended = false;
-      let hasPendingRetryReply = isExistingBgRetryMode && !isInconclusivePromptCheck;
+      let hasPendingRetryReply =
+        isExistingBgRetryMode && !isInconclusivePromptCheck && !isTimedOutBgRetryBaseline;
       const notFound = {
         class: "provider_error",
         code: "NOT_FOUND",
@@ -12624,8 +12875,11 @@ describe("AcpAdapterV2", () => {
                   ? yield* Deferred.await(firstPromptGate)
                   : { stopReason: "end_turn" as const };
               }
-              yield* Deferred.succeed(retryPromptStarted, undefined);
-              return yield* Deferred.await(retryPromptGate);
+              if (promptCalls === 2) {
+                yield* Deferred.succeed(retryPromptStarted, undefined);
+                return yield* Deferred.await(retryPromptGate);
+              }
+              return yield* Deferred.await(userSteerPromptGate);
             }),
         }),
       });
@@ -12636,6 +12890,9 @@ describe("AcpAdapterV2", () => {
           capabilities: AcpProviderCapabilitiesV2,
           deferFinalizeForBackgroundWork: true,
           replyEndsWithUsageUpdate: isExistingBgRetryMode || isLateErrorChunkRetry,
+          ...(isUserSteerAfterLateErrorChunk
+            ? { promptSteerBoundary: createAntigravityPromptSteerBoundary }
+            : {}),
           toolOutlivesPrompt: (tool) =>
             tool.title === "Run schedule" || tool.toolCallId === "cmd-bg-retry",
           hasPendingReply: () =>
@@ -12647,6 +12904,11 @@ describe("AcpAdapterV2", () => {
           steersWithPrompt: () => true,
           watchPromptOutcome: () => {
             const id = ++watchCalls;
+            if (id === 2 && (isTimedOutBgRetryBaseline || isTimedOutImmediateRetryBaseline)) {
+              return Deferred.succeed(retryWatchEntered, undefined).pipe(
+                Effect.andThen(Effect.never),
+              );
+            }
             return Effect.succeed(() => {
               if (id === 1) {
                 return Effect.succeed({
@@ -12815,6 +13077,10 @@ describe("AcpAdapterV2", () => {
         }
         yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
       }
+      if (isTimedOutBgRetryBaseline || isTimedOutImmediateRetryBaseline) {
+        yield* Deferred.await(retryWatchEntered);
+        yield* TestClock.adjust("5 seconds");
+      }
       yield* Deferred.await(retryPromptStarted);
 
       const turn1Id = idAllocator.derive.providerTurn({
@@ -12826,6 +13092,57 @@ describe("AcpAdapterV2", () => {
         // Retry ends its prompt with a pending reply while cmd-bg-retry is still running.
         yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
         yield* Deferred.await(promptSettledWithBg);
+        if (isTimedOutBgRetryBaseline) {
+          // Timed-out retry baseline must not report recovery on deferred settlement or final completion.
+          const bufferedWhileDeferred = yield* Queue.takeAll(events);
+          assert.isFalse(
+            bufferedWhileDeferred.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "error" &&
+                event.turnItem.title === "Provider recovered",
+            ),
+            "timed-out automatic retry baseline must not report recovery while deferred",
+          );
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "cmd-bg-retry",
+              status: "completed",
+            },
+          });
+          yield* TestClock.adjust("2 minutes");
+          const retryItems: Array<readonly [string | null, string]> = [];
+          for (const event of bufferedWhileDeferred) {
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.retry !== undefined
+            ) {
+              retryItems.push([event.turnItem.title, event.turnItem.status]);
+            }
+          }
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.retry !== undefined
+            ) {
+              retryItems.push([event.turnItem.title, event.turnItem.status]);
+            }
+            if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+              assert.equal(event.status, "completed");
+              break;
+            }
+          }
+          assert.deepEqual(retryItems, [
+            ["Provider retry", "running"],
+            ["Provider retry stopped", "cancelled"],
+          ]);
+          return;
+        }
         if (isInconclusivePromptCheck) {
           // Retry prompt settled while the session log read returned undefined (e.g. SQLITE_BUSY).
           yield* sessionUpdateHandler!({
@@ -12972,6 +13289,22 @@ describe("AcpAdapterV2", () => {
           sessionId: "mock-session-1",
           update: { sessionUpdate: "usage_update", size: 100, used: 10 },
         });
+        if (isUserSteerAfterLateErrorChunk) {
+          // User steers after the late 404 + usage_update, before the retry's recovered answer arrives.
+          yield* runtime.steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId: turn1Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-steer-after-tentative-404"),
+              text: "Follow up on the recovered answer",
+              attachments: [],
+            },
+          });
+        }
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
           update: {
@@ -12984,6 +13317,20 @@ describe("AcpAdapterV2", () => {
           update: { sessionUpdate: "usage_update", size: 100, used: 20 },
         });
         yield* Deferred.succeed(retryPromptGate, { stopReason: "end_turn" });
+        if (isUserSteerAfterLateErrorChunk) {
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Steer answer" },
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 30 },
+          });
+          yield* Deferred.succeed(userSteerPromptGate, { stopReason: "end_turn" });
+        }
         const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
         while (true) {
           const event = yield* Queue.take(events);
@@ -12998,7 +13345,7 @@ describe("AcpAdapterV2", () => {
         );
         assert.equal(
           finalAssistant?.type === "message.updated" ? finalAssistant.message.text : null,
-          "Recovered answer",
+          isUserSteerAfterLateErrorChunk ? "Steer answer" : "Recovered answer",
           "automatic retry answer must not merge with a late error chunk from the failed prompt",
         );
         assert.isFalse(
@@ -13011,6 +13358,18 @@ describe("AcpAdapterV2", () => {
           ),
           "late error chunks from failed prompt must not be promoted to final_answer",
         );
+        if (isUserSteerAfterLateErrorChunk) {
+          assert.isTrue(
+            seen.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "assistant_message" &&
+                event.turnItem.text === "Recovered answer" &&
+                event.turnItem.phase === "final_answer",
+            ),
+            "legitimate recovered retry answer before user steer must still be promoted to final_answer",
+          );
+        }
         const completedAssistantItems = seen.flatMap((event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.type === "assistant_message" &&

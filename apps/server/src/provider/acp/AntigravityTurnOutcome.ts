@@ -342,14 +342,16 @@ function turnFailure(
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
-type PromptOutcomeCheck = (
+type PromptOutcomeCheck = ((
   result: EffectAcpSchema.PromptResponse,
   options?: {
     readonly retired?: boolean;
     readonly reportProgress?: boolean;
     readonly ignoreErrorAtOrBefore?: number;
   },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">) & {
+  readonly baselineUnavailable?: boolean;
+};
 
 interface PromptBaseline {
   readonly root: string;
@@ -372,8 +374,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
 ) {
-  const typedOnly: PromptOutcomeCheck = (result) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+  const typedOnly: PromptOutcomeCheck = Object.assign(
+    (result: EffectAcpSchema.PromptResponse) =>
+      DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now))),
+    { baselineUnavailable: true as const },
+  );
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
