@@ -1246,9 +1246,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : variant !== "slim"
             ? cn(
                 // Chromium drops a clamped right-to-left line's ellipsis under text-left;
-                // justified full lines still reach the left edge and keep it.
+                // keep text-start for clamped lines and left-align the last line with normal spacing.
                 titleWraps
-                  ? "line-clamp-2 break-words whitespace-normal rtl:text-justify rtl:[text-align-last:left]"
+                  ? "line-clamp-2 break-words whitespace-normal text-start [text-align-last:left]"
                   : "truncate",
                 shouldRecede
                   ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
