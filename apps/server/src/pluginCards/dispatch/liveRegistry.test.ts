@@ -1,10 +1,29 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { listLiveInitiatives } from "./liveRegistry.ts";
+
+const decodeManifest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      schema: Schema.Literal("dp-golden/1"),
+      fixtures: Schema.Array(
+        Schema.Struct({
+          file: Schema.String,
+          kind: Schema.Literals(["live-registry", "decision-record"]),
+          variant: Schema.String,
+          stageAs: Schema.String,
+          producedBy: Schema.String,
+          lastWrittenBy: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+);
 
 const withParts = {
   slug: "rucode-home",
@@ -77,6 +96,59 @@ it.layer(NodeServices.layer)("dispatch live registry", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dispatch-live-empty-" });
       assert.deepEqual(yield* listLiveInitiatives(root), []);
+    }),
+  );
+
+  it.effect("decodes every dp live registry fixture with Go's zero values", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // Replace this directory from cc-plugins at origin/main with the command below. Hand edits invalidate the captures.
+      // cp -R <cc-plugins>/plugins/dispatch/dp/testdata/golden/. apps/server/src/pluginCards/sources/fixtures/dp/
+      const fixturesDir = path.join(import.meta.dirname, "../sources/fixtures/dp");
+      const manifest = decodeManifest(
+        yield* fs.readFileString(path.join(fixturesDir, "manifest.json")),
+      );
+      const fixtures = manifest.fixtures.filter(({ kind }) => kind === "live-registry");
+      const variants = fixtures.map(({ variant }) => variant);
+      for (const variant of ["current", "minimal", "older"]) {
+        assert.include(variants, variant, `missing live registry fixture variant ${variant}`);
+      }
+
+      for (const { file, stageAs, variant } of fixtures) {
+        const bytes = yield* fs.readFile(path.join(fixturesDir, file));
+        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+          slug: string;
+          reportedCostUsd?: number;
+          parts?: Record<string, { costState?: string }>;
+          repos?: ReadonlyArray<{ worktrees?: ReadonlyArray<string> }>;
+        };
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dispatch-live-golden-" });
+        const staged = path.join(root, stageAs.replaceAll("<slug>", parsed.slug));
+        yield* fs.makeDirectory(path.dirname(staged), { recursive: true });
+        yield* fs.writeFile(staged, bytes);
+
+        const expected = {
+          ...parsed,
+          reportedCostUsd: parsed.reportedCostUsd ?? 0,
+          ...(parsed.parts === undefined
+            ? {}
+            : {
+                parts: Object.fromEntries(
+                  Object.entries(parsed.parts).map(([id, part]) => [
+                    id,
+                    { ...part, costState: part.costState ?? "" },
+                  ]),
+                ),
+              }),
+          ...(parsed.repos === undefined
+            ? {}
+            : {
+                repos: parsed.repos.map((repo) => ({ ...repo, worktrees: repo.worktrees ?? [] })),
+              }),
+        };
+        expect.soft(yield* listLiveInitiatives(root), variant).toStrictEqual([expected]);
+      }
     }),
   );
 });

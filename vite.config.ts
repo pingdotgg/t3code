@@ -204,6 +204,8 @@ export default defineConfig({
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",
+      // Keep dp's output byte-exact.
+      "apps/server/src/pluginCards/sources/fixtures/dp/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
