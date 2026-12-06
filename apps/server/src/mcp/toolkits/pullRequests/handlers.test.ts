@@ -32,6 +32,7 @@ import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
 import * as GitManager from "../../../git/GitManager.ts";
+import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
   type PullRequestTestThread,
@@ -161,6 +162,7 @@ interface HarnessOptions {
   >;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
+  readonly localBranches?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
 }
 
@@ -223,6 +225,9 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
         Effect.die("pullRequests.detail is not mocked"),
       ...options.git,
+    }),
+    Layer.mock(GitWorkflowService.GitWorkflowService)({
+      listLocalBranchNames: (cwd) => Effect.succeed([...(options.localBranches?.[cwd] ?? [])]),
     }),
     Layer.mock(WorkspaceFolders.WorkspaceFolders)({
       forThread: () =>
@@ -1160,6 +1165,53 @@ describe("source control tools", () => {
         harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
       );
       expect(error.message).toContain("(site, api)");
+    }),
+  );
+
+  it.effect("opens a PR from the repository holding head in a folder that holds several", () =>
+    Effect.gen(function* () {
+      const opened: Array<{ readonly cwd: string; readonly head: string | undefined }> = [];
+      const harness = yield* makeHarness({
+        project: {
+          ...makeProject(null),
+          trackedFolders: [
+            { path: "/workspace/project/site", name: "site", discovered: true },
+            { path: "/workspace/project/api", name: "api", discovered: true },
+          ],
+        },
+        localBranches: {
+          "/workspace/project/site": ["main"],
+          "/workspace/project/api": ["main", "tools"],
+        },
+        git: {
+          createPullRequest: (input) =>
+            Effect.sync(() => opened.push({ cwd: input.cwd, head: input.headBranch })).pipe(
+              Effect.as({
+                status: "created" as const,
+                url: "https://github.com/t3tools/t3code/pull/43",
+                number: 43,
+                baseBranch: "main",
+                headBranch: "tools",
+                title: input.title,
+              }),
+            ),
+        },
+      });
+      yield* harness.call("pull_request_create", {
+        title: "Add tools",
+        body: "Adds tools.",
+        head: "tools",
+      });
+      expect(opened).toEqual([{ cwd: "/workspace/project/api", head: "tools" }]);
+      const shared = yield* Effect.flip(
+        harness.call("pull_request_create", {
+          title: "Add tools",
+          body: "Adds tools.",
+          head: "main",
+        }),
+      );
+      expect(shared.message).toContain("Pass head as a branch only one of them has.");
+      expect(opened).toHaveLength(1);
     }),
   );
 
