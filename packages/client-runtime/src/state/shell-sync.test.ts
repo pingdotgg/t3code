@@ -1004,10 +1004,13 @@ describe("environment shell cold start", () => {
       yield* h.liveAt(HTTP_SEQUENCE + 1);
 
       // The fill still targets the HTTP rows; an equal socket row must not be one of them.
+      // Rows waiting for the fill are never saved, so the first save comes either from a
+      // socket snapshot free of fill targets or after the fill has written its links.
       yield* Deferred.succeed(linksReady, undefined);
-      yield* TestClock.adjust("10 millis");
-      const state = yield* SubscriptionRef.get(h.shellState);
-      expect(Option.getOrThrow(state.snapshot).threads[0]?.pullRequests).toEqual([]);
+      yield* TestClock.adjust("500 millis");
+      const { snapshot } = yield* Queue.take(h.saved);
+      expect(snapshot.snapshotSequence).toBe(HTTP_SEQUENCE + 1);
+      expect(snapshot.threads[0]?.pullRequests).toEqual([]);
     }),
   );
 
