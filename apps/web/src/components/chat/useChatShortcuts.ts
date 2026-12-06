@@ -215,18 +215,19 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
+    const handlerFor = (candidate: KeybindingCommand) => {
+      if (SIDE_CHAT_OWN_COMMANDS.has(candidate)) return input.commands[candidate];
+      const inComposer =
+        isInsideComposerFloatingLayer(event.target) ||
+        (event.target instanceof Node && composerElement?.contains(event.target));
+      if (!inComposer) return undefined;
+      return composerShortcutCommands(input.composerRef, input.branchToolbarRef)[candidate];
+    };
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
+      handles: (candidate) => handlerFor(candidate) !== undefined,
       readContext: () => input.getShortcutContext(event.target),
     });
-    let run: ChatShortcutHandler | undefined;
-    if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
-    else if (
-      command &&
-      (isInsideComposerFloatingLayer(event.target) ||
-        (event.target instanceof Node && composerElement?.contains(event.target)))
-    ) {
-      run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
-    }
+    const run = command ? handlerFor(command) : undefined;
     if (!run || run({ event, terminalFocusOwner: null }) === false) return;
     event.preventDefault();
     event.stopPropagation();
