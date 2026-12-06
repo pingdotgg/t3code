@@ -133,6 +133,10 @@ private constructor(
   override var statusColor: String = ""
   override var statusIconColor: String = ""
 
+  override var moreActionsLabel: String = ""
+  override var dismissKeyboardLabel: String = ""
+  override var statusHint: String = ""
+
   private var onTitleMenuSelected: Callback<(id: String) -> Unit>? = null
   private var onSearchTextChanged: Callback<(text: String) -> Unit>? = null
   private var onFilterSelected: Callback<(id: String) -> Unit>? = null
