@@ -476,20 +476,23 @@ function launcherFixture(compilerCase?: "matching" | "missing" | "skipped" | "pa
     );
   }
   if (compilerCase) {
-    write("vite.config.ts", "export default { test: { include: ['apps/web/src/*.test.ts'] } };");
-    write("apps/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
-    write("apps/web/src/Example.tsx", "export const Example = 1;");
-    write("apps/web/src/Other.tsx", "export const Other = 1;");
-    write(
-      "apps/web/src/reactCompilerCoverage.test.ts",
-      `
-      import { describe, it, expect } from ${JSON.stringify(import.meta.resolve("vite-plus/test"))};
-      describe("React Compiler coverage", () => {
-        it.skipIf(${compilerCase === "skipped"})("compiles ${compilerCase === "missing" ? "renamed" : "apps/web/src/Example.tsx"}", () => expect(true).toBe(true));
-        it("unrelated check", () => expect(true).toBe(true));
-      });
-    `,
-    );
+    write("vite.config.ts", "export default { test: { include: ['apps/*/src/*.test.ts'] } };");
+    for (const app of ["web", "mobile"]) {
+      write(`apps/${app}/package.json`, JSON.stringify({ name: `@t3tools/${app}` }));
+      write(`apps/${app}/src/Example.tsx`, "export const Example = 1;");
+      write(`apps/${app}/src/Other.tsx`, "export const Other = 1;");
+      const caseName = app === "web" ? "apps/web/src/Example.tsx" : "src/Example.tsx";
+      write(
+        `apps/${app}/src/reactCompilerCoverage.test.ts`,
+        `
+        import { describe, it, expect } from ${JSON.stringify(import.meta.resolve("vite-plus/test"))};
+        describe("React Compiler coverage", () => {
+          it.skipIf(${compilerCase === "skipped"})("compiles ${compilerCase === "missing" ? "renamed" : caseName}", () => expect(true).toBe(true));
+          it("unrelated check", () => expect(true).toBe(true));
+        });
+      `,
+      );
+    }
   }
   const git = (...args: Array<string>) =>
     NodeChildProcess.execFileSync("git", args, { cwd: root, stdio: "pipe", env });
@@ -627,6 +630,48 @@ it.each(
     expect(compilerRuns[0]?.args.includes("-t")).toBe(!suiteChanged);
     if (mode !== "matching") {
       expect(result.stdout).toContain("Compiler cases did not pass");
+      expect(
+        NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
+      ).toBe(false);
+    }
+  },
+);
+
+it.each(
+  (["web", "mobile"] as const).flatMap((unfilteredApp) =>
+    (["matching", "missing", "skipped", "partial"] as const).map((mode) => ({
+      unfilteredApp,
+      mode,
+    })),
+  ),
+)(
+  "keeps mixed compiler suites filtered independently with $unfilteredApp unfiltered and $mode cases",
+  ({ unfilteredApp, mode }) => {
+    using project = launcherFixture(mode);
+    for (const app of ["web", "mobile"]) {
+      project.write(`apps/${app}/src/Example.tsx`, "export const Example = 2;");
+      if (mode === "partial") project.write(`apps/${app}/src/Other.tsx`, "export const Other = 2;");
+    }
+    const suite = `apps/${unfilteredApp}/src/reactCompilerCoverage.test.ts`;
+    project.write(suite, NodeFS.readFileSync(NodePath.join(project.root, suite), "utf8") + "\n");
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(mode === "matching" ? 0 : 1);
+    for (const app of ["web", "mobile"]) {
+      const compilerRuns = project
+        .calls()
+        .filter(
+          ({ args }) =>
+            args[0] === "test" && args.includes(`apps/${app}/src/reactCompilerCoverage.test.ts`),
+        );
+      expect(compilerRuns).toHaveLength(1);
+      expect(compilerRuns[0]?.args.includes("-t")).toBe(app !== unfilteredApp);
+      if (mode !== "matching") {
+        expect(result.stdout).toContain(
+          `compiles ${app === "web" ? "apps/web/" : ""}src/${mode === "partial" ? "Other" : "Example"}\\.tsx$`,
+        );
+      }
+    }
+    if (mode !== "matching") {
       expect(
         NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
       ).toBe(false);
