@@ -37,9 +37,11 @@ import {
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
+  isListedThreadLineage,
   type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ShellSnapshot,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
@@ -68,6 +70,10 @@ import * as Ws from "./ws.ts";
 import { RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
+import {
+  applyShellStreamEvents,
+  mergeShellSnapshotProjects,
+} from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
 import { vi } from "vite-plus/test";
 
@@ -923,6 +929,214 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+// Shell updates batch through `Stream.groupedWithin`, whose window needs real time to close.
+it.live.each(["events", "changes", "live"] as const)(
+  "a nested child that wakes after filtered events reaches its root on the client (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-12-05T00:00:00.000Z";
+      const versions = new Map<string, number>();
+      const insert = (threadId: ThreadId, transcript = false) => {
+        const version = versions.get(threadId) ?? 0;
+        versions.set(threadId, version + 1);
+        return sql<{ sequence: number }>`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            ${`wake:${threadId}:${version}`}, 'thread', ${threadId}, ${version},
+            ${transcript ? "message.updated" : "provider-session.detached"}, ${now}, 'server',
+            ${JSON.stringify(
+              transcript
+                ? {
+                    createdBy: "agent",
+                    creationSource: "web",
+                    id: `message:wake:${version}`,
+                    threadId,
+                    runId: null,
+                    nodeId: null,
+                    role: "assistant",
+                    text: "Working",
+                    attachments: [],
+                    streaming: true,
+                    createdAt: now,
+                    updatedAt: now,
+                  }
+                : { providerSessionId: "session:wake", detachedAt: now },
+            )}, '{}', 2
+          ) RETURNING sequence
+        `.pipe(Effect.map(([row]) => row!.sequence));
+      };
+      const publish = (afterSequence: number) =>
+        Effect.gen(function* () {
+          yield* store.publishCommitted(
+            yield* store
+              .readApplicationEvents({
+                afterSequence,
+                throughSequence: yield* store.latestApplicationSequence,
+              })
+              .pipe(Stream.runCollect),
+          );
+        });
+      const shell = (id: string, parent: string | null, title: string | null = null) =>
+        ({
+          id: ThreadId.make(id),
+          projectId: ProjectId.make("project:wake"),
+          title: title ?? id,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          pinnedAt: null,
+          snoozedUntil: null,
+          lineage: {
+            parentThreadId: parent === null ? null : ThreadId.make(parent),
+            relationshipToParent: parent === null ? null : "subagent",
+            rootThreadId: ThreadId.make("thread:root"),
+          },
+          status: "completed",
+          activityRunStatus: title === null ? null : "running",
+          pendingRuntimeRequest: null,
+          pendingBackgroundTasks: [],
+        }) as unknown as OrchestrationV2ThreadShell;
+      const root = shell("thread:root", null);
+      const middle = shell("thread:middle", "thread:root");
+      let child = shell("thread:child", "thread:middle");
+      const rows = () => [root, middle, child];
+      const work = (title: string) =>
+        Effect.suspend(() => {
+          child = shell("thread:child", "thread:middle", title);
+          return insert(child.id);
+        });
+
+      // The client holds a trimmed snapshot: the dormant middle and child are left out.
+      const cursor = yield* insert(root.id);
+      const filtered = mode === "changes" ? 1_100 : 10;
+      for (let index = 0; index < filtered; index++) yield* insert(child.id, true);
+      let wake = mode === "live" ? 0 : yield* work("Working");
+      const highWater = yield* store.latestApplicationSequence;
+      yield* publish(0);
+
+      let again = 0;
+      const items = yield* subscribeOrchestrationV2Shell({
+        afterSequence: cursor,
+        requestCompletionMarker: true,
+        omitIdleSubagents: true,
+        omitOlderSettled: true,
+      }).pipe(
+        Effect.flatMap((stream) =>
+          stream.pipe(
+            Stream.tap((item) =>
+              Effect.gen(function* () {
+                if (mode === "live" && item.kind === "synchronized") {
+                  wake = yield* work("Working");
+                  yield* publish(highWater);
+                } else if (
+                  again === 0 &&
+                  wake > 0 &&
+                  (item.kind === "snapshot" || ("sequence" in item && item.sequence >= wake))
+                ) {
+                  // The child works on, so the chain the client now holds is enough.
+                  const before = yield* store.latestApplicationSequence;
+                  again = yield* work("Still working");
+                  yield* publish(before);
+                }
+              }),
+            ),
+            Stream.takeUntil((item) => "sequence" in item && item.sequence === again),
+            Stream.runCollect,
+          ),
+        ),
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          listActiveSubagentThreadIds: () => Effect.succeed([middle.id, child.id]),
+          getThreadShell: (threadId: string) =>
+            Effect.sync(() => rows().find((row) => row.id === threadId) ?? null),
+          getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
+            Effect.sync(() => ({
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              threads: rows().filter((row) => options?.threadIds?.includes(row.id) ?? true),
+              archivedThreads: [],
+            })),
+          listActiveShellIndex: () =>
+            Effect.sync(() =>
+              rows().map((row) => ({
+                ...row,
+                mayBeLive: row.activityRunStatus !== null,
+                hasRemoteTasks: false,
+              })),
+            ),
+          readShellSnapshot: (options: { readonly threadIds?: ReadonlyArray<string> }) =>
+            Effect.succeed(
+              Effect.sync(() => ({
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads: rows().filter((row) => options.threadIds?.includes(row.id) ?? true),
+                archivedThreads: [],
+              })),
+            ),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(ProjectStore.ProjectStoreV2, {
+          listShells: () => Effect.succeed([]),
+        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        Effect.provideService(
+          ProjectService.ProjectService,
+          {} as unknown as ProjectService.ProjectService["Service"],
+        ),
+        Effect.provideServiceEffect(
+          ProjectEnrichment.ProjectEnrichmentService,
+          PubSub.unbounded().pipe(
+            Effect.map(
+              (changes) =>
+                ({
+                  subscribeChanges: PubSub.subscribe(changes),
+                }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+            ),
+          ),
+        ),
+      );
+
+      // The client's reducer commits a cursor after each item, and the completion marker moves it
+      // past the filtered events it certifies.
+      let held: OrchestrationV2ShellSnapshot = {
+        schemaVersion: 1,
+        snapshotSequence: cursor,
+        projects: [],
+        threads: [root],
+        archivedThreads: [],
+      };
+      for (const item of items) {
+        if (item.kind === "snapshot") {
+          held = mergeShellSnapshotProjects(held, item.snapshot);
+        } else if (item.kind === "synchronized" && item.throughSequence !== undefined) {
+          held = {
+            ...held,
+            snapshotSequence: Math.max(held.snapshotSequence, item.throughSequence),
+          };
+        } else if ("sequence" in item) {
+          held = applyShellStreamEvents(held, [item]);
+        }
+      }
+      const byId = new Map(held.threads.map((thread) => [thread.id, thread] as const));
+      let listed = byId.get(child.id);
+      while (listed?.lineage.parentThreadId != null && !isListedThreadLineage(listed.lineage)) {
+        listed = byId.get(listed.lineage.parentThreadId);
+      }
+      assert.equal(listed?.id, root.id);
+      // One snapshot carries the chain; the child's next update goes out alone.
+      const kinds = items.map((item) =>
+        item.kind === "thread.updated" ? `${item.thread.id}@${item.sequence}` : item.kind,
+      );
+      assert.deepEqual(
+        kinds,
+        mode === "live"
+          ? ["synchronized", "snapshot", `${child.id}@${again}`]
+          : ["snapshot", "synchronized", `${child.id}@${again}`],
+      );
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 it.effect("shares each live event item across subscribers and dedupes bodies per subscriber", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:shared-live");
@@ -1114,6 +1328,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       parent: string | null,
       activityRunStatus: "running" | null,
       settledDaysAgo: number | null = null,
+      root = parent ?? id,
     ) =>
       ({
         id: ThreadId.make(id),
@@ -1129,7 +1344,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         lineage: {
           parentThreadId: parent === null ? null : ThreadId.make(parent),
           relationshipToParent: parent === null ? null : "subagent",
-          rootThreadId: ThreadId.make(parent ?? id),
+          rootThreadId: ThreadId.make(root),
         },
       }) as unknown as OrchestrationV2ThreadShell;
     const threads = [
@@ -1140,6 +1355,13 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       shell("old", null, null, 30),
       shell("remote-parent", null, null, 40),
       shell("remote-child-parent", "parent", null),
+      // A live grandchild keeps the idle subagent between it and its root.
+      shell("chain-middle", "parent", null),
+      shell("chain-leaf", "chain-middle", "running", null, "parent"),
+      // A dormant chain is left out, but its older settled root stays listed.
+      shell("nested-root", null, null, 50),
+      shell("nested-middle", "nested-root", null),
+      shell("nested-leaf", "nested-middle", null, null, "nested-root"),
     ];
     const firstSnapshot = (input: {
       readonly omitIdleSubagents?: boolean;
@@ -1200,17 +1422,36 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
     const withoutChildren = yield* firstSnapshot({ omitIdleSubagents: true });
     assert.deepEqual(
       withoutChildren?.threads.map((thread) => thread.id),
-      ["parent", "live", ...recent, "old", "remote-parent", "remote-child-parent"],
+      [
+        "parent",
+        "live",
+        ...recent,
+        "old",
+        "remote-parent",
+        "remote-child-parent",
+        "chain-middle",
+        "chain-leaf",
+        "nested-root",
+      ],
     );
     // A linked environment's clients nest its task under its parent, so that parent stays: an
     // older settled thread or an idle subagent.
     const withoutOld = yield* firstSnapshot({ omitIdleSubagents: true, omitOlderSettled: true });
     assert.deepEqual(
       withoutOld?.threads.map((thread) => thread.id),
-      ["parent", "live", ...recent, "remote-parent", "remote-child-parent"],
+      [
+        "parent",
+        "live",
+        ...recent,
+        "remote-parent",
+        "remote-child-parent",
+        "chain-middle",
+        "chain-leaf",
+        "nested-root",
+      ],
     );
     assert.deepEqual(withoutOld?.olderSettled?.counts, [
-      { projectId: ProjectId.make("project"), count: 2 },
+      { projectId: ProjectId.make("project"), count: 3 },
     ]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
