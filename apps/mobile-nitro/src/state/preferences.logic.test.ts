@@ -28,6 +28,7 @@ describe("decodePreferences", () => {
           toolCallVisibility: "zen",
           baseFontSize: 99,
           codeWordBreak: true,
+          usageLimitsShowUsed: true,
         }),
       ),
     ).toEqual({
@@ -38,6 +39,7 @@ describe("decodePreferences", () => {
       toolCallVisibility: "zen",
       baseFontSize: 22,
       codeWordBreak: true,
+      usageLimitsShowUsed: true,
     });
   });
 
@@ -117,6 +119,7 @@ describe("decodePreferences", () => {
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       liveActivitiesEnabled: false,
+      usageLimitsShowUsed: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });
