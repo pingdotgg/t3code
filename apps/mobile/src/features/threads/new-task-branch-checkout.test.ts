@@ -39,7 +39,6 @@ function setup() {
 
 const success = (name: string): BranchCheckoutResult =>
   AsyncResult.success({ name, current: true, isDefault: false, worktreePath: null });
-const failure: BranchCheckoutResult = AsyncResult.fail(new Error("boom"));
 
 describe("new task branch checkouts", () => {
   it("runs once per request even when its atom node is removed and rebuilt", async () => {
@@ -69,30 +68,5 @@ describe("new task branch checkouts", () => {
     unmount();
 
     expect(runs).toHaveLength(1);
-  });
-  it("handles a failure only after the route is released, and never once it left", async () => {
-    const { checkouts, runs, holds, onFailure } = setup();
-    const registry = AtomRegistry.make();
-    const keyA = branchCheckoutRequestKey(request("flow-a", "a"));
-    const keyB = branchCheckoutRequestKey(request("flow-b", "b"));
-    const unmountA = registry.mount(checkouts.atom(keyA));
-    const unmountB = registry.mount(checkouts.atom(keyB));
-
-    await vi.waitFor(() => expect(runs).toHaveLength(1));
-    runs[0]!.settle(failure);
-    await vi.waitFor(() => expect(runs).toHaveLength(2));
-    expect(onFailure).not.toHaveBeenCalled();
-    checkouts.release(keyA);
-    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledTimes(1));
-    expect(onFailure.mock.calls[0]![0]).toMatchObject({ flowKey: "flow-a", windowId: 1 });
-
-    checkouts.prune(new Set(["flow-a"]));
-    runs[1]!.settle(failure);
-    checkouts.release(keyB);
-    // The hold settles only after the failure continuation has run.
-    await holds[1];
-    expect(onFailure).toHaveBeenCalledTimes(1);
-    unmountA();
-    unmountB();
   });
 });

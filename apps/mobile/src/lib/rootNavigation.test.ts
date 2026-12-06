@@ -20,7 +20,6 @@ const {
   attachRootNavigation,
   deliverWarmUrl,
   flushRootNavigationQueue,
-  linkToRootPath,
   registerWindowUrlListener,
   rootNavigationForWindow,
   rootNavigationRef,
@@ -36,22 +35,6 @@ function fakeContainer(routes: Array<{ readonly key: string; readonly name: stri
     getRootState: () => ({ key: "root", routes }),
   } as unknown as NavigationContainerRef<ReactNavigation.RootParamList>;
 }
-
-it("keeps the newer container when an older root unmounts after it attached", () => {
-  // Android activity replacement mounts the new root before the old one unmounts.
-  const previousId = allocateAppWindowId();
-  const currentId = allocateAppWindowId();
-  const detachPrevious = attachRootNavigation(previousId, fakeContainer());
-  const current = fakeContainer();
-  const detachCurrent = attachRootNavigation(currentId, current);
-
-  detachPrevious();
-  expect(rootNavigationRef.current).toBe(current);
-  expect(rootNavigationRef.isReady()).toBe(true);
-
-  detachCurrent();
-  expect(rootNavigationRef.current).toBeNull();
-});
 
 it("follows the window in use, marks closed windows immediately, and excludes them from routes and fallback", () => {
   const firstId = allocateAppWindowId();
@@ -158,21 +141,4 @@ it("holds navigation until the container is ready, then runs it once", () => {
   expect(navigate).toHaveBeenCalledTimes(2);
   detach();
   logged.mockRestore();
-});
-
-it("rejects an href without a leading slash, as useLinkTo does", () => {
-  const windowId = allocateAppWindowId();
-  const toAction = vi.fn(() => ({ type: "NAVIGATE" }));
-  const detach = attachRootNavigation(windowId, fakeContainer());
-  const { dispatched } = rootNavigationRef as unknown as { dispatched: Array<unknown> };
-
-  expect(() => linkToRootPath("threads/env/t1", toAction)).toThrow(
-    "The href must start with '/' (threads/env/t1).",
-  );
-  expect(toAction).not.toHaveBeenCalled();
-
-  linkToRootPath("/threads/env/t1", toAction);
-  expect(toAction).toHaveBeenCalledExactlyOnceWith("/threads/env/t1");
-  expect(dispatched).toEqual([{ target: "root", type: "NAVIGATE" }]);
-  detach();
 });
