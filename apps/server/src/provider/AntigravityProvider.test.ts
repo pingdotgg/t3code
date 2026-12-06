@@ -825,7 +825,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
-  it.effect("a limits refresh inside the health-check interval starts one new quota read", () =>
+  it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
     Effect.gen(function* () {
       const limits = (usedPercent: number) =>
         ({
@@ -847,6 +847,18 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* published)?.usageLimits).toEqual(limits(99));
       yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
       const refreshUsage = harness.provider.snapshot.refreshUsage!;
+      // A read is forked, so each check yields to let one start.
+      const expectReads = (count: number) =>
+        Effect.yieldNow.pipe(
+          Effect.andThen(Ref.get(reads)),
+          Effect.map((actual) => expect(actual).toBe(count)),
+        );
+
+      // Each failed turn over quota asks again. After a completed read, none launches agy.
+      yield* refreshUsage();
+      yield* expectReads(1);
+      yield* refreshUsage();
+      yield* expectReads(1);
 
       const readStarted = yield* Deferred.make<void>();
       const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
@@ -857,16 +869,19 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const refreshed = yield* harness.nextPublish(
         (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 100,
       );
-      yield* refreshUsage;
+      // Concurrent user refreshes share one read, and a later one joins it while it runs.
+      yield* Effect.all([refreshUsage({ fresh: true }), refreshUsage({ fresh: true })], {
+        concurrency: "unbounded",
+      });
       yield* Deferred.await(readStarted);
-      // A second refresh joins the pending read.
-      yield* refreshUsage;
+      yield* refreshUsage({ fresh: true });
+      yield* expectReads(2);
       yield* Deferred.succeed(readResult, limits(100));
       expect((yield* refreshed)?.usageLimits).toEqual(limits(100));
-      // Health checks stay throttled after the refresh. A read they start is forked: let it run.
+      // Failed turns and health checks keep the interval after the user's read.
+      yield* refreshUsage();
       yield* harness.provider.snapshot.refresh;
-      yield* Effect.yieldNow;
-      expect(yield* Ref.get(reads)).toBe(2);
+      yield* expectReads(2);
     }),
   );
 
@@ -900,7 +915,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   );
 
   it.effect(
-    "a revoked usage grant clears limits while a health check hangs; a new grant reads",
+    "revoked usage access blocks user refreshes and clears limits while a check hangs; a grant reads",
     () =>
       Effect.gen(function* () {
         const limits = (usedPercent: number) =>
@@ -947,8 +962,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const denied = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.needsUsageAccess === true,
         );
-        // Forked, as the registry runs it when the permission changes.
-        yield* harness.provider.snapshot.refreshUsage.pipe(Effect.forkChild);
+        const refreshUsage = harness.provider.snapshot.refreshUsage!;
+        // Forked and fresh, as the registry runs it when the permission changes.
+        yield* refreshUsage({ fresh: true }).pipe(Effect.forkChild);
         expect((yield* denied)?.usageLimits?.windows).toEqual([]);
         // Neither the read nor the check from before the revocation can restore limits.
         yield* Deferred.succeed(readResult, limits(20));
@@ -958,6 +974,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           needsUsageAccess: true,
         });
         expect(yield* Ref.get(reads)).toBe(2);
+        // A user's refresh cannot read while access is denied.
+        yield* refreshUsage({ fresh: true });
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(reads)).toBe(2);
 
         // Still inside the throttle of the last read, a new grant reads again.
         allowed = true;
@@ -965,8 +985,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const fresh = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 30,
         );
-        yield* harness.provider.snapshot.refreshUsage;
+        yield* refreshUsage({ fresh: true });
         expect((yield* fresh)?.usageLimits).toEqual(limits(30));
+        expect(yield* Ref.get(reads)).toBe(3);
+        // Automatic refreshes keep the interval again.
+        yield* refreshUsage();
+        yield* Effect.yieldNow;
         expect(yield* Ref.get(reads)).toBe(3);
       }),
   );

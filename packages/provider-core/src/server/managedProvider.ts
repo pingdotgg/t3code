@@ -752,7 +752,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       .resolveMaintenance({ fresh: true })
       .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
     applyUsageLimits,
-    refreshUsage: refreshUsage(),
+    refreshUsage: () => refreshUsage(),
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
