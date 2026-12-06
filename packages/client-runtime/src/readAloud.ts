@@ -512,7 +512,13 @@ export function createReadAloudController(
       for (const chunk of chunks) {
         publish({ id, status: paused ? "paused" : "loading" });
         const from = Math.max(0, Math.min(offset, chunk.start + chunk.text.length) - chunk.start);
-        const next = await prepare(chunk.text, settings, owner.signal, from > 0 ? from : undefined);
+        // A speed picked during the reading applies to the chunks after it too.
+        const next = await prepare(
+          chunk.text,
+          reading?.settings ?? settings,
+          owner.signal,
+          from > 0 ? from : undefined,
+        );
         if (active !== owner) {
           dispose(next);
           return;
