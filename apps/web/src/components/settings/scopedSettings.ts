@@ -625,10 +625,10 @@ export function createScopedSettingsWriter(
           const copy = readSettings(environmentId);
           const response = responses.get(environmentId);
           // A copy equal to one of our earlier responses is a delayed echo, older than the latest.
-          // Echoes arrive in order, so responses before the newest echo seen can no longer arrive.
+          // Echoes arrive in order, so a seen echo and the responses before it cannot arrive again.
           const sinceEcho = (saved: readonly ServerSettings[], settings: ServerSettings) => {
             const index = saved.findLastIndex((entry) => Equal.equals(entry, settings));
-            return index === -1 ? null : saved.slice(index);
+            return index === -1 ? null : saved.slice(index + 1);
           };
           const echoed = copy === null || !response ? null : sinceEcho(response.saved, copy);
           const continues =
