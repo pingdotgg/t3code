@@ -1,7 +1,8 @@
 <!--
-Read CONTRIBUTING.md before opening a PR. Review capacity is limited, and meeting
-the requirements does not guarantee review or merging. Solve one underlying problem.
-The same requirements apply to drafts. Draft status does not defer triage or closure.
+For Halo PRs, follow AGENTS.md. Open the PR when explicitly requested and record any
+missing verification or evidence in the body.
+For upstream T3 Code PRs, read CONTRIBUTING.md. Upstream's contribution rules also
+apply to drafts.
 Use a conventional commit title in plain language, such as "fix(web): new threads no longer spike CPU".
 -->
 
@@ -17,9 +18,8 @@ explain why those changes are needed for the same fix. Split independent fixes. 
 
 ## Scope
 
-<!-- We accept bug fixes, not features. Link the issue that shows the bug. For a
-small fix of an obvious bug, say why it needs no issue. If a maintainer asked for
-this PR, link the request. -->
+<!-- Link related issues or the maintainer request when available. For upstream
+T3 Code PRs, follow the contribution eligibility rules in CONTRIBUTING.md. -->
 
 ## Verification
 
@@ -27,8 +27,9 @@ this PR, link the request. -->
 for the changed behavior. State anything you could not check. "Tests pass" alone
 is insufficient; broad repo-wide checks are not required.
 
-For UI changes, include clear before/after screenshots. Include a short recording
-when motion, timing, transitions, or interaction details are needed to demonstrate
-the change. Upload evidence to GitHub and embed or link it here. Never commit PR-only assets. -->
+Attach before/after screenshots and a short recording for motion or timing when
+available for Halo. For upstream T3 Code, include the UI evidence required by
+CONTRIBUTING.md. Upload evidence to GitHub and embed or link it here. Keep PR-only
+assets out of the repository. -->
 
 <!-- If you used an agent, end with the model and harness that did the work. -->
