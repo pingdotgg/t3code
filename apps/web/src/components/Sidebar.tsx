@@ -688,8 +688,7 @@ function useSidebarThreads(input: {
           }
           const hasMoreConversations =
             folder.settledThreads.length > folder.visibleCount ||
-            ((shelf?.hasOlderPages ?? true) &&
-              folder.group.memberProjectRefs.some(hasUnloadedOlder)) ||
+            (shelf?.hasOlderPages ?? folder.group.memberProjectRefs.some(hasUnloadedOlder)) ||
             shelf?.loading === true ||
             shelf?.failed === true;
           return {

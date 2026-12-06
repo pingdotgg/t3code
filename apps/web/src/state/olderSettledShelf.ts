@@ -149,24 +149,23 @@ export function useProjectConversationShelves(
   useMountOlderSettledPages(shelves.flatMap(({ scopes }) => scopes));
   const nextRequested = new Map<string, typeof NO_PAGES>();
   let requestsChanged = false;
-  const views = new Map(
-    shelves.flatMap(({ project, key, scopes, pages }) => {
-      const environments = environmentsByShelf.get(key);
-      if (environments === undefined) return [];
-      const shelf = readShelfPages(scopes, environments);
-      const listed = project.settledThreads.filter(shelf.isListed);
-      const wanted = wantedOlderSettledPages({
-        requested: pages,
-        environments,
-        listedCount: listed.length,
-        visibleCount: project.visibleCount,
-      });
-      if (wanted.size > 0) nextRequested.set(key, wanted);
-      requestsChanged ||= wanted !== pages;
-      const hasOlderPages = [...environments.values()].some(({ pages }) => pages.frontier !== null);
-      return [[project.key, { ...shelf, hasOlderPages }] as const];
-    }),
-  );
+  const views = new Map<string, ReturnType<typeof readShelfPages> & { hasOlderPages: boolean }>();
+  for (const { project, key, scopes, pages } of shelves) {
+    const environments = environmentsByShelf.get(key);
+    if (environments === undefined) continue;
+    const shelf = readShelfPages(scopes, environments);
+    const listed = project.settledThreads.filter(shelf.isListed);
+    const wanted = wantedOlderSettledPages({
+      requested: pages,
+      environments,
+      listedCount: listed.length,
+      visibleCount: project.visibleCount,
+    });
+    if (wanted.size > 0) nextRequested.set(key, wanted);
+    if (wanted !== pages) requestsChanged = true;
+    const hasOlderPages = [...environments.values()].some(({ pages }) => pages.frontier !== null);
+    views.set(project.key, { ...shelf, hasOlderPages });
+  }
   const next = requestsChanged || nextRequested.size !== requested.size ? nextRequested : requested;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches enough older settled pages to fill each expanded project folder
   useEffect(() => {
