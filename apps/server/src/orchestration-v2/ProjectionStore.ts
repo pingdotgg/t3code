@@ -5314,26 +5314,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 `);
               }
               if (activeOrQueuedRunIds.length > 0) {
-                const encodedActiveRunIds = encodeIdList(activeOrQueuedRunIds);
-                branches.push(
-                  sql`
-                    SELECT message.payload_json, message.created_at, message.message_id
-                    FROM orchestration_v2_projection_messages AS message
-                      INDEXED BY orchestration_v2_projection_messages_latest_user_idx
-                    WHERE message.thread_id = ${threadId}
-                      AND message.role = 'user'
-                      AND message.run_id IN (SELECT value FROM json_each(${encodedActiveRunIds}))
-                  `,
-                  sql`
-                    SELECT message.payload_json, message.created_at, message.message_id
-                    FROM json_each(${encodedActiveRunIds}) AS active_run
-                    CROSS JOIN orchestration_v2_projection_messages AS message
-                      INDEXED BY orchestration_v2_projection_messages_run_idx
-                      ON message.run_id = active_run.value
-                    WHERE message.thread_id = ${threadId}
-                      AND message.streaming = 1
-                  `,
-                );
+                branches.push(sql`
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM json_each(${encodeIdList(activeOrQueuedRunIds)}) AS active_run
+                  CROSS JOIN orchestration_v2_projection_messages AS message
+                    INDEXED BY orchestration_v2_projection_messages_run_idx
+                    ON message.run_id = active_run.value
+                  WHERE message.thread_id = ${threadId}
+                    AND (message.role = 'user' OR message.streaming = 1)
+                `);
               }
               branches.push(
                 sql`
@@ -5369,32 +5358,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 `);
               }
-              const latestAssistantNewestRunId =
-                latestRun !== undefined && latestAssistantRunIds.has(latestRun.id)
-                  ? latestRun.id
-                  : null;
-              if (latestAssistantNewestRunId !== null) {
-                branches.push(sql`
-                  SELECT payload_json, created_at, message_id FROM (
-                    SELECT message.payload_json, message.created_at, message.message_id
-                    FROM orchestration_v2_projection_messages AS message
-                      INDEXED BY orchestration_v2_projection_messages_thread_created_idx
-                    WHERE message.thread_id = ${threadId}
-                      AND message.run_id = ${latestAssistantNewestRunId}
-                      AND message.role = 'assistant'
-                    ORDER BY message.created_at DESC, message.message_id DESC
-                    LIMIT 1
-                  )
-                `);
-              }
-              // Drive older-run lookups from one json_each branch to stay below SQLite's 500-term compound SELECT limit.
-              const olderAssistantRunIds = [...latestAssistantRunIds].filter(
-                (runId) => runId !== latestAssistantNewestRunId,
-              );
-              if (olderAssistantRunIds.length > 0) {
+              // Drive all per-run latest-assistant lookups through the run index so queued runs
+              // without replies never scan thread history and 500+ runs stay below SQLite's
+              // 500-term compound SELECT limit.
+              if (latestAssistantRunIds.size > 0) {
                 branches.push(sql`
                   SELECT message.payload_json, message.created_at, message.message_id
-                  FROM json_each(${encodeIdList(olderAssistantRunIds)}) AS target_run
+                  FROM json_each(${encodeIdList([...latestAssistantRunIds])}) AS target_run
                   CROSS JOIN orchestration_v2_projection_messages AS message
                     ON message.message_id = (
                       SELECT candidate.message_id

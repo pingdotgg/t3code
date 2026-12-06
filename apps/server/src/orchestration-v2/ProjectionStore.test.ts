@@ -12814,17 +12814,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             detail.includes("sqlite_autoindex_orchestration_v2_projection_messages_1"),
           ),
         );
-        assert.isTrue(
-          plan.some((detail) =>
+        assert.equal(
+          plan.filter((detail) =>
             detail.includes("orchestration_v2_projection_messages_latest_user_idx"),
-          ),
+          ).length,
+          1,
         );
         assert.isTrue(
           plan.some((detail) =>
             detail.includes("orchestration_v2_projection_messages_delegated_task_idx"),
           ),
         );
-        assert.isTrue(
+        assert.equal(
+          plan.filter((detail) => detail.includes("orchestration_v2_projection_messages_run_idx"))
+            .length,
+          2,
+        );
+        assert.isFalse(
           plan.some((detail) =>
             detail.includes("orchestration_v2_projection_messages_thread_created_idx"),
           ),
@@ -13173,8 +13179,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${prunedMessagesQuery}`,
         )).map((row) => row.detail);
-        assert.isTrue(
-          plan.some((detail) => detail.includes("orchestration_v2_projection_messages_run_idx")),
+        assert.equal(
+          plan.filter((detail) => detail.includes("orchestration_v2_projection_messages_run_idx"))
+            .length,
+          2,
+        );
+        assert.equal(
+          plan.filter((detail) =>
+            detail.includes("orchestration_v2_projection_messages_latest_user_idx"),
+          ).length,
+          1,
+        );
+        assert.isFalse(
+          plan.some((detail) =>
+            detail.includes("orchestration_v2_projection_messages_thread_created_idx"),
+          ),
         );
         assert.isTrue(
           plan.some((detail) =>
