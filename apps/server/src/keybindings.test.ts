@@ -573,6 +573,53 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect(
+    "preserves precedence of leading overlapping custom rules and orders Ctrl+Enter after stock composer Mod+Enter when steer is missing",
+    () =>
+      Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        const leadingCustom = {
+          key: "ctrl+enter",
+          command: "script.leading-custom.run",
+        } as const;
+        const existingWithoutCtrlEnter = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
+          (rule) => !(rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter"),
+        );
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [
+          leadingCustom,
+          ...existingWithoutCtrlEnter,
+        ]);
+
+        const keybindings = yield* Keybindings.Keybindings;
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+        const withLeadingCustom = yield* readKeybindingsConfig(keybindingsConfigPath);
+        const ctrlEnterBeforeCustom = withLeadingCustom.findIndex(
+          (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+        );
+        const leadingCustomIndex = withLeadingCustom.findIndex(
+          (rule) => rule.command === leadingCustom.command,
+        );
+        assert.isAtLeast(ctrlEnterBeforeCustom, 0);
+        assert.isBelow(ctrlEnterBeforeCustom, leadingCustomIndex);
+
+        const withoutSteerCommand = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
+          (rule) => rule.command !== "thread.steerQueuedMessage",
+        );
+        yield* writeKeybindingsConfig(keybindingsConfigPath, withoutSteerCommand);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+        const afterMissingSteer = yield* readKeybindingsConfig(keybindingsConfigPath);
+        const ctrlEnterAfterComposer = afterMissingSteer.findIndex(
+          (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+        );
+        const sendAlternateIndex = afterMissingSteer.findIndex(
+          (rule) => rule.command === "composer.sendAlternate" && rule.key === "mod+enter",
+        );
+        assert.isAbove(ctrlEnterAfterComposer, sendAlternateIndex);
+      }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("refuses to overwrite malformed keybindings config", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
