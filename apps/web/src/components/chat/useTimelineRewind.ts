@@ -20,13 +20,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Option from "effect/Option";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { vcsEnvironment } from "../../state/vcs";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "../../session-logic";
+import { canEditPromptWithoutConfirmation, findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
@@ -46,6 +49,7 @@ interface TimelineRewindInput {
   readonly timelineMessages: ReadonlyArray<ChatMessage>;
   readonly phase: SessionPhase;
   readonly isSendBusy: boolean;
+  readonly autoRewindCwd: string | null;
   readonly isRevertingCheckpoint: boolean;
   readonly supportsConversationRollback: boolean;
   readonly activeEnvironmentUnavailable: boolean;
@@ -54,6 +58,14 @@ interface TimelineRewindInput {
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
+}
+
+function clearRewinding(routeThreadKey: string) {
+  useComposerDraftStore.setState((store) => {
+    const remaining = new Set(store.rewindingThreadKeys);
+    remaining.delete(routeThreadKey);
+    return { rewindingThreadKeys: remaining };
+  });
 }
 
 /**
@@ -71,6 +83,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     timelineMessages,
     phase,
     isSendBusy,
+    autoRewindCwd,
     isRevertingCheckpoint,
     supportsConversationRollback,
     activeEnvironmentUnavailable,
@@ -87,6 +100,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     refresh: true,
   });
 
+  const refreshStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
   const revertThreadCheckpoint = useOrchestrationCommand(threadEnvironment.revertCheckpoint, {
     reportFailure: false,
   });
@@ -137,14 +151,48 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
+    let autoRewindSequence: number | undefined;
     if (restoreFiles === undefined) {
-      openRevertConfirm(routeThreadKey, { turnCount, messageId });
-      return;
+      const state = appAtomRegistry.get(environmentThreadDetails.stateAtom(routeThreadRef));
+      if (
+        autoRewindCwd === null ||
+        state.status !== "live" ||
+        !canEditPromptWithoutConfirmation(
+          Option.getOrNull(state.data),
+          activeThread.latestRun?.runId ?? null,
+          messageId,
+          turnCount,
+        )
+      ) {
+        openRevertConfirm(routeThreadKey, { turnCount, messageId });
+        return;
+      }
+      autoRewindSequence = state.sequence;
     }
-
+    if (useComposerDraftStore.getState().rewindingThreadKeys.has(routeThreadKey)) return;
     useComposerDraftStore.setState((store) => ({
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
+    if (autoRewindSequence !== undefined && autoRewindCwd !== null) {
+      const status = await refreshStatus({
+        environmentId,
+        input: { cwd: autoRewindCwd, localOnly: true },
+      });
+      const latestState = appAtomRegistry.get(environmentThreadDetails.stateAtom(routeThreadRef));
+      if (
+        currentRouteThreadKeyRef.current !== routeThreadKey ||
+        status._tag === "Failure" ||
+        !status.value.isRepo ||
+        status.value.hasWorkingTreeChanges ||
+        latestState.status !== "live" ||
+        latestState.sequence !== autoRewindSequence
+      ) {
+        clearRewinding(routeThreadKey);
+        if (currentRouteThreadKeyRef.current === routeThreadKey)
+          openRevertConfirm(routeThreadKey, { turnCount, messageId });
+        return;
+      }
+    }
     setThreadError(activeThread.id, null);
     const rewind = await rewindToMessage({
       message,
@@ -152,7 +200,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       routeThreadRef,
       threadId: activeThread.id,
       turnCount,
-      restoreFiles,
+      restoreFiles: restoreFiles ?? false,
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
@@ -160,11 +208,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       createAssetUrl: createAttachmentAssetUrl,
       revertThreadCheckpoint,
     });
-    useComposerDraftStore.setState((store) => {
-      const remaining = new Set(store.rewindingThreadKeys);
-      remaining.delete(routeThreadKey);
-      return { rewindingThreadKeys: remaining };
-    });
+    clearRewinding(routeThreadKey);
     if (rewind.error !== null) {
       setThreadError(activeThread.id, rewind.error);
       return;
