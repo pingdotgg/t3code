@@ -76,12 +76,22 @@ export function upstreamState(url: string): string | null {
           { encoding: "utf8" },
         ),
       ) as { state: string; mergeCommit: { oid: string } | null };
-      return pr.state === "MERGED" ? `merged ${pr.mergeCommit?.oid ?? ""}`.trim() : pr.state.toLowerCase();
+      return pr.state === "MERGED"
+        ? `merged ${pr.mergeCommit?.oid ?? ""}`.trim()
+        : pr.state.toLowerCase();
     }
     const issue = JSON.parse(
       NodeChildProcess.execFileSync(
         "gh",
-        ["issue", "view", match[2], "--repo", UPSTREAM_REPO, "--json", "state,closedByPullRequestsReferences"],
+        [
+          "issue",
+          "view",
+          match[2],
+          "--repo",
+          UPSTREAM_REPO,
+          "--json",
+          "state,closedByPullRequestsReferences",
+        ],
         { encoding: "utf8" },
       ),
     ) as { state: string; closedByPullRequestsReferences: { url: string }[] };
@@ -219,7 +229,10 @@ function main(): void {
     NodePath.join(repo, "fork/changes.json"),
     { changes: [] },
   ).changes;
-  const linkedChanges = changes.map((change) => ({ id: change.id, upstream: change.upstream ?? [] }));
+  const linkedChanges = changes.map((change) => ({
+    id: change.id,
+    upstream: change.upstream ?? [],
+  }));
   const overlapPath = NodePath.join(stateDir, "overlap-reported.json");
   const reported = readJson<Record<string, string[]>>(overlapPath, {});
   for (const change of changes) {
