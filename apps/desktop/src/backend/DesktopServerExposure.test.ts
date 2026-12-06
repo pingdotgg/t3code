@@ -295,6 +295,11 @@ describe("DesktopServerExposure", () => {
           yield* settings.load;
           yield* serverExposure.configureFromSettings({ port: 4173 });
 
+          const alreadyOff = yield* serverExposure.setTailscaleServeEnabled({
+            enabled: false,
+          });
+          assert.equal(alreadyOff.requiresRelaunch, false);
+
           const changed = yield* serverExposure.setTailscaleServeEnabled({
             enabled: true,
             port: 8443,
