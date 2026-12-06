@@ -521,14 +521,14 @@ function blockFileLinkSources(
   imageBaseDir: string | undefined,
   unwrapCarousels: boolean,
 ): BlockFileLinkSources {
-  const normalized = renderCodexInlineDirectivesAsMarkdown(text);
-  const source = unwrapCarousels ? unwrapMarkdownCarouselBlocks(normalized) : normalized;
-  const hrefs = extractMarkdownLinkHrefs(source)
+  const unwrap = (markdown: string) =>
+    unwrapCarousels ? unwrapMarkdownCarouselBlocks(markdown) : markdown;
+  const hrefs = extractMarkdownLinkHrefs(unwrap(renderCodexInlineDirectivesAsMarkdown(text)))
     .filter((href) => !parseComposerContextHref(href))
     .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
     .map(normalizeMarkdownLinkHrefKey)
     .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd));
-  const spans = extractInlineCodeSpans(source).filter((span) =>
+  const spans = extractInlineCodeSpans(unwrap(text)).filter((span) =>
     resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd),
   );
   return { hrefs, spans };
