@@ -424,19 +424,25 @@ export function useWelcomeSetup({
       : (commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
   };
 
-  /** Restarts the sign-in with another method, such as an API key instead of the browser. */
-  const switchMethod = async (provider: ServerProvider, methodId: string) => {
-    const instanceId = provider.instanceId;
+  // Resolves true once nothing runs in the app and the agent is still open; a failure shows on the row.
+  const stopRunningSignIn = async (instanceId: ProviderInstanceId) => {
     const stopping = cancelRunningSignIn(instanceId);
     const attempt = attemptOf(instanceId);
     const failure = await stopping;
     // Cancel or leaving the page can close the agent while the old sign-in stops.
-    if (closedRef.current || attempt !== attemptOf(instanceId)) return;
-    // The old sign-in still runs, so a new start would only return it.
+    if (closedRef.current || attempt !== attemptOf(instanceId)) return false;
     if (failure !== null) {
       setSignInErrors((current) => withEntry(current, instanceId, failure));
-      return;
+      return false;
     }
+    return true;
+  };
+
+  /** Restarts the sign-in with another method, such as an API key instead of the browser. */
+  const switchMethod = async (provider: ServerProvider, methodId: string) => {
+    const instanceId = provider.instanceId;
+    // A sign-in that still runs would only be returned by a new start.
+    if (!(await stopRunningSignIn(instanceId))) return;
     setMethods((current) => new Map(current).set(instanceId, methodId));
     await startSignIn(provider, methodId);
   };
@@ -466,17 +472,9 @@ export function useWelcomeSetup({
    * Hands the sign-in to a terminal: stops the one in the app, and it does not start again by
    * itself. Resolves true once nothing runs in the app, so the terminal does not start a second login.
    */
-  const stopSignIn = async (instanceId: ProviderInstanceId) => {
+  const stopSignIn = (instanceId: ProviderInstanceId) => {
     signInBegunRef.current.add(instanceId);
-    const stopping = cancelRunningSignIn(instanceId);
-    const attempt = attemptOf(instanceId);
-    const failure = await stopping;
-    if (closedRef.current || attempt !== attemptOf(instanceId)) return false;
-    if (failure !== null) {
-      setSignInErrors((current) => withEntry(current, instanceId, failure));
-      return false;
-    }
-    return true;
+    return stopRunningSignIn(instanceId);
   };
 
   return {

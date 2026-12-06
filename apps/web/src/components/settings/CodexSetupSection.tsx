@@ -64,7 +64,6 @@ interface CodexSetupSectionProps {
 
 export function CodexSetupSection(props: CodexSetupSectionProps) {
   const gt = useGT();
-  const [requested, setRequested] = useState(false);
   const content =
     props.mode === "existing" ? null : !props.provider?.setup?.canAuthenticate ? (
       <SettingsRow title={gt`ChatGPT account`} description={gt`Preparing sign-in.`} />
@@ -72,11 +71,8 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
       <ManagedCodexSetup
         key={`${props.environmentId}:${props.instanceId}`}
         {...props}
-        autoStart={requested || props.autoStart === true}
-        onAutoStartConsumed={() => {
-          setRequested(false);
-          props.onAutoStartConsumed?.();
-        }}
+        autoStart={props.autoStart === true}
+        onAutoStartConsumed={() => props.onAutoStartConsumed?.()}
       />
     );
   return content;
