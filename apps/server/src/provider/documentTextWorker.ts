@@ -2170,9 +2170,10 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const slidePart = readText(name);
         // LibreOffice saves a slide number field with the same placeholder as in ODP.
         for (const field of all(slidePart, "fld"))
-          for (const run of children(field).filter((child) => child.name === "t"))
-            if (field.attrs.type === "slidenum" && run.children.join("") === "<number>")
-              run.children = [String(index)];
+          if (field.attrs.type === "slidenum")
+            for (const run of children(field))
+              if (run.name === "t" && run.children.join("") === "<number>")
+                run.children = [String(index)];
         yield* paragraphs(slidePart);
         endIfCut(slidePart);
         const slideRels = partRels(name);
