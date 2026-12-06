@@ -3549,7 +3549,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("reads Changes totals without rewriting the real index for stat-dirty files", () =>
+    it.effect("saves the stat refresh of a stat-dirty index so later reads skip re-hashing", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -3560,15 +3560,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "tracked.txt"]);
         yield* git(cwd, ["commit", "-m", "add tracked file"]);
         yield* fileSystem.utimes(path.join(cwd, "tracked.txt"), 1_000_000_000, 1_000_000_000);
-        const indexPath = path.join(cwd, ".git", "index");
-        const originalIndex = yield* fileSystem.readFile(indexPath);
+        // diff-files never refreshes, so it lists every entry whose stat data is stale.
+        assert.include(yield* git(cwd, ["diff-files", "--name-only"]), "tracked.txt");
 
         const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
 
         assert.strictEqual(status.branchChanges?.insertions, 0);
         assert.strictEqual(status.branchChanges?.deletions, 0);
-        // Writing the index takes index.lock, which makes concurrent user Git writes fail.
-        assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
+        assert.strictEqual(yield* git(cwd, ["diff-files", "--name-only"]), "");
+        assert.deepStrictEqual(
+          (yield* fileSystem.readDirectory(path.join(cwd, ".git"))).filter((name) =>
+            name.startsWith("index."),
+          ),
+          [],
+        );
       }),
     );
 
