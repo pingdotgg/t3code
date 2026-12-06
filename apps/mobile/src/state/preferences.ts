@@ -39,7 +39,7 @@ export function createMobilePreferencesState(
     Atom.keepAlive,
     Atom.withLabel("mobile:preferences:optimistic-patch"),
   );
-  const confirmedPreferencesAtom = Atom.make<MobilePreferences.Preferences>({}).pipe(
+  const confirmedPreferencesAtom = Atom.make<MobilePreferences.Preferences | null>(null).pipe(
     Atom.keepAlive,
     Atom.withLabel("mobile:preferences:confirmed"),
   );
@@ -50,8 +50,7 @@ export function createMobilePreferencesState(
     const confirmed = get(confirmedPreferencesAtom);
     const optimistic = get(optimisticPatchAtom);
     return AsyncResult.map(stored, (preferences) => ({
-      ...preferences,
-      ...confirmed,
+      ...(confirmed ?? preferences),
       ...optimistic.values,
     }));
   }).pipe(Atom.keepAlive, Atom.withLabel("mobile:preferences"));

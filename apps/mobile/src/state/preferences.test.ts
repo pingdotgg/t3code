@@ -1,7 +1,9 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
@@ -113,6 +115,73 @@ describe("mobile preferences state", () => {
         }),
       );
       expect(persisted.modelFavorites).toEqual([{ provider, model: "sol" }]);
+
+      unmountPreferences();
+      registry.dispose();
+    }),
+  );
+
+  it.effect("keeps a cleared optional preference unset after later saves", () =>
+    Effect.gen(function* () {
+      let storedJson = JSON.stringify({
+        workflowQuestionKind: "approval",
+        themeMode: "dark",
+      } satisfies MobilePreferences.Preferences);
+      const clearStarted = yield* Deferred.make<void>();
+      const finishClear = yield* Deferred.make<void>();
+      const state = makePreferencesState({
+        load: Effect.sync(() => JSON.parse(storedJson) as MobilePreferences.Preferences),
+        savePatch: (patch) =>
+          Effect.gen(function* () {
+            if ("workflowQuestionKind" in patch && patch.workflowQuestionKind === undefined) {
+              yield* Deferred.succeed(clearStarted, undefined);
+              yield* Deferred.await(finishClear);
+            }
+            const current = JSON.parse(storedJson) as MobilePreferences.Preferences;
+            const next: MobilePreferences.Preferences = { ...current, ...patch };
+            storedJson = JSON.stringify(next);
+            return next;
+          }),
+      });
+      const registry = AtomRegistry.make();
+      const unmountPreferences = registry.mount(state.preferencesAtom);
+      const initial = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(initial).toEqual({ workflowQuestionKind: "approval", themeMode: "dark" });
+
+      const clearSave = runAtomCommand(
+        registry,
+        state.savePreferences,
+        { workflowQuestionKind: undefined },
+        { reportFailure: false },
+      );
+      yield* Deferred.await(clearStarted);
+      const optimistic = registry.get(state.preferencesAtom);
+      expect(AsyncResult.isSuccess(optimistic)).toBe(true);
+      if (AsyncResult.isSuccess(optimistic)) {
+        expect(optimistic.value.workflowQuestionKind).toBeUndefined();
+      }
+
+      yield* Deferred.succeed(finishClear, undefined);
+      yield* Effect.promise(() => clearSave);
+      yield* Effect.promise(() =>
+        runAtomCommand(
+          registry,
+          state.savePreferences,
+          { codeWordBreak: true },
+          { reportFailure: false },
+        ),
+      );
+
+      const afterUnrelatedSave = registry.get(state.preferencesAtom);
+      expect(AsyncResult.isSuccess(afterUnrelatedSave)).toBe(true);
+      if (AsyncResult.isSuccess(afterUnrelatedSave)) {
+        expect(afterUnrelatedSave.value).toEqual({
+          themeMode: "dark",
+          codeWordBreak: true,
+        });
+      }
 
       unmountPreferences();
       registry.dispose();
