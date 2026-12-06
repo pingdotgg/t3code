@@ -10000,19 +10000,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           catch: (cause) => new ProjectionStoreReadError({ threadId, cause }),
         });
         const pageSize = 8;
-        const local = yield* openLocalTimeline(threadId);
-        const records = local?.records ?? (yield* getThreadRecords(threadId, []));
-        if (records.thread.deletedAt !== null)
+        const { thread } = yield* getThreadRecords(threadId, []);
+        if (thread.deletedAt !== null)
           return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         const ordinal =
-          local === null || cursor.st !== threadId
+          inheritedRunFork(thread) !== null || cursor.st !== threadId
             ? undefined
             : (cursor.o ??
               (yield* sql<{ ordinal: number }>`
                 SELECT ordinal FROM orchestration_v2_projection_turn_items
                 WHERE turn_item_id = ${cursor.si} AND thread_id = ${threadId}`)[0]?.ordinal);
         const candidates =
-          ordinal === undefined || local === null
+          ordinal === undefined
             ? yield* Effect.gen(function* () {
                 const index = yield* readSnapshotTimelineIndex(threadId, false);
                 const end = findCursorEndIndex(
@@ -10029,17 +10028,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 return rows.toReversed();
               })
             : (yield* sql<{ id: TurnItemId }>`
-                SELECT turn_item_id AS id FROM orchestration_v2_projection_turn_items
+                SELECT item.turn_item_id AS id FROM orchestration_v2_projection_turn_items AS item
                   INDEXED BY orchestration_v2_projection_turn_items_prompt_history_idx
-                WHERE thread_id = ${threadId} AND type = 'user_message'
-                  AND json_valid(payload_json)
-                  AND json_extract(payload_json, '$.createdBy') IS NOT 'agent'
-                  AND (ordinal, turn_item_id) ${cursor.inclusive ? sql`<=` : sql`<`}
+                WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
+                  AND json_valid(item.payload_json)
+                  AND json_extract(item.payload_json, '$.createdBy') IS NOT 'agent'
+                  AND (item.ordinal, item.turn_item_id) ${cursor.inclusive ? sql`<=` : sql`<`}
                     (${ordinal}, ${cursor.si})
-                  AND turn_item_id NOT IN (
-                    SELECT value FROM json_each(${encodeIdList(local.hidden.map((row) => row.turn_item_id))})
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS run
+                    WHERE run.run_id = item.run_id AND run.thread_id = item.thread_id
+                      AND (run.status = 'rolled_back' OR (
+                        json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                        AND (run.status = 'queued' OR (
+                          run.status = 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL
+                        ))
+                      ))
                   )
-                ORDER BY ordinal DESC, turn_item_id DESC LIMIT ${pageSize + 1}`)
+                ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT ${pageSize + 1}`)
                 .toReversed()
                 .map((row, position) => ({
                   sourceThreadId: threadId,
