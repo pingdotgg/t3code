@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
+  deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
@@ -14,6 +15,30 @@ describe("backgroundWorkHoldsCompletion", () => {
     ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
     expect(backgroundWorkHoldsCompletion(tasks)).toBe(holds);
+  });
+});
+
+describe("deriveBlockedOnThreadWait", () => {
+  const activeRun = { id: "run-1" as never, status: "running" as const };
+
+  it("counts an Antigravity swarm root parked in swarm_wait as waiting", () => {
+    // AcpAdapter projects swarm_wait (kind "think") as a dynamic tool titled "Wait for swarm board".
+    expect(
+      deriveBlockedOnThreadWait({
+        activeRun,
+        turnItems: [
+          {
+            id: "item-1" as never,
+            runId: "run-1" as never,
+            type: "dynamic_tool",
+            status: "running",
+            title: "Wait for swarm board",
+            toolName: "Wait for swarm board",
+            input: {},
+          } as never,
+        ],
+      }),
+    ).toBe(true);
   });
 });
 
