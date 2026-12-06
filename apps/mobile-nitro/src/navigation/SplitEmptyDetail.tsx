@@ -36,7 +36,7 @@ function ChatsEmptyDetail() {
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const posture = useIOSChromePosture();
   const duoDetailCompose = Platform.OS === "ios" && isDuoUnfoldedPosture(posture);
-  // Matches apps/mobile's WorkspaceEmptyDetail: unfolded Duo provides compose in the detail bar;
+  // Matches apps/mobile's WorkspaceEmptyDetail: unfolded Duo provides compose in a bar;
   // iPad keeps the empty-state New thread action.
   const showAction = Platform.OS !== "android" && !duoDetailCompose && environments.length > 0;
   return (
