@@ -638,3 +638,125 @@ it.effect(
       }).pipe(Effect.provide(layerTest));
     }),
 );
+
+it.effect(
+  "records enclosing nested-baseline deadlines only for captures running when the budget expires",
+  () =>
+    Effect.gen(function* () {
+      const rootScope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("checkpoint-scope:nested-deadline"),
+        threadId: ThreadId.make("thread:nested-deadline"),
+        runId: RunId.make("run:nested-deadline:1"),
+        nodeId: NodeId.make("node:nested-deadline:1"),
+        parentScopeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:nested-deadline"),
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/wrapper-deadline",
+        createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+      };
+      const slowStagingCwd = "/wrapper-deadline/slow-staging";
+      const slowStatusCwd = "/wrapper-deadline/slow-status";
+      const thread = { projectId: ProjectId.make("project:nested-deadline"), worktreePath: null };
+      const stagingCount = yield* Ref.make(0);
+      const statusRepoStagingCount = yield* Ref.make(0);
+      const statusRepoFast = yield* Ref.make(false);
+      let prepStarted = yield* Deferred.make<void>();
+      let stagingStarted = yield* Deferred.make<void>();
+      let statusStarted = yield* Deferred.make<void>();
+
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [
+                    { name: "slow-staging", path: slowStagingCwd, isGitRepository: true },
+                    { name: "slow-status", path: slowStatusCwd, isGitRepository: true },
+                  ],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            Layer.mock(CheckpointStore.CheckpointStore)({
+              isGitRepository: (cwd) => Effect.succeed(cwd !== rootScope.cwd),
+              resolveCleanHead: (cwd) =>
+                Effect.gen(function* () {
+                  if (cwd === slowStagingCwd) {
+                    // Nonzero preparation so the enclosing 5s budget expires before the inner 5s timer.
+                    yield* Deferred.succeed(prepStarted, undefined);
+                    yield* Effect.sleep("1 second");
+                    return null;
+                  }
+                  if (!(yield* Ref.get(statusRepoFast))) {
+                    yield* Deferred.succeed(statusStarted, undefined);
+                    return yield* Effect.never;
+                  }
+                  return null;
+                }),
+              hasCheckpointRef: () => Effect.succeed(false),
+              captureCheckpoint: ({ cwd }) =>
+                Effect.gen(function* () {
+                  if (cwd === slowStagingCwd) {
+                    yield* Ref.update(stagingCount, (count) => count + 1);
+                    yield* Deferred.succeed(stagingStarted, undefined);
+                    return yield* Effect.never;
+                  }
+                  yield* Ref.update(statusRepoStagingCount, (count) => count + 1);
+                  return null;
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+
+        // External interruption while staging must not count as a budget timeout.
+        const cancelled = yield* checkpoints
+          .captureBaseline({ scope: rootScope, ordinalWithinScope: 0, thread })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(prepStarted);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(stagingStarted);
+        yield* Fiber.interrupt(cancelled);
+        assert.strictEqual(yield* Ref.get(stagingCount), 1);
+
+        // Two enclosing 5s deadlines interrupt slow-staging after 1s of status prep.
+        for (const ordinalWithinScope of [1, 2]) {
+          prepStarted = yield* Deferred.make<void>();
+          stagingStarted = yield* Deferred.make<void>();
+          statusStarted = yield* Deferred.make<void>();
+          const baseline = yield* checkpoints
+            .captureBaseline({ scope: rootScope, ordinalWithinScope, thread })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(prepStarted);
+          yield* Deferred.await(statusStarted);
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.await(stagingStarted);
+          yield* TestClock.adjust("4 seconds");
+          yield* Fiber.join(baseline);
+        }
+        assert.strictEqual(yield* Ref.get(stagingCount), 3);
+
+        // Turn 3: slow-staging is now backed off (skipped), while slow-status (which was never
+        // staging when the deadline fired) was not penalized and still snapshots once unblocked.
+        prepStarted = yield* Deferred.make<void>();
+        yield* Ref.set(statusRepoFast, true);
+        const third = yield* checkpoints
+          .captureBaseline({ scope: rootScope, ordinalWithinScope: 3, thread })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(prepStarted);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(third);
+        assert.strictEqual(yield* Ref.get(stagingCount), 3);
+        assert.strictEqual(yield* Ref.get(statusRepoStagingCount), 1);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);

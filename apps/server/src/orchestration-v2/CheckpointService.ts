@@ -433,48 +433,58 @@ export const layer: Layer.Layer<
     ) {
       return yield* withWorkspaceLock(cwd, effect(capturesBeforeLock ?? capturesSoFar(cwd)));
     });
+    const recordCaptureTimeout = Effect.fnUntraced(function* (cwd: string, baseline: boolean) {
+      const previous = yield* Cache.get(captureTimeouts, cwd);
+      const timeouts = previous.timeouts + 1;
+      const fullTimeouts = baseline ? previous.fullTimeouts : previous.fullTimeouts + 1;
+      let cooldownUntilMs = previous.cooldownUntilMs;
+      if (!baseline && fullTimeouts >= 2) {
+        const now = yield* Clock.currentTimeMillis;
+        const backoffMs = Math.min(
+          POST_TURN_TIMEOUT_BACKOFF_INITIAL_MS * 2 ** (fullTimeouts - 2),
+          POST_TURN_TIMEOUT_BACKOFF_MAX_MS,
+        );
+        cooldownUntilMs = now + backoffMs;
+      }
+      yield* Cache.set(captureTimeouts, cwd, {
+        timeouts,
+        fullTimeouts,
+        cooldownUntilMs,
+      });
+      yield* noteCapture(cwd, !baseline);
+    });
     // Both callers hold the workspace lock; post-turn captures back off after repeated full timeouts
     // and probe again once the cooldown window elapses.
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
-      function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
+      function* (
+        input: CheckpointStore.CaptureCheckpointInput,
+        baseline = false,
+        onInterrupted?: () => void,
+      ) {
         const capture = checkpointStore.captureCheckpoint(input);
         const bounded: Effect.Effect<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
         > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
-        return yield* bounded.pipe(
+        const tracked =
+          onInterrupted === undefined
+            ? bounded
+            : bounded.pipe(Effect.onInterrupt(() => Effect.sync(onInterrupted)));
+        return yield* tracked.pipe(
           Effect.tap(() =>
             Effect.andThen(
               Cache.invalidate(captureTimeouts, input.cwd),
               noteCapture(input.cwd, false),
-            ),
+            ).pipe(Effect.uninterruptible),
           ),
           Effect.tapError((error) =>
-            error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
-              ? Effect.gen(function* () {
-                  const previous = yield* Cache.get(captureTimeouts, input.cwd);
-                  const timeouts = previous.timeouts + 1;
-                  const fullTimeouts = baseline ? previous.fullTimeouts : previous.fullTimeouts + 1;
-                  let cooldownUntilMs = previous.cooldownUntilMs;
-                  if (!baseline && fullTimeouts >= 2) {
-                    const now = yield* Clock.currentTimeMillis;
-                    const backoffMs = Math.min(
-                      POST_TURN_TIMEOUT_BACKOFF_INITIAL_MS * 2 ** (fullTimeouts - 2),
-                      POST_TURN_TIMEOUT_BACKOFF_MAX_MS,
-                    );
-                    cooldownUntilMs = now + backoffMs;
-                  }
-                  yield* Cache.set(captureTimeouts, input.cwd, {
-                    timeouts,
-                    fullTimeouts,
-                    cooldownUntilMs,
-                  });
-                  yield* noteCapture(input.cwd, !baseline);
-                })
+            (error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
+              ? recordCaptureTimeout(input.cwd, baseline)
               : Effect.andThen(
                   Cache.invalidate(captureTimeouts, input.cwd),
                   noteCapture(input.cwd, false),
-                ),
+                )
+            ).pipe(Effect.uninterruptible),
           ),
         );
       },
@@ -618,6 +628,7 @@ export const layer: Layer.Layer<
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly excludePaths: ReadonlyArray<string> | undefined;
+      readonly onCaptureInterrupted?: () => void;
     }) {
       yield* withWorkspaceLock(
         input.scope.cwd,
@@ -640,6 +651,7 @@ export const layer: Layer.Layer<
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 },
                 true,
+                input.onCaptureInterrupted,
               ).pipe(
                 Effect.catchTags({
                   VcsUnsupportedOperationError: () => Effect.void,
@@ -1117,13 +1129,20 @@ export const layer: Layer.Layer<
         readonly ordinalWithinScope: number;
         readonly nested: NestedScopePaths;
       }) {
-        const captured = yield* Effect.forEach(
+        // Track only captures actually staging when the enclosing budget expires; queued scopes,
+        // lock/status waiters, and external cancellations must not record a capture timeout.
+        let budgetExpired = false;
+        const interruptedCaptures = new Set<string>();
+        const runBatch = Effect.forEach(
           input.scopes,
           (scope) =>
             noteRepositoryBaseline({
               scope,
               ordinalWithinScope: input.ordinalWithinScope,
               excludePaths: input.nested.get(scope.id),
+              onCaptureInterrupted: () => {
+                if (budgetExpired) interruptedCaptures.add(scope.cwd);
+              },
             }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("orchestration V2 repository baseline capture failed", {
@@ -1134,8 +1153,22 @@ export const layer: Layer.Layer<
               ),
             ),
           { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
-        ).pipe(Effect.timeoutOption(BASELINE_CAPTURE_BUDGET));
-        if (Option.isNone(captured)) {
+        );
+        const captured = yield* Effect.raceFirst(
+          runBatch.pipe(Effect.as(true)),
+          Effect.sleep(BASELINE_CAPTURE_BUDGET).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                budgetExpired = true;
+              }),
+            ),
+            Effect.as(false),
+          ),
+        );
+        if (!captured) {
+          for (const cwd of interruptedCaptures) {
+            yield* recordCaptureTimeout(cwd, true);
+          }
           yield* Effect.logWarning(
             "orchestration V2 repository baselines ran out of time; the rest start without one",
             { scopeCount: input.scopes.length },
