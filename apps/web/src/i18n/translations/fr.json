@@ -6544,8 +6544,8 @@
   ],
   "216ab7514aea1d61": "Commencer sans agent",
   "501ce2d99da8bfd1": "Configurez un agent pour commencer.",
-  "71f3822326109c8e": [
-    "T3 Code collecte des données d’utilisation anonymes pour améliorer l’app. Pour vous désinscrire, consultez la",
+  "b72a38d28b89ca37": [
+    "La télémétrie d’utilisation de T3CodeJP est désactivée par défaut et peut être activée si vous le souhaitez. Pour en savoir plus, consultez la",
     " ",
     {
       "t": "a",
@@ -10863,8 +10863,8 @@
   "c424bee294b9f778": "Cet environnement est géré par {organization}. Certains paramètres et fonctionnalités suivent sa politique.",
   "82d9538af590f58c": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "6a48fd0a37e725a1": "Mentions légales",
-  "d6d3ea46ac979e1c": "Comment nous traitons vos données, y compris les données d’utilisation anonymes collectées par T3 Code.",
-  "e741b1ab9396053a": "Comment nous traitons vos données. {telemetryOff}",
+  "66faa18692993012": "Comment {productName} traite les données de télémétrie d’utilisation facultatives.",
+  "d75b39778247d733": "Comment {productName} traite les données de télémétrie d’utilisation facultatives. {telemetryOff}",
   "0bffbbf4d7f780c0": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par T3 Code.",
   "e39a57514be028e9": "Consulter",
   "7c0512387c3a42ea": "Stable",

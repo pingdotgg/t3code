@@ -136,12 +136,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   },
   { file: "apps/web/src/branding.ts", refs: { "t3.codes": 1 }, reason: HOSTED },
   {
-    file: "apps/web/src/legalLinks.ts",
-    refs: { "t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#57"],
-  },
-  {
     file: "infra/relay/src/monitoring.ts",
     refs: { "relay.t3.codes": 1 },
     reason: HOSTED,
