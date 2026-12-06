@@ -29,14 +29,14 @@ to `17_scripts.md`, and `docs/user/`.
 
 ## Thread lifecycle
 
-| Step | Where |
-|---|---|
-| Thread created | command `thread.create` (`packages/contracts/src/orchestrationV2.ts`), handled in `Orchestrator.ts` (`case "thread.create"`, `dispatchThreadCreate`), event `thread.created` |
-| First message | same handler: `threadCreateInitialMessage` then `dispatchMessage`; later messages use the `message.dispatch` command |
-| Settings for the turn (cwd, mode, folders) | `RuntimePolicyV2.layerFromProjectStore` in `apps/server/src/orchestration-v2/RuntimePolicy.ts`, resolved from the thread's project |
-| Prompt text assembled | `ProviderTurnStartService.ts`: `withMessageSenderNote`, then `startWithHandoffs` prepends handoff and side-chat context with `withInlineContext` (`ContextHandoffDelivery.ts`) |
-| Handed to the provider | `RunExecutionService.ts` builds the turn input (`message`, `runtimePolicy`, `appContext`) and calls `session.startTurn` |
-| Turn ends | adapters emit `turn.terminal` (completed, interrupted, cancelled, failed); `ProviderEventIngestor.ts` turns it into `run.updated`. Interrupt is the `run.interrupt` command |
+| Step                                       | Where                                                                                                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Thread created                             | command `thread.create` (`packages/contracts/src/orchestrationV2.ts`), handled in `Orchestrator.ts` (`case "thread.create"`, `dispatchThreadCreate`), event `thread.created`   |
+| First message                              | same handler: `threadCreateInitialMessage` then `dispatchMessage`; later messages use the `message.dispatch` command                                                           |
+| Settings for the turn (cwd, mode, folders) | `RuntimePolicyV2.layerFromProjectStore` in `apps/server/src/orchestration-v2/RuntimePolicy.ts`, resolved from the thread's project                                             |
+| Prompt text assembled                      | `ProviderTurnStartService.ts`: `withMessageSenderNote`, then `startWithHandoffs` prepends handoff and side-chat context with `withInlineContext` (`ContextHandoffDelivery.ts`) |
+| Handed to the provider                     | `RunExecutionService.ts` builds the turn input (`message`, `runtimePolicy`, `appContext`) and calls `session.startTurn`                                                        |
+| Turn ends                                  | adapters emit `turn.terminal` (completed, interrupted, cancelled, failed); `ProviderEventIngestor.ts` turns it into `run.updated`. Interrupt is the `run.interrupt` command    |
 
 ## What each provider gets from T3 besides the user's message
 
@@ -46,15 +46,15 @@ T3's own instructions are built by two shared functions in
 `T3_CODE_ORCHESTRATION_INSTRUCTIONS` (`orchestrationInstructions.ts`). The
 orchestrator never calls them; each adapter does and picks its own channel.
 
-| Provider | Channel for T3's text | Call site |
-|---|---|---|
-| Claude Code | system prompt append, once per session | `ClaudeAdapterV2.ts` (`buildRuntimeInstructions` call, `systemPrompt.append`) |
-| Codex | `turn/start.additionalContext`, every turn, entries capped near 4000 bytes | `apps/server/src/provider/CodexDeveloperInstructions.ts` |
-| ACP family (Antigravity, Kiro, Grok, fx, ACP registry agents) | wrapped around the first prompt, resent when changed | `packages/provider-acp/src/server/adapter.ts` |
-| Cursor | first user message prefix, resent when changed | `packages/provider-cursor/src/server/adapter.ts` |
-| OpenCode | session instructions entry | `packages/provider-opencode/src/server/v2/adapter.ts` (and v1 `adapter.ts`) |
-| Muse | first input part of `turn/start` | `packages/provider-muse/src/server/adapter.ts` |
-| Pi | a generated Pi extension hooking `before_agent_start` | `packages/provider-pi/src/server/mcpExtensionSource.ts`; does not call `buildRuntimeInstructions` |
+| Provider                                                      | Channel for T3's text                                                      | Call site                                                                                         |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Claude Code                                                   | system prompt append, once per session                                     | `ClaudeAdapterV2.ts` (`buildRuntimeInstructions` call, `systemPrompt.append`)                     |
+| Codex                                                         | `turn/start.additionalContext`, every turn, entries capped near 4000 bytes | `apps/server/src/provider/CodexDeveloperInstructions.ts`                                          |
+| ACP family (Antigravity, Kiro, Grok, fx, ACP registry agents) | wrapped around the first prompt, resent when changed                       | `packages/provider-acp/src/server/adapter.ts`                                                     |
+| Cursor                                                        | first user message prefix, resent when changed                             | `packages/provider-cursor/src/server/adapter.ts`                                                  |
+| OpenCode                                                      | session instructions entry                                                 | `packages/provider-opencode/src/server/v2/adapter.ts` (and v1 `adapter.ts`)                       |
+| Muse                                                          | first input part of `turn/start`                                           | `packages/provider-muse/src/server/adapter.ts`                                                    |
+| Pi                                                            | a generated Pi extension hooking `before_agent_start`                      | `packages/provider-pi/src/server/mcpExtensionSource.ts`; does not call `buildRuntimeInstructions` |
 
 Each provider also reads its own files from the thread's cwd and home (CLAUDE.md,
 AGENTS.md, skills folders); T3 does not manage those. What each provider reads on
@@ -63,16 +63,16 @@ its own (rules, skills, hooks, memory) is tabled in
 
 ## Extension points that need no core change
 
-| Point | What it can add | Scope |
-|---|---|---|
-| Provider-native files (CLAUDE.md, AGENTS.md, `.claude/skills`, provider MCP config) | instructions, skills, tools, read by the CLI itself | repo or provider home |
-| Claude launch arguments (`--append-system-prompt-file`) | system prompt text, Claude only | per provider instance |
-| T3 MCP server (`apps/server/src/mcp`) and outside agents (`docs/user/outside-agents.md`) | an outside program reads, starts, messages and stops threads | per environment |
-| `t3` CLI (`docs/user/cli.md`) | `t3 thread start/send/show/list` on the server host | host |
-| `t3.json` (`packages/contracts/src/t3ProjectFile.ts`) | scripts, worktree setup, settle hooks, preview URL; no instruction field | project repo |
-| Scheduled tasks (`apps/server/src/scheduledTasks`) | a prompt on a schedule or webhook into a thread | project |
-| Workflows (Labs, `~/.t3/workflows/*.ts`) | durable TypeScript with agent steps and triggers | environment |
-| ACP custom providers (`docs/user/providers-acp.md`) | any ACP agent as a provider | environment |
+| Point                                                                                    | What it can add                                                          | Scope                 |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------- |
+| Provider-native files (CLAUDE.md, AGENTS.md, `.claude/skills`, provider MCP config)      | instructions, skills, tools, read by the CLI itself                      | repo or provider home |
+| Claude launch arguments (`--append-system-prompt-file`)                                  | system prompt text, Claude only                                          | per provider instance |
+| T3 MCP server (`apps/server/src/mcp`) and outside agents (`docs/user/outside-agents.md`) | an outside program reads, starts, messages and stops threads             | per environment       |
+| `t3` CLI (`docs/user/cli.md`)                                                            | `t3 thread start/send/show/list` on the server host                      | host                  |
+| `t3.json` (`packages/contracts/src/t3ProjectFile.ts`)                                    | scripts, worktree setup, settle hooks, preview URL; no instruction field | project repo          |
+| Scheduled tasks (`apps/server/src/scheduledTasks`)                                       | a prompt on a schedule or webhook into a thread                          | project               |
+| Workflows (Labs, `~/.t3/workflows/*.ts`)                                                 | durable TypeScript with agent steps and triggers                         | environment           |
+| ACP custom providers (`docs/user/providers-acp.md`)                                      | any ACP agent as a provider                                              | environment           |
 
 T3 has no plugin API for UI, no hook system for outside code, and no global or
 per-project instructions setting that reaches agent turns. The `*Instructions`
