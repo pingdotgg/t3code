@@ -83,11 +83,9 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       <WorkspaceTabsContext value={context}>
         <FabScrollContext value={onScroll}>
           <FabTopContext value={fabTop}>
-            {contentInsets ? (
-              <SafeAreaInsetsContext value={contentInsets}>{props.children}</SafeAreaInsetsContext>
-            ) : (
-              props.children
-            )}
+            <SafeAreaInsetsContext value={contentInsets ?? insets}>
+              {props.children}
+            </SafeAreaInsetsContext>
           </FabTopContext>
         </FabScrollContext>
       </WorkspaceTabsContext>
