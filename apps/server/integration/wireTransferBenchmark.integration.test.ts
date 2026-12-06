@@ -288,6 +288,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
+  providerStatusDeltasWithCheckTimes: false,
   modelCapabilityProfiles: true,
 } satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
 

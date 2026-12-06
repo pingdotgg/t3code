@@ -227,12 +227,33 @@ function settleTurnItems(
   projection: OrchestrationV2ThreadProjection,
   settled: ReadonlyMap<string, OrchestrationV2TurnItem>,
 ): OrchestrationV2ThreadProjection {
+  return settleTurnItemsFromSources(threadId, projection, [settled]);
+}
+
+function settleTurnItemsFromSources(
+  threadId: ThreadIdType,
+  projection: OrchestrationV2ThreadProjection,
+  sources: ReadonlyArray<ReadonlyMap<string, OrchestrationV2TurnItem>>,
+): OrchestrationV2ThreadProjection {
+  let nonEmpty = false;
+  for (const source of sources) {
+    if (source.size > 0) {
+      nonEmpty = true;
+      break;
+    }
+  }
+  if (!nonEmpty) return projection;
   let changed = false;
   const settle = (item: OrchestrationV2TurnItem, id: string) => {
-    const server = settled.get(id);
-    if (server === undefined || !canSettleTurnItem(item, server)) return item;
-    changed = true;
-    return server;
+    if (!isOrchestrationV2WorkActive(item.status)) return item;
+    for (const source of sources) {
+      const server = source.get(id);
+      if (server !== undefined && canSettleTurnItem(item, server)) {
+        changed = true;
+        return server;
+      }
+    }
+    return item;
   };
   const turnItems = projection.turnItems.map((item) => settle(item, item.id));
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {
@@ -384,10 +405,24 @@ function pickSameSequenceField<T>(
   return preferDiskOnTie ? diskValue : candidateValue;
 }
 
+function isSameSubagentExecution(
+  left: OrchestrationV2Subagent,
+  right: OrchestrationV2Subagent,
+): boolean {
+  return (
+    left.runId === right.runId &&
+    (left.startedAt === null ||
+      right.startedAt === null ||
+      DateTime.Equivalence(left.startedAt, right.startedAt))
+  );
+}
+
 function pickNewerSubagent(
   diskSub: OrchestrationV2Subagent,
   candidateSub: OrchestrationV2Subagent,
   baselineSub: OrchestrationV2Subagent | undefined,
+  ancestorSub: OrchestrationV2Subagent | undefined,
+  alignedTurnItem: Extract<OrchestrationV2TurnItem, { type: "subagent" }> | undefined,
 ): OrchestrationV2Subagent {
   if (deepEqualSnapshotValue(diskSub, candidateSub)) return diskSub;
   if (baselineSub !== undefined) {
@@ -396,16 +431,31 @@ function pickNewerSubagent(
     if (diskChanged && !candidateChanged) return diskSub;
     if (candidateChanged && !diskChanged) return candidateSub;
   }
-  const sameExecution =
-    diskSub.runId === candidateSub.runId &&
-    (diskSub.startedAt === null ||
-      candidateSub.startedAt === null ||
-      DateTime.Equivalence(diskSub.startedAt, candidateSub.startedAt));
+  const sameExecution = isSameSubagentExecution(diskSub, candidateSub);
   if (sameExecution) {
     const diskRank = subagentLifecycleRank(diskSub.status);
     const candidateRank = subagentLifecycleRank(candidateSub.status);
     if (diskRank > candidateRank) return diskSub;
     if (candidateRank > diskRank) return candidateSub;
+  } else {
+    const refSub = baselineSub ?? ancestorSub;
+    if (refSub !== undefined) {
+      const diskSameAsRef = isSameSubagentExecution(diskSub, refSub);
+      const candidateSameAsRef = isSameSubagentExecution(candidateSub, refSub);
+      if (diskSameAsRef && !candidateSameAsRef) return candidateSub;
+      if (candidateSameAsRef && !diskSameAsRef) return diskSub;
+    }
+    if (alignedTurnItem !== undefined) {
+      const matchesTurnItem = (sub: OrchestrationV2Subagent) =>
+        sub.runId === alignedTurnItem.runId &&
+        (sub.startedAt === null ||
+          alignedTurnItem.startedAt === null ||
+          DateTime.Equivalence(sub.startedAt, alignedTurnItem.startedAt));
+      const diskMatches = matchesTurnItem(diskSub);
+      const candidateMatches = matchesTurnItem(candidateSub);
+      if (diskMatches && !candidateMatches) return diskSub;
+      if (candidateMatches && !diskMatches) return candidateSub;
+    }
   }
   if (DateTime.isGreaterThan(diskSub.updatedAt, candidateSub.updatedAt)) return diskSub;
   if (DateTime.isGreaterThan(candidateSub.updatedAt, diskSub.updatedAt)) return candidateSub;
@@ -416,19 +466,40 @@ function mergeSameSequenceSubagents(
   diskSubagents: ReadonlyArray<OrchestrationV2Subagent>,
   candidateSubagents: ReadonlyArray<OrchestrationV2Subagent>,
   baselineSubagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
+  ancestorSubagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
+  mergedTurnItems: ReadonlyArray<OrchestrationV2TurnItem>,
 ): ReadonlyArray<OrchestrationV2Subagent> {
   const diskById = new Map(diskSubagents.map((sub) => [sub.id, sub]));
   const baselineById =
     baselineSubagents === undefined
       ? undefined
       : new Map(baselineSubagents.map((sub) => [sub.id, sub]));
+  const ancestorById =
+    ancestorSubagents === undefined
+      ? undefined
+      : new Map(ancestorSubagents.map((sub) => [sub.id, sub]));
+  const subagentTurnItemById = new Map<
+    string,
+    Extract<OrchestrationV2TurnItem, { type: "subagent" }>
+  >();
+  for (const item of mergedTurnItems) {
+    if (item.type === "subagent") subagentTurnItemById.set(item.subagentId, item);
+  }
   const seen = new Set<string>();
   const merged: Array<OrchestrationV2Subagent> = [];
   for (const cand of candidateSubagents) {
     seen.add(cand.id);
     const diskSub = diskById.get(cand.id);
     merged.push(
-      diskSub === undefined ? cand : pickNewerSubagent(diskSub, cand, baselineById?.get(cand.id)),
+      diskSub === undefined
+        ? cand
+        : pickNewerSubagent(
+            diskSub,
+            cand,
+            baselineById?.get(cand.id),
+            ancestorById?.get(cand.id),
+            subagentTurnItemById.get(cand.id),
+          ),
     );
   }
   for (const diskSub of diskSubagents) {
@@ -453,12 +524,49 @@ function historyWindowOf(snapshot: OrchestrationV2ThreadDetailSnapshot) {
   };
 }
 
+function hasReopenedExecutionRelativeToBaseline(
+  primary: OrchestrationV2ThreadProjection,
+  other: OrchestrationV2ThreadProjection,
+  baseline: OrchestrationV2ThreadProjection,
+): boolean {
+  const baseItemsById = new Map(baseline.turnItems.map((item) => [item.id, item]));
+  const otherItemsById = new Map(other.turnItems.map((item) => [item.id, item]));
+  for (const item of primary.turnItems) {
+    const baseItem = baseItemsById.get(item.id);
+    const otherItem = otherItemsById.get(item.id);
+    if (
+      baseItem !== undefined &&
+      otherItem !== undefined &&
+      !isSameTurnItemExecution(item, baseItem) &&
+      isSameTurnItemExecution(otherItem, baseItem)
+    ) {
+      return true;
+    }
+  }
+  const baseSubsById = new Map(baseline.subagents.map((sub) => [sub.id, sub]));
+  const otherSubsById = new Map(other.subagents.map((sub) => [sub.id, sub]));
+  for (const sub of primary.subagents) {
+    const baseSub = baseSubsById.get(sub.id);
+    const otherSub = otherSubsById.get(sub.id);
+    if (
+      baseSub !== undefined &&
+      otherSub !== undefined &&
+      !isSameSubagentExecution(sub, baseSub) &&
+      isSameSubagentExecution(otherSub, baseSub)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function mergeAuthoritativeSameSequenceSnapshot(
   threadId: ThreadIdType,
   existing: OrchestrationV2ThreadDetailSnapshot,
   candidate: OrchestrationV2ThreadDetailSnapshot,
   settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>,
   baseline: OrchestrationV2ThreadDetailSnapshot | undefined,
+  executionAncestor: OrchestrationV2ThreadDetailSnapshot | undefined = baseline,
 ): OrchestrationV2ThreadDetailSnapshot {
   const effectiveBaseline =
     baseline !== undefined &&
@@ -466,19 +574,65 @@ function mergeAuthoritativeSameSequenceSnapshot(
     DateTime.Equivalence(baseline.projection.thread.createdAt, existing.projection.thread.createdAt)
       ? baseline
       : undefined;
+  const effectiveAncestor =
+    effectiveBaseline ??
+    (executionAncestor !== undefined &&
+    executionAncestor.snapshotSequence <= existing.snapshotSequence &&
+    DateTime.Equivalence(
+      executionAncestor.projection.thread.createdAt,
+      existing.projection.thread.createdAt,
+    )
+      ? executionAncestor
+      : undefined);
   const preferDiskOnTie = DateTime.isGreaterThan(
     existing.projection.updatedAt,
     candidate.projection.updatedAt,
   );
   const baseProj = effectiveBaseline?.projection;
+  const ancestorProj = effectiveAncestor?.projection;
   const existingProj = existing.projection;
   const candProj = candidate.projection;
+  const diskReopened =
+    ancestorProj !== undefined &&
+    hasReopenedExecutionRelativeToBaseline(existingProj, candProj, ancestorProj);
+  const candReopened =
+    ancestorProj !== undefined &&
+    hasReopenedExecutionRelativeToBaseline(candProj, existingProj, ancestorProj);
+  const preferHistoryDisk = diskReopened !== candReopened ? diskReopened : preferDiskOnTie;
   const historyWindow = pickSameSequenceField(
     historyWindowOf(existing),
     historyWindowOf(candidate),
     effectiveBaseline === undefined ? undefined : historyWindowOf(effectiveBaseline),
-    preferDiskOnTie,
+    preferHistoryDisk,
   );
+  let mergedTurnItems = historyWindow.turnItems;
+  let mergedVisibleTurnItems = historyWindow.visibleTurnItems;
+  if (ancestorProj !== undefined && diskReopened && candReopened) {
+    const otherProj = historyWindow.turnItems === existingProj.turnItems ? candProj : existingProj;
+    const baseById = new Map(ancestorProj.turnItems.map((item) => [item.id, item]));
+    const otherById = new Map(otherProj.turnItems.map((item) => [item.id, item]));
+    const reopenedOverrides = new Map<string, OrchestrationV2TurnItem>();
+    for (const item of mergedTurnItems) {
+      const baseItem = baseById.get(item.id);
+      const otherItem = otherById.get(item.id);
+      if (
+        baseItem !== undefined &&
+        otherItem !== undefined &&
+        isSameTurnItemExecution(item, baseItem) &&
+        !isSameTurnItemExecution(otherItem, baseItem)
+      ) {
+        reopenedOverrides.set(item.id, otherItem);
+      }
+    }
+    if (reopenedOverrides.size > 0) {
+      mergedTurnItems = mergedTurnItems.map((item) => reopenedOverrides.get(item.id) ?? item);
+      mergedVisibleTurnItems = mergedVisibleTurnItems.map((row) => {
+        if (row.sourceThreadId !== threadId) return row;
+        const override = reopenedOverrides.get(row.sourceItemId);
+        return override === undefined ? row : { ...row, item: override };
+      });
+    }
+  }
   const mergedBaseProjection: OrchestrationV2ThreadProjection = {
     thread: pickSameSequenceField(
       existingProj.thread,
@@ -503,6 +657,8 @@ function mergeAuthoritativeSameSequenceSnapshot(
       existingProj.subagents,
       candProj.subagents,
       baseProj?.subagents,
+      ancestorProj?.subagents,
+      mergedTurnItems,
     ),
     providerSessions: pickSameSequenceField(
       existingProj.providerSessions,
@@ -530,7 +686,7 @@ function mergeAuthoritativeSameSequenceSnapshot(
     ),
     messages: historyWindow.messages,
     plans: historyWindow.plans,
-    turnItems: historyWindow.turnItems,
+    turnItems: mergedTurnItems,
     checkpointScopes: pickSameSequenceField(
       existingProj.checkpointScopes,
       candProj.checkpointScopes,
@@ -550,16 +706,14 @@ function mergeAuthoritativeSameSequenceSnapshot(
       baseProj?.contextTransfers,
       preferDiskOnTie,
     ),
-    visibleTurnItems: historyWindow.visibleTurnItems,
-    updatedAt: preferDiskOnTie ? existingProj.updatedAt : candProj.updatedAt,
+    visibleTurnItems: mergedVisibleTurnItems,
+    updatedAt: preferHistoryDisk ? existingProj.updatedAt : candProj.updatedAt,
   };
-  const combined = new Map(collectTerminalItems(threadId, existingProj));
-  for (const [id, item] of collectTerminalItems(threadId, candProj)) combined.set(id, item);
-  for (const [id, item] of settledItems) combined.set(id, item);
-  const projection =
-    combined.size === 0
-      ? mergedBaseProjection
-      : settleTurnItems(threadId, mergedBaseProjection, combined);
+  const projection = settleTurnItemsFromSources(threadId, mergedBaseProjection, [
+    settledItems,
+    collectTerminalItems(threadId, candProj),
+    collectTerminalItems(threadId, existingProj),
+  ]);
   return {
     snapshotSequence: candidate.snapshotSequence,
     projection,
@@ -621,12 +775,10 @@ function mergeThreadSnapshotForDisk(
       mergedSubagents === existing.projection.subagents
         ? existing.projection
         : { ...existing.projection, subagents: mergedSubagents };
-    const combined = new Map(collectTerminalItems(threadId, candidate.projection));
-    for (const [id, item] of settledItems) combined.set(id, item);
-    const mergedProjection =
-      combined.size === 0
-        ? existingWithSubagents
-        : settleTurnItems(threadId, existingWithSubagents, combined);
+    const mergedProjection = settleTurnItemsFromSources(threadId, existingWithSubagents, [
+      collectTerminalItems(threadId, candidate.projection),
+      settledItems,
+    ]);
     return mergedProjection === existing.projection
       ? Option.none()
       : Option.some({
@@ -692,12 +844,10 @@ function mergeThreadSnapshotForDisk(
       mergedSubagents === candidate.projection.subagents
         ? candidate.projection
         : { ...candidate.projection, subagents: mergedSubagents };
-    const combined = new Map(collectTerminalItems(threadId, existing.projection));
-    for (const [id, item] of settledItems) combined.set(id, item);
-    const projection =
-      combined.size === 0
-        ? candidateWithSubagents
-        : settleTurnItems(threadId, candidateWithSubagents, combined);
+    const projection = settleTurnItemsFromSources(threadId, candidateWithSubagents, [
+      settledItems,
+      collectTerminalItems(threadId, existing.projection),
+    ]);
     return Option.some({
       snapshot: projection === candidate.projection ? candidate : { ...candidate, projection },
       ownedByCandidate: true,
@@ -709,12 +859,29 @@ function mergeThreadSnapshotForDisk(
         inv.snapshotSequence === existing.snapshotSequence &&
         DateTime.Equivalence(inv.projection.thread.createdAt, existing.projection.thread.createdAt),
     );
+    let executionAncestor = sameSeqBaseline;
+    if (executionAncestor === undefined) {
+      for (const inv of invalidatedDisks) {
+        if (
+          inv.snapshotSequence <= existing.snapshotSequence &&
+          DateTime.Equivalence(
+            inv.projection.thread.createdAt,
+            existing.projection.thread.createdAt,
+          ) &&
+          (executionAncestor === undefined ||
+            inv.snapshotSequence > executionAncestor.snapshotSequence)
+        ) {
+          executionAncestor = inv;
+        }
+      }
+    }
     const next = mergeAuthoritativeSameSequenceSnapshot(
       threadId,
       existing,
       candidate,
       settledItems,
       sameSeqBaseline,
+      executionAncestor,
     );
     return sameFullSnapshot(existing, next)
       ? Option.none()
@@ -728,12 +895,10 @@ function mergeThreadSnapshotForDisk(
     mergedSubagents === existing.projection.subagents
       ? existing.projection
       : { ...existing.projection, subagents: mergedSubagents };
-  const combined = new Map(collectTerminalItems(threadId, candidate.projection));
-  for (const [id, item] of settledItems) combined.set(id, item);
-  const mergedProjection =
-    combined.size === 0
-      ? existingWithSubagents
-      : settleTurnItems(threadId, existingWithSubagents, combined);
+  const mergedProjection = settleTurnItemsFromSources(threadId, existingWithSubagents, [
+    collectTerminalItems(threadId, candidate.projection),
+    settledItems,
+  ]);
   if (mergedProjection === existing.projection) return Option.none();
   const ownedByCandidate = ownedDiskBaselines.some(
     (owned) =>
@@ -755,7 +920,7 @@ interface InFlightCacheWrite {
 
 interface PendingStopRepair {
   readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
-  readonly settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>;
+  readonly settledItems: Map<string, OrchestrationV2TurnItem>;
   readonly ownedByClient?: boolean;
   saved: boolean;
   persistedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
@@ -765,7 +930,7 @@ interface PendingStopRepair {
 
 interface PendingFinalizerSave {
   readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
-  readonly settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>;
+  readonly settledItems: Map<string, OrchestrationV2TurnItem>;
   ownedByClient?: boolean;
   saved: boolean;
   persistedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
@@ -1214,7 +1379,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   interface PendingPersist {
     readonly generation: number;
     readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
-    readonly settledItems?: ReadonlyMap<string, OrchestrationV2TurnItem>;
+    readonly settledItems?: Map<string, OrchestrationV2TurnItem>;
     readonly repair?: PendingStopRepair;
   }
   let deletionGeneration = 0;
@@ -1234,6 +1399,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const reconciledSettledItems = new Map<string, OrchestrationV2TurnItem>(
     initialUnpersistedSettledItems,
   );
+  const supersededByStopExecution = new Map<string, OrchestrationV2TurnItem>();
   const persistence = yield* Queue.sliding<PendingPersist>(1);
   let queuedPersist: PendingPersist | undefined =
     inheritedRepair !== undefined
@@ -1413,10 +1579,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const checkIncoming = (id: string, item: OrchestrationV2TurnItem) => {
       const settled = allCandidates.get(id);
       if (settled === undefined) return;
+      const superseded = supersededByStopExecution.get(id);
+      if (superseded !== undefined && isSameTurnItemExecution(item, superseded)) {
+        return;
+      }
       if (!isOrchestrationV2WorkActive(item.status)) {
         if (!isSameTurnItemExecution(item, settled)) {
           preserveSettlements.delete(id);
           reconciledSettledItems.delete(id);
+          supersededByStopExecution.delete(id);
           allCandidates.delete(id);
         }
         return;
@@ -1424,8 +1595,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (!canSettleTurnItem(item, settled)) {
         preserveSettlements.delete(id);
         reconciledSettledItems.delete(id);
+        supersededByStopExecution.delete(id);
         allCandidates.delete(id);
       } else {
+        supersededByStopExecution.delete(id);
         preserveSettlements.set(id, settled);
       }
     };
@@ -1442,6 +1615,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const invalidatePendingPersistence = (options?: {
     readonly authoritativeReplacement?: boolean;
     readonly preserveSettlements?: ReadonlyMap<string, OrchestrationV2TurnItem>;
+    readonly replacementSnapshot?: {
+      readonly createdAt: DateTime.Utc;
+      readonly snapshotSequence: number;
+    };
   }) =>
     Effect.sync(() => {
       syncInheritedSaveState();
@@ -1482,7 +1659,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
       }
       authoritativeReplacement = options?.authoritativeReplacement === true;
-      foreignRepairFloor = undefined;
+      if (options?.replacementSnapshot === undefined) {
+        foreignRepairFloor = undefined;
+      } else if (
+        foreignRepairFloor !== undefined &&
+        (DateTime.isGreaterThan(
+          options.replacementSnapshot.createdAt,
+          foreignRepairFloor.createdAt,
+        ) ||
+          (DateTime.Equivalence(
+            options.replacementSnapshot.createdAt,
+            foreignRepairFloor.createdAt,
+          ) &&
+            options.replacementSnapshot.snapshotSequence > foreignRepairFloor.snapshotSequence))
+      ) {
+        foreignRepairFloor = undefined;
+      }
       pendingFinalizerSave = undefined;
       queuedPersist = undefined;
       repairBaseline = undefined;
@@ -1538,8 +1730,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (committed.state.status === "deleted") return;
     if (repair?.saved === true) return;
-    const includedSettlements: ReadonlyMap<string, OrchestrationV2TurnItem> =
-      settledItems ?? repair?.settledItems ?? finalizerSave?.settledItems ?? new Map();
+    const includedSettlements: ReadonlyMap<string, OrchestrationV2TurnItem> = new Map(
+      settledItems ?? repair?.settledItems ?? finalizerSave?.settledItems ?? [],
+    );
     const predecessor = inheritedInFlight;
     const sharedSave = repair ?? finalizerSave;
     const inFlight = sharedSave === undefined ? undefined : yield* Deferred.make<boolean>();
@@ -1920,11 +2113,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         );
         const pendingSettlements = new Map(unpersistedSettledItems);
         if (queuedPersist?.generation === generation) {
-          for (const [id, item] of queuedPersist.settledItems ?? []) {
-            pendingSettlements.set(id, item);
-          }
-          for (const [id, item] of queuedPersist.repair?.settledItems ?? []) {
-            pendingSettlements.set(id, item);
+          if (queuedPersist.repair === undefined) {
+            for (const [id, item] of queuedPersist.settledItems ?? []) {
+              if (!pendingSettlements.has(id)) pendingSettlements.set(id, item);
+            }
+          } else if (!queuedPersist.repair.saved) {
+            for (const [id, item] of queuedPersist.repair.settledItems) {
+              if (!pendingSettlements.has(id)) pendingSettlements.set(id, item);
+            }
           }
         }
         queuedPersist = undefined;
@@ -2347,6 +2543,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     });
     deletionGeneration += 1;
     reconciledSettledItems.clear();
+    supersededByStopExecution.clear();
     yield* invalidatePendingPersistence();
     yield* remember;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
@@ -2517,6 +2714,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     };
 
     const reopenedIds: Array<string> = [];
+    const settledAheadIds: Array<string> = [];
     const result = yield* SubscriptionRef.modify(
       state,
       (current): readonly [EventApplyResult, EnvironmentThreadState] => {
@@ -2553,15 +2751,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ): OrchestrationV2TurnItem => {
               const settled = relevantSettlements.get(id);
               if (settled === undefined) return item;
+              const superseded = supersededByStopExecution.get(id);
+              if (superseded !== undefined && isSameTurnItemExecution(item, superseded)) {
+                return item;
+              }
               if (isOrchestrationV2WorkActive(item.status)) {
                 if (canSettleTurnItem(item, settled)) {
+                  if (superseded !== undefined) settledAheadIds.push(id);
                   return settled;
                 }
                 reopenedIds.push(id);
                 return item;
               }
               const sameExecution = isSameTurnItemExecution(item, settled);
-              if ((live && !sameExecution) || isStrictlyNewerTurnItemExecution(item, settled)) {
+              if (sameExecution) {
+                if (superseded !== undefined) settledAheadIds.push(id);
+              } else if (live || isStrictlyNewerTurnItemExecution(item, settled)) {
                 reopenedIds.push(id);
               }
               return item;
@@ -2589,9 +2794,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return [result, result._tag === "noop" ? current : { ...current, sequence }];
       },
     );
+    for (const id of settledAheadIds) {
+      supersededByStopExecution.delete(id);
+    }
     for (const id of reopenedIds) {
       reconciledSettledItems.delete(id);
       unpersistedSettledItems.delete(id);
+      supersededByStopExecution.delete(id);
+      queuedPersist?.settledItems?.delete(id);
+      queuedPersist?.repair?.settledItems.delete(id);
+      pendingFinalizerSave?.settledItems.delete(id);
     }
 
     if (result._tag === "delete") {
@@ -2647,6 +2859,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* invalidatePendingPersistence({
         authoritativeReplacement: true,
         preserveSettlements,
+        replacementSnapshot: {
+          createdAt: projection.thread.createdAt,
+          snapshotSequence: item.snapshotSequence,
+        },
       });
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -2943,7 +3159,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const startCreatedAt = current.data.value.thread.createdAt;
       const pending = pendingBackgroundTurnItems(current.data.value);
       if (pending.length === 0) return;
-      const queried = new Set<string>(pending.map((item) => item.id));
+      const queriedItems = new Map<string, OrchestrationV2TurnItem>(
+        pending.map((item) => [item.id, item]),
+      );
       const fetched = yield* Effect.forEach(
         pending,
         (item) =>
@@ -2975,22 +3193,47 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return;
           const thread = settleTurnItems(threadId, latest.data.value, settled);
           const terminalAfterLive = collectTerminalItems(threadId, thread);
-          if (thread !== latest.data.value) {
-            for (const [id, item] of settled) {
-              if (terminalAfterLive.get(id) === item) {
-                unpersistedSettledItems.set(id, item);
-                reconciledSettledItems.set(id, item);
-              }
-            }
-            yield* setThread(thread);
-            yield* remember;
-          } else {
-            for (const [id] of settled) {
+          const findLiveItem = (id: string): OrchestrationV2TurnItem | undefined =>
+            thread.turnItems.find((candidate) => candidate.id === id) ??
+            thread.visibleTurnItems.find(
+              (row) => row.sourceThreadId === threadId && row.sourceItemId === id,
+            )?.item;
+          const isAheadOfQueriedExecution = (
+            id: string,
+            liveItem: OrchestrationV2TurnItem | undefined,
+            reply: OrchestrationV2TurnItem,
+          ): boolean => {
+            const queriedItem = queriedItems.get(id);
+            if (queriedItem === undefined || liveItem === undefined) return false;
+            return (
+              isSameTurnItemExecution(liveItem, queriedItem) &&
+              !canSettleTurnItem(queriedItem, reply)
+            );
+          };
+          let retainedAheadSettlement = false;
+          for (const [id, item] of settled) {
+            if (terminalAfterLive.get(id) === item) {
+              unpersistedSettledItems.set(id, item);
+              reconciledSettledItems.set(id, item);
+              supersededByStopExecution.delete(id);
+            } else if (isAheadOfQueriedExecution(id, findLiveItem(id), item)) {
+              unpersistedSettledItems.set(id, item);
+              reconciledSettledItems.set(id, item);
+              const queriedItem = queriedItems.get(id);
+              if (queriedItem !== undefined) supersededByStopExecution.set(id, queriedItem);
+              retainedAheadSettlement = true;
+            } else {
               const currentTerminal = terminalAfterLive.get(id);
               if (currentTerminal !== undefined) {
                 reconciledSettledItems.set(id, currentTerminal);
               }
             }
+          }
+          if (thread !== latest.data.value) {
+            yield* setThread(thread);
+            yield* remember;
+          } else if (retainedAheadSettlement) {
+            syncRetainedPersistence();
           }
           // An expanded timeline is never saved, so reload would bring the stale row back.
           // Repair the snapshot last handed to the cache instead, keeping its window and cursor.
@@ -3000,18 +3243,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           // expanded live state never saves it, whatever the lookup returned.
           const latestItems = new Map<string, OrchestrationV2TurnItem>();
           for (const [id, item] of settled) {
-            const liveItem = thread.turnItems.find((candidate) => candidate.id === id);
+            const liveItem = findLiveItem(id);
             if (
               liveItem === undefined ||
               (isOrchestrationV2WorkActive(liveItem.status)
-                ? canSettleTurnItem(liveItem, item)
-                : isSameTurnItemExecution(liveItem, item))
+                ? canSettleTurnItem(liveItem, item) || isAheadOfQueriedExecution(id, liveItem, item)
+                : isSameTurnItemExecution(liveItem, item) ||
+                  isAheadOfQueriedExecution(id, liveItem, item))
             ) {
               latestItems.set(id, item);
             }
           }
           for (const item of thread.turnItems) {
-            if (queried.has(item.id) && isTerminalWorkStatus(item.status)) {
+            if (
+              queriedItems.has(item.id) &&
+              isTerminalWorkStatus(item.status) &&
+              !isAheadOfQueriedExecution(item.id, item, latestItems.get(item.id) ?? item)
+            ) {
               latestItems.set(item.id, item);
             }
           }
@@ -3321,6 +3569,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   yield* invalidatePendingPersistence({
                     authoritativeReplacement: true,
                     preserveSettlements,
+                    replacementSnapshot: {
+                      createdAt: projection.thread.createdAt,
+                      snapshotSequence: httpResult.snapshot.snapshotSequence,
+                    },
                   });
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
@@ -3456,6 +3708,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
                 deletionGeneration += 1;
                 reconciledSettledItems.clear();
+                supersededByStopExecution.clear();
                 yield* invalidatePendingPersistence();
                 // Keep shared disk state and skip the empty request announcement so a concurrent
                 // restore and any unsent question answer in another tab stay intact.
