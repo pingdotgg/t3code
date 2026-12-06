@@ -5,14 +5,13 @@ import {
 import type { BulkThreadActionsPlan } from "@t3tools/client-runtime/state/thread-selection";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Platform } from "nitro-ui-core";
 import { Application, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
@@ -20,6 +19,7 @@ import * as Actions from "./threadListActions.ts";
 
 /** Two-row floating selection bar height + bottom gap + breathing room. */
 const SELECTION_BAR_HEIGHT = 128;
+const NOOP_SELECT = () => {};
 
 export function ThreadListSelectionBar(props: {
   readonly plan: BulkThreadActionsPlan;
@@ -48,7 +48,19 @@ export function ThreadListSelectionBar(props: {
   const insets = useSafeArea("left", "right", "bottom");
   const bottomOffset = Platform.OS === "android" ? insets.bottom + 88 : insets.bottom + 12;
   const clearance = bottomOffset + SELECTION_BAR_HEIGHT;
-  const { onClearanceChange } = props;
+  const { onClearanceChange, onSnooze } = props;
+  const onSnoozeRef = useRef(onSnooze);
+  useLayoutEffect(() => {
+    onSnoozeRef.current = onSnooze;
+  }, [onSnooze]);
+  const barAliveRef = useRef({ alive: true });
+  useEffect(() => {
+    const token = { alive: true };
+    barAliveRef.current = token;
+    return () => {
+      token.alive = false;
+    };
+  }, []);
   useEffect(() => {
     onClearanceChange?.(clearance);
     return () => {
@@ -117,8 +129,10 @@ export function ThreadListSelectionBar(props: {
 
   const handleSnoozeSelection = (id: string) => {
     if (id === "snooze:custom") {
+      const token = barAliveRef.current;
       void Actions.chooseCustomSnooze().then((snoozedUntil) => {
-        if (snoozedUntil !== undefined) props.onSnooze(snoozedUntil);
+        if (!token.alive || snoozedUntil === undefined) return;
+        onSnoozeRef.current(snoozedUntil);
       });
       return;
     }
@@ -254,6 +268,9 @@ export function ThreadListSelectionBar(props: {
           )}`,
         );
 
+  const selectAllLabel = props.allVisibleSelected ? m(msg("Deselect all")) : m(msg("Select all"));
+  const selectAllEnabled = !busy && props.visibleCount > 0;
+
   return (
     <View
       layout={{
@@ -296,7 +313,7 @@ export function ThreadListSelectionBar(props: {
             {busy ? null : (
               <MenuOverlay
                 items={[]}
-                onSelect={() => {}}
+                onSelect={NOOP_SELECT}
                 onPress={props.onCancel}
                 accessibilityTitle={m(msg("Cancel selection"))}
               />
@@ -311,29 +328,31 @@ export function ThreadListSelectionBar(props: {
           >
             {countLabel}
           </Text>
-          <Pressable
-            onPress={() => {
-              if (!busy && props.visibleCount > 0) props.onToggleSelectAll();
-            }}
+          <View
             layout={{
               minHeight: 36,
               paddingLeft: 8,
               paddingRight: 8,
               justifyContent: "center",
             }}
-            style={{ opacity: busy || props.visibleCount === 0 ? 0.45 : 1 }}
+            style={{ opacity: selectAllEnabled ? 1 : 0.45 }}
           >
             <Text fontSize={14} fontWeight="medium" color={theme.primaryText} numberOfLines={1}>
-              {props.allVisibleSelected ? m(msg("Deselect all")) : m(msg("Select all"))}
+              {selectAllLabel}
             </Text>
-          </Pressable>
+            {selectAllEnabled ? (
+              <MenuOverlay
+                items={[]}
+                onSelect={NOOP_SELECT}
+                onPress={props.onToggleSelectAll}
+                accessibilityTitle={selectAllLabel}
+              />
+            ) : null}
+          </View>
         </View>
         <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Pressable
-            onPress={() => {
-              if (!primaryMeta.disabled) primaryMeta.onPress();
-            }}
+          <View
             layout={{
               flex: 1,
               minHeight: 42,
@@ -363,83 +382,63 @@ export function ThreadListSelectionBar(props: {
             >
               {primaryMeta.label}
             </Text>
-          </Pressable>
+            {primaryMeta.disabled ? null : (
+              <MenuOverlay
+                items={[]}
+                onSelect={NOOP_SELECT}
+                onPress={primaryMeta.onPress}
+                accessibilityTitle={primaryMeta.label}
+              />
+            )}
+          </View>
 
-          {secondaryIsWake ? (
-            <Pressable
-              onPress={() => {
-                if (secondaryEnabled) props.onUnsnooze();
-              }}
-              layout={{
-                flex: 1,
-                minHeight: 42,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                paddingLeft: 12,
-                paddingRight: 12,
-              }}
-              style={{
-                background: secondaryEnabled ? theme.secondaryButton : theme.subtleStrong,
-                cornerRadius: 21,
-              }}
+          <View
+            layout={{
+              flex: 1,
+              minHeight: 42,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              paddingLeft: 12,
+              paddingRight: 12,
+            }}
+            style={{
+              background: secondaryEnabled ? theme.secondaryButton : theme.subtleStrong,
+              cornerRadius: 21,
+            }}
+          >
+            <Icon
+              name="clock"
+              size={15}
+              color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
+            />
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
+              numberOfLines={1}
+              layout={{ flexShrink: 1 }}
             >
-              <Icon
-                name="clock"
-                size={15}
-                color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
-              />
-              <Text
-                fontSize={14}
-                fontWeight="medium"
-                color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
-                numberOfLines={1}
-                layout={{ flexShrink: 1 }}
-              >
-                {secondaryLabel}
-              </Text>
-            </Pressable>
-          ) : (
-            <View
-              layout={{
-                flex: 1,
-                minHeight: 42,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                paddingLeft: 12,
-                paddingRight: 12,
-              }}
-              style={{
-                background: secondaryEnabled ? theme.secondaryButton : theme.subtleStrong,
-                cornerRadius: 21,
-              }}
-            >
-              <Icon
-                name="clock"
-                size={15}
-                color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
-              />
-              <Text
-                fontSize={14}
-                fontWeight="medium"
-                color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
-                numberOfLines={1}
-                layout={{ flexShrink: 1 }}
-              >
-                {secondaryLabel}
-              </Text>
-              {secondaryEnabled ? (
+              {secondaryLabel}
+            </Text>
+            {secondaryEnabled ? (
+              secondaryIsWake ? (
+                <MenuOverlay
+                  items={[]}
+                  onSelect={NOOP_SELECT}
+                  onPress={props.onUnsnooze}
+                  accessibilityTitle={secondaryLabel}
+                />
+              ) : (
                 <MenuOverlay
                   items={snoozeMenuItems}
                   accessibilityTitle={secondaryLabel}
                   onSelect={handleSnoozeSelection}
                 />
-              ) : null}
-            </View>
-          )}
+              )
+            ) : null}
+          </View>
 
           <View
             layout={{

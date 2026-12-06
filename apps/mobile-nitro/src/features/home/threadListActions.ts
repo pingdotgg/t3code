@@ -225,8 +225,8 @@ async function runUndoPlan(
           return true;
         }
         case "snooze": {
-          if (action === "Snoozed" && Date.parse(step.snoozedUntil) <= Date.now()) {
-            return unsnoozeThread(thread);
+          if (Date.parse(step.snoozedUntil) <= Date.now()) {
+            return action === "Snoozed" ? unsnoozeThread(thread) : true;
           }
           const title =
             action === "Snoozed"
@@ -245,6 +245,10 @@ async function runUndoPlan(
             { reportFailure: false },
           );
           if (result._tag === "Failure") {
+            const error = Cause.squash(result.cause);
+            if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
+              return action === "Snoozed" ? unsnoozeThread(thread) : true;
+            }
             alert(
               m(msg("Could not restore snooze")),
               failureText(result.cause, m(msg("The thread could not be snoozed."))),
@@ -264,9 +268,11 @@ function offerUndo(
   action: "Settled" | "Snoozed" | "Unpinned",
   claim: ReturnType<typeof ThreadUndo.begin>,
   plan: ThreadUndo.ThreadUndoPlan,
+  sequence: number,
 ) {
   showThreadUndoNotice({
     action,
+    sequence,
     claim,
     undo: async () => {
       try {
@@ -290,24 +296,27 @@ function offerBulkUndo(
     readonly plan: ThreadUndo.ThreadUndoPlan;
   }>,
   action: "Settled" | "Snoozed" | "Unpinned",
+  sequence: number,
 ) {
-  if (entries.length === 0) return;
-  if (entries.length === 1) {
-    const only = entries[0]!;
-    offerUndo(only.thread, action, only.claim, only.plan);
+  const currentEntries = entries.filter((entry) => entry.claim.isCurrent());
+  if (currentEntries.length === 0) return;
+  if (currentEntries.length === 1) {
+    const only = currentEntries[0]!;
+    offerUndo(only.thread, action, only.claim, only.plan, sequence);
     return;
   }
-  let activeEntries = entries;
+  let activeEntries = currentEntries;
   const claim = {
-    isCurrent: () => entries.some((entry) => entry.claim.isCurrent()),
+    isCurrent: () => currentEntries.some((entry) => entry.claim.isCurrent()),
     finish: () => {
-      activeEntries = entries.filter((entry) => entry.claim.isCurrent());
-      for (const entry of entries) entry.claim.finish();
+      activeEntries = currentEntries.filter((entry) => entry.claim.isCurrent());
+      for (const entry of currentEntries) entry.claim.finish();
     },
   };
   showThreadUndoNotice({
     action,
-    count: entries.length,
+    count: currentEntries.length,
+    sequence,
     claim,
     undo: async () => {
       try {
@@ -348,6 +357,7 @@ export async function settleThread(input: Thread) {
   const thread = liveThread(input);
   const key = threadKey(thread);
   const plan = ThreadUndo.planThreadUndo("settle", thread);
+  const sequence = ThreadUndo.nextSequence();
   let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
   const succeeded = await executeAction("settle", thread, {
     onStarted: () => {
@@ -357,7 +367,7 @@ export async function settleThread(input: Thread) {
     },
   });
   if (claim) {
-    if (succeeded) offerUndo(thread, "Settled", claim, plan);
+    if (succeeded) offerUndo(thread, "Settled", claim, plan, sequence);
     else claim.finish();
   }
   return succeeded;
@@ -452,7 +462,11 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       return false;
     }
     impactHaptic();
+    const sequence = ThreadUndo.nextSequence();
     const plan = ThreadUndo.planThreadUndo("snooze", thread);
+    // Pinning clears snooze on the server, so older Unpinned/Settled undos must not re-pin over this snooze.
+    ThreadUndo.invalidate("pin", key);
+    ThreadUndo.invalidate("settle", key);
     const claim = ThreadUndo.begin("snooze", key);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -465,7 +479,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
     }
-    offerUndo(thread, "Snoozed", claim, plan);
+    offerUndo(thread, "Snoozed", claim, plan, sequence);
     return true;
   } finally {
     snoozesInFlight.delete(key);
@@ -569,6 +583,7 @@ export async function unpinThread(input: Thread) {
     return false;
   }
   impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
   const plan = ThreadUndo.planThreadUndo("unpin", thread);
   const claim = ThreadUndo.begin("pin", threadKey(thread));
   const result = await runAtomCommand(
@@ -582,7 +597,7 @@ export async function unpinThread(input: Thread) {
     alert(title, failureText(result.cause, m(msg("The thread could not be unpinned."))));
     return false;
   }
-  offerUndo(thread, "Unpinned", claim, plan);
+  offerUndo(thread, "Unpinned", claim, plan, sequence);
   return true;
 }
 
@@ -905,7 +920,9 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
     eligible.push(thread);
   }
   if (eligible.length > 0) impactHaptic();
-  const succeeded: {
+  const sequence = ThreadUndo.nextSequence();
+  let succeededCount = 0;
+  const undoEntries: {
     readonly thread: Thread;
     readonly claim: ReturnType<typeof ThreadUndo.begin>;
     readonly plan: ThreadUndo.ThreadUndoPlan;
@@ -913,10 +930,11 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
   await Promise.all(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
-      const plan = ThreadUndo.planThreadUndo("settle", thread);
+      const alreadySettled = thread.settledOverride === "settled";
+      const plan = alreadySettled ? null : ThreadUndo.planThreadUndo("settle", thread);
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("snooze", key);
-      const claim = ThreadUndo.begin("settle", key);
+      const claim = alreadySettled ? null : ThreadUndo.begin("settle", key);
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.settle,
@@ -924,14 +942,17 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
-        claim.finish();
+        claim?.finish();
         failures.push(failureText(result.cause, m(ACTION_FAILURES.settle)));
         return;
       }
-      succeeded.push({ thread, claim, plan });
+      succeededCount += 1;
+      if (claim !== null && plan !== null) {
+        undoEntries.push({ thread, claim, plan });
+      }
     }),
   );
-  if (succeeded.length > 0) offerBulkUndo(succeeded, "Settled");
+  if (undoEntries.length > 0) offerBulkUndo(undoEntries, "Settled", sequence);
   if (failures.length > 0) {
     const count = failures.length;
     alert(
@@ -949,7 +970,7 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
       failures[0]!,
     );
   }
-  return succeeded.length;
+  return succeededCount;
 }
 
 export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
@@ -1054,6 +1075,7 @@ export async function snoozeThreads(
     eligible.push(thread);
   }
   if (eligible.length > 0) impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
   const succeeded: {
     readonly thread: Thread;
     readonly claim: ReturnType<typeof ThreadUndo.begin>;
@@ -1063,6 +1085,8 @@ export async function snoozeThreads(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
       const plan = ThreadUndo.planThreadUndo("snooze", thread);
+      ThreadUndo.invalidate("pin", key);
+      ThreadUndo.invalidate("settle", key);
       const claim = ThreadUndo.begin("snooze", key);
       try {
         const result = await runAtomCommand(
@@ -1082,7 +1106,7 @@ export async function snoozeThreads(
       }
     }),
   );
-  if (succeeded.length > 0) offerBulkUndo(succeeded, "Snoozed");
+  if (succeeded.length > 0) offerBulkUndo(succeeded, "Snoozed", sequence);
   if (failures.length > 0) {
     const count = failures.length;
     alert(
@@ -1255,6 +1279,7 @@ export async function unpinThreads(inputThreads: ReadonlyArray<Thread>): Promise
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {
+    if (thread.pinnedAt == null) continue;
     if (!hasPermission(thread)) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
@@ -1272,6 +1297,7 @@ export async function unpinThreads(inputThreads: ReadonlyArray<Thread>): Promise
     eligible.push(thread);
   }
   if (eligible.length > 0) impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
   const succeeded: {
     readonly thread: Thread;
     readonly claim: ReturnType<typeof ThreadUndo.begin>;
@@ -1296,7 +1322,7 @@ export async function unpinThreads(inputThreads: ReadonlyArray<Thread>): Promise
       succeeded.push({ thread, claim, plan });
     }),
   );
-  if (succeeded.length > 0) offerBulkUndo(succeeded, "Unpinned");
+  if (succeeded.length > 0) offerBulkUndo(succeeded, "Unpinned", sequence);
   if (failures.length > 0) {
     const count = failures.length;
     alert(

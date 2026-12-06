@@ -85,6 +85,7 @@ export function HomeRouteScreen() {
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
+  const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
@@ -174,9 +175,14 @@ export function HomeRouteScreen() {
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
   const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
+  const [wasVisible, setWasVisible] = useState(visible);
   if (lastSelectionResetKey !== selectionResetKey) {
     setLastSelectionResetKey(selectionResetKey);
     if (selection.active) setSelection(exitThreadSelection());
+  }
+  if (wasVisible !== visible) {
+    setWasVisible(visible);
+    if (!visible && selection.active) setSelection(exitThreadSelection());
   }
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
@@ -188,8 +194,6 @@ export function HomeRouteScreen() {
       />
     );
   }
-
-  const hasSelectableThreads = threads.some((thread) => thread.archivedAt === null);
 
   return (
     <AndroidHomeFabLayout disabled={selection.active} onStartNewTask={startNewTask}>
@@ -259,6 +263,7 @@ export function HomeRouteScreen() {
             });
           }}
           onSelectionChange={setSelection}
+          onHasSelectableThreadsChange={setHasSelectableThreads}
           onStartNewTask={startNewTask}
           pendingTasks={pendingTasks}
           projectGroupingMode={listOptions.projectGroupingMode}

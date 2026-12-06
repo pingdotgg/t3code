@@ -63,10 +63,7 @@ export function toggleThreadSelection(
   state: ThreadSelectionState,
   key: string,
 ): ThreadSelectionState {
-  if (!state.active) {
-    return enterThreadSelection(key);
-  }
-  if (state.phase === "deleting") return state;
+  if (!state.active || state.phase === "deleting") return state;
   const next = new Set(state.selectedKeys);
   if (next.has(key)) next.delete(key);
   else next.add(key);
@@ -88,10 +85,7 @@ export function toggleSelectAllThreads(
   state: ThreadSelectionState,
   visibleKeys: ReadonlyArray<string>,
 ): ThreadSelectionState {
-  if (!state.active) {
-    return { active: true, phase: "selecting", selectedKeys: new Set(visibleKeys) };
-  }
-  if (state.phase === "deleting") return state;
+  if (!state.active || state.phase === "deleting") return state;
   if (areAllVisibleThreadsSelected(state, visibleKeys)) {
     return { active: true, phase: "selecting", selectedKeys: new Set() };
   }

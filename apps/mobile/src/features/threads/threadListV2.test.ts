@@ -1148,6 +1148,8 @@ describe("thread list search filtering and multi-environment metadata", () => {
 describe("thread multi-select state and bulk action planning", () => {
   it("tracks enter, toggle, select-all, prune, remove, and exit transitions", () => {
     expect(IDLE_THREAD_SELECTION).toEqual({ active: false });
+    expect(toggleThreadSelection(IDLE_THREAD_SELECTION, "env:a")).toBe(IDLE_THREAD_SELECTION);
+    expect(toggleSelectAllThreads(IDLE_THREAD_SELECTION, ["env:a"])).toBe(IDLE_THREAD_SELECTION);
 
     const entered = enterThreadSelection("env:a");
     expect(entered.active).toBe(true);

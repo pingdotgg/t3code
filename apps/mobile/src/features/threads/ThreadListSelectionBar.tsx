@@ -154,7 +154,7 @@ export function useThreadListSelection(input: {
     );
   });
   const toggleSelection = useStableCallback((thread: EnvironmentThreadShell) => {
-    if (deleting) return;
+    if (!selectionMode || deleting) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     input.onSelectionChange((current) =>
       toggleThreadSelection(
@@ -164,7 +164,7 @@ export function useThreadListSelection(input: {
     );
   });
   const toggleSelectAll = useStableCallback(() => {
-    if (deleting) return;
+    if (!selectionMode || deleting) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     input.onSelectionChange((current) => toggleSelectAllThreads(current, visibleKeys));
   });

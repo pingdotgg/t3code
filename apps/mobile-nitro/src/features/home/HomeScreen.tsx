@@ -654,10 +654,15 @@ function ChatsContent() {
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
+  const [wasFocused, setWasFocused] = useState(focused);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
     setSettledVisibleCount(THREAD_LIST_SETTLED_INITIAL_COUNT);
     if (selection.active) setSelection(exitThreadSelection());
+  }
+  if (wasFocused !== focused) {
+    setWasFocused(focused);
+    if (!focused && selection.active) setSelection(exitThreadSelection());
   }
 
   const now = useThreadListNow(threads);
@@ -894,6 +899,11 @@ function ChatsContent() {
       operateScopes,
     ],
   );
+  const latestBulkStateRef = useRef({ selectionMode, deletingSelection, bulkPlan });
+  useLayoutEffect(() => {
+    latestBulkStateRef.current = { selectionMode, deletingSelection, bulkPlan };
+  }, [selectionMode, deletingSelection, bulkPlan]);
+
   const startMultiSelect = useCallback(
     (thread?: EnvironmentThreadShell) => {
       if (deletingSelection) return;
@@ -906,21 +916,19 @@ function ChatsContent() {
     },
     [deletingSelection],
   );
-  const toggleMultiSelect = useCallback(
-    (thread: EnvironmentThreadShell) => {
-      if (deletingSelection) return;
-      impactHaptic();
-      setSelection((current) =>
-        current.active && current.phase === "deleting"
-          ? current
-          : toggleThreadSelection(
-              pruneThreadSelection(current, visibleKeySet),
-              threadSelectionKey(thread),
-            ),
-      );
-    },
-    [deletingSelection, visibleKeySet],
-  );
+  const toggleMultiSelect = useCallback((thread: EnvironmentThreadShell) => {
+    const currentBulk = latestBulkStateRef.current;
+    if (!currentBulk.selectionMode || currentBulk.deletingSelection) return;
+    impactHaptic();
+    setSelection((current) =>
+      !current.active || current.phase === "deleting"
+        ? current
+        : toggleThreadSelection(
+            pruneThreadSelection(current, visibleKeySetRef.current),
+            threadSelectionKey(thread),
+          ),
+    );
+  }, []);
   const cancelSelection = useCallback(() => {
     if (deletingSelection) return;
     setSelection((current) =>
@@ -928,14 +936,15 @@ function ChatsContent() {
     );
   }, [deletingSelection]);
   const toggleSelectAll = useCallback(() => {
-    if (deletingSelection) return;
+    const currentBulk = latestBulkStateRef.current;
+    if (!currentBulk.selectionMode || currentBulk.deletingSelection) return;
     impactHaptic();
     setSelection((current) =>
-      current.active && current.phase === "deleting"
+      !current.active || current.phase === "deleting"
         ? current
         : toggleSelectAllThreads(current, visibleKeys),
     );
-  }, [deletingSelection, visibleKeys]);
+  }, [visibleKeys]);
 
   const hasVisibleThreads = visibleThreads.length > 0;
   const { rowChips, rowChipsKey } = useMemo(() => {
@@ -1341,11 +1350,13 @@ function ChatsContent() {
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
+    if (deletingSelection) return false;
     let index = threadJumpIndex(command);
     if (index < 0) return false;
     for (const entry of items) {
       if (entry.type !== "v2-thread") continue;
       if (index-- === 0) {
+        if (selectionMode) cancelSelection();
         rememberActiveThreadSearch();
         openAppLink({
           kind: "thread",
@@ -1399,11 +1410,21 @@ function ChatsContent() {
     cancelSelection();
     void Actions.unsettleThreads(bulkPlan.unsettle);
   };
-  const handleBulkSnooze = (snoozedUntil: string) => {
-    if (deletingSelection || bulkPlan.snooze.length === 0) return;
-    cancelSelection();
-    void Actions.snoozeThreads(bulkPlan.snooze, snoozedUntil);
-  };
+  const handleBulkSnooze = useCallback(
+    (snoozedUntil: string) => {
+      const current = latestBulkStateRef.current;
+      if (
+        !current.selectionMode ||
+        current.deletingSelection ||
+        current.bulkPlan.snooze.length === 0
+      ) {
+        return;
+      }
+      cancelSelection();
+      void Actions.snoozeThreads(current.bulkPlan.snooze, snoozedUntil);
+    },
+    [cancelSelection],
+  );
   const handleBulkUnsnooze = () => {
     if (deletingSelection || bulkPlan.unsnooze.length === 0) return;
     cancelSelection();

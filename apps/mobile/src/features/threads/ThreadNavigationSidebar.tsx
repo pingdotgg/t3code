@@ -298,12 +298,18 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
+  const listActive = tabActive && props.visible;
   const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
+  const [wasListActive, setWasListActive] = useState(listActive);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
     setSettledVisibleCount(THREAD_LIST_V2_SETTLED_INITIAL_COUNT);
     if (selection.active) setSelection(exitThreadSelection());
+  }
+  if (wasListActive !== listActive) {
+    setWasListActive(listActive);
+    if (!listActive && selection.active) setSelection(exitThreadSelection());
   }
   const showMoreSettled = () =>
     setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
@@ -393,7 +399,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       selection,
       onSelectionChange: setSelection,
       visibleThreads,
-      active: props.visible,
+      active: listActive,
       now,
       listEnvironments,
       rowPermissionsByEnvironmentId,

@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   /** Rows a replay keeps held after the latest rows show. */
   heldReplay: false,
   failedAction: null as string | null,
+  failedMessage: "Server rejected action",
   titleOutcome: null as ThreadTitleRegenerationOutcome | null,
   archivedRefreshes: [] as string[],
   onArchivedRefresh: undefined as (() => void) | undefined,
@@ -181,12 +182,13 @@ vi.mock("../../state/threads", () => ({
           input: { threadId: string; orderKey?: string };
         }) => {
           state.requests.push({ action, ...request });
+          await state.heldActions.get(`${action}:${request.input.threadId}`);
           await state.heldActions.get(action);
           if (!state.scopes.get(request.environmentId)?.has(AuthOrchestrationOperateScope)) {
             return AsyncResult.failure(Cause.fail(new Error("Thread operation denied")));
           }
           if (action === state.failedAction)
-            return AsyncResult.failure(Cause.fail(new Error("Server rejected action")));
+            return AsyncResult.failure(Cause.fail(new Error(state.failedMessage)));
           state.afterRequest?.();
           return AsyncResult.success(
             action === "regenerateTitle"
@@ -234,6 +236,7 @@ const mutationCases = [
 beforeEach(() => {
   state.connectedEnvironmentIds = [primaryEnvironmentId, otherEnvironmentId];
   state.failedAction = null;
+  state.failedMessage = "Server rejected action";
   state.titleOutcome = null;
   state.archivedRefreshes = [];
   state.onArchivedRefresh = undefined;
@@ -562,38 +565,81 @@ describe("bulk thread actions", () => {
   it("confirms bulk delete, rechecks permissions, clears drafts, and reports deleted keys", async () => {
     const actions = useThreadListActions();
     const first = makeThread({ id: ThreadId.make("d-1"), title: "One" });
-    const second = makeThread({ id: ThreadId.make("d-2"), title: "Two" });
+    const second = makeThread({
+      id: ThreadId.make("d-2"),
+      environmentId: otherEnvironmentId,
+      title: "Two",
+    });
     const draft = { text: "unsent", attachments: [] };
     appAtomRegistry.set(composerDraftsAtom, {
       "primary:d-1": draft,
-      "primary:d-2": draft,
+      "other:d-2": draft,
       "primary:keep": draft,
     });
 
-    let resolveDeleted: ((keys: ReadonlySet<string>) => void) | undefined;
-    const deleted = new Promise<ReadonlySet<string>>((resolve) => {
-      resolveDeleted = resolve;
+    // Grant both environments when the dialog opens, then revoke one before confirming once.
+    state.scopes.get(otherEnvironmentId)!.add(AuthOrchestrationOperateScope);
+    let resolvePartialSettled: ((keys: ReadonlySet<string>) => void) | undefined;
+    const partialSettled = new Promise<ReadonlySet<string>>((resolve) => {
+      resolvePartialSettled = resolve;
     });
-    actions.confirmDeleteThreads([first, second], (keys) => resolveDeleted?.(keys));
-    const confirm = state.dialogs.at(-1)?.onConfirm;
-    expect(confirm).toBeTypeOf("function");
+    let partialDeleted: ReadonlySet<string> | undefined;
+    actions.confirmDeleteThreads(
+      [first, second],
+      (keys) => {
+        partialDeleted = keys;
+      },
+      (keys) => resolvePartialSettled?.(keys),
+    );
+    const firstDialog = state.dialogs.at(-1);
+    expect(firstDialog?.onConfirm).toBeTypeOf("function");
 
+    state.scopes.get(otherEnvironmentId)!.clear();
+    firstDialog!.onConfirm();
+    const firstDeletedKeys = await partialSettled;
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "delete:d-1",
+    ]);
+    expect([...firstDeletedKeys]).toEqual(["primary:d-1"]);
+    expect([...(partialDeleted ?? [])]).toEqual(["primary:d-1"]);
+    expect(Object.keys(appAtomRegistry.get(composerDraftsAtom)).toSorted()).toEqual([
+      "other:d-2",
+      "primary:keep",
+    ]);
+
+    // All-denied confirmation releases the guard so a fresh confirmation dialog can retry.
+    state.requests = [];
+    const retryTarget = makeThread({ id: ThreadId.make("d-3"), title: "Three" });
+    appAtomRegistry.set(composerDraftsAtom, {
+      "primary:d-3": draft,
+      "primary:keep": draft,
+    });
+    let resolveDeniedSettled: ((keys: ReadonlySet<string>) => void) | undefined;
+    const deniedSettled = new Promise<ReadonlySet<string>>((resolve) => {
+      resolveDeniedSettled = resolve;
+    });
+    actions.confirmDeleteThreads([retryTarget], undefined, (keys) => resolveDeniedSettled?.(keys));
+    const deniedDialog = state.dialogs.at(-1);
     state.scopes.get(primaryEnvironmentId)!.clear();
-    confirm!();
-    await Promise.resolve();
+    deniedDialog!.onConfirm();
+    expect([...(await deniedSettled)]).toEqual([]);
     expect(state.requests).toEqual([]);
 
     state.scopes.get(primaryEnvironmentId)!.add(AuthOrchestrationOperateScope);
-    confirm!();
-    const deletedKeys = await deleted;
-    expect(
-      state.requests
-        .filter(({ action }) => action === "delete")
-        .map(({ input }) => input.threadId)
-        .toSorted(),
-    ).toEqual(["d-1", "d-2"]);
+    let resolveRetrySettled: ((keys: ReadonlySet<string>) => void) | undefined;
+    const retrySettled = new Promise<ReadonlySet<string>>((resolve) => {
+      resolveRetrySettled = resolve;
+    });
+    actions.confirmDeleteThreads([retryTarget], undefined, (keys) => resolveRetrySettled?.(keys));
+    const retryDialog = state.dialogs.at(-1);
+    expect(retryDialog).not.toBe(deniedDialog);
+    retryDialog!.onConfirm();
+    const retryDeletedKeys = await retrySettled;
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "delete:d-3",
+    ]);
+    expect([...retryDeletedKeys]).toEqual(["primary:d-3"]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:keep"]);
-    expect([...deletedKeys].toSorted()).toEqual(["primary:d-1", "primary:d-2"]);
   });
 
   it("restores prior unexpired snooze timestamps when undoing bulk snooze", async () => {
@@ -609,6 +655,7 @@ describe("bulk thread actions", () => {
     state.requests = [];
     await readThreadUndoNotice()!.undo();
 
+    expect(state.requests).toHaveLength(2);
     expect(state.requests).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -621,6 +668,125 @@ describe("bulk thread actions", () => {
         }),
       ]),
     );
+  });
+
+  it("falls back to unsnooze when restoring a prior snooze fails as no longer in the future", async () => {
+    const actions = useThreadListActions();
+    const priorSnooze = "2099-01-01T08:00:00.000Z";
+    const resnoozed = makeThread({
+      id: ThreadId.make("expiring-snooze"),
+      snoozedUntil: priorSnooze,
+    });
+
+    expect(await actions.snoozeThreads([resnoozed], "2099-01-02T09:00:00.000Z")).toBe(1);
+    state.requests = [];
+    state.failedAction = "snooze";
+    state.failedMessage = `Thread ${resnoozed.id} snooze wake time ${priorSnooze} is not in the future.`;
+    await readThreadUndoNotice()!.undo();
+
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "snooze:expiring-snooze",
+      "unsnooze:expiring-snooze",
+    ]);
+    expect(state.alerts).toEqual([]);
+  });
+
+  it("skips already-unpinned live rows in unpinThreads and already-settled rows from bulk settle undo", async () => {
+    const actions = useThreadListActions();
+    const stalePinned = makeThread({
+      id: ThreadId.make("already-unpinned"),
+      pinnedAt: "2026-09-02T00:00:00.000Z",
+      pinOrderKey: "a",
+    });
+    const stillPinned = makeThread({
+      id: ThreadId.make("still-pinned"),
+      pinnedAt: "2026-09-02T00:00:00.000Z",
+      pinOrderKey: "b",
+    });
+    state.shells = [{ ...stalePinned, pinnedAt: null, pinOrderKey: null }, stillPinned];
+
+    expect(await actions.unpinThreads([stalePinned, stillPinned])).toBe(1);
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "unpin:still-pinned",
+    ]);
+    state.requests = [];
+    await readThreadUndoNotice()!.undo();
+    expect(state.requests).toEqual([
+      expect.objectContaining({
+        action: "pin",
+        input: { threadId: "still-pinned", orderKey: "b" },
+      }),
+    ]);
+
+    state.requests = [];
+    const unsettled = makeThread({ id: ThreadId.make("u-1") });
+    const alreadySettled = makeThread({
+      id: ThreadId.make("s-1"),
+      settledOverride: "settled",
+      settledAt: "2026-09-02T00:00:00.000Z",
+    });
+    state.shells = [unsettled, alreadySettled];
+    expect(await actions.settleThreads([unsettled, alreadySettled])).toBe(2);
+    state.requests = [];
+    await readThreadUndoNotice()!.undo();
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "unsettle:u-1",
+    ]);
+  });
+
+  it("preserves newer undo notices when an older batch finishes late and retires conflicting unpin claims on snooze", async () => {
+    const actions = useThreadListActions();
+    const threadA = makeThread({
+      id: ThreadId.make("race-a"),
+      pinnedAt: "2026-09-02T00:00:00.000Z",
+      pinOrderKey: "a",
+    });
+    const threadB = makeThread({
+      id: ThreadId.make("race-b"),
+      pinnedAt: "2026-09-02T00:00:00.000Z",
+      pinOrderKey: "b",
+    });
+    const threadC = makeThread({ id: ThreadId.make("race-c") });
+
+    // 1. Slow older unpin batch must not replace a newer snooze notice.
+    let releaseSlowUnpin: (() => void) | undefined;
+    state.heldActions.set(
+      "unpin:race-b",
+      new Promise<void>((resolve) => {
+        releaseSlowUnpin = resolve;
+      }),
+    );
+    const slowUnpin = actions.unpinThreads([threadA, threadB]);
+    expect(await actions.snoozeThread(threadC, "2099-01-01T09:00:00.000Z")).toBe(true);
+    expect(readThreadUndoNotice()?.action).toBe("Snoozed");
+
+    releaseSlowUnpin!();
+    expect(await slowUnpin).toBe(2);
+    expect(readThreadUndoNotice()?.action).toBe("Snoozed");
+    dismissThreadUndoNotice();
+    state.heldActions.clear();
+
+    // 2. Bulk snooze on A + C (with C still pending) retires A's Unpin claim while keeping B undoable.
+    expect(await actions.unpinThreads([threadA, threadB])).toBe(2);
+    const unpinNotice = readThreadUndoNotice();
+    expect(unpinNotice).toMatchObject({ action: "Unpinned", count: 2 });
+
+    let releaseSlowSnooze: (() => void) | undefined;
+    state.heldActions.set(
+      "snooze:race-c",
+      new Promise<void>((resolve) => {
+        releaseSlowSnooze = resolve;
+      }),
+    );
+    const pendingSnooze = actions.snoozeThreads([threadA, threadC], "2099-01-01T09:00:00.000Z");
+    state.requests = [];
+    await unpinNotice!.undo();
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "pin:race-b",
+    ]);
+
+    releaseSlowSnooze!();
+    expect(await pendingSnooze).toBe(2);
   });
 
   it("checks permissions and reports failures in markThreadsUnread", async () => {

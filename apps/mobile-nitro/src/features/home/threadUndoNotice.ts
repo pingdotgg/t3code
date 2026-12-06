@@ -12,6 +12,7 @@ export interface ThreadUndoClaim {
 type UndoNotice = {
   readonly action: "Settled" | "Snoozed" | "Unpinned";
   readonly count?: number;
+  readonly sequence?: number;
   readonly claim: ThreadUndoClaim;
   readonly undo: () => Promise<void>;
 };
@@ -58,6 +59,7 @@ function noticeMessage(action: UndoNotice["action"], count: number): string {
 }
 
 let notice: UndoNotice | null = null;
+let latestPublishedSequence = 0;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 function dismiss() {
@@ -76,7 +78,12 @@ ThreadUndo.subscribe(() => {
 
 /** apps/mobile's undo notice: a toast for five seconds, until a newer action replaces it. */
 export function showThreadUndoNotice(options: UndoNotice) {
-  if (!options.claim.isCurrent()) return;
+  const sequence = options.sequence ?? ThreadUndo.nextSequence();
+  if (!options.claim.isCurrent() || sequence < latestPublishedSequence) {
+    options.claim.finish();
+    return;
+  }
+  latestPublishedSequence = sequence;
   dismiss();
   notice = options;
   showToast({
