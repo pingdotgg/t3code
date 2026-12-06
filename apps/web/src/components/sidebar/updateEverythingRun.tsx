@@ -7,6 +7,7 @@ import {
   serverUpdateStateAtom,
 } from "@t3tools/client-runtime/state/server";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -75,9 +76,12 @@ export function settleUpdateRunMachine(
   );
 }
 
+// A version check alone accepts Nightly for a Stable target with the same version core.
 function runsVersion(config: ServerConfig | null, targetVersion: string): boolean {
   return (
     config !== null &&
+    desktopUpdateChannelOf(config.environment.serverVersion) ===
+      desktopUpdateChannelOf(targetVersion) &&
     resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
   );
 }
