@@ -239,6 +239,7 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
+import { hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
@@ -3151,7 +3152,7 @@ export default function ChatView(props: ChatViewProps) {
         if (event.isComposing || event.keyCode === 229) return false;
         // Frozen dictation blurs the composer to the page; keep Ctrl+Enter free for dictation submit on non-Mac.
         if (
-          composerRef.current?.isVoiceInputActive() &&
+          (composerRef.current?.isVoiceInputActive() || hasPresentedActiveVoiceInput()) &&
           event.key === "Enter" &&
           event.ctrlKey &&
           !event.metaKey &&
@@ -3506,7 +3507,12 @@ export default function ChatView(props: ChatViewProps) {
     context: { terminalFocus: false },
   });
   const steerShortcut =
-    (steerShortcuts[0]?.key === "enter" && steerShortcuts[0].modKey && steerShortcuts[0].shiftKey
+    (steerShortcuts[0]?.key === "enter" &&
+    steerShortcuts[0].modKey &&
+    steerShortcuts[0].shiftKey &&
+    !steerShortcuts[0].altKey &&
+    !steerShortcuts[0].ctrlKey &&
+    !steerShortcuts[0].metaKey
       ? steerShortcuts.find(
           (shortcut) =>
             shortcut.key === "enter" &&
