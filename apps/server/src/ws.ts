@@ -1776,36 +1776,12 @@ export const layerWsRpc = (
           listed.sessions,
           (session) => {
             const idInput = {
-              driver: instance.driverKind,
               instanceId: input.instanceId,
               sessionId: session.sessionId,
             };
-            return acpRegistrySessions.findOwner(idInput).pipe(
-              Effect.flatMap((owner) => {
-                const threadId = owner ?? AcpRegistrySessions.importedThreadId(idInput);
-                return threadManagement.getThreadShell(threadId).pipe(
-                  Effect.map((thread) => ({
-                    ...session,
-                    importedThreadId: thread === null ? null : threadId,
-                    ...(thread !== null &&
-                    AgentSessionImporter.isNativeHistoryPending({
-                      historyOrigin: thread.historyOrigin,
-                      hasRun: thread.latestRunId !== null,
-                    })
-                      ? { nativeHistoryPending: true }
-                      : {}),
-                  })),
-                  Effect.mapError(
-                    (cause) =>
-                      new AcpRegistryOperationError({
-                        reason: "session_import_failed",
-                        message: "Could not inspect existing imported ACP sessions.",
-                        cause,
-                      }),
-                  ),
-                );
-              }),
-            );
+            return acpRegistrySessions
+              .getOwnership(idInput, instance.driverKind)
+              .pipe(Effect.map((ownership) => ({ ...session, ...ownership })));
           },
           { concurrency: 16 },
         );
@@ -2660,6 +2636,8 @@ export const layerWsRpc = (
             "provider.instance_id": input.instanceId,
             "project.id": input.projectId,
           }).pipe(Effect.andThen(listAcpRegistrySessions(input))),
+        [WS_METHODS.serverGetAcpRegistrySessionOwner]: (input) =>
+          acpRegistrySessions.getOwnership(input),
         [WS_METHODS.serverImportAcpRegistrySession]: (input) =>
           Effect.annotateCurrentSpan({
             "provider.instance_id": input.instanceId,

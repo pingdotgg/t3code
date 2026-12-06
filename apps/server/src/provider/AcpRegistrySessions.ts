@@ -4,6 +4,8 @@ import {
   ThreadId,
   type AcpRegistryImportSessionInput,
   type AcpRegistryImportSessionResult,
+  type AcpRegistrySessionOwnerInput,
+  type AcpRegistrySessionOwnership,
   type Project,
   type ProjectId,
   type ProviderDriverKind,
@@ -27,11 +29,13 @@ import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
-export const importedThreadId = (input: {
+interface NativeSessionKey {
   readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
   readonly sessionId: string;
-}) =>
+}
+
+export const importedThreadId = (input: NativeSessionKey) =>
   IdAllocator.deriveThreadFromProviderThread({
     driver: input.driver,
     providerInstanceId: input.instanceId,
@@ -49,11 +53,13 @@ export class AcpRegistrySessions extends Context.Service<
       },
       AcpRegistryOperationError
     >;
-    readonly findOwner: (input: {
-      readonly driver: ProviderDriverKind;
-      readonly instanceId: ProviderInstanceId;
-      readonly sessionId: string;
-    }) => Effect.Effect<ThreadId | null, AcpRegistryOperationError>;
+    readonly findOwner: (
+      input: NativeSessionKey,
+    ) => Effect.Effect<ThreadId | null, AcpRegistryOperationError>;
+    readonly getOwnership: (
+      input: AcpRegistrySessionOwnerInput,
+      driver?: ProviderDriverKind,
+    ) => Effect.Effect<AcpRegistrySessionOwnership, AcpRegistryOperationError>;
     /**
      * Binds a native ACP session to a T3 thread and copies its history in. Importing a
      * session whose thread still lacks its history repairs that thread instead.
@@ -76,11 +82,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const sql = yield* SqlClient.SqlClient;
 
-  const findOwner = Effect.fn("AcpRegistrySessions.findOwner")(function* (input: {
-    readonly driver: ProviderDriverKind;
-    readonly instanceId: ProviderInstanceId;
-    readonly sessionId: string;
-  }) {
+  const findOwner = Effect.fn("AcpRegistrySessions.findOwner")(function* (input: NativeSessionKey) {
     const rows = yield* sql<{ readonly thread_id: string }>`
       SELECT provider.thread_id
       FROM orchestration_v2_projection_provider_threads AS provider
@@ -102,6 +104,33 @@ const make = Effect.gen(function* () {
       ),
     );
     return rows[0] ? ThreadId.make(rows[0].thread_id) : null;
+  });
+
+  const getOwnership = Effect.fn("AcpRegistrySessions.getOwnership")(function* (
+    input: AcpRegistrySessionOwnerInput,
+    driver?: ProviderDriverKind,
+  ) {
+    const key = {
+      ...input,
+      driver: driver ?? (yield* sessionManager(input.instanceId)).instance.driverKind,
+    };
+    const threadId = (yield* findOwner(key)) ?? importedThreadId(key);
+    const thread = yield* threadManagement.getThreadShell(threadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryOperationError({
+            reason: "session_import_failed",
+            message: "Could not inspect existing imported ACP sessions.",
+            cause,
+          }),
+      ),
+    );
+    if (thread === null) return { importedThreadId: null };
+    const pending = AgentSessionImporter.isNativeHistoryPending({
+      historyOrigin: thread.historyOrigin,
+      hasRun: thread.latestRunId !== null,
+    });
+    return { importedThreadId: threadId, ...(pending ? { nativeHistoryPending: true } : {}) };
   });
 
   const project = Effect.fn("AcpRegistrySessions.project")(function* (projectId: ProjectId) {
@@ -270,7 +299,13 @@ const make = Effect.gen(function* () {
     return { threadId: launchedThreadId, imported: true } as const;
   }, coordinator.withSessionMutation);
 
-  return AcpRegistrySessions.of({ project, sessionManager, findOwner, importSession });
+  return AcpRegistrySessions.of({
+    project,
+    sessionManager,
+    findOwner,
+    getOwnership,
+    importSession,
+  });
 });
 
 export const layer = Layer.effect(AcpRegistrySessions, make);

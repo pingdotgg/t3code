@@ -87,6 +87,8 @@ import {
   AcpRegistryImportSessionResult,
   AcpRegistryListSessionsInput,
   AcpRegistryListSessionsResult,
+  AcpRegistrySessionOwnerInput,
+  AcpRegistrySessionOwnership,
   AcpRegistryListProvidersInput,
   AcpRegistryListProvidersResult,
   AcpRegistryLogoutInput,
@@ -658,6 +660,7 @@ export const WS_METHODS = {
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
   serverAcceptAcpRegistryUrlAuth: "server.acceptAcpRegistryUrlAuth",
   serverListAcpRegistrySessions: "server.listAcpRegistrySessions",
+  serverGetAcpRegistrySessionOwner: "server.getAcpRegistrySessionOwner",
   serverImportAcpRegistrySession: "server.importAcpRegistrySession",
   serverDeleteAcpRegistrySession: "server.deleteAcpRegistrySession",
   serverListAcpRegistryProviders: "server.listAcpRegistryProviders",
@@ -1204,6 +1207,15 @@ const WsServerImportAcpRegistrySessionRpc = Rpc.make(WS_METHODS.serverImportAcpR
   success: AcpRegistryImportSessionResult,
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
 });
+
+const WsServerGetAcpRegistrySessionOwnerRpc = Rpc.make(
+  WS_METHODS.serverGetAcpRegistrySessionOwner,
+  {
+    payload: AcpRegistrySessionOwnerInput,
+    success: AcpRegistrySessionOwnership,
+    error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsServerDeleteAcpRegistrySessionRpc = Rpc.make(WS_METHODS.serverDeleteAcpRegistrySession, {
   payload: AcpRegistryDeleteSessionInput,
@@ -2735,6 +2747,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUninstallAcpRegistryManagedBinaryRpc,
   WsServerAcceptAcpRegistryUrlAuthRpc,
   WsServerListAcpRegistrySessionsRpc,
+  WsServerGetAcpRegistrySessionOwnerRpc,
   WsServerImportAcpRegistrySessionRpc,
   WsServerDeleteAcpRegistrySessionRpc,
   WsServerListAcpRegistryProvidersRpc,

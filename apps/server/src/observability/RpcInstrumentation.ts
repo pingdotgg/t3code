@@ -95,6 +95,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: "server",
   [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: "server",
   [WS_METHODS.serverListAcpRegistrySessions]: "server",
+  [WS_METHODS.serverGetAcpRegistrySessionOwner]: "server",
   [WS_METHODS.serverImportAcpRegistrySession]: "server",
   [WS_METHODS.serverDeleteAcpRegistrySession]: "server",
   [WS_METHODS.serverListAcpRegistryProviders]: "server",

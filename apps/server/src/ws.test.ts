@@ -2445,6 +2445,7 @@ const acpThreadId = (sessionId: string) =>
   });
 const acpSessionTags = [
   WS_METHODS.serverListAcpRegistrySessions,
+  WS_METHODS.serverGetAcpRegistrySessionOwner,
   WS_METHODS.serverImportAcpRegistrySession,
   WS_METHODS.serverDeleteAcpRegistrySession,
   WS_METHODS.serverPrepareAcpRegistryAgent,
@@ -2706,6 +2707,15 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
         ["cross-project", crossProject, true],
       ],
     );
+
+    for (const session of listed.sessions) {
+      const current = yield* client[WS_METHODS.serverGetAcpRegistrySessionOwner]({
+        instanceId: acpInstanceId,
+        sessionId: session.sessionId,
+      });
+      assert.strictEqual(current.importedThreadId, session.importedThreadId);
+      assert.strictEqual(current.nativeHistoryPending, session.nativeHistoryPending);
+    }
 
     const imported = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
       instanceId: acpInstanceId,

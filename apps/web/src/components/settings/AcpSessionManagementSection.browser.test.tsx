@@ -17,6 +17,7 @@ import { act, render } from "../../../test/render";
 const commands = vi.hoisted(() => ({
   list: vi.fn(),
   import: vi.fn(),
+  getOwner: vi.fn(),
   delete: vi.fn(),
   listProviders: vi.fn(),
   setProvider: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => {
   const byAtom = new Map<unknown, unknown>([
     [serverEnvironment.listAcpRegistrySessions, commands.list],
     [serverEnvironment.importAcpRegistrySession, commands.import],
+    [serverEnvironment.getAcpRegistrySessionOwner, commands.getOwner],
     [serverEnvironment.deleteAcpRegistrySession, commands.delete],
     [serverEnvironment.listAcpRegistryProviders, commands.listProviders],
     [serverEnvironment.setAcpRegistryProvider, commands.setProvider],
@@ -118,6 +120,7 @@ async function renderSection(options: { canList?: boolean; projects?: Projects }
 }
 
 function setup() {
+  commands.getOwner.mockReset();
   grants.scopes = new Set(["orchestration:read", "orchestration:operate", "providers:manage"]);
   commands.list.mockReset().mockResolvedValue({
     _tag: "Success",
@@ -182,12 +185,16 @@ it.each([null, ThreadId.make("previous-owner")])(
   },
 );
 
-it("opens a listed owner with read access without importing", async () => {
+it("opens the replacement owner with read access without importing", async () => {
   setup();
   grants.scopes = new Set(["orchestration:read"]);
   commands.list.mockResolvedValueOnce({
     _tag: "Success",
-    value: { sessions: [{ ...session, importedThreadId: ThreadId.make("local-owner") }] },
+    value: { sessions: [{ ...session, importedThreadId: ThreadId.make("previous-owner") }] },
+  });
+  commands.getOwner.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { importedThreadId: ThreadId.make("local-owner") },
   });
   await using screen = await renderSection();
   await screen.click("List sessions");

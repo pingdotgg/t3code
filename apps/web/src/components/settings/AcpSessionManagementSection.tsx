@@ -9,10 +9,12 @@ import { useEnvironmentScope, readEnvironmentScope } from "~/state/session";
 import type {
   AcpRegistryConfigurableProvider,
   AcpRegistrySession,
+  AcpRegistrySessionOwnership,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -41,8 +43,6 @@ interface AcpSessionProject {
 }
 
 const isAcpRegistryOperationError = Schema.is(AcpRegistryOperationError);
-
-type SessionOwnership = Pick<AcpRegistrySession, "importedThreadId" | "nativeHistoryPending">;
 
 function needsImport(session: AcpRegistrySession) {
   return session.importedThreadId === null || session.nativeHistoryPending === true;
@@ -129,7 +129,7 @@ function InstanceSessionManagement(
   const { projectId } = props;
   const projectGeneration = useRef(0);
   const deletionsDuringList = useRef<Set<string> | null>(null);
-  const ownershipDuringList = useRef<Map<string, SessionOwnership> | null>(null);
+  const ownershipDuringList = useRef<Map<string, AcpRegistrySessionOwnership> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
   useLayoutEffect(() => {
     return () => {
@@ -170,6 +170,9 @@ function InstanceSessionManagement(
   const importSession = useAtomCommand(serverEnvironment.importAcpRegistrySession, {
     reportFailure: false,
   });
+  const getSessionOwner = useAtomCommand(serverEnvironment.getAcpRegistrySessionOwner, {
+    reportFailure: false,
+  });
   const deleteSession = useAtomCommand(serverEnvironment.deleteAcpRegistrySession, {
     reportFailure: false,
   });
@@ -205,7 +208,7 @@ function InstanceSessionManagement(
     if (projectId === null || loading) return;
     const deletedSessionIds = new Set<string>();
     deletionsDuringList.current = deletedSessionIds;
-    const ownershipUpdates = new Map<string, SessionOwnership>();
+    const ownershipUpdates = new Map<string, AcpRegistrySessionOwnership>();
     ownershipDuringList.current = ownershipUpdates;
     setLoading(true);
     const result = await listSessions({
@@ -237,7 +240,7 @@ function InstanceSessionManagement(
     reportFailure(gt`Could not list ACP sessions`, result);
   };
 
-  const recordOwnership = (sessionId: string, ownership: SessionOwnership) => {
+  const recordOwnership = (sessionId: string, ownership: AcpRegistrySessionOwnership) => {
     ownershipDuringList.current?.set(sessionId, ownership);
     setSessions((current) =>
       current.map((candidate) =>
@@ -246,19 +249,37 @@ function InstanceSessionManagement(
     );
   };
 
+  const openThread = (threadId: ThreadId) =>
+    navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: props.environmentId, threadId },
+    });
+
   const openNativeSession = async (session: AcpRegistrySession) => {
     const generation = projectGeneration.current;
     if (projectId === null || importingSessionId !== null) return;
     if (!canImport || !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)) {
       if (
-        session.importedThreadId !== null &&
-        !needsImport(session) &&
-        readEnvironmentScope(props.environmentId, AuthOrchestrationReadScope)
-      ) {
-        await navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId: props.environmentId, threadId: session.importedThreadId },
-        });
+        needsImport(session) ||
+        !readEnvironmentScope(props.environmentId, AuthOrchestrationReadScope)
+      )
+        return;
+      setImportingSessionId(session.sessionId);
+      const owner = await getSessionOwner({
+        environmentId: props.environmentId,
+        input: { instanceId: props.instanceId, sessionId: session.sessionId },
+      });
+      if (generation !== projectGeneration.current) return;
+      setImportingSessionId(null);
+      if (owner._tag !== "Success") {
+        reportFailure(m(msg("Could not open a thread")), owner);
+        return;
+      }
+      recordOwnership(session.sessionId, owner.value);
+      if (owner.value.importedThreadId === null || owner.value.nativeHistoryPending) {
+        toastManager.add({ type: "error", title: m(msg("Could not open a thread")) });
+      } else {
+        await openThread(owner.value.importedThreadId);
       }
       return;
     }
@@ -284,10 +305,7 @@ function InstanceSessionManagement(
         type: "success",
         title: result.value.imported ? gt`ACP session imported` : gt`ACP session already imported`,
       });
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: props.environmentId, threadId: result.value.threadId },
-      });
+      await openThread(result.value.threadId);
       return;
     }
     const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;

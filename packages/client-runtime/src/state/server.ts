@@ -2093,6 +2093,15 @@ export function createServerEnvironmentAtoms<R, E>(
           `${environmentId}:${input.instanceId}:${input.projectId}:${input.cursor ?? "first"}`,
       },
     }),
+    getAcpRegistrySessionOwner: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:acp-registry:get-session-owner",
+      tag: WS_METHODS.serverGetAcpRegistrySessionOwner,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.sessionId]),
+      },
+    }),
     importAcpRegistrySession: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:import-session",
       tag: WS_METHODS.serverImportAcpRegistrySession,

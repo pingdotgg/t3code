@@ -161,6 +161,16 @@ export const AcpRegistrySession = Schema.Struct({
 });
 export type AcpRegistrySession = typeof AcpRegistrySession.Type;
 
+export const AcpRegistrySessionOwnerInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  sessionId: AcpRegistrySessionId,
+});
+export type AcpRegistrySessionOwnerInput = typeof AcpRegistrySessionOwnerInput.Type;
+export const AcpRegistrySessionOwnership = AcpRegistrySession.mapFields(
+  ({ importedThreadId, nativeHistoryPending }) => ({ importedThreadId, nativeHistoryPending }),
+);
+export type AcpRegistrySessionOwnership = typeof AcpRegistrySessionOwnership.Type;
+
 // ACP cursors are opaque; agents may encode the pages they already returned in them.
 export const ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH = 65_536;
 export const ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH = 2_048;
