@@ -48,7 +48,7 @@ const PAINT_NUDGE_FIRST_MS = 250;
 const PAINT_NUDGE_LONGEST_MS = 2_000;
 /** Electron's capture has no deadline and a cold guest can stall one, so a second may follow. */
 const PAINT_NUDGE_IN_FLIGHT = 2;
-/** Well inside the server's 10 s DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
+/** Well inside the server's DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
 const FIRST_PAGE_TIMEOUT = "5 seconds";
 const DOWNLOAD_COPY_TIMEOUT = "30 seconds";
 const ERR_ABORTED = -3;
