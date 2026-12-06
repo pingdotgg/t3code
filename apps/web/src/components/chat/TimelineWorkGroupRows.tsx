@@ -19,7 +19,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import { threadEnvironment } from "../../state/threads";
-import { mcpSignInGroupFocusProps, mcpSignInNoticeKey } from "./McpSignInAction";
+import { mcpSignInGroupAttribute, mcpSignInNoticeKey } from "./McpSignInAction";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
@@ -764,7 +764,7 @@ export function McpSignInGroupTimelineRow({
   const allSignedIn = awaitingServers.length === 0;
   return (
     <WorkLogButton
-      {...mcpSignInGroupFocusProps(
+      {...mcpSignInGroupAttribute(
         notices.map((notice) =>
           mcpSignInNoticeKey({ environmentId: ctx.activeThreadEnvironmentId, ...notice }),
         ),

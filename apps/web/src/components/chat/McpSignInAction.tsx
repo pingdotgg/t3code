@@ -46,36 +46,9 @@ export function mcpSignInNoticeKey(target: {
   return JSON.stringify([target.environmentId, target.threadId, target.server, target.noticeAt]);
 }
 
-// A notice that held focus when a regroup removed it, until the row replacing it takes focus.
-let removedFocusedSignInKey: string | null = null;
-
-/** Marks a summary row standing in for these notices, so focus on one of them moves to it. */
-export function mcpSignInGroupFocusProps(keys: ReadonlyArray<string>) {
-  return {
-    "data-mcp-sign-in-group": JSON.stringify(keys),
-    ref: (element: HTMLElement | null) => {
-      if (
-        element !== null &&
-        removedFocusedSignInKey !== null &&
-        keys.includes(removedFocusedSignInKey) &&
-        (document.activeElement === null || document.activeElement === document.body)
-      ) {
-        removedFocusedSignInKey = null;
-        element.focus();
-      }
-    },
-  };
-}
-
-/** For the notice row: refs detach before React removes the node, so it can still see focus. */
-export function mcpSignInNoticeFocusRef(key: string) {
-  return (element: HTMLElement | null) => () => {
-    if (element === null || !element.contains(document.activeElement)) return;
-    removedFocusedSignInKey = key;
-    queueMicrotask(() => {
-      if (removedFocusedSignInKey === key) removedFocusedSignInKey = null;
-    });
-  };
+/** Marks a summary row standing in for these notices, so a closing dialog can return focus to it. */
+export function mcpSignInGroupAttribute(keys: ReadonlyArray<string>) {
+  return { "data-mcp-sign-in-group": JSON.stringify(keys) };
 }
 
 // The trigger may be gone by the time the dialog closes: a later notice can regroup its row.
