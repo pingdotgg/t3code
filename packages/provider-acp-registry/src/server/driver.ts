@@ -686,9 +686,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const verifySessionRead = Effect.fn("AcpRegistryDriver.verifySessionRead")(function* (
       id: string,
       directory?: string,
+      trackDiscovery = true,
     ) {
       const cwd = confirmedAuthentication.sessionDirectory(id, directory) ?? host.paths.cwd;
-      const record = yield* confirmedAuthentication.beginVerification(id, cwd);
+      const record = yield* confirmedAuthentication.beginVerification(id, cwd, trackDiscovery);
       return yield* makeAcpRegistryManagementRuntime({
         ...identity,
         settings: effectiveConfig,
@@ -872,7 +873,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         (session) => !recovering.has(session.nativeId),
       );
       for (const session of viewed.slice(1)) {
-        yield* verifySessionRead(session.nativeId, session.cwd).pipe(Effect.ignore);
+        yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(Effect.ignore);
         if (
           confirmedAuthentication.isSessionAccessDenied(session.nativeId) &&
           Option.isSome(runtimeCoordinator)
@@ -920,16 +921,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const modelsFromSelectRef = yield* Ref.make(false);
       const existingSessionId =
         viewed[0]?.nativeId ?? (yield* confirmedAuthentication.recoveredSession);
+      const cwd =
+        viewed[0]?.cwd ??
+        (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
+        host.paths.cwd;
       const recordProbeRead = existingSessionId
-        ? yield* confirmedAuthentication.beginVerification(existingSessionId)
+        ? yield* confirmedAuthentication.beginVerification(existingSessionId, cwd)
         : undefined;
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
-          cwd:
-            viewed[0]?.cwd ??
-            (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
-            host.paths.cwd,
+          cwd,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
