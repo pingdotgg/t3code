@@ -1,4 +1,6 @@
 import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -92,6 +94,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { htmlRenderAnswerWithdrawn } from "@t3tools/shared/htmlRender";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -7708,6 +7711,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // An html_render page takes one answer, from whichever client sends first; this runs under the
+  // thread's dispatch lock. Cancelling a queued answer, or rolling it back, reopens the page.
+  const refuseRepeatedHtmlRenderResult = Effect.fn("Orchestrator.refuseRepeatedHtmlRenderResult")(
+    function* (
+      input: {
+        readonly commandId: CommandId;
+        readonly commandType: OrchestrationV2Command["type"];
+        readonly threadId: ThreadId;
+        readonly excludeMessageId?: MessageId | undefined;
+        readonly createdBy: string;
+        readonly context: OrchestrationMessageContext | undefined;
+      },
+      loadedProjection?: {
+        readonly messages: ReadonlyArray<
+          Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "context">
+        >;
+        readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "startedAt">>;
+      },
+    ) {
+      const pageOf = (record: ComposerContextRecord) =>
+        record.kind === "html-render-result" && "pageId" in record ? [record.pageId] : [];
+      const pages = new Set((input.context?.records ?? []).flatMap(pageOf));
+      if (pages.size === 0) return;
+      const reject = (cause: string) =>
+        new OrchestratorCommandRejectedError({
+          commandId: input.commandId,
+          commandType: input.commandType,
+          cause,
+        });
+      if (pages.size > 1 || input.createdBy !== "user") {
+        return yield* reject("A page answer must come from the user, for one page.");
+      }
+      const projection =
+        loadedProjection ??
+        (yield* projectionStore
+          .getThreadRecords(input.threadId, ["messages", "runs"], { messageRoles: ["user"] })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+            ),
+          ));
+      const withdrawn = new Set(
+        projection.runs.flatMap((run) => (htmlRenderAnswerWithdrawn(run) ? [run.id] : [])),
+      );
+      const answered = projection.messages.some(
+        (message) =>
+          // Excludes self only for queued-run edits and validated unread-steer requeues.
+          message.id !== input.excludeMessageId &&
+          (message.runId === null || !withdrawn.has(message.runId)) &&
+          (message.context?.records ?? []).some((record) =>
+            pageOf(record).some((page) => pages.has(page)),
+          ),
+      );
+      if (answered) return yield* reject("This page's answer was already sent.");
+    },
+  );
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -7767,6 +7827,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
+    yield* refuseRepeatedHtmlRenderResult({
+      commandId: command.commandId,
+      commandType: command.type,
+      threadId: command.threadId,
+      ...(command.steerFollowUpOfRunId !== undefined
+        ? { excludeMessageId: command.messageId }
+        : {}),
+      createdBy: command.createdBy,
+      context: command.context,
+    });
     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
       yield* emit(
         events,
@@ -13424,6 +13494,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: editProblem,
       });
     }
+    yield* refuseRepeatedHtmlRenderResult(
+      {
+        commandId: command.commandId,
+        commandType: command.type,
+        threadId: command.threadId,
+        excludeMessageId: queuedMessage.id,
+        createdBy: "user",
+        context: command.context ?? queuedMessage.context,
+      },
+      projection,
+    );
     const queuedTurnItem = projection.turnItems.find(
       (candidate) => candidate.type === "user_message" && candidate.messageId === queuedMessage.id,
     );

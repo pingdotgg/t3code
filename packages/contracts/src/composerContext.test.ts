@@ -139,6 +139,13 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
       { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
     ],
   },
+  "html-render-result": {
+    ...base,
+    kind: "html-render-result",
+    label: "Homelab updates",
+    pageId: "thread-1-00000000-0000-4000-8000-000000000000-html",
+    value: { plex: "skip", sonarr: "update" },
+  },
 };
 
 describe("ComposerContextRecord", () => {

@@ -23,6 +23,7 @@ import {
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
+  type ScopedThreadRef,
   type ServerProviderSkill,
   type RunId,
   ThreadId,
@@ -84,6 +85,8 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import type { HtmlRenderAnswers } from "@t3tools/client-runtime/html-render-answers";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
@@ -220,6 +223,7 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   },
 } as const satisfies MaintainScrollAtEndOptions;
 const EMPTY_RUN_IDS: ReadonlySet<RunId> = new Set();
+const NO_HTML_RENDER_ANSWERS: HtmlRenderAnswers = new Map();
 const EMPTY_TIMELINE_ENTRIES: ReadonlyArray<TimelineEntry> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
   ...TIMELINE_MAINTAIN_SCROLL_AT_END,
@@ -321,6 +325,15 @@ interface MessagesTimelineProps {
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
+  htmlRenderAnswers?: HtmlRenderAnswers;
+  onAnswerHtmlRender?:
+    | ((
+        origin: ScopedThreadRef,
+        render: HtmlRenderReference,
+        value: unknown,
+        summary: string,
+      ) => Promise<void>)
+    | undefined;
   onRunShellCommand?: (command: string) => void;
   isRevertingCheckpoint: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -427,6 +440,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRevertToTurnCount,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
   onSendAppMessage,
+  htmlRenderAnswers = NO_HTML_RENDER_ANSWERS,
+  onAnswerHtmlRender,
   onRunShellCommand,
   isRevertingCheckpoint,
   onImageExpand,
@@ -1115,6 +1130,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onFileOpen,
     onUseArtifactTemplate,
     onSendAppMessage,
+    htmlRenderAnswers,
+    onAnswerHtmlRender,
     onAppFullscreenChange,
     onFileDownload,
     openPullRequest,

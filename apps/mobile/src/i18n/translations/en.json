@@ -13324,5 +13324,12 @@
   "83eb023509d8d7e6": "Videos over 50 MB cannot be shared directly. Save it to Photos instead, or share a temporary link (recipients must be able to reach this server).",
   "9c628cb3fde9da73": "Videos over 50 MB cannot be shared directly. Save it to your device instead, or share a temporary link (recipients must be able to reach this server).",
   "c8e72948aaef7156": "Saved",
-  "d7607321ec3bd1a8": "Save"
+  "d7607321ec3bd1a8": "Save",
+  "6b1f740c0c4e1244": ["Send your answer from ", ["title"], "?"],
+  "91b4a2bd16df233b": "Sending is not available here.",
+  "b3bd3e3a0d6aa5bb": "This page's answer was already sent.",
+  "2d6d6f854d66af0d": "Already sending.",
+  "66d798472680bf85": "Not sent.",
+  "8f46d266b48f6ce9": "Could not send the page's answer.",
+  "e7e50a4819700559": ["Sent · ", ["summary"]]
 }

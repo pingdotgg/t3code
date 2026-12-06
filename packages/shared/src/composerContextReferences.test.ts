@@ -14,6 +14,7 @@ import {
   formatComposerContextHref,
   isImageReferencesOnly,
   parseComposerContextHref,
+  htmlRenderResultMessage,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
@@ -194,6 +195,20 @@ describe("provider projection", () => {
     });
     expect(captured).toContain(citation);
     expect(captured).not.toContain("assistant_citations");
+  });
+
+  it("gives the agent an html_render page's full answer behind its summary", () => {
+    const { text, record } = htmlRenderResultMessage({
+      attachmentId: "thread-1-00000000-0000-4000-8000-000000000000-html",
+      title: "Homelab updates",
+      value: { plex: "skip", note: "</t3_context>" },
+      summary: "Update all except Plex",
+    });
+    const projected = projectComposerContextForProvider({ text, records: [record] });
+    expect(projected.split("\n\n")[0]).toMatch(
+      /^\[Html render result: Homelab updates; ref=[^\]]+\] Update all except Plex$/,
+    );
+    expect(projected).toContain('value: {"plex":"skip","note":"&lt;/t3_context>"}');
   });
 
   it("escapes envelope markup in reference labels", () => {

@@ -14592,5 +14592,12 @@
   "83eb023509d8d7e6": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je w Zdjęciach lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
   "9c628cb3fde9da73": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je na urządzeniu lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
   "c8e72948aaef7156": "Zapisano",
-  "d7607321ec3bd1a8": "Zapisz"
+  "d7607321ec3bd1a8": "Zapisz",
+  "6b1f740c0c4e1244": ["Wysłać odpowiedź ze strony ", ["title"], "?"],
+  "91b4a2bd16df233b": "Wysyłanie nie jest tu dostępne.",
+  "b3bd3e3a0d6aa5bb": "Odpowiedź z tej strony została już wysłana.",
+  "2d6d6f854d66af0d": "Wysyłanie już trwa.",
+  "66d798472680bf85": "Nie wysłano.",
+  "8f46d266b48f6ce9": "Nie udało się wysłać odpowiedzi ze strony.",
+  "e7e50a4819700559": ["Wysłano · ", ["summary"]]
 }

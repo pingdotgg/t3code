@@ -16,11 +16,14 @@ import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  htmlRenderError,
   htmlRenderResult,
+  htmlRenderSubmitStateMessage,
   readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderSubmitRequest,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
@@ -37,6 +40,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useGT } from "gt-react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
@@ -49,6 +53,8 @@ import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { readLocalApi } from "~/localApi";
+import { frameActivation } from "~/lib/frameActivation";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
@@ -305,6 +311,12 @@ function FileDocument(props: {
   );
 }
 
+/** Where `t3.submit` sends a page's answer: its thread, once. */
+export interface HtmlRenderAnswerTarget {
+  readonly sent: boolean;
+  readonly send?: ((value: unknown, summary: string) => Promise<void>) | undefined;
+}
+
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
   readonly src: string;
@@ -318,7 +330,10 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /** Unset where the page has no thread to answer, such as a guest view or the files panel. */
+  readonly answer?: HtmlRenderAnswerTarget | undefined;
 }) {
+  const gt = useGT();
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
@@ -368,6 +383,59 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
   useEffect(postShortcuts, [blocked, shortcuts]);
+  const answerAvailable = props.answer?.send !== undefined;
+  const answerSent = props.answer?.sent === true;
+  const postSubmitState = () => {
+    frameRef.current?.contentWindow?.postMessage(
+      htmlRenderSubmitStateMessage({ available: answerAvailable, sent: answerSent }),
+      "*",
+    );
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the sandboxed page whether it can send, and whether it already sent from any client
+  useEffect(postSubmitState, [answerAvailable, answerSent]);
+  const sending = useRef(false);
+  // A page answers once, and only from a click inside it, never on load or a timer.
+  const submit = useEffectEvent(
+    (
+      frame: HTMLIFrameElement,
+      request: NonNullable<ReturnType<typeof readHtmlRenderSubmitRequest>>,
+    ) => {
+      const reply = (error?: string) =>
+        frame.contentWindow?.postMessage(
+          error === undefined ? htmlRenderResult(request.id) : htmlRenderError(request.id, error),
+          "*",
+        );
+      const answer = props.answer;
+      if ("error" in request) return reply(request.error);
+      if (answer?.sent) return reply(gt`This page's answer was already sent.`);
+      const send = answer?.send;
+      if (send === undefined) return reply(gt`Sending is not available here.`);
+      if (sending.current) return reply(gt`Already sending.`);
+      const activation = frameActivation(frame);
+      if (activation === "none") return reply(gt`Send from a click in the page.`);
+      sending.current = true;
+      // Recent input elsewhere in T3 could have lent the page its activation, so ask first.
+      const confirmed =
+        activation === "frame"
+          ? Promise.resolve(true)
+          : (requestConfirmDialog(
+              `${gt`Send your answer from ${{ title: props.title }}?`}\n${request.summary}`,
+            ) ?? Promise.resolve(false));
+      void confirmed
+        .then((ok) =>
+          ok ? send(request.value, request.summary).then(() => undefined) : gt`Not sent.`,
+        )
+        .catch((error: unknown) =>
+          error instanceof Error && error.message.trim() !== ""
+            ? error.message
+            : gt`Could not send the page's answer.`,
+        )
+        .then((error) => {
+          sending.current = false;
+          reply(error);
+        });
+    },
+  );
   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
   // shortcut.
   const isShortcut = useEffectEvent(
@@ -422,6 +490,11 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
+      return;
+    }
+    const submitRequest = readHtmlRenderSubmitRequest(event.data);
+    if (submitRequest !== undefined) {
+      submit(frame, submitRequest);
       return;
     }
     if (document.activeElement !== frame) return;
@@ -483,6 +556,7 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
+          postSubmitState();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", props.className)}

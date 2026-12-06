@@ -460,6 +460,11 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import { htmlRenderAnswers as htmlRenderAnswersOf } from "@t3tools/client-runtime/html-render-answers";
+import { htmlRenderResultMessage } from "@t3tools/shared/composerContextReferences";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { announce } from "~/lib/announce";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
@@ -2177,7 +2182,7 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string) => {
+  const sendAppMessage = async (text: string, context?: OrchestrationMessageContext) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
@@ -2185,7 +2190,13 @@ export default function ChatView(props: ChatViewProps) {
       environmentId,
       input: {
         threadId: activeThreadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text,
+          attachments: [],
+          ...(context === undefined ? {} : { context }),
+        },
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
         dispatchMode: "queue",
@@ -2196,7 +2207,38 @@ export default function ChatView(props: ChatViewProps) {
       throw error instanceof Error ? error : new Error(gt`Could not send the app's message.`);
     }
   };
-  const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const sendAppMessageStable = useStableCallback((text: string) => sendAppMessage(text));
+  const htmlRenderAnswers = htmlRenderAnswersOf(serverProjection);
+  const answerHtmlRenderStable = useStableCallback(
+    async (
+      origin: ScopedThreadRef,
+      render: HtmlRenderReference,
+      value: unknown,
+      summary: string,
+    ) => {
+      if (
+        !isServerThread ||
+        activeThreadId === null ||
+        environmentId !== origin.environmentId ||
+        activeThreadId !== origin.threadId
+      ) {
+        throw new Error(gt`This page belongs to another thread.`);
+      }
+      const { text, record } = htmlRenderResultMessage({
+        attachmentId: render.attachmentId,
+        title: render.title,
+        value,
+        summary,
+      });
+      await sendAppMessage(text, { version: 1, records: [record] });
+      announce(
+        summary === ""
+          ? gt`Sent answer from ${{ title: render.title }}`
+          : gt`Sent answer from ${{ title: render.title }}: ${{ summary }}`,
+        "html-render-answer",
+      );
+    },
+  );
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -3985,6 +4027,10 @@ export default function ChatView(props: ChatViewProps) {
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
+                  htmlRenderAnswers={htmlRenderAnswers}
+                  onAnswerHtmlRender={
+                    canOperateThread && !isProviderSubagent ? answerHtmlRenderStable : undefined
+                  }
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}

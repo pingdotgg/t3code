@@ -22731,5 +22731,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "13bf9789a6242ea3": "Enviado",
+  "2d5501bf05f186cf": ["Respuesta de la página ", ["title"]],
+  "a136ba07c0838de5": "Enviado desde esta página",
+  "91b4a2bd16df233b": "No se puede enviar desde aquí.",
+  "b3bd3e3a0d6aa5bb": "La respuesta de esta página ya se envió.",
+  "2d6d6f854d66af0d": "Ya se está enviando.",
+  "a4225916e0fa848d": "Envía con un clic en la página.",
+  "8f46d266b48f6ce9": "No se pudo enviar la respuesta de la página.",
+  "6b1f740c0c4e1244": ["¿Enviar tu respuesta desde ", ["title"], "?"],
+  "66d798472680bf85": "No enviado.",
+  "031113458ba157f7": "Esta página pertenece a otro hilo.",
+  "93b0a28f2abb3a1d": ["Respuesta enviada desde ", ["title"]],
+  "0b1937a417b95e1c": ["Respuesta enviada desde ", ["title"], ": ", ["summary"]],
+  "e293d73ab2cc03d0": ["¿Ampliar ", ["server"], " a pantalla completa?"]
 }

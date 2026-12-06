@@ -40,6 +40,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
+import { frameActivation } from "~/lib/frameActivation";
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -55,21 +56,6 @@ const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
-// Exclude activation left by input elsewhere in T3.
-const PAGE_ACTIVATION_MS = 5_000;
-
-// Frame input does not bubble here. An app can refocus itself, so focus
-// alone cannot exclude activation from input elsewhere in T3.
-let lastPageInputAt = Number.NEGATIVE_INFINITY;
-if (typeof window !== "undefined") {
-  const note = () => {
-    lastPageInputAt = performance.now();
-  };
-  if (navigator.userActivation?.isActive) note();
-  for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
-    window.addEventListener(type, note, true);
-  }
-}
 
 function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -349,14 +335,29 @@ export function McpAppFrame(props: {
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            document.activeElement !== frameRef.current ||
-            !navigator.userActivation?.isActive ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
             readLive().props.awaitingUser === true ||
             isConfirmDialogActive() ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;
+        }
+        if (mode === "fullscreen") {
+          const activation = frameActivation(frameRef.current);
+          if (activation === "none") return readLive().displayMode;
+          if (activation === "maybe-host") {
+            const approved = await requestConfirmDialog(
+              m(msg`Expand ${{ server: app.server }} to full screen?`),
+            );
+            const nextOtherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+            if (
+              approved !== true ||
+              hostRef.current !== host ||
+              readLive().props.awaitingUser === true ||
+              (nextOtherFullscreen !== null && nextOtherFullscreen !== boxRef.current)
+            ) {
+              return readLive().displayMode;
+            }
+          }
         }
         setDisplayMode(mode);
         return mode;
