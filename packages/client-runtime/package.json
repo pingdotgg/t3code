@@ -696,6 +696,10 @@
       "types": "./src/state/mcpApps.ts",
       "default": "./src/state/mcpApps.ts"
     },
+    "./state/context-agent-board": {
+      "types": "./src/state/contextAgentBoard.ts",
+      "default": "./src/state/contextAgentBoard.ts"
+    },
     "./source-control-clients": {
       "types": "./src/sourceControlClients.ts",
       "default": "./src/sourceControlClients.ts"
