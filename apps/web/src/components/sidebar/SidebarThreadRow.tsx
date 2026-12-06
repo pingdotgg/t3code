@@ -1259,55 +1259,55 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               icon: "queued" as const,
               className: "text-muted-foreground",
             }
-        : status === "waiting"
-          ? {
-              label: gt({ context: "thread status" })`Waiting`,
-              icon: "waiting" as const,
-              className: "text-muted-foreground",
-            }
-          : status === "approval"
+          : status === "waiting"
             ? {
-                label: gt({ context: "thread status: needs approval" })`Approval`,
-                icon: "approval" as const,
-                className: "text-warning-foreground",
+                label: gt({ context: "thread status" })`Waiting`,
+                icon: "waiting" as const,
+                className: "text-muted-foreground",
               }
-            : status === "input"
+            : status === "approval"
               ? {
-                  label: gt({ context: "thread status: needs user input" })`Input`,
-                  icon: "input" as const,
-                  className: "text-indigo-600 dark:text-indigo-300",
+                  label: gt({ context: "thread status: needs approval" })`Approval`,
+                  icon: "approval" as const,
+                  className: "text-warning-foreground",
                 }
-              : status === "request"
+              : status === "input"
                 ? {
-                    label: gt({ context: "thread status: guest request" })`Request`,
-                    icon: "request" as const,
-                    className: "text-guest-foreground",
+                    label: gt({ context: "thread status: needs user input" })`Input`,
+                    icon: "input" as const,
+                    className: "text-indigo-600 dark:text-indigo-300",
                   }
-                : status === "limited"
+                : status === "request"
                   ? {
-                      label: gt({ context: "thread status: usage limited" })`Limited`,
-                      icon: "failed" as const,
-                      className: "text-warning-foreground",
+                      label: gt({ context: "thread status: guest request" })`Request`,
+                      icon: "request" as const,
+                      className: "text-guest-foreground",
                     }
-                  : status === "failed"
+                  : status === "limited"
                     ? {
-                        label: gt({ context: "thread status" })`Failed`,
+                        label: gt({ context: "thread status: usage limited" })`Limited`,
                         icon: "failed" as const,
-                        className: "text-error-foreground",
+                        className: "text-warning-foreground",
                       }
-                    : isWoke
+                    : status === "failed"
                       ? {
-                          label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                          icon: "woke" as const,
-                          className: "text-warning-foreground",
+                          label: gt({ context: "thread status" })`Failed`,
+                          icon: "failed" as const,
+                          className: "text-error-foreground",
                         }
-                      : isUnread
+                      : isWoke
                         ? {
-                            label: gt({ context: "thread status" })`Done`,
-                            icon: "done" as const,
-                            className: "text-success-foreground",
+                            label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                            icon: "woke" as const,
+                            className: "text-warning-foreground",
                           }
-                        : null;
+                        : isUnread
+                          ? {
+                              label: gt({ context: "thread status" })`Done`,
+                              icon: "done" as const,
+                              className: "text-success-foreground",
+                            }
+                          : null;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
