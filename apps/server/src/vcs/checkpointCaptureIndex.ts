@@ -27,7 +27,9 @@ const tempIndexStartedAt = (name: string) => {
 // Earlier releases named temp indexes `t3-checkpoint-index-<uuid>[.lock|.keep]` without a start time.
 const LEGACY_TEMP_INDEX_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.(?:lock|keep))?$/i;
-const STALE_SCRATCH_MAX_AGE_MS = 60 * 60 * 1000;
+// A capture can queue behind Git process permits before its own timeout starts, so this stays far
+// above any realistic wait rather than near the staging timeout.
+const STALE_SCRATCH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
@@ -86,8 +88,8 @@ export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCapture
 );
 
 /**
- * Removes checkpoint scratch left behind by a crash, hard kill, or locked handle. Captures time out
- * long before `maxAgeMs`, so anything older belongs to none that is still running.
+ * Removes checkpoint scratch left behind by a crash, hard kill, or locked handle. Captures finish or
+ * time out long before `maxAgeMs`, so anything older belongs to none that is still running.
  */
 export const removeStaleScratch = Effect.fn("GitVcsDriver.checkpoints.removeStaleScratch")(
   function* (

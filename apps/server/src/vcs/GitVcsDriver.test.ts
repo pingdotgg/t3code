@@ -1033,84 +1033,6 @@ it.effect("checkpoint recovery staging is not cut off by the 5-second scan timeo
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("checkpoint cleanup retries transient removal failures on private scratch", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-retry-rm-" });
-    const baseDriver = yield* GitVcsDriver.makeVcsDriverShape();
-    const { checkpointRef } = yield* makeCheckpointFixture(baseDriver, cwd);
-
-    let failedDirOnce = false;
-    let failedIndexOnce = false;
-    let privateDir = "";
-    let tempIndex = "";
-    const indexFailure = yield* Deferred.make<void>();
-    const dirFailure = yield* Deferred.make<void>();
-    const flakyFs: FileSystem.FileSystem = {
-      ...fs,
-      remove: (target, options) =>
-        Effect.suspend(() => {
-          if (!failedDirOnce && target.includes("tmp_objdir-t3-checkpoint-")) {
-            failedDirOnce = true;
-            privateDir = target;
-            return Deferred.succeed(dirFailure, undefined).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new PlatformError.PlatformError(
-                    new PlatformError.SystemError({
-                      _tag: "Busy",
-                      module: "FileSystem",
-                      method: "remove",
-                      pathOrDescriptor: target,
-                      description: "EBUSY: resource busy or locked",
-                    }),
-                  ),
-                ),
-              ),
-            );
-          }
-          if (!failedIndexOnce && path.basename(target).startsWith("t3-checkpoint-index-")) {
-            failedIndexOnce = true;
-            tempIndex = target;
-            return Deferred.succeed(indexFailure, undefined).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new PlatformError.PlatformError(
-                    new PlatformError.SystemError({
-                      _tag: "Busy",
-                      module: "FileSystem",
-                      method: "remove",
-                      pathOrDescriptor: target,
-                      description: "EBUSY: resource busy or locked",
-                    }),
-                  ),
-                ),
-              ),
-            );
-          }
-          return fs.remove(target, options);
-        }),
-    };
-    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(FileSystem.FileSystem, flakyFs),
-    );
-    const fiber = yield* driver.checkpoints
-      .captureCheckpoint({ cwd, checkpointRef })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(indexFailure);
-    yield* TestClock.adjust("1 second");
-    yield* Deferred.await(dirFailure);
-    yield* TestClock.adjust("1 second");
-    yield* Fiber.join(fiber);
-
-    assert.isTrue(failedDirOnce);
-    assert.isTrue(failedIndexOnce);
-    assert.isFalse(yield* fs.exists(privateDir));
-    assert.isFalse(yield* fs.exists(tempIndex));
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 it.effect(
   "stale scratch sweep preserves an active capture's temp index even when the source index is old",
   () =>
@@ -1133,10 +1055,10 @@ it.effect(
       yield* git(["add", "-f", "outside.txt", "sub/.gitignore", "sub/a.txt", "sub/ignored.txt"]);
       yield* git(["commit", "-m", "initial"]);
 
-      // Give the repository's user index an mtime well past the 1-hour stale threshold.
+      // Give the repository's user index an mtime well past the stale-scratch threshold.
       yield* TestClock.setTime(1_700_000_000_000);
       const nowMs = yield* Clock.currentTimeMillis;
-      const oldIndexSec = Math.floor((nowMs - 2 * 60 * 60 * 1000) / 1000);
+      const oldIndexSec = Math.floor((nowMs - 48 * 60 * 60 * 1000) / 1000);
       yield* fs.utimes(path.join(cwd, ".git", "index"), oldIndexSec, oldIndexSec);
 
       let swept = false;

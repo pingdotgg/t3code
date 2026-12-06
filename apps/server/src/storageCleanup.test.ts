@@ -834,7 +834,7 @@ describe("checkpoint ref cleanup", () => {
           const { service, repo } = yield* checkpointCleanupFixture();
           const fs = yield* FileSystem.FileSystem;
           const nowMs = yield* Clock.currentTimeMillis;
-          const staleMs = nowMs - 2 * 60 * 60 * 1000;
+          const staleMs = nowMs - 48 * 60 * 60 * 1000;
           const staleAt = Math.floor(staleMs / 1000);
           const stalePrivate = `${repo}/.git/objects/tmp_objdir-t3-checkpoint-stale`;
           const staleNested = `${stalePrivate}/tmp_objdir-bulk-fsync-abc`;
@@ -887,7 +887,7 @@ describe("checkpoint ref cleanup", () => {
             fs,
             path,
             `${repo}/.git`,
-            nowMs + 2 * 60 * 60 * 1000,
+            nowMs + 48 * 60 * 60 * 1000,
           );
           expect(removedLater).toBeGreaterThanOrEqual(1);
           expect(yield* fs.exists(freshLegacyIndex)).toBe(false);
@@ -902,7 +902,7 @@ describe("checkpoint ref cleanup", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const nowMs = yield* Clock.currentTimeMillis;
-        const staleAt = Math.floor((nowMs - 2 * 60 * 60 * 1000) / 1000);
+        const staleAt = Math.floor((nowMs - 48 * 60 * 60 * 1000) / 1000);
 
         // Symlinked `.git/objects` must not be traversed into external targets.
         const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cleanup-scratch-edges-" });
