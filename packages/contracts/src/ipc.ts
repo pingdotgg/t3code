@@ -664,6 +664,11 @@ export interface DesktopPreviewFindResultEvent {
   matches: number;
 }
 
+export interface DesktopPreviewAnnotateRequestEvent {
+  tabId: string;
+  selectContextTarget: boolean;
+}
+
 export const DesktopPreviewRecordingInputSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("pointer"),
@@ -1344,6 +1349,7 @@ export type DesktopPreviewAnnotationVoiceState =
 export const DesktopPreviewPickElementInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   voice: Schema.optional(DesktopPreviewAnnotationVoiceConfigSchema),
+  selectContextTarget: Schema.optional(Schema.Boolean),
 });
 
 export interface DesktopPreviewBridge {
@@ -1412,6 +1418,7 @@ export interface DesktopPreviewBridge {
   pickElement: (
     tabId: string,
     voice?: DesktopPreviewAnnotationVoiceConfig,
+    options?: { readonly selectContextTarget?: boolean },
   ) => Promise<PreviewAnnotationSubmissionResult | null>;
   cancelPickElement: (tabId: string) => Promise<void>;
   captureScreenshot: (
@@ -1439,6 +1446,7 @@ export interface DesktopPreviewBridge {
   onPointerEvent: (listener: (event: DesktopPreviewPointerEvent) => void) => () => void;
   onOpenLink: (listener: (event: DesktopPreviewOpenLinkEvent) => void) => () => void;
   onFindResult: (listener: (event: DesktopPreviewFindResultEvent) => void) => () => void;
+  onAnnotateRequest: (listener: (event: DesktopPreviewAnnotateRequestEvent) => void) => () => void;
 }
 
 export type ConfirmDialogVariant = "default" | "destructive";

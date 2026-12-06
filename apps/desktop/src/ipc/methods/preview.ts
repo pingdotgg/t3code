@@ -71,6 +71,9 @@ export const installPreviewEventForwarding = Effect.fn(
   yield* manager.subscribeFindResults((event) =>
     electronWindow.sendAll(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, event),
   );
+  yield* manager.subscribeAnnotateRequests((event) =>
+    electronWindow.sendAll(IpcChannels.PREVIEW_ANNOTATE_REQUEST_CHANNEL, event),
+  );
   const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
   yield* tunnel.subscribeForwards((forwards) =>
     electronWindow.sendAll(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, forwards),
@@ -475,9 +478,17 @@ const pickElement = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_PICK_ELEMENT_CHANNEL,
   payload: DesktopPreviewPickElementInputSchema,
   result: Schema.NullOr(PreviewAnnotationSubmissionResultSchema),
-  handler: Effect.fn("desktop.ipc.preview.pickElement")(function* ({ tabId, voice }) {
+  handler: Effect.fn("desktop.ipc.preview.pickElement")(function* ({
+    tabId,
+    voice,
+    selectContextTarget,
+  }) {
     const manager = yield* PreviewManager.PreviewManager;
-    return yield* manager.pickElement(tabId, voice);
+    return yield* manager.pickElement(
+      tabId,
+      voice,
+      selectContextTarget !== undefined ? { selectContextTarget } : undefined,
+    );
   }),
 });
 

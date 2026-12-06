@@ -2105,6 +2105,97 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect(
+    "reports webview annotation context, emits annotate requests, and forwards selectContextTarget",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const send = vi.fn();
+          let currentUrl = "about:blank";
+          const wc = {
+            id: 42,
+            isDestroyed: () => false,
+            getType: () => "webview",
+            isFocused: () => true,
+            focus: vi.fn(),
+            getURL: () => currentUrl,
+            getTitle: () => "Example",
+            isLoadingMainFrame: () => false,
+            isCurrentlyAudible: () => false,
+            getZoomFactor: () => 1,
+            setZoomFactor: vi.fn(),
+            setAudioMuted: vi.fn(),
+            setIgnoreMenuShortcuts: vi.fn(),
+            setWindowOpenHandler: vi.fn(),
+            loadURL: vi.fn(async (url: string) => {
+              currentUrl = url;
+            }),
+            navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+            on: vi.fn(),
+            once: vi.fn(),
+            off: vi.fn(),
+            send,
+            ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+            debugger: {
+              isAttached: () => false,
+              attach: vi.fn(),
+              detach: vi.fn(),
+              sendCommand: vi.fn(async () => undefined),
+              on: vi.fn(),
+              off: vi.fn(),
+            },
+          } as never;
+          fromId.mockReturnValue(wc);
+
+          const requests = yield* Queue.unbounded<unknown>();
+          yield* manager.subscribeAnnotateRequests((event) =>
+            Queue.offer(requests, event).pipe(Effect.asVoid),
+          );
+
+          expect(yield* manager.getAnnotationContextForWebContents(42)).toBeNull();
+          yield* manager.createTab("tab_1");
+          yield* manager.registerWebview("tab_1", 42);
+          // Idle (about:blank) is not annotatable.
+          expect(yield* manager.getAnnotationContextForWebContents(42)).toBeNull();
+
+          yield* manager.navigate("tab_1", "https://example.com");
+          expect(yield* manager.getAnnotationContextForWebContents(42)).toEqual({
+            tabId: "tab_1",
+            active: false,
+          });
+
+          yield* manager.requestAnnotate("tab_1", { selectContextTarget: true });
+          expect(yield* Queue.take(requests)).toEqual({
+            tabId: "tab_1",
+            selectContextTarget: true,
+          });
+
+          const pick = yield* manager
+            .pickElement("tab_1", undefined, { selectContextTarget: true })
+            .pipe(Effect.forkChild);
+          yield* Effect.yieldNow;
+          expect(yield* manager.getAnnotationContextForWebContents(42)).toEqual({
+            tabId: "tab_1",
+            active: true,
+          });
+          expect(send).toHaveBeenCalledWith(
+            "preview:start-pick",
+            expect.anything(),
+            false,
+            undefined,
+            true,
+          );
+
+          yield* manager.cancelPickElement("tab_1");
+          expect(yield* Fiber.join(pick)).toBeNull();
+          expect(yield* manager.getAnnotationContextForWebContents(42)).toEqual({
+            tabId: "tab_1",
+            active: false,
+          });
+        }),
+      ),
+  );
+
   effectIt.effect("keeps annotation send grants isolated and updates an active pick", () =>
     withManager((manager) =>
       Effect.gen(function* () {

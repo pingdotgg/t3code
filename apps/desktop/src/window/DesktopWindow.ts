@@ -66,6 +66,8 @@ class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyE
 // Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
 const MACOS_WORKSPACE_TOPBAR_HEIGHT = 52;
 const MACOS_WINDOW_BUTTON_RADIUS = 7;
+const POINTER_CONTEXT_MENU_SOURCES: ReadonlySet<Electron.ContextMenuParams["menuSourceType"]> =
+  new Set(["mouse", "touch", "longPress", "longTap", "stylus"]);
 
 function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   let url: URL;
@@ -680,104 +682,142 @@ export const make = Effect.gen(function* () {
         // Right-clicking a guest may leave native editing roles targeting the host renderer.
         contents.focus();
 
-        const menuTemplate: Electron.MenuItemConstructorOptions[] = [];
-
-        if (isBrowserContents) {
-          menuTemplate.push(
-            {
-              label: m(msg("Reload")),
-              click: () => {
-                if (!contents.isDestroyed()) contents.reload();
-              },
-            },
-            { type: "separator" },
-          );
-        }
-
-        if (params.misspelledWord) {
-          for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
-            menuTemplate.push({
-              label: suggestion,
-              click: () => {
-                if (!contents.isDestroyed()) contents.replaceMisspelling(suggestion);
-              },
-            });
-          }
-          if (params.dictionarySuggestions.length === 0) {
-            menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
-          }
-          menuTemplate.push({ type: "separator" });
-        }
-
-        if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
-          menuTemplate.push(
-            {
-              label: m(msg("Copy Link")),
-              click: () => {
-                void runPromise(electronShell.copyText(params.linkURL));
-              },
-            },
-            { type: "separator" },
-          );
-        }
-
-        const mailtoAddress = parseMailtoAddress(params.linkURL);
-        if (Option.isSome(mailtoAddress)) {
-          menuTemplate.push(
-            {
-              label: m(msg("Copy Email Address")),
-              click: () => {
-                void runPromise(electronShell.copyText(mailtoAddress.value));
-              },
-            },
-            { type: "separator" },
-          );
-        }
-
-        if (params.mediaType === "image") {
-          menuTemplate.push({
-            label: m(msg("Copy Image")),
-            click: () => {
-              void runPromise(
-                Effect.tryPromise({
-                  try: () => copyContextMenuImage(contents, params),
-                  catch: (cause) => new ContextMenuImageCopyError({ cause }),
-                }).pipe(Effect.catch(() => logWindowWarning("failed to copy context-menu image"))),
-              );
-            },
-          });
-          menuTemplate.push({ type: "separator" });
-        }
-
-        menuTemplate.push(
-          {
-            role: "cut",
-            label: m(msg({ context: "Edit menu item" })`Cut`),
-            enabled: params.editFlags.canCut,
-          },
-          {
-            role: "copy",
-            label: m(msg({ context: "Edit menu item" })`Copy`),
-            enabled: params.editFlags.canCopy,
-          },
-          {
-            role: "paste",
-            label: m(msg({ context: "Edit menu item" })`Paste`),
-            enabled: params.editFlags.canPaste,
-          },
-          {
-            role: "selectAll",
-            label: m(msg({ context: "Edit menu item" })`Select All`),
-            enabled: params.editFlags.canSelectAll,
-          },
-        );
-
         void runPromise(
-          electronMenu.popupTemplate({
-            window: ownerWindow,
-            template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
-            source: Option.some(params.menuSourceType),
+          Effect.gen(function* () {
+            const annotationContext = isBrowserContents
+              ? yield* previewManager.getAnnotationContextForWebContents(contents.id)
+              : null;
+            if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
+
+            const menuTemplate: Electron.MenuItemConstructorOptions[] = [];
+
+            if (isBrowserContents) {
+              menuTemplate.push({
+                label: m(msg("Reload")),
+                click: () => {
+                  if (!contents.isDestroyed()) contents.reload();
+                },
+              });
+              if (annotationContext) {
+                if (annotationContext.active) {
+                  menuTemplate.push({
+                    label: m(
+                      msg({ context: "browser preview context menu item" })`Cancel Annotation`,
+                    ),
+                    click: () => {
+                      void runPromise(
+                        previewManager
+                          .cancelPickElement(annotationContext.tabId)
+                          .pipe(Effect.ignore),
+                      );
+                    },
+                  });
+                } else {
+                  const isMainFrame = Boolean(params.frame && params.frame === contents.mainFrame);
+                  const selectContextTarget =
+                    isMainFrame && POINTER_CONTEXT_MENU_SOURCES.has(params.menuSourceType);
+                  menuTemplate.push({
+                    label: m(msg({ context: "verb, browser preview context menu item" })`Annotate`),
+                    click: () => {
+                      if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
+                      void runPromise(
+                        previewManager.requestAnnotate(annotationContext.tabId, {
+                          selectContextTarget,
+                        }),
+                      );
+                    },
+                  });
+                }
+              }
+              menuTemplate.push({ type: "separator" });
+            }
+
+            if (params.misspelledWord) {
+              for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
+                menuTemplate.push({
+                  label: suggestion,
+                  click: () => {
+                    if (!contents.isDestroyed()) contents.replaceMisspelling(suggestion);
+                  },
+                });
+              }
+              if (params.dictionarySuggestions.length === 0) {
+                menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
+              }
+              menuTemplate.push({ type: "separator" });
+            }
+
+            if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
+              menuTemplate.push(
+                {
+                  label: m(msg("Copy Link")),
+                  click: () => {
+                    void runPromise(electronShell.copyText(params.linkURL));
+                  },
+                },
+                { type: "separator" },
+              );
+            }
+
+            const mailtoAddress = parseMailtoAddress(params.linkURL);
+            if (Option.isSome(mailtoAddress)) {
+              menuTemplate.push(
+                {
+                  label: m(msg("Copy Email Address")),
+                  click: () => {
+                    void runPromise(electronShell.copyText(mailtoAddress.value));
+                  },
+                },
+                { type: "separator" },
+              );
+            }
+
+            if (params.mediaType === "image") {
+              menuTemplate.push({
+                label: m(msg("Copy Image")),
+                click: () => {
+                  void runPromise(
+                    Effect.tryPromise({
+                      try: () => copyContextMenuImage(contents, params),
+                      catch: (cause) => new ContextMenuImageCopyError({ cause }),
+                    }).pipe(
+                      Effect.catch(() => logWindowWarning("failed to copy context-menu image")),
+                    ),
+                  );
+                },
+              });
+              menuTemplate.push({ type: "separator" });
+            }
+
+            menuTemplate.push(
+              {
+                role: "cut",
+                label: m(msg({ context: "Edit menu item" })`Cut`),
+                enabled: params.editFlags.canCut,
+              },
+              {
+                role: "copy",
+                label: m(msg({ context: "Edit menu item" })`Copy`),
+                enabled: params.editFlags.canCopy,
+              },
+              {
+                role: "paste",
+                label: m(msg({ context: "Edit menu item" })`Paste`),
+                enabled: params.editFlags.canPaste,
+              },
+              {
+                role: "selectAll",
+                label: m(msg({ context: "Edit menu item" })`Select All`),
+                enabled: params.editFlags.canSelectAll,
+              },
+            );
+
+            yield* electronMenu.popupTemplate({
+              window: ownerWindow,
+              template: menuTemplate,
+              ...(params.frame ? { frame: params.frame } : {}),
+              source: Option.some(params.menuSourceType),
+            });
           }),
         );
       });
