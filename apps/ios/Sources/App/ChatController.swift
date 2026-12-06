@@ -176,12 +176,12 @@ final class ChatController: UIViewController {
         }
         bottomClearance = controls.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
         let chatBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.topAnchor)
-        // The system Find toolbar floats above the keyboard, outside the keyboard guide.
-        let findBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -68)
+        let findBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.bottomAnchor)
         timeline.onFindVisibility = { [weak self] searching in
             self?.finding = searching
             self?.updateKeyboardAnchor()
             self?.controls.isHidden = searching
+            self?.updateHeading()
             self?.placeJumpButton()
             (searching ? chatBottom : findBottom).isActive = false
             (searching ? findBottom : chatBottom).isActive = true
@@ -622,8 +622,7 @@ final class ChatController: UIViewController {
         guest.display(next.thread)
         goal.update()
         prompts.display(next)
-        empty.isHidden = !next.items.isEmpty
-        if !empty.isHidden { empty.text = next.thread.isRunning ? String(localized: "Working…") : String(localized: "No messages yet") }
+        if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
         timeline.cwd = cwd
         timeline.display(next, loading: loadingHistory)
         revealSearchIfReady()
@@ -667,18 +666,31 @@ final class ChatController: UIViewController {
         [machine, status, project.title, thread?.branch].compactMap { $0 }.joined(separator: " · ")
     }
 
+    private func updateEmptyState() {
+        empty.isHidden = bannerMessage != nil || thread == nil || detail?.items.isEmpty == false
+        guard !empty.isHidden else { return }
+        if let detail {
+            empty.text = detail.thread.isRunning ? String(localized: "Working…") : String(localized: "No messages yet")
+        } else {
+            empty.text = String(localized: "Loading thread…")
+        }
+    }
+
     func updateHeading() {
         workspace?.updatePairIndicators()
         let title = thread?.title ?? String(localized: "New thread")
         let machines = workspace?.sessions?.machines.map(\.environment) ?? []
         let host = machines.count > 1 ? MachineInbox.name(environment, among: machines) : nil
         composer.destination = host
-        let status = thread?.isRunning == true ? String(localized: "Working") : nil
-        let subtitle = headingSubtitle(machine: host, status: status)
-        if detail == nil {
-            empty.text = String(localized: "Loading thread…")
-            empty.isHidden = thread == nil
+        // Find hides the controls, including the connection banner.
+        let status: String?
+        if let bannerMessage {
+            status = finding ? bannerMessage : nil
+        } else {
+            status = thread?.isRunning == true ? String(localized: "Working") : nil
         }
+        let subtitle = headingSubtitle(machine: host, status: status)
+        updateEmptyState()
         // A custom title button makes UIKit lay out the navigation bar indefinitely
         // when the Duo moves the buttons between the side and the top.
         if #available(iOS 26, *) {
@@ -749,11 +761,17 @@ final class ChatController: UIViewController {
         refreshComposer()
     }
 
+    private var bannerMessage: String? {
+        streamError ?? connectionMessage ?? (showingCache ? String(localized: "Showing saved messages") : nil)
+    }
+
     private func updateBanner() {
         goal.update()
         toolsButton.isEnabled = !showingCache
-        let message = streamError ?? connectionMessage ?? (showingCache ? String(localized: "Showing saved messages") : nil)
+        let message = bannerMessage
+        guard (banner.isHidden ? nil : banner.configuration?.title) != message else { return }
         banner.isHidden = message == nil
+        updateHeading()
         guard let message else { return }
         var config = UIButton.Configuration.plain()
         config.title = message

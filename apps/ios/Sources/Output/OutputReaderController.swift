@@ -3,7 +3,6 @@ import UIKit
 final class ToolOutputTextView: AccessibleTextView, FindText {
     weak var searchBar: ToolFindBar?
     weak var parts: OutputParts?
-    var isAttachment = false
 
     override func find(_ sender: Any?) { searchBar?.open() }
     override func findNext(_ sender: Any?) { searchBar?.forward() }
@@ -16,7 +15,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
     private var repairedViewport = false
     private var highlightRange: NSRange?
 
-    var searchSource: String { parts.map { $0.source as String } ?? textStorage.string }
+    var searchSource: String { parts?.source.string ?? textStorage.string }
     var searchOffset: Int { (parts?.offset ?? 0) + (highlightRange?.location ?? selectedRange.location) }
 
     var readingPlace: Place? {
@@ -33,7 +32,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
 
     func showMatch(_ result: NSRange, follow: Bool) {
         if !follow, let parts, !parts.contains(result) { return }
-        clearHighlight(keepPosition: follow)
+        clearHighlight(keepPosition: follow || target?.distance != nil)
         let span = parts?.show(result) ?? result
         textStorage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue,
                                    .underlineColor: UIColor.systemOrange,
@@ -51,24 +50,17 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         repairedViewport = false
         if select { selectedTextRange = range }
         else { selectedRange = NSRange(location: place.range.location, length: 0) }
-        if place.distance != nil {
-            measureThrough(range.start)
-        } else if let layout = textLayoutManager, let content = layout.textContentManager,
-                  let start = content.location(content.documentRange.location, offsetBy: place.range.location),
-                  let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(start) {
-            // Jump once. Following estimates alone can scroll a long log one page at a time.
-            layout.textViewportLayoutController.relocateViewport(to: start)
-            setNeedsLayout()
-        }
+        measureThrough(range.start, unlessVisible: place.distance == nil)
         scheduleMatchCheck()
     }
 
-    // Attachment parts are bounded. Measure through the saved character so
-    // estimates above it cannot put two lines at the same height after a resize.
-    private func measureThrough(_ position: UITextPosition) {
+    // After a distant jump, TextKit can move visible lines when it corrects
+    // estimates above them. Invalidate those estimates before measuring.
+    private func measureThrough(_ position: UITextPosition, unlessVisible: Bool = false) {
         guard let layout = textLayoutManager, let content = layout.textContentManager,
               let end = content.location(content.documentRange.location, offsetBy: offset(from: beginningOfDocument, to: position)),
               let prefix = NSTextRange(location: content.documentRange.location, end: end) else { return }
+        if unlessVisible, layout.textViewportLayoutController.viewportRange?.contains(end) == true { return }
         layout.invalidateLayout(for: prefix)
         layout.ensureLayout(for: prefix)
         invalidateReadingWindow()
@@ -158,18 +150,34 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         if keepPosition { scheduleMatchCheck() }
     }
 
-    func replaceOutput(_ output: NSAttributedString) {
-        let start = highlightRange?.location ?? selectedRange.location
-        let keepPosition = target == nil && (highlightRange != nil || searchBar?.isHidden == true)
-        clearHighlight(keepPosition: false)
-        let update = {
-            self.attributedText = output
-            guard let find = self.searchBar, !find.isHidden else { return }
-            self.selectedRange = NSRange(location: min(start, output.length), length: 0)
-            find.search(keepingPosition: keepPosition)
+    func replaceOutput(_ output: NSAttributedString, in host: UIView) {
+        let start = min(searchOffset, output.length)
+        let keepPosition = searchBar?.followsResult != true
+        let next = OutputParts(output, text: self)
+        var resume: Place?
+        if parts != nil || next != nil {
+            // A refresh can move a part boundary. Keep the absolute character.
+            let place = readingPlace
+            let offset = min(output.length, (parts?.offset ?? 0) + (place?.range.location ?? 0))
+            clearHighlight(keepPosition: false)
+            parts?.removeFromSuperview()
+            parts = next
+            var range = NSRange(location: offset, length: 0)
+            if let next {
+                host.addSubview(next)
+                range = next.show(range)
+            } else {
+                attributedText = output
+            }
+            host.setNeedsLayout()
+            if offset > 0 { resume = (range, place?.distance ?? 0) }
+        } else {
+            clearHighlight(keepPosition: false)
+            if keepPosition { preservingReadingPosition { self.attributedText = output } }
+            else { attributedText = output }
         }
-        guard keepPosition else { return update() }
-        preservingReadingPosition(update)
+        searchBar?.search(keepingPosition: keepPosition, from: start)
+        if let resume { restore(resume) }
     }
 
     func stopFollowingMatch() {
@@ -206,7 +214,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
                 if let target {
                     super.bounds = newValue
                     layoutIfNeeded()
-                    if isAttachment { measureThrough(target.range.end) }
+                    measureThrough(target.range.end)
                 } else {
                     preservingReadingPosition { super.bounds = newValue }
                 }
@@ -256,11 +264,7 @@ class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
     }
 
     func display(_ contents: String) {
-        text.isAttachment = true
-        guard let parts = OutputParts(contents, text: text) else { text.text = contents; return }
-        view.addSubview(parts)
-        text.parts = parts
-        view.setNeedsLayout()
+        text.replaceOutput(NSAttributedString(string: contents, attributes: [.font: outputFont, .foregroundColor: UIColor.label]), in: view)
     }
 
     override func viewWillLayoutSubviews() {
@@ -285,6 +289,7 @@ class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
     }
 
     @objc func updateFont() {
+        text.parts?.font = outputFont
         text.preservingReadingPosition {
             text.textStorage.addAttribute(.font, value: outputFont, range: NSRange(location: 0, length: text.textStorage.length))
         }

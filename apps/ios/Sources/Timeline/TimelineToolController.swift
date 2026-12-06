@@ -74,7 +74,7 @@ final class TimelineToolController: OutputReaderController {
                 images = result.images
                 if output != result.text {
                     output = result.text
-                    text.replaceOutput(result.text)
+                    text.replaceOutput(result.text, in: view)
                 }
                 copyOutput.isEnabled = raw["outputOmitted"].bool != true
                 if font != outputFont { updateFont() }

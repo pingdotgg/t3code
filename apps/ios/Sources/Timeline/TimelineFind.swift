@@ -87,8 +87,7 @@ private actor TimelineSearchIndex {
     }
 }
 
-final class TimelineFindSession: UIFindSession {
-    weak var interaction: UIFindInteraction?
+final class TimelineFindSession: FindBar {
     var onHighlight: ((TimelineMatch?, String?) -> Void)?
     var findEntry: ((String) async throws -> String?)?
     var loadEarlier: (() -> Void)?
@@ -118,8 +117,8 @@ final class TimelineFindSession: UIFindSession {
     private var current = NSNotFound
     private(set) var searching: Task<Void, Never>?
 
-    override var resultCount: Int { matches.count }
-    override var highlightedResultIndex: Int { current }
+    var resultCount: Int { matches.count }
+    var highlightedResultIndex: Int { current }
 
     func update(items: [TimelineItem], metrics: TimelineMetrics, pages: TimelinePages, loadingEarlier: Bool, isCached: Bool) {
         self.items = items
@@ -135,7 +134,7 @@ final class TimelineFindSession: UIFindSession {
         current = NSNotFound
         onHighlight?(nil, nil)
         destination = Destination(query: query, entryID: messageID)
-        performSearch(query: query, options: nil)
+        setQuery(query)
     }
 
     private func stopSeeking() {
@@ -186,15 +185,13 @@ final class TimelineFindSession: UIFindSession {
         loadEarlier?()
     }
 
-    override func performSearch(query: String, options: UITextSearchOptions?) {
-        guard !query.isEmpty else { invalidateFoundResults(); return }
-        if destination?.query != query {
+    override func queryChanged() {
+        guard let query = searchQuery(options: .diacriticInsensitive) else { invalidateFoundResults(); return }
+        if destination?.query != query.text {
             stopSeeking()
             showMore?(false)
         }
-        let method = options?.wordMatchMethod ?? .contains
-        self.query = TimelineQuery(text: query, options: options?.stringCompareOptions ?? [.caseInsensitive, .diacriticInsensitive],
-                                   matchStart: method != .contains, matchEnd: method == .fullWord)
+        self.query = query
         search()
     }
 
@@ -228,7 +225,7 @@ final class TimelineFindSession: UIFindSession {
                 if previous != selected { onHighlight?(selected, nil) }
                 showMore?(canLoad)
             }
-            interaction?.updateResultCount()
+            updateResultCount()
         }
     }
 
@@ -239,7 +236,11 @@ final class TimelineFindSession: UIFindSession {
         if current == NSNotFound { current = direction == .forward ? matches.count - 1 : 0 }
         current = (current + (direction == .forward ? 1 : -1) + matches.count) % matches.count
         onHighlight?(matches[current], nil)
-        interaction?.updateResultCount()
+        updateResultCount()
+    }
+
+    private func updateResultCount() {
+        showCount(index: current == NSNotFound ? 0 : current + 1, total: matches.count)
     }
 
     override func invalidateFoundResults() {
@@ -251,6 +252,6 @@ final class TimelineFindSession: UIFindSession {
         matches = []
         current = NSNotFound
         onHighlight?(nil, nil)
-        interaction?.updateResultCount()
+        updateResultCount()
     }
 }

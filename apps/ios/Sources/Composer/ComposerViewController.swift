@@ -654,6 +654,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         mode.isEnabled = (choice != nil || models.isEnabled) && !savingEdit
         stop.isHidden = !running || draft.edit != nil
         stop.isEnabled = enabled && !stopping
+        stop.accessibilityValue = destination
         editor.placeholder.text = running ? String(localized: "Follow up…") : plan ? String(localized: "What should we plan?") : String(localized: "Message…")
         machine.text = destination
         machine.isHidden = destination == nil

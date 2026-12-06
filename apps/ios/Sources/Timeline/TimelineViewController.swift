@@ -30,16 +30,17 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private let layout = TimelineLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
+    private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
     private lazy var listBottom = list.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
     private let jump = UIButton(type: .system)
     private let messages = UIButton(type: .system)
     private weak var messageIndex: MessageIndexController?
-    private lazy var find = UIFindInteraction(sessionDelegate: self)
-    private weak var findSession: TimelineFindSession?
-    private var pendingFind: (query: String, messageID: String?)?
+    private var findSession: TimelineFindSession?
+    private var lastQuery: String?
     private var moreResults: UIButton?
     private var match: TimelineMatch?
-    private var jumpingToMatch = false
+    private enum MatchPosition { case reading, pending, shown }
+    private var matchPosition = MatchPosition.reading
     private var items: [TimelineItem] = []
     private var filter = TimelineFilter()
     private var activeRun: String?
@@ -147,7 +148,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         NotificationCenter.default.addObserver(self, selector: #selector(updateVisibility), name: ToolVisibility.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateReadingSizes), name: ReadingSizes.didChange, object: nil)
         view.backgroundColor = .black
-        view.addInteraction(find)
         list.backgroundColor = .clear
         list.accessibilityIdentifier = "thread.timeline"
         list.alwaysBounceVertical = true
@@ -185,8 +185,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         NSLayoutConstraint.activate([
             list.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             list.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            list.topAnchor.constraint(equalTo: view.topAnchor),
-            listBottom, width, height,
+            listTop, listBottom, width, height,
             messages.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
             messages.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -56),
             messages.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
@@ -222,16 +221,28 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         if jump.isHidden != hidden { jump.isHidden = hidden }
     }
 
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        guard let findSession else { return }
+        let safe = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 8, dy: 0)
+        guard !safe.isEmpty else { return }
+        let height = findSession.sizeThatFits(safe.size).height
+        findSession.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
+        listTop.constant = findSession.frame.maxY
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let size = list.bounds.size
         let category = traitCollection.preferredContentSizeCategory
         let searchHeight = moreResults.map { max(44, $0.bounds.height) + 8 } ?? 0
-        let insets = UIEdgeInsets(top: view.safeAreaInsets.top + 6 + searchHeight, left: 0, bottom: 10, right: 0)
+        let top = findSession == nil ? view.safeAreaInsets.top : 0
+        let insets = UIEdgeInsets(top: top + 6 + searchHeight, left: 0, bottom: 10, right: 0)
         let remeasure = viewport.width != size.width || metrics.category != category || metrics.sizes != sizes
             || metrics.previews != (thumbnail != nil) || metrics.workspacePreviews != (workspaceThumbnail != nil)
         guard !updating, size.width > 0, size.height > 0,
               viewport != size || remeasure || list.contentInset != insets else { return }
+        defer { keepMatchVisible() }
         let initial = viewport == .zero
         viewport = size
         updating = true
@@ -259,8 +270,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func reset() {
-        pendingFind = nil
-        find.dismissFindNavigator()
+        findSession?.close()
+        lastQuery = nil
         restoring = nil
         rendering?.cancel()
         rendering = nil
@@ -605,7 +616,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func scrollToBottom(animated: Bool = true) {
-        jumpingToMatch = false
+        matchPosition = .reading
         restoring = nil
         followsEnd = true
         reflow = nil
@@ -628,7 +639,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func beginReading() {
-        jumpingToMatch = false
+        matchPosition = .reading
         restoring = nil
         jumping = false
         followsEnd = false
@@ -929,25 +940,17 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 }
 
-extension TimelineViewController: UIFindInteractionDelegate {
-    func findInThread() {
+extension TimelineViewController {
+    @discardableResult
+    func findInThread(_ query: String? = nil, messageID: String? = nil) -> TimelineFindSession {
         loadViewIfNeeded()
-        find.presentFindNavigator(showingReplace: false)
-    }
-
-    func findInThread(_ query: String, messageID: String? = nil) {
-        loadViewIfNeeded()
-        restoring = nil
-        pendingFind = (query, messageID)
-        find.searchText = query
-        find.presentFindNavigator(showingReplace: false)
-        startPendingFind()
-    }
-
-    private func startPendingFind() {
-        guard let pendingFind, let findSession else { return }
-        self.pendingFind = nil
-        findSession.seek(pendingFind.query, messageID: pendingFind.messageID)
+        let session = findSession ?? startFind()
+        session.show()
+        if let query {
+            restoring = nil
+            session.seek(query, messageID: messageID)
+        }
+        return session
     }
 
     private func updateSearch() {
@@ -973,7 +976,7 @@ extension TimelineViewController: UIFindInteractionDelegate {
         button.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(button)
         NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            button.topAnchor.constraint(equalTo: list.topAnchor, constant: 8),
             button.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             button.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
@@ -981,9 +984,10 @@ extension TimelineViewController: UIFindInteractionDelegate {
         moreResults = button
     }
 
-    func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
+    private func startFind() -> TimelineFindSession {
         let session = TimelineFindSession()
-        session.interaction = interaction
+        session.field.accessibilityIdentifier = "thread.find"
+        session.field.text = lastQuery
         session.findEntry = findEntry
         session.loadEarlier = { [weak self, weak session] in
             guard let self, let request = pages.request(for: session?.historyTarget) ?? pages.next else { return }
@@ -991,29 +995,25 @@ extension TimelineViewController: UIFindInteractionDelegate {
         }
         session.showMore = { [weak self] in self?.showMoreResults($0) }
         session.onHighlight = { [weak self] in self?.reveal($0, itemID: $1) }
+        session.onVisibilityChange = { [weak self] visible in
+            guard let self else { return }
+            if !visible {
+                lastQuery = findSession?.field.text
+                findSession?.removeFromSuperview()
+                findSession = nil
+                listTop.constant = 0
+            }
+            onFindVisibility?(visible)
+        }
         findSession = session
+        view.addSubview(session)
         updateSearch()
         return session
     }
 
-    func findInteraction(_ interaction: UIFindInteraction, didBegin session: UIFindSession) {
-        onFindVisibility?(true)
-        startPendingFind()
-    }
-
-    func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
-        session.invalidateFoundResults()
-        findSession = nil
-        if filter.revealed != nil {
-            filter.revealed = nil
-            rebuild()
-        }
-        onFindVisibility?(false)
-    }
-
     private func reveal(_ result: TimelineMatch?, itemID: String?) {
         match = result
-        jumpingToMatch = false
+        matchPosition = .reading
         let target = result?.id ?? itemID
         if filter.mode != .showAll, filter.revealed != target {
             filter.revealed = target
@@ -1031,16 +1031,27 @@ extension TimelineViewController: UIFindInteractionDelegate {
         guard let destination = indices[.item(id)] else { return }
         jump(to: layout.frames.top(destination) - list.contentInset.top)
         configureVisibleCells()
-        jumpingToMatch = result != nil
+        if result != nil { matchPosition = .pending }
+        jumpToMatchIfReady()
+    }
+
+    // A fold or the keyboard can move the match out of view. A deliberate
+    // scroll switches back to the normal reading anchor until the next result.
+    private func keepMatchVisible() {
+        guard matchPosition != .reading, let match, let index = indices[.item(match.id)] else { return }
+        if visibleCell(for: .item(match.id)) == nil {
+            jump(to: layout.frames.top(index) - list.contentInset.top)
+        }
+        matchPosition = .pending
         jumpToMatchIfReady()
     }
 
     private func jumpToMatchIfReady() {
-        guard jumpingToMatch, let match, let index = indices[.item(match.id)],
+        guard matchPosition == .pending, let match, let index = indices[.item(match.id)],
               texts[match.id]?.metrics == metrics,
               let cell = list.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineCell,
               let top = cell.matchTop else { return }
-        jumpingToMatch = false
+        matchPosition = .shown
         let visibleHeight = viewport.height - list.contentInset.top - list.contentInset.bottom
         let target = layout.frames.top(index) + top - list.contentInset.top - visibleHeight / 3
         jump(to: target)

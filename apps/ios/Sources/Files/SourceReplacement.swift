@@ -25,16 +25,16 @@ final class SourceReplacement: UIStackView {
     let field = UITextField()
     private let single = UIButton(type: .system)
     private let all = UIButton(type: .system)
-    private let replace: (Bool) -> Void
 
-    init(replace: @escaping (Bool) -> Void) {
-        self.replace = replace
+    init(replace: @escaping () -> Void, replaceAll: @escaping () -> Void) {
         super.init(frame: .zero)
-        spacing = 8
+        spacing = 4
         field.placeholder = String(localized: "Replacement")
         field.accessibilityLabel = field.placeholder
         field.borderStyle = .roundedRect
         field.clearButtonMode = .whileEditing
+        field.adjustsFontSizeToFitWidth = true
+        field.minimumFontSize = 15
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.smartDashesType = .no
@@ -44,10 +44,10 @@ final class SourceReplacement: UIStackView {
         field.setContentHuggingPriority(UILayoutPriority(249), for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addArrangedSubview(field)
-        single.addAction(UIAction { _ in replace(false) }, for: .touchUpInside)
+        single.addAction(UIAction { _ in replace() }, for: .touchUpInside)
         addArrangedSubview(single)
         all.setTitle(String(localized: "Replace All"), for: .normal)
-        all.showsMenuAsPrimaryAction = true
+        all.addAction(UIAction { _ in replaceAll() }, for: .touchUpInside)
         addArrangedSubview(all)
         for button in [single, all] {
             button.titleLabel?.numberOfLines = 2
@@ -56,21 +56,41 @@ final class SourceReplacement: UIStackView {
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         }
         single.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
-        field.widthAnchor.constraint(greaterThanOrEqualTo: widthAnchor, multiplier: 1 / 3).isActive = true
+        field.widthAnchor.constraint(greaterThanOrEqualTo: widthAnchor, multiplier: 0.4).isActive = true
     }
 
     required init(coder: NSCoder) { fatalError() }
-
-    private var displayedCount = 0
 
     func enable(_ count: Int, showFirst: Bool) {
         single.setTitle(showFirst && count > 0 ? String(localized: "Show Match") : String(localized: "Replace"), for: .normal)
         single.isEnabled = count > 0 && field.markedTextRange == nil
         all.isEnabled = single.isEnabled
-        guard count != displayedCount else { return }
-        displayedCount = count
-        let title = String(localized: "Replace All") + " (\(count.formatted()))"
-        all.menu = UIMenu(children: [UIAction(title: title) { [weak self] _ in self?.replace(true) }])
+    }
+
+    // Menu titles can truncate the change. Keep the full, quoted values in the file pane.
+    func confirm(in owner: UIViewController, query: String, count: Int, apply: @escaping (String) -> Void) {
+        guard let navigation = owner.navigationController, navigation.topViewController === owner else { return }
+        let value = field.text ?? ""
+        let action = value.isEmpty ? String(localized: "Delete") : String(localized: "Replace All")
+        let page = SettingsList(style: .plain)
+        page.title = owner.title
+        page.sections = [.init(nil, [
+            .init(String(localized: "Find"), detail: query.debugDescription),
+            .init(String(localized: "Replacement"), detail: value.debugDescription),
+            .init(String(localized: "Cancel"), color: .systemBlue) { [weak page] in
+                guard let page, page.navigationController?.topViewController === page else { return }
+                page.navigationController?.popViewController(animated: true)
+            },
+            .init("\(action) (\(count.formatted()))", color: value.isEmpty ? .systemRed : .systemBlue) {
+                [weak page, weak owner] in
+                guard let page, let owner, let navigation = page.navigationController,
+                      navigation.topViewController === page, page.viewIfLoaded?.window != nil else { return }
+                navigation.popViewController(animated: false)
+                guard navigation.topViewController === owner else { return }
+                apply(value)
+            }
+        ])]
+        navigation.pushViewController(page, animated: true)
     }
 }
 

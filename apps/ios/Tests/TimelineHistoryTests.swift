@@ -63,8 +63,7 @@ final class TimelineHistoryTests: XCTestCase {
         let timeline = TimelineViewController()
         timeline.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
         timeline.view.layoutIfNeeded()
-        let interaction = UIFindInteraction(sessionDelegate: timeline)
-        let session = try XCTUnwrap(timeline.findInteraction(interaction, sessionFor: timeline.view) as? TimelineFindSession)
+        let session = timeline.findInThread()
         var requests: [TimelineRequest] = []
         timeline.onLoadEarlier = { requests.append($0) }
         timeline.display([message(1), message(100)], gaps: [gap(100)])

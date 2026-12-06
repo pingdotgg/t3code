@@ -864,11 +864,9 @@ final class TimelineTests: XCTestCase {
         timeline.view.layoutIfNeeded()
         let recent = (0..<50).map { TimelineItem(id: "\($0)", kind: .assistant, text: "Reply \($0)") }
         timeline.display(recent, hasEarlier: true)
-        let interaction = UIFindInteraction(sessionDelegate: timeline)
-        let session = try XCTUnwrap(timeline.findInteraction(interaction, sessionFor: timeline.view) as? TimelineFindSession)
         var targets: [String?] = []
         timeline.onLoadEarlier = { [weak timeline] _ in targets.append(timeline?.historyTarget) }
-        session.seek("reply", messageID: "old-message")
+        let session = timeline.findInThread("reply", messageID: "old-message")
         await session.searching?.value
         XCTAssertEqual(targets, ["old-message"])
 
@@ -885,8 +883,7 @@ final class TimelineTests: XCTestCase {
     @MainActor
     func testFindLoadsOneGapWithALocalMatchAndKeepsItsHighlight() async throws {
         let timeline = makeTimeline()
-        let interaction = UIFindInteraction(sessionDelegate: timeline)
-        let session = try XCTUnwrap(timeline.findInteraction(interaction, sessionFor: timeline.view) as? TimelineFindSession)
+        let session = timeline.findInThread()
         let recent = TimelineItem(id: "recent", kind: .assistant, text: "Needle")
         let older = TimelineItem(id: "older", kind: .assistant, text: "Needle")
         let gap = HistoryGap(seamItemID: recent.id, cursor: "gap", ordinal: 10, afterOrdinal: 1)
@@ -897,7 +894,7 @@ final class TimelineTests: XCTestCase {
         session.onHighlight = { match, _ in highlighted.append(match?.id) }
         session.showMore = { more = $0 }
         timeline.display([recent], hasEarlier: true, gaps: [gap])
-        session.performSearch(query: "needle", options: nil)
+        session.setQuery("needle")
         await session.searching?.value
         XCTAssertTrue(more)
         XCTAssertEqual(highlighted, [recent.id])
@@ -969,13 +966,13 @@ final class TimelineTests: XCTestCase {
         ]
         let replies = (0..<60).map { TimelineItem(id: "\($0)", kind: .assistant, text: $0 == 59 ? "needle" : "Reply") }
         timeline.display(steps + replies)
-        let interaction = UIFindInteraction(sessionDelegate: timeline)
-        let session = try XCTUnwrap(timeline.findInteraction(interaction, sessionFor: timeline.view) as? TimelineFindSession)
-        session.performSearch(query: "needle", options: nil)
+        let session = timeline.findInThread()
+        session.field.text = "needle"
+        session.field.sendActions(for: .editingChanged)
         await session.searching?.value
         XCTAssertEqual(session.resultCount, 2)
         XCTAssertEqual(session.highlightedResultIndex, 1)
-        session.highlightNextResult(in: .forward)
+        session.forward()
         while let task = timeline.rendering { await task.value }
         XCTAssertEqual(session.highlightedResultIndex, 0)
         let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
@@ -983,7 +980,7 @@ final class TimelineTests: XCTestCase {
         let text = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
         XCTAssertEqual(text.text, "Review Needle")
         XCTAssertEqual(text.textStorage.attribute(.backgroundColor, at: 7, effectiveRange: nil) as? UIColor, .systemYellow)
-        session.highlightNextResult(in: .backward)
+        session.back()
         XCTAssertEqual(session.highlightedResultIndex, 1)
     }
 }

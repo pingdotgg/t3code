@@ -202,6 +202,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         search.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(search)
         text.searchBar = search
+        search.replacementOwner = self
         search.onReplacementError = { [weak self] message in
             // A replacement error must leave any recovery or conflict notice available.
             let alert = UIAlertController(title: String(localized: "Replace"), message: message, preferredStyle: .alert)
@@ -1038,13 +1039,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 copy.export(path: path, from: page)
             })
         }
-        if damage == nil {
-            rows.append(.init(String(localized: "Save to Files"), detail: String(localized: "Draft"),
-                              symbol: "square.and.arrow.down", color: .systemBlue) { [weak self, weak page] in
-                guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
-                exportDraft(draft, from: page)
-            })
-        }
+        rows.append(.init(String(localized: "Save to Files"), detail: String(localized: "Draft"),
+                          symbol: "square.and.arrow.down", color: .systemBlue) { [weak self, weak page] in
+            guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
+            exportDraft(draft, from: page)
+        })
         let cancel = discarding ? String(localized: "Keep Editing") : String(localized: "Cancel")
         rows.append(.init(cancel, color: .systemBlue) { [weak page] in
             guard let page, page.navigationController?.topViewController === page else { return }

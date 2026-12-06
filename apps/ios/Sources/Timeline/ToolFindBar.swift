@@ -46,73 +46,25 @@ private struct TextMatches: Sendable {
     }
 }
 
-// Keep the field in the same pane as the text when the phone changes displays.
-final class ToolFindBar: UIView, UITextFieldDelegate {
+final class ToolFindBar: FindBar {
     private let text: any FindText
     private var parts: OutputParts? { (text as? ToolOutputTextView)?.parts }
-    private var method: UITextSearchOptions.WordMatchMethod = .contains
-    private var matchCase = false
+    override var showsPart: Bool { parts != nil }
     private var matches: TextMatches?
     private var current = 0
     private(set) var searching: Task<Void, Never>?
     private var revealResult = true
+    var followsResult: Bool { !isHidden && revealResult && (searching != nil || (matches?.count ?? 0) > 0) }
     private var matchVisible = false
     private var needsReveal: Bool { !revealResult && !matchVisible }
-    private let field = UISearchTextField()
-    private let count = UILabel()
-    private let controls = UIStackView()
-    private let settings = UIButton(type: .system)
-    private let previous = UIButton(type: .system)
-    private let nextButton = UIButton(type: .system)
-    private let closeButton = UIButton(type: .system)
-    private var replacement: SourceReplacement?
     private var replacingAll: Task<Void, Never>?
-    var onRead: (() -> Void)?
-    var onVisibilityChange: ((Bool) -> Void)?
     var onReplacementError: ((String) -> Void)?
+    weak var replacementOwner: UIViewController?
 
     init(text: any FindText) {
         self.text = text
         super.init(frame: .zero)
-        isHidden = true
-        field.placeholder = String(localized: "Find")
-        field.accessibilityLabel = field.placeholder
         field.accessibilityIdentifier = "output.find"
-        field.autocapitalizationType = .none
-        field.autocorrectionType = .no
-        field.smartDashesType = .no
-        field.smartQuotesType = .no
-        field.returnKeyType = .done
-        field.delegate = self
-        field.addTarget(self, action: #selector(queryChanged), for: .editingChanged)
-        addSubview(field)
-
-        count.font = .preferredFont(forTextStyle: .footnote)
-        count.adjustsFontForContentSizeCategory = true
-        count.adjustsFontSizeToFitWidth = true
-        count.minimumScaleFactor = 0.65
-        count.numberOfLines = 2
-        count.textAlignment = .center
-        count.accessibilityTraits.insert(.updatesFrequently)
-        controls.addArrangedSubview(count)
-        addSubview(controls)
-        func add(_ button: UIButton, _ icon: String, _ label: String, _ action: Selector? = nil) {
-            button.setImage(UIImage(systemName: icon), for: .normal)
-            button.accessibilityLabel = label
-            if let action { button.addTarget(self, action: action, for: .touchUpInside) }
-            controls.addArrangedSubview(button)
-            button.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        }
-        add(settings, "line.3.horizontal.decrease", String(localized: "Search options"))
-        settings.showsMenuAsPrimaryAction = true
-        updateMenu()
-        add(previous, "chevron.up", String(localized: "Previous Result"), #selector(back))
-        add(nextButton, "chevron.down", String(localized: "Next Result"), #selector(forward))
-        closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
-        closeButton.accessibilityLabel = String(localized: "Close")
-        closeButton.addTarget(self, action: #selector(close), for: .touchUpInside)
-        addSubview(closeButton)
-        updateResults()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -122,67 +74,11 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         replacingAll?.cancel()
     }
 
-    private func updateMenu() {
-        let methods: [(UITextSearchOptions.WordMatchMethod, String)] = [
-            (.contains, String(localized: "Contains")), (.startsWith, String(localized: "Starts With")),
-            (.fullWord, String(localized: "Whole Words"))
-        ]
-        let choices = methods.map { method, title in
-            UIAction(title: title, state: self.method == method ? .on : .off) { [weak self] _ in
-                self?.method = method
-                self?.updateMenu()
-                self?.queryChanged()
-            }
-        }
-        settings.menu = UIMenu(children: [
-            UIMenu(options: [.displayInline, .singleSelection], children: choices),
-            UIAction(title: String(localized: "Match Case"), state: matchCase ? .on : .off) { [weak self] _ in
-                self?.matchCase.toggle()
-                self?.updateMenu()
-                self?.queryChanged()
-            }
-        ])
-        settings.isSelected = matchCase || method != .contains
-    }
-
-    private var rowHeight: CGFloat {
-        max(44, field.intrinsicContentSize.height, count.font.lineHeight * (parts == nil ? 1 : 2))
-    }
-    private func stacks(_ width: CGFloat) -> Bool {
-        width < 390 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-    }
-
-    private func inlineReplacement(_ width: CGFloat) -> Bool {
-        replacement?.isHidden == false && width >= 630 && !stacks(width)
-    }
-
-    override func sizeThatFits(_ size: CGSize) -> CGSize {
-        var rows: CGFloat = stacks(size.width) ? 2 : 1
-        if replacement?.isHidden == false && !inlineReplacement(size.width) { rows += 1 }
-        return CGSize(width: size.width, height: rowHeight * rows)
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let stack = stacks(bounds.width)
-        let inline = inlineReplacement(bounds.width)
-        let available = bounds.width - 44
-        let buttons = 132 + max(72, count.intrinsicContentSize.width + 12)
-        let width = stack ? available : min(inline ? 218 : available - 140, buttons)
-        let space = available - width
-        let query = stack ? bounds.width : (inline ? floor(space / 3) : space)
-        field.frame = CGRect(x: 0, y: 0, width: query, height: rowHeight)
-        controls.frame = CGRect(x: stack ? 0 : query, y: stack ? rowHeight : 0, width: width, height: rowHeight)
-        closeButton.frame = CGRect(x: available, y: controls.frame.minY, width: 44, height: rowHeight)
-        replacement?.frame = inline
-            ? CGRect(x: controls.frame.maxX, y: 0, width: available - controls.frame.maxX, height: rowHeight)
-            : CGRect(x: 0, y: controls.frame.maxY, width: bounds.width, height: rowHeight)
-    }
-
     func open(replacing: Bool = false) {
         onRead?()
         if replacing, text.isEditable, replacement == nil {
-            let row = SourceReplacement { [weak self] all in self?.replace(all: all) }
+            let row = SourceReplacement(replace: { [weak self] in self?.replace(all: false) },
+                                        replaceAll: { [weak self] in self?.confirmReplacement() })
             row.field.delegate = self
             row.field.addTarget(self, action: #selector(updateEditing), for: .editingChanged)
             addSubview(row)
@@ -190,40 +86,19 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         }
         replacement?.isHidden = !replacing || !text.isEditable
         updateEditing()
-        superview?.setNeedsLayout()
-        if isHidden {
-            isHidden = false
-            onVisibilityChange?(true)
-            superview?.setNeedsLayout()
-            superview?.layoutIfNeeded()
-            queryChanged()
-        }
-        field.becomeFirstResponder()
-        field.selectAll(nil)
+        show()
     }
 
-    @objc func close() {
-        guard !isHidden else { return }
-        endEditing(true)
+    override func invalidateFoundResults() {
         searching?.cancel()
         searching = nil
         replacingAll?.cancel()
         replacingAll = nil
         matches = nil
         text.clearHighlight(keepPosition: true)
-        isHidden = true
-        onVisibilityChange?(false)
-        superview?.setNeedsLayout()
     }
 
-    func textFieldDidBeginEditing(_ textField: UITextField) { onRead?() }
-
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        if textField.markedTextRange == nil { textField.resignFirstResponder() }
-        return false
-    }
-
-    @objc private func queryChanged() { search(keepingPosition: false) }
+    override func queryChanged() { search(keepingPosition: false) }
 
     func beganReading() {
         guard !isHidden else { return }
@@ -250,10 +125,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         matchVisible = false
         replacingAll?.cancel()
         replacingAll = nil
-        guard field.markedTextRange == nil, text.markedTextRange == nil,
-              let value = field.text, !value.isEmpty else { updateResults(); return }
-        let query = TimelineQuery(text: value, options: matchCase ? [] : .caseInsensitive,
-                                  matchStart: method != .contains, matchEnd: method == .fullWord)
+        guard text.markedTextRange == nil, let query = searchQuery() else { updateResults(); return }
         let source = text.searchSource
         searching = Task { [weak self] in
             let (results, index) = await TextMatches.find(query, in: source, from: start)
@@ -269,16 +141,12 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         updateResults()
     }
 
-    @objc func back() { step(.backward) }
-    @objc func forward() { step(.forward) }
-
-    private func step(_ direction: UITextStorageDirection) {
-        guard let matches, matches.count > 0, field.markedTextRange == nil else { return }
+    override func highlightNextResult(in direction: UITextStorageDirection) {
+        guard let matches, matches.count > 0 else { return }
         onRead?()
         current = (current + (direction == .forward ? 1 : -1) + matches.count) % matches.count
         revealResult = true
         updateResults()
-        if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: count.text) }
     }
 
     @objc func updateEditing() {
@@ -291,6 +159,16 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         guard let replacement, replacingAll == nil else { return }
         let editable = text.isEditable && field.markedTextRange == nil && text.markedTextRange == nil
         replacement.enable(editable ? matches?.count ?? 0 : 0, showFirst: needsReveal)
+    }
+
+    private func confirmReplacement() {
+        guard let replacementOwner, let replacement, let matches, matches.count > 0 else { return }
+        replacement.confirm(in: replacementOwner, query: matches.query.text, count: matches.count) { [weak self] value in
+            guard let self, self.matches?.query == matches.query, canApply(to: matches.source),
+                  field.text?.utf8.elementsEqual(matches.query.text.utf8) == true,
+                  (self.replacement?.field.text ?? "").utf8.elementsEqual(value.utf8) else { return }
+            replace(all: true)
+        }
     }
 
     private func replace(all: Bool) {
@@ -336,31 +214,12 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
 
     private func updateResults() {
         updateButtons()
-        let total = matches?.count ?? 0
-        previous.isEnabled = total > 0
-        nextButton.isEnabled = total > 0
-        if searching != nil {
-            count.text = "…"
-        } else if let matches, total > 0 {
+        var part: String?
+        if let matches, matches.count > 0 {
             let result = matches[current]
             text.showMatch(result, follow: revealResult)
-            let index = current + 1
-            let progress = String(localized: "\(index) of \(total)")
-            count.text = parts.map { progress + "\n" + $0.title(at: result.location) } ?? progress
-        } else {
-            count.text = field.hasText ? String(localized: "No matches") : nil
+            part = parts?.title(at: result.location)
         }
-        setNeedsLayout()
-    }
-
-    override var keyCommands: [UIKeyCommand]? {
-        guard !isHidden, field.markedTextRange == nil, replacement?.field.markedTextRange == nil else { return nil }
-        return [
-            UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(forward)),
-            UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(back)),
-            UIKeyCommand(input: "g", modifierFlags: .command, action: #selector(forward)),
-            UIKeyCommand(input: "g", modifierFlags: [.command, .shift], action: #selector(back)),
-            UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(close))
-        ]
+        showCount(index: current + 1, total: matches?.count ?? 0, part: part, searching: searching != nil)
     }
 }
