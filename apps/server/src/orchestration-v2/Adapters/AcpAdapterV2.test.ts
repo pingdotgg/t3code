@@ -9552,7 +9552,8 @@ describe("AcpAdapterV2", () => {
             return Effect.succeed(() => {
               calls += 1;
               outcomeChecks += 1;
-              const shouldFailResumably = mode === "deferred" ? calls === 2 : outcomeChecks === 1;
+              const shouldFailResumably =
+                mode === "deferred" ? watchIndex === 1 && calls === 2 : outcomeChecks === 1;
               if (!shouldFailResumably) return Effect.succeed("completed" as const);
               const failure = {
                 failure: notFound,
@@ -10619,17 +10620,23 @@ describe("AcpAdapterV2", () => {
   it.effect.each([
     "deferred without usage_update",
     "deferred with usage_update",
+    "deferred with unresolved pre-existing usage_update check",
     "wire settled without usage_update",
     "wire settled with usage_update",
     "before wire settlement without usage_update",
     "before wire settlement with usage_update",
     "late error after steer without usage_update",
     "late error after steer with usage_update",
+    "late error after steer cleared by auto-approved permission",
     "chunks spanning steer without usage_update",
     "chunks spanning steer with usage_update",
     "wire settled chunks spanning steer with usage_update",
   ] as const)("separates failed 404 text when a user steer races settlement (%s)", (mode) =>
     Effect.gen(function* () {
+      const isUnresolvedPreExistingUsageMode =
+        mode === "deferred with unresolved pre-existing usage_update check";
+      const isAutoApprovedPermissionMode =
+        mode === "late error after steer cleared by auto-approved permission";
       const isWireSettledChunksMode =
         mode === "wire settled chunks spanning steer with usage_update";
       const isWireSettledMode = mode.startsWith("wire settled") && !isWireSettledChunksMode;
@@ -10638,13 +10645,17 @@ describe("AcpAdapterV2", () => {
       const isChunksSpanningSteerMode =
         mode.startsWith("chunks spanning steer") || isWireSettledChunksMode;
       const isDeferredMode = mode.startsWith("deferred");
-      const withUsageUpdate = mode.endsWith("with usage_update");
+      const withUsageUpdate =
+        mode.endsWith("with usage_update") || isUnresolvedPreExistingUsageMode;
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
       const mockAgentPath = yield* bundledMockAgentPath;
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      let requestPermissionHandler:
+        | Parameters<RuntimeService["handleRequestPermission"]>[0]
+        | undefined;
       const deferredArmed = yield* Deferred.make<void>();
       const deferredCheckEntered = yield* Deferred.make<void>();
       const deferredCheckRelease = yield* Deferred.make<void>();
@@ -10728,6 +10739,11 @@ describe("AcpAdapterV2", () => {
                     Effect.as(failure),
                   );
                 }
+                if (isUnresolvedPreExistingUsageMode && firstWatchChecks >= 2) {
+                  // Simulate a subsequent clean step advancing SQLite while the pre-existing
+                  // usage_update check is still pending its delayed 404.
+                  return Effect.succeed("completed" as const);
+                }
                 return Effect.succeed(failure);
               }
               return Effect.succeed("completed" as const);
@@ -10743,6 +10759,10 @@ describe("AcpAdapterV2", () => {
                 Effect.sync(() => {
                   sessionUpdateHandler = handler;
                 }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              handleRequestPermission: (handler) =>
+                Effect.sync(() => {
+                  requestPermissionHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
               prompt: (_payload, promptOptions) =>
                 Effect.gen(function* () {
                   promptCalls += 1;
@@ -10853,6 +10873,9 @@ describe("AcpAdapterV2", () => {
       if (isWireSettledMode || isWireSettledChunksMode) {
         yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
         yield* Deferred.await(wireSettledEntered);
+      } else if (isUnresolvedPreExistingUsageMode) {
+        // Keep the pre-existing usage_update check unresolved before steering.
+        yield* Deferred.await(deferredCheckEntered);
       } else if (isDeferredMode) {
         yield* TestClock.adjust(withUsageUpdate ? "3 seconds" : "2 minutes");
         yield* Deferred.await(deferredCheckEntered);
@@ -10862,7 +10885,7 @@ describe("AcpAdapterV2", () => {
         driver: ACP_TEST_DRIVER,
         nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
       });
-      yield* runtime.steerTurn({
+      const steerEffect = runtime.steerTurn({
         threadId,
         runId: RunId.make(`run:${threadId}:1`),
         providerThread,
@@ -10875,6 +10898,15 @@ describe("AcpAdapterV2", () => {
           attachments: [],
         },
       });
+      if (isUnresolvedPreExistingUsageMode) {
+        const steerFiber = yield* steerEffect.pipe(Effect.forkScoped);
+        yield* TestClock.adjust("50 millis");
+        // Release the pre-existing check with 404 while steerWithPrompt is waiting for it.
+        yield* Deferred.succeed(deferredCheckRelease, undefined);
+        yield* Fiber.join(steerFiber);
+      } else {
+        yield* steerEffect;
+      }
       if (isLateErrorAfterSteerMode || isChunksSpanningSteerMode) {
         if (isWireSettledChunksMode) {
           // Release the superseded wire-settled callback immediately after steer admission,
@@ -10899,7 +10931,29 @@ describe("AcpAdapterV2", () => {
             content: { type: "text", text: "error message" },
           },
         });
-        if (withUsageUpdate) {
+        if (isAutoApprovedPermissionMode) {
+          // An auto-approved new root-session tool clears the failed-reply boundary even
+          // when no usage_update or tool_call update follows.
+          const permissionResponse = yield* requestPermissionHandler!(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: "call_auto_steer_tool",
+                title: "Auto-approved steer tool",
+                kind: "execute",
+                status: "pending",
+              },
+              options: [
+                { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+                { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+              ],
+            },
+            { requestId: "req-auto-steer-tool", method: "session/request_permission" },
+          );
+          assert.deepEqual(permissionResponse, {
+            outcome: { outcome: "selected", optionId: "allow_once" },
+          });
+        } else if (withUsageUpdate) {
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
             update: { sessionUpdate: "usage_update", size: 100, used: 10 },
@@ -10912,7 +10966,7 @@ describe("AcpAdapterV2", () => {
         yield* Deferred.succeed(wireSettledRelease, undefined);
       } else if (isBeforeWireSettlementMode) {
         yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
-      } else {
+      } else if (!isUnresolvedPreExistingUsageMode) {
         yield* Deferred.succeed(deferredCheckRelease, undefined);
       }
       yield* sessionUpdateHandler!({
@@ -10928,7 +10982,7 @@ describe("AcpAdapterV2", () => {
       });
       if (
         (isLateErrorAfterSteerMode || isChunksSpanningSteerMode) &&
-        withUsageUpdate &&
+        (withUsageUpdate || isAutoApprovedPermissionMode) &&
         !isWireSettledChunksMode
       ) {
         yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
@@ -11223,6 +11277,7 @@ describe("AcpAdapterV2", () => {
     "wake 502 during precheck steered before late error chunk and user_message",
     "wake 502 recorded during precheck with notifications after soft interrupt",
     "wake 502 recorded during precheck when post-baseline read is unreadable",
+    "wake 502 recorded during precheck when baseline watcher times out",
     "wake 502 recorded before baseline read with notifications after soft interrupt",
     "resumable 404 wake during baseline read retries directly",
     "resumable 404 recorded before baseline read with notifications after soft interrupt",
@@ -11269,7 +11324,8 @@ describe("AcpAdapterV2", () => {
         mode === "wake 502 during precheck steered before late error chunk and usage_update" ||
         mode === "wake 502 during precheck steered before late error chunk and user_message" ||
         mode === "wake 502 recorded during precheck with notifications after soft interrupt" ||
-        mode === "wake 502 recorded during precheck when post-baseline read is unreadable";
+        mode === "wake 502 recorded during precheck when post-baseline read is unreadable" ||
+        mode === "wake 502 recorded during precheck when baseline watcher times out";
       const isSteeredPrecheck502 =
         mode === "wake 502 during precheck steered before deferred settlement" ||
         mode === "wake 502 during precheck steered before late error chunk and usage_update" ||
@@ -11281,6 +11337,7 @@ describe("AcpAdapterV2", () => {
       const isPostInterruptWakeNotification =
         mode === "wake 502 recorded during precheck with notifications after soft interrupt" ||
         mode === "wake 502 recorded during precheck when post-baseline read is unreadable" ||
+        mode === "wake 502 recorded during precheck when baseline watcher times out" ||
         mode === "wake 502 recorded before baseline read with notifications after soft interrupt" ||
         mode ===
           "resumable 404 recorded before baseline read with notifications after soft interrupt";
@@ -11395,6 +11452,9 @@ describe("AcpAdapterV2", () => {
           watchPromptOutcome: () => {
             const id = ++watchCalls;
             if (id === 2) {
+              if (mode === "wake 502 recorded during precheck when baseline watcher times out") {
+                return Effect.never;
+              }
               const checkAfterBaseline = (
                 _result: EffectAcpSchema.PromptResponse,
                 checkOptions?: { readonly retired?: boolean; readonly reportProgress?: boolean },
@@ -11428,7 +11488,11 @@ describe("AcpAdapterV2", () => {
               );
             }
             if (id >= 3) {
-              return Effect.succeed(() => Effect.succeed("completed" as const));
+              return Effect.succeed(() =>
+                mode === "wake 502 recorded during precheck when baseline watcher times out"
+                  ? Effect.undefined
+                  : Effect.succeed("completed" as const),
+              );
             }
             return Effect.succeed(() => {
               firstWatchChecks += 1;
@@ -11461,6 +11525,8 @@ describe("AcpAdapterV2", () => {
                               "wake 502 recorded during precheck with notifications after soft interrupt" ||
                             mode ===
                               "wake 502 recorded during precheck when post-baseline read is unreadable" ||
+                            mode ===
+                              "wake 502 recorded during precheck when baseline watcher times out" ||
                             mode ===
                               "wake 502 recorded before baseline read with notifications after soft interrupt"
                           ? { evidenceId: 4 }
@@ -11632,6 +11698,9 @@ describe("AcpAdapterV2", () => {
       }
 
       yield* Deferred.succeed(pauseRelease, undefined);
+      if (mode === "wake 502 recorded during precheck when baseline watcher times out") {
+        yield* TestClock.adjust("3 seconds");
+      }
       yield* Fiber.join(softInterruptFiber);
       if (isPostInterruptWakeNotification) {
         yield* sessionUpdateHandler!({
@@ -12889,9 +12958,17 @@ describe("AcpAdapterV2", () => {
   it.effect.each([
     "second background command finishes after 502",
     "both background commands finish before 502 and reply 2 advances the log",
+    "stale finalizer records 502 before timer rearm and replacement reads completed",
     "failure written while final hasPendingReply probe returns false",
+    "failure written while immediate hasPendingReply probe returns false",
   ] as const)("preserves a deferred wake failure on an ordinary turn (%s)", (mode) =>
     Effect.gen(function* () {
+      const isStaleFinalizerMode =
+        mode === "stale finalizer records 502 before timer rearm and replacement reads completed";
+      const isImmediateProbeMode =
+        mode === "failure written while immediate hasPendingReply probe returns false";
+      const isFinalProbeMode =
+        mode === "failure written while final hasPendingReply probe returns false";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -12901,6 +12978,7 @@ describe("AcpAdapterV2", () => {
       const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
       const promptSettledWithBg = yield* Deferred.make<void>();
       const usageCheckEntered = yield* Deferred.make<void>();
+      const staleCheckRelease = yield* Deferred.make<void>();
       let checks = 0;
       let secondCommandAppended = false;
       let probeWroteFailure = false;
@@ -12917,14 +12995,14 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           deferFinalizeForBackgroundWork: true,
-          replyEndsWithUsageUpdate: true,
+          replyEndsWithUsageUpdate: !isStaleFinalizerMode,
           toolOutlivesPrompt: (tool) =>
             tool.toolCallId === "cmd-bg-1" || tool.toolCallId === "cmd-bg-2",
-          ...(mode === "failure written while final hasPendingReply probe returns false"
+          ...(isFinalProbeMode || isImmediateProbeMode
             ? {
                 hasPendingReply: () =>
                   Effect.sync(() => {
-                    if (checks >= 2) {
+                    if (isImmediateProbeMode || checks >= 2) {
                       probeWroteFailure = true;
                     }
                     return false;
@@ -12934,7 +13012,7 @@ describe("AcpAdapterV2", () => {
           watchPromptOutcome: () =>
             Effect.succeed(() => {
               checks += 1;
-              if (mode === "failure written while final hasPendingReply probe returns false") {
+              if (isFinalProbeMode || isImmediateProbeMode) {
                 return Effect.succeed(
                   probeWroteFailure
                     ? ({
@@ -12946,11 +13024,18 @@ describe("AcpAdapterV2", () => {
               }
               if (checks === 1) return Effect.succeed("completed" as const);
               if (checks === 2) {
+                const failureResult = {
+                  failure: badGateway,
+                  threadDisposition: "reusable" as const,
+                } as const;
+                if (isStaleFinalizerMode) {
+                  return Deferred.succeed(usageCheckEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(staleCheckRelease)),
+                    Effect.as(failureResult),
+                  );
+                }
                 return Deferred.succeed(usageCheckEntered, undefined).pipe(
-                  Effect.as({
-                    failure: badGateway,
-                    threadDisposition: "reusable" as const,
-                  } as const),
+                  Effect.as(failureResult),
                 );
               }
               return Effect.succeed(
@@ -13022,17 +13107,19 @@ describe("AcpAdapterV2", () => {
           now: yield* DateTime.now,
         }),
       );
-      yield* sessionUpdateHandler!({
-        sessionId: "mock-session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-bg-1",
-          title: "First background command",
-          kind: "execute",
-          status: "in_progress",
-        },
-      });
-      if (mode !== "failure written while final hasPendingReply probe returns false") {
+      if (!isImmediateProbeMode) {
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-bg-1",
+            title: "First background command",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+      }
+      if (!isFinalProbeMode && !isImmediateProbeMode && !isStaleFinalizerMode) {
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
           update: {
@@ -13045,9 +13132,38 @@ describe("AcpAdapterV2", () => {
         });
       }
       yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
-      yield* Deferred.await(promptSettledWithBg);
+      if (!isImmediateProbeMode) {
+        yield* Deferred.await(promptSettledWithBg);
+      }
 
-      if (mode === "failure written while final hasPendingReply probe returns false") {
+      if (isImmediateProbeMode) {
+        // Immediate followPrompt completion rechecks after hasPendingReply returns false.
+      } else if (isStaleFinalizerMode) {
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-bg-1",
+            status: "completed",
+          },
+        });
+        // First deferred finalizer starts its check and pauses.
+        yield* TestClock.adjust("3 seconds");
+        yield* Deferred.await(usageCheckEntered);
+        // New output rearms the timer, making the first finalizer's generation stale.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Second reply" },
+          },
+        });
+        // First finalizer finishes with 502, persists it, and exits stale; replacement reads completed.
+        yield* Deferred.succeed(staleCheckRelease, undefined);
+        yield* TestClock.adjust("50 millis");
+        secondCommandAppended = true;
+        yield* TestClock.adjust("3 seconds");
+      } else if (isFinalProbeMode) {
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
           update: {
@@ -13169,8 +13285,11 @@ describe("AcpAdapterV2", () => {
   it.effect.each([
     "stalled reads bounded by shared 3s budget",
     "caller interrupt mid-finalize never strands session",
+    "stalled executedModel never strands session on caller interrupt",
   ] as const)("bounds stalled soft-interrupt outcome checks (%s)", (mode) =>
     Effect.gen(function* () {
+      const isStalledExecutedModelMode =
+        mode === "stalled executedModel never strands session on caller interrupt";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -13194,12 +13313,25 @@ describe("AcpAdapterV2", () => {
           deferFinalizeForBackgroundWork: true,
           preserveRuntimeOnSettledInterrupt: true,
           toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-stall",
+          ...(isStalledExecutedModelMode
+            ? {
+                executedModel: () =>
+                  inSoftInterruptFinalize
+                    ? Deferred.succeed(precheckEntered, undefined).pipe(
+                        Effect.andThen(Effect.never),
+                      )
+                    : Effect.succeed("default"),
+              }
+            : {}),
           watchPromptOutcome: () => {
             if (inSoftInterruptFinalize) {
+              if (isStalledExecutedModelMode) {
+                return Effect.succeed(() => Effect.succeed("completed" as const));
+              }
               return Deferred.succeed(watchEntered, undefined).pipe(Effect.andThen(Effect.never));
             }
             return Effect.succeed(() => {
-              if (inSoftInterruptFinalize) {
+              if (inSoftInterruptFinalize && !isStalledExecutedModelMode) {
                 check1Calls += 1;
                 if (mode === "stalled reads bounded by shared 3s budget") {
                   return Deferred.succeed(precheckEntered, undefined).pipe(
@@ -13304,7 +13436,10 @@ describe("AcpAdapterV2", () => {
         .pipe(Effect.forkScoped);
       yield* Deferred.await(precheckEntered);
       yield* Effect.yieldNow;
-      if (mode === "caller interrupt mid-finalize never strands session") {
+      if (
+        mode === "caller interrupt mid-finalize never strands session" ||
+        isStalledExecutedModelMode
+      ) {
         // Simulate caller timeout cancelling interruptTurn mid-finalize.
         yield* Fiber.interrupt(interruptFiber);
       } else {
@@ -13314,7 +13449,9 @@ describe("AcpAdapterV2", () => {
         yield* TestClock.adjust("1500 millis");
         yield* Fiber.join(interruptFiber);
       }
-      assert.equal(check1Calls, 1);
+      if (!isStalledExecutedModelMode) {
+        assert.equal(check1Calls, 1);
+      }
       while (true) {
         const event = yield* Queue.take(events);
         if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {

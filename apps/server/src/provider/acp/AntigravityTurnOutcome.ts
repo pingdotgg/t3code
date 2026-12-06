@@ -122,32 +122,58 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   return typeof index === "number" ? index : -1;
 };
 
+interface StepInspection {
+  readonly newest: LastStep;
+  readonly errorAfterInspected: LastStep | undefined;
+}
+
+const parseStep = (
+  row: Record<string, unknown> | undefined,
+  reachedModel: boolean,
+): LastStep | undefined => {
+  if (typeof row?.idx !== "number" || typeof row?.type !== "number") return undefined;
+  return {
+    index: row.idx,
+    type: row.type,
+    status: typeof row.status === "number" ? row.status : null,
+    payload: row.payload instanceof Uint8Array ? row.payload : null,
+    reachedModel,
+  };
+};
+
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
-const lastStepAfter =
-  (index: number, turnStartIndex: number) =>
-  (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
+const inspectStepsAfter =
+  (startIndex: number, inspectedIndex: number, turnStartIndex: number) =>
+  (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
       database.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
       undefined;
-    const row = database
-      .prepare(
+    const selectStep = (whereClause: string) =>
+      database.prepare(
         `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            substr(step_payload, 1, ?) AS payload
-         FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
-      )
-      .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.idx !== "number" || typeof row?.type !== "number") return undefined;
+         FROM steps WHERE ${whereClause} ORDER BY idx DESC LIMIT 1`,
+      );
+    const newestRow = selectStep("idx > ?").get(MAX_ERROR_PAYLOAD_BYTES, startIndex);
+    if (typeof newestRow?.idx !== "number" || typeof newestRow?.type !== "number") return undefined;
     const reachedModel =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
-    return {
-      index: row.idx,
-      type: row.type,
-      status: typeof row.status === "number" ? row.status : null,
-      payload: row.payload instanceof Uint8Array ? row.payload : null,
-      reachedModel,
-    };
+    const newest = parseStep(newestRow, reachedModel);
+    if (newest === undefined) return undefined;
+    const errorAfterInspected =
+      newest.type === ERROR_STEP_TYPE && newest.index > inspectedIndex
+        ? newest
+        : parseStep(
+            selectStep("idx > ? AND step_type = ?").get(
+              MAX_ERROR_PAYLOAD_BYTES,
+              inspectedIndex,
+              ERROR_STEP_TYPE,
+            ),
+            reachedModel,
+          );
+    return { newest, errorAfterInspected };
   };
 
 function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
@@ -299,7 +325,11 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean; readonly reportProgress?: boolean },
+  options?: {
+    readonly retired?: boolean;
+    readonly reportProgress?: boolean;
+    readonly preserveInterveningErrors?: boolean;
+  },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
@@ -374,9 +404,14 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
+  let inspectedIndex = startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean; readonly reportProgress?: boolean },
+    options?: {
+      readonly retired?: boolean;
+      readonly reportProgress?: boolean;
+      readonly preserveInterveningErrors?: boolean;
+    },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -387,14 +422,29 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       after !== undefined &&
       (before.identity === undefined ||
         (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const step = sameFile
-      ? yield* readSteps(after.path, lastStepAfter(startIndex, turnStartIndex)).pipe(
+    const inspection = sameFile
+      ? yield* readSteps(
+          after.path,
+          inspectStepsAfter(startIndex, inspectedIndex, turnStartIndex),
+        ).pipe(
           Effect.tapError(() =>
             Effect.logWarning("Could not read the Antigravity session log after the prompt."),
           ),
           Effect.orElseSucceed(() => undefined),
         )
       : undefined;
+    const preserveError =
+      inspection?.errorAfterInspected !== undefined &&
+      (options?.preserveInterveningErrors === true ||
+        inspection.newest.type !== PLANNER_RESPONSE_STEP_TYPE);
+    const step = preserveError ? inspection?.errorAfterInspected : inspection?.newest;
+    if (
+      inspection !== undefined &&
+      (inspection.errorAfterInspected === undefined ||
+        (!preserveError && inspection.newest.type === PLANNER_RESPONSE_STEP_TYPE))
+    ) {
+      inspectedIndex = Math.max(inspectedIndex, inspection.newest.index);
+    }
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
