@@ -245,6 +245,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
+import { desktopWallpaperSource } from "./assets/DesktopWallpaper.ts";
 import {
   attachmentRelativePath,
   chatAttachmentStableKey,
@@ -2117,6 +2118,7 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
+      const desktopWallpaper = (yield* desktopWallpaperSource) !== null;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -2515,6 +2517,7 @@ export const layerWsRpc = (
           threadSnapshotPagination: true,
           threadFind: true,
           threadFindProgressive: true,
+          ...(desktopWallpaper ? { desktopWallpaper } : {}),
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
@@ -3919,6 +3922,7 @@ export const layerWsRpc = (
               input.resource._tag === "attachment" ||
               input.resource._tag === "native-app-icon" ||
               input.resource._tag === "environment-theme-background" ||
+              input.resource._tag === "desktop-wallpaper" ||
               input.resource._tag === "tool-output-image" ||
               input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
               // A network path is served only from the thread's project, looked up below.

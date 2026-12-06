@@ -208,6 +208,66 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "pins the current wallpaper to one local image and rejects remote and non-image settings",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wallpaper-" });
+        const file = path.join(root, "Blue sky.png");
+        const uri = (yield* path.toFileUrl(file)).href;
+        const wallpaper = (setting: string) =>
+          issueAssetUrl({ resource: { _tag: "desktop-wallpaper" } }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provide(
+              Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
+                string: () => Effect.succeed(setting),
+              }),
+            ),
+          );
+
+        for (const remote of [
+          "file://other-machine/share/image.png",
+          "https://example.org/image.png",
+        ]) {
+          expect((yield* wallpaper(remote).pipe(Effect.flip))._tag).toBe(
+            "AssetWorkspaceAssetNotFoundError",
+          );
+        }
+        yield* fs.writeFileString(file, "<html>not an image</html>");
+        expect((yield* wallpaper(uri).pipe(Effect.flip))._tag).toBe(
+          "AssetPreviewTypeValidationError",
+        );
+        yield* fs.writeFile(file, screenshotPng);
+        const result = yield* wallpaper(uri);
+        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const token = suffix.slice(0, suffix.indexOf("/"));
+        expect(yield* resolveAsset(token, "Blue%20sky.png")).toMatchObject({
+          kind: "file",
+          path: yield* fs.realPath(file),
+        });
+        expect(yield* resolveAsset(token, "other.png")).toBeNull();
+
+        // Windows names its current wallpaper file without an extension.
+        const unnamed = path.join(root, "TranscodedWallpaper");
+        const unnamedUri = (yield* path.toFileUrl(unnamed)).href;
+        yield* fs.writeFileString(unnamed, "<html>not an image</html>");
+        expect((yield* wallpaper(unnamedUri).pipe(Effect.flip))._tag).toBe(
+          "AssetPreviewTypeValidationError",
+        );
+        yield* fs.writeFile(unnamed, screenshotPng);
+        const unnamedUrl = (yield* wallpaper(unnamedUri)).relativeUrl;
+        const unnamedToken = unnamedUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/")[0] ?? "";
+        expect(yield* resolveAsset(unnamedToken, "TranscodedWallpaper")).toMatchObject({
+          kind: "file",
+          path: yield* fs.realPath(unnamed),
+        });
+        yield* TestClock.adjust("61 seconds");
+        expect(yield* resolveAsset(token, "Blue%20sky.png")).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("serves the background image published beside an environment theme", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -9,7 +9,7 @@ import {
   resolveAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { AssetResource, assetRequiresFilesystemRead, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
 import { assetEnvironment } from "~/state/assets";
@@ -57,6 +57,7 @@ export function useAssetUrlState(
 export function useAssetUrlRefresh(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
+  timeoutMs?: number,
 ): () => Promise<string | null> {
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
@@ -66,7 +67,10 @@ export function useAssetUrlRefresh(
   });
   return async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
-    const result = await refresh({ environmentId, input: { resource } });
+    const result = await refresh(
+      { environmentId, input: { resource } },
+      timeoutMs === undefined ? undefined : { signal: AbortSignal.timeout(timeoutMs) },
+    );
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   };
@@ -80,7 +84,7 @@ export function useAssetUrls(
   const { canReadFiles } = useFilesystemReadAccess(environmentId);
   const allowedResources = canReadFiles
     ? resources
-    : resources.filter((resource) => !isFileResource(resource));
+    : resources.filter((resource) => !assetRequiresFilesystemRead(resource));
   const results = useAtomValue(
     assetEnvironment.createUrls({
       environmentId,
@@ -91,7 +95,7 @@ export function useAssetUrls(
   const urls: Array<string | null> = [];
   let resultIndex = 0;
   for (const resource of resources) {
-    if (!canReadFiles && isFileResource(resource)) {
+    if (!canReadFiles && assetRequiresFilesystemRead(resource)) {
       urls.push(null);
       continue;
     }
@@ -104,13 +108,4 @@ export function useAssetUrls(
     );
   }
   return urls;
-}
-
-function isFileResource(resource: AssetResource): boolean {
-  return (
-    resource._tag === "workspace-file" ||
-    resource._tag === "media-file" ||
-    resource._tag === "draft-workspace-file" ||
-    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
-  );
 }

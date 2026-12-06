@@ -5,6 +5,7 @@ import {
   containsSecretReference,
   authScopeRequiredResponse,
   AssetCreateUrlInput,
+  assetRequiresFilesystemRead,
   AuthAccessReadScope,
   ServerSettingsPatch,
   ProviderInstanceMutation,
@@ -340,12 +341,7 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);
     return [
-      resource._tag === "workspace-file" ||
-      resource._tag === "media-file" ||
-      resource._tag === "draft-workspace-file" ||
-      (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
-        ? AuthFilesystemReadScope
-        : AuthOrchestrationReadScope,
+      assetRequiresFilesystemRead(resource) ? AuthFilesystemReadScope : AuthOrchestrationReadScope,
     ];
   }
   if (method === WS_METHODS.serverUpdateSettings) return requiredScopesForSettingsUpdate(payload);
