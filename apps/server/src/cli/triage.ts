@@ -151,16 +151,19 @@ const runInteractiveSession = Effect.fn("triage.runInteractiveSession")(function
       resume(Effect.fail(new TriageAgentSpawnError({ command: input.command, cause }))),
     );
     child.once("exit", (code, signal) => resume(Effect.succeed(code ?? (signal === null ? 0 : 1))));
-    return Effect.callback<void>((done) => {
-      if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
+    const exited = Effect.callback<void>((done) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
         done(Effect.void);
         return;
       }
-      const pid = child.pid;
       child.once("exit", () => done(Effect.void));
       child.once("error", () => done(Effect.void));
-      if (platform === "win32") {
-        // .cmd shims run through cmd.exe, which child.kill() would end without its agent.
+    });
+    if (child.pid === undefined) return Effect.void;
+    const pid = child.pid;
+    if (platform === "win32") {
+      // .cmd shims run through cmd.exe, which child.kill() would end without its agent.
+      return Effect.sync(() => {
         const taskkill = NodeChildProcess.spawn(
           windowsSystem32Path(env, "taskkill.exe"),
           ["/PID", String(pid), "/T", "/F"],
@@ -168,12 +171,13 @@ const runInteractiveSession = Effect.fn("triage.runInteractiveSession")(function
         );
         taskkill.once("error", () => child.kill());
         taskkill.once("exit", (code) => code !== 0 && child.kill());
-        return;
-      }
-      child.kill();
-      const escalate = setTimeout(() => child.kill("SIGKILL"), 3000);
-      child.once("exit", () => clearTimeout(escalate));
-    });
+      }).pipe(Effect.andThen(exited));
+    }
+    return Effect.sync(() => child.kill()).pipe(
+      Effect.andThen(exited),
+      Effect.timeout("3 seconds"),
+      Effect.catch(() => Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(exited))),
+    );
   });
 });
 
