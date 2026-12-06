@@ -141,5 +141,33 @@ describe("KiroDriver", () => {
         prompt: "Read notes.md ",
       },
     );
+
+    const typedReadWithMultiplePaths = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "tool-5",
+        kind: "read" as const,
+        status: "pending" as const,
+        title: "Read File",
+        locations: [{ path: "/repo/a.ts" }, { path: "/repo/b.ts" }],
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_read",
+          consent: { capability: "fs_read", resource: "/repo/a.ts" },
+        },
+      },
+    };
+    const parsedMultiRead = parsePermissionRequest(typedReadWithMultiplePaths);
+    const multiReadPresentation = kiroApprovalPresentation(
+      typedReadWithMultiplePaths,
+      parsedMultiRead,
+    );
+    assert.equal(
+      multiReadPresentation?.prompt ?? parsedMultiRead.detail,
+      "Read /repo/a.ts\nRead /repo/b.ts",
+    );
+    assert.isUndefined(multiReadPresentation);
   });
 });

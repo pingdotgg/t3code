@@ -1514,6 +1514,29 @@ function dedupPermissionPathKey(path: string): string {
   return path.startsWith("file://") ? path.slice("file://".length) : path;
 }
 
+function titleNamesReadPath(title: string, path: string): boolean {
+  const key = dedupPermissionPathKey(path);
+  if (key.length === 0 || path !== path.trim() || key !== key.trim()) {
+    return false;
+  }
+  let fromIndex = 0;
+  while (fromIndex <= title.length - key.length) {
+    const index = title.indexOf(key, fromIndex);
+    if (index === -1) return false;
+    const before = index === 0 ? undefined : title[index - 1];
+    const after = title[index + key.length];
+    const nextAfter = title[index + key.length + 1];
+    const beforeOk = before === undefined || /[\s"'`([]/u.test(before);
+    const afterOk =
+      after === undefined ||
+      /[\s"'`)\]:,;?!]/u.test(after) ||
+      (after === "." && (nextAfter === undefined || /[\s"'`)\]]/u.test(nextAfter)));
+    if (beforeOk && afterOk) return true;
+    fromIndex = index + 1;
+  }
+  return false;
+}
+
 /**
  * Every file path named by a permission request's tool call (locations, diff content, and standard
  * rawInput keys), deduplicated in display order while preserving exact string edges.
@@ -1622,6 +1645,14 @@ export function parsePermissionRequest(
       ? extractPermissionFilePaths(params.toolCall)
       : [];
   const readPaths = kind === "read" ? extractPermissionFilePaths(params.toolCall) : [];
+  const readDetail =
+    readPaths.length === 1 &&
+    sentTitle !== undefined &&
+    titleNamesReadPath(sentTitle, readPaths[0]!)
+      ? sentTitle
+      : readPaths.length > 0
+        ? readPaths.map((path) => `Read ${path}`).join("\n")
+        : undefined;
   const specificPresentationTitle =
     toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
       ? toolCall.title === sentTitle?.trim()
@@ -1635,7 +1666,7 @@ export function parsePermissionRequest(
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
     (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
-    (readPaths.length > 0 ? readPaths.map((path) => `Read ${path}`).join("\n") : undefined) ??
+    readDetail ??
     specificPresentationTitle ??
     sentTitle ??
     toolCall?.detail ??

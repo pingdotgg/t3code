@@ -437,6 +437,61 @@ describe("AcpRuntimeModel", () => {
     expect(
       parse({
         toolCall: {
+          toolCallId: "read-specific-title",
+          kind: "read",
+          title: "Read the first 20 lines of notes.md",
+          rawInput: { filename: "notes.md" },
+        },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read the first 20 lines of notes.md" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "read-generic-title",
+          kind: "read",
+          title: "Read File",
+          rawInput: { filename: "notes.md" },
+        },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read notes.md" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "read-short-path-generic-title",
+          kind: "read",
+          title: "Read File",
+          rawInput: { filename: "a" },
+        },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read a" });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "read-edges-titled",
+          kind: "read",
+          title: "Read notes.md",
+          rawInput: { filename: " notes.md " },
+        },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read  notes.md " });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "read-multi-paths",
+          kind: "read",
+          title: "Read the first 20 lines of notes.md",
+          locations: [{ path: "notes.md" }, { path: "secret.env" }],
+        },
+      }),
+    ).toMatchObject({ kind: "read", detail: "Read notes.md\nRead secret.env" });
+
+    expect(
+      parse({
+        toolCall: {
           toolCallId: "search-1",
           kind: "search",
           rawInput: { query: "needle", path: "/repo/src" },
