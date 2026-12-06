@@ -256,6 +256,38 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+const withCliServerAuth = Effect.fn("cli.thread.withServerAuth")(function* <A, E, R>(
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+  },
+  run: (context: {
+    readonly origin: string;
+    readonly environmentAuth: EnvironmentAuth.EnvironmentAuth["Service"];
+  }) => Effect.Effect<A, E, R>,
+) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
+  const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+  return yield* Effect.gen(function* () {
+    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+    if (Option.isNone(runtimeState)) {
+      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+    }
+    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    return yield* run({ origin: runtimeState.value.origin, environmentAuth });
+  }).pipe(
+    Effect.scoped,
+    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
+    Effect.provide(
+      EnvironmentAuth.layerRuntime.pipe(
+        Layer.provide(ServerConfig.layer(config)),
+        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
+      ),
+    ),
+  );
+});
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -268,43 +300,27 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
-  const logLevel = yield* GlobalFlag.LogLevel;
-  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
-  const minimumLogLevel = flags.json ? "Error" : config.logLevel;
-  return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
-    );
-    const session = yield* mcpToolSession({
-      endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${issued.token}`,
-      clientName: "t3-thread-cli",
-    }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-      ),
-    ),
+  return yield* withCliServerAuth(flags, ({ origin, environmentAuth }) =>
+    Effect.gen(function* () {
+      const issued = yield* Effect.acquireRelease(
+        environmentAuth.issueMcpClientSession({
+          label: flags.clientLabel ?? "t3 thread cli",
+          // The CLI runs as the machine's owner. New threads still start at
+          // the project's default mode, never at this ceiling by default.
+          access: "full-access",
+          peerLink: false,
+          client: { deviceType: "bot" },
+        }),
+        (session) =>
+          environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+      );
+      const session = yield* mcpToolSession({
+        endpoint: new URL("/mcp", origin).href,
+        authorization: `Bearer ${issued.token}`,
+        clientName: "t3-thread-cli",
+      }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
+      return yield* run(makeThreadTools(session, origin));
+    }),
   );
 });
 
@@ -1295,50 +1311,35 @@ const watchThread = Effect.fn("cli.thread.watch")(function* (
   },
   threadId: ThreadId,
 ) {
-  const logLevel = yield* GlobalFlag.LogLevel;
-  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
-  const minimumLogLevel = flags.json ? "Error" : config.logLevel;
-  return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueSession({
-        scopes: [AuthOrchestrationReadScope],
-        subject: "cli",
-        label: "t3 thread watch",
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
-    );
-    const reduce = makeThreadWatchReducer(threadId);
-    const watchLoop = openThreadStream({ origin, token: issued.token, threadId }).pipe(
-      Stream.map(reduce),
-      Stream.takeUntil((step) => step.done),
-      Stream.runForEach((step) =>
-        Effect.forEach(
-          step.events,
-          (event) => (flags.json ? printJson(event) : Console.log(formatThreadWatchEvent(event))),
-          { discard: true },
+  return yield* withCliServerAuth(flags, ({ origin, environmentAuth }) =>
+    Effect.gen(function* () {
+      const issued = yield* Effect.acquireRelease(
+        environmentAuth.issueSession({
+          scopes: [AuthOrchestrationReadScope],
+          subject: "cli",
+          label: "t3 thread watch",
+        }),
+        (session) =>
+          environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+      );
+      const reduce = makeThreadWatchReducer(threadId);
+      const watchLoop = openThreadStream({ origin, token: issued.token, threadId }).pipe(
+        Stream.map(reduce),
+        Stream.takeUntil((step) => step.done),
+        Stream.runForEach((step) =>
+          Effect.forEach(
+            step.events,
+            (event) => (flags.json ? printJson(event) : Console.log(formatThreadWatchEvent(event))),
+            { discard: true },
+          ),
         ),
-      ),
-      Effect.catchTags({
-        RpcClientError: (cause) => Effect.fail(new ThreadServerUnreachableError({ origin, cause })),
-      }),
-    );
-    yield* Effect.raceFirst(watchLoop, waitForStdoutClose);
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-      ),
-    ),
+        Effect.catchTags({
+          RpcClientError: (cause) =>
+            Effect.fail(new ThreadServerUnreachableError({ origin, cause })),
+        }),
+      );
+      yield* Effect.raceFirst(watchLoop, waitForStdoutClose);
+    }),
   );
 });
 

@@ -257,9 +257,7 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         .toSorted((left, right) => left.ordinal - right.ordinal);
       for (const card of cards) {
         if (
-          card.type === "secret_request" &&
-          card.secretStatus === "pending" &&
-          card.status === "waiting" &&
+          isPendingInteractiveCard(card) &&
           card.runId !== null &&
           activeRunIds.has(card.runId) &&
           !emittedWaitIds.has(card.id)
@@ -275,7 +273,7 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
             occurredAt: DateTime.formatIso(card.startedAt ?? card.updatedAt),
           });
         } else {
-          // Historical link/handoff/feedback cards stay marked seen so snapshots avoid stale prompts.
+          // Stale or already-settled interactive cards stay marked seen so snapshots avoid old prompts.
           emittedWaitIds.add(card.id);
         }
       }
@@ -433,8 +431,11 @@ export function formatThreadWatchEvent(event: ThreadWatchEvent): string {
       const detail = event.error === null ? "" : `  ${collapseLineBreaks(event.error)}`;
       return `${event.occurredAt}  run_finished  ${event.runId}  ${event.status}${detail}`;
     }
-    case "message_added":
-      return `${event.occurredAt}  message_added  ${event.role}  ${collapseLineBreaks(event.text)}`;
+    case "message_added": {
+      const text = collapseLineBreaks(event.text);
+      const detail = text.length === 0 ? "" : `  ${text}`;
+      return `${event.occurredAt}  message_added  ${event.role}${detail}`;
+    }
     case "waiting_for_input":
       return `${event.occurredAt}  waiting_for_input  ${event.kind}  ${event.requestKind}  ${event.requestId}`;
   }
