@@ -92,7 +92,6 @@ const make = Effect.gen(function* () {
     pending.delete(state);
     if (!entry || entry.expiresAt <= (yield* Clock.currentTimeMillis))
       return yield* new OpenRouterSignInError({ reason: "expired" });
-    const unavailable = () => new OpenRouterSignInError({ reason: "unavailable" });
     const response = yield* http
       .execute(
         HttpClientRequest.post(EXCHANGE_URL).pipe(
@@ -106,15 +105,20 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-        Effect.mapError(unavailable),
+        Effect.mapError((cause) => new OpenRouterSignInError({ reason: "unavailable", cause })),
       );
     if (response.status === 400 || response.status === 403)
       return yield* new OpenRouterSignInError({ reason: "rejected" });
-    if (response.status < 200 || response.status >= 300) return yield* unavailable();
+    if (response.status < 200 || response.status >= 300)
+      return yield* new OpenRouterSignInError({ reason: "unavailable" });
     const { key } = yield* HttpClientResponse.schemaBodyJson(ExchangedKey)(response).pipe(
-      Effect.mapError(unavailable),
+      Effect.mapError((cause) => new OpenRouterSignInError({ reason: "unavailable", cause })),
     );
-    yield* cloud.setKey("openrouter", Redacted.make(key)).pipe(Effect.mapError(unavailable));
+    yield* cloud
+      .setKey("openrouter", Redacted.make(key))
+      .pipe(
+        Effect.mapError((cause) => new OpenRouterSignInError({ reason: "unavailable", cause })),
+      );
   });
 
   const finish = Effect.fn("OpenRouterSignIn.finish")(function* (state: string, code: string) {

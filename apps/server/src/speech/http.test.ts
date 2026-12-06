@@ -292,7 +292,13 @@ effectIt.effect(
           }),
         transcribe: (provider, _pcm, _options, model) => {
           transcribe(provider, model);
-          return Effect.fail(new CloudSpeechError({ provider, reason: "rejected-key" }));
+          return Effect.fail(
+            new CloudSpeechError({
+              provider,
+              reason: "rejected-key",
+              cause: new Error("Provider diagnostic containing a fixture credential"),
+            }),
+          );
         },
       });
       const linkSynthesis = vi.fn();

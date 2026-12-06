@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -55,9 +56,21 @@ export const OpenRouterSignInStatus = Schema.Struct({
   status: Schema.Literals(["pending", "signed-in", "rejected", "unavailable", "expired"]),
 });
 export type OpenRouterSignInStatus = typeof OpenRouterSignInStatus.Type;
+
+// Provider failures can carry credential details. Keep the cause out of HTTP responses.
+const SpeechErrorCause = Schema.optionalKey(Schema.Never).pipe(
+  Schema.decodeTo(
+    Schema.optionalKey(Schema.Unknown),
+    SchemaTransformation.transformOptional<unknown, never>({
+      decode: Option.none,
+      encode: Option.none,
+    }),
+  ),
+);
+
 export class OpenRouterSignInError extends Schema.TaggedError<OpenRouterSignInError>()(
   "OpenRouterSignInError",
-  { reason: Schema.Literals(["expired", "rejected", "unavailable"]) },
+  { reason: Schema.Literals(["expired", "rejected", "unavailable"]), cause: SpeechErrorCause },
   { httpApiStatus: 422 },
 ) {
   override get message() {
@@ -90,6 +103,7 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
   "CloudSpeechError",
   {
     provider: CloudSpeechProvider,
+    cause: SpeechErrorCause,
     reason: Schema.Literals([
       "missing-key",
       "key-changed",

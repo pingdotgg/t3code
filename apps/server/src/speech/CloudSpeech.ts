@@ -823,7 +823,7 @@ export const layer = Layer.effect(
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const key = yield* resolveKey(
           source,
-          (reason) => new CloudSpeechError({ provider, reason }),
+          (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
         );
         const audio = wave(samples);
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
