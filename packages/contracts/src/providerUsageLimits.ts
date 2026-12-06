@@ -83,6 +83,13 @@ export const UsageLimitSourceAccount = Schema.Struct({
   /** The models the hub routes to this account. */
   models: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   usageLimits: ServerProviderUsageLimits,
+  /** Latest failed read when usageLimits still holds the last successful reading. */
+  lastReadFailure: Schema.optional(
+    Schema.Struct({
+      checkedAt: IsoDateTime,
+      message: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
 });
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
 

@@ -114,7 +114,14 @@ function keepLastGoodReadings(
         );
         if (!last || last.usageLimits.unavailable) return account;
         // Only the reading is lent; an unread model list stays unknown.
-        return { ...last, models: account.models };
+        return {
+          ...last,
+          models: account.models,
+          lastReadFailure: {
+            checkedAt: account.usageLimits.checkedAt,
+            message: account.usageLimits.unavailable.message,
+          },
+        };
       }),
     };
   });
