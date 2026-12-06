@@ -1,19 +1,24 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { Pressable } from "react-native";
+import { Platform, Pressable } from "react-native";
 
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 
 const ATTACHMENT_MENU_ACTIONS: MenuAction[] = [
-  { id: "photos", title: msg("Photo Library"), image: "photo" },
-  { id: "files", title: msg("Choose Files"), image: "folder" },
+  { id: "photos", title: msg("Photos"), image: "photo" },
+  { id: "files", title: msg("Files"), image: "doc" },
 ];
+// iOS puts the first action nearest the button, so a menu that opens upward lists them reversed.
+const UPWARD_ATTACHMENT_MENU_ACTIONS =
+  Platform.OS === "ios" ? [...ATTACHMENT_MENU_ACTIONS].reverse() : ATTACHMENT_MENU_ACTIONS;
 
 export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
+  /** The button sits at the bottom of the screen, so its menu opens upward. */
+  readonly opensUpward?: boolean;
   readonly supportsFiles: boolean;
   readonly onPickMedia: () => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
@@ -49,7 +54,9 @@ export function ComposerAttachmentButton(props: {
       accessible
       accessibilityLabel={gt`Add attachment`}
       accessibilityRole="button"
-      actions={ATTACHMENT_MENU_ACTIONS.map((action) => ({ ...action, title: m(action.title) }))}
+      actions={(props.opensUpward ? UPWARD_ATTACHMENT_MENU_ACTIONS : ATTACHMENT_MENU_ACTIONS).map(
+        (action) => ({ ...action, title: m(action.title) }),
+      )}
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "photos") {
           void props.onPickMedia();

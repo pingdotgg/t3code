@@ -106,6 +106,59 @@ private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestur
   }
 }
 
+/// As in Messages, a downward swipe on the focused editor closes the keyboard, but only when the
+/// draft sat at its top as the touch landed; a drag that starts mid-draft only scrolls the draft.
+private final class ComposerKeyboardDismissGesture: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+  private static let dismissDistance: CGFloat = 36
+  private static let dismissVelocity: CGFloat = 600
+  private weak var textView: UITextView?
+  private var startedAtTop = false
+
+  init(textView: UITextView) {
+    self.textView = textView
+    super.init(target: nil, action: nil)
+    addTarget(self, action: #selector(update))
+    maximumNumberOfTouches = 1
+    cancelsTouchesInView = false
+    delaysTouchesEnded = false
+    delegate = self
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if numberOfTouches == 0, let textView {
+      startedAtTop = textView.contentOffset.y <= -textView.adjustedContentInset.top + 1
+    }
+    super.touchesBegan(touches, with: event)
+  }
+
+  @objc private func update() {
+    guard let textView, textView.isFirstResponder else { return }
+    let translation = self.translation(in: textView.superview)
+    guard translation.y > abs(translation.x) else { return }
+    let dragged = state == .changed && translation.y >= Self.dismissDistance
+    let flicked = state == .ended && velocity(in: textView.superview).y >= Self.dismissVelocity
+    if dragged || flicked {
+      textView.resignFirstResponder()
+    }
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard let textView, textView.isFirstResponder, startedAtTop else { return false }
+    let translation = self.translation(in: textView.superview)
+    guard translation.y > abs(translation.x) else { return false }
+    // A selection, caret, loupe or drag-lift gesture already owns this touch.
+    let others = (textView.gestureRecognizers ?? []) + (textView.textInputView.gestureRecognizers ?? [])
+    return !others.contains { other in
+      other !== self && other !== textView.panGestureRecognizer && !(other is ComposerBackGestureBlocker) &&
+        (other.state == .began || other.state == .changed)
+    }
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    true
+  }
+}
+
 private final class ComposerTextView: UITextView {
   private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
@@ -585,7 +638,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     textView.contentInsetAdjustmentBehavior = .never
     textView.textContainerInset = .zero
     textView.textContainer.lineFragmentPadding = 0
-    // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
+    // Scrolling a long draft must not drag the keyboard away. ComposerKeyboardDismissGesture
+    // closes it only for a downward swipe that starts with the draft at its top.
     textView.keyboardDismissMode = .none
     textView.alwaysBounceVertical = false
     textView.showsVerticalScrollIndicator = true
@@ -637,6 +691,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     contextTap.delegate = self
     textView.addGestureRecognizer(contextTap)
     textView.addGestureRecognizer(ComposerBackGestureBlocker(textView: textView))
+    textView.addGestureRecognizer(ComposerKeyboardDismissGesture(textView: textView))
     addSubview(textView)
 
     placeholderLabel.numberOfLines = 0

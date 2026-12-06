@@ -49,7 +49,7 @@ export function SubagentRow(props: {
   readonly elapsed: ReactNode;
   /** The task runs in a linked environment this app is connected to. */
   readonly canOpenRemote?: boolean;
-  /** The Agents sheet's compact row: title over provider, then a status pill and the time. */
+  /** The Agents sheet's compact row: title over model and effort, then a status pill and the time. */
   readonly layout?: "card" | "sheet";
   /** A member of a workflow: idle means it has not finished its phase. */
   readonly workflowMember?: boolean;
@@ -74,7 +74,7 @@ export function SubagentRow(props: {
             <SubagentMetadata
               environmentId={props.environmentId}
               subagent={props.subagent}
-              providerOnly
+              compact
             />
             {presentation.runsOn !== null ? (
               <Text numberOfLines={1} className="shrink text-xs text-foreground-muted">
@@ -168,8 +168,8 @@ export function SubagentRow(props: {
 function SubagentMetadata(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
-  /** Only the provider's name, or the model when no provider is known. */
-  readonly providerOnly?: boolean;
+  /** Model and effort without workspace details; the provider's name when no model is known. */
+  readonly compact?: boolean;
 }) {
   const { environmentId, subagent } = props;
   const messages = useMessages();
@@ -238,9 +238,10 @@ function SubagentMetadata(props: {
       ) : (
         <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
       )}
-      {props.providerOnly ? (
+      {props.compact ? (
         <Text className="min-w-0 shrink text-sm text-foreground-muted" numberOfLines={1}>
-          {providerDisplayName ?? modelLabel}
+          {modelSlug === null ? (providerDisplayName ?? modelLabel) : modelLabel}
+          {modelSlug !== null && effort ? ` · ${effort}` : ""}
         </Text>
       ) : (
         <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
@@ -249,7 +250,7 @@ function SubagentMetadata(props: {
           {effort ? ` · ${effort}` : ""}
         </Text>
       )}
-      {(props.providerOnly ? [] : workspace).map(({ label, value }) => (
+      {(props.compact ? [] : workspace).map(({ label, value }) => (
         // Preserve the label against flattening without making it a separate accessibility stop.
         <View
           key={label}

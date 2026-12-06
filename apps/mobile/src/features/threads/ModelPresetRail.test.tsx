@@ -75,6 +75,7 @@ vi.mock("../../components/ModelBrandIcon", () => ({
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => <span /> }));
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));

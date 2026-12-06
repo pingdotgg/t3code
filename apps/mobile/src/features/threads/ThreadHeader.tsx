@@ -226,13 +226,11 @@ export function ThreadHeader(props: {
       }
       actions={layout.usesSplitView ? actions : undefined}
       menus={layout.usesSplitView ? splitMenus : [compactMenu]}
-      trailingBeforeMenus={
-        usageRing ? (
-          Platform.OS === "ios" ? (
-            <Toolbar.Custom>{usageRing}</Toolbar.Custom>
-          ) : (
-            usageRing
-          )
+      trailingBeforeMenus={Platform.OS === "ios" ? undefined : usageRing}
+      // iOS lays out trailing bar items right to left, so after the menu puts the ring to its left.
+      trailing={
+        usageRing && Platform.OS === "ios" ? (
+          <Toolbar.Custom>{usageRing}</Toolbar.Custom>
         ) : undefined
       }
       hideBottomBorder

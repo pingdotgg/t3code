@@ -1242,6 +1242,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 hidden={showsCompactDictation}
               >
                 <ComposerAttachmentButton
+                  opensUpward
                   size={usesLargeControls ? "large" : "regular"}
                   disabled={isSubmissionLocked}
                   supportsFiles={props.serverConfig !== null}

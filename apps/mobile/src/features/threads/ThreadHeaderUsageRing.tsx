@@ -42,7 +42,7 @@ export function ThreadHeaderUsageRing(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt`Usage limits: ${{ label: props.windowLabel }}, ${{ percent: clamped }}% left`}
-      hitSlop={6}
+      hitSlop={{ left: 6, right: 6 }}
       onPress={props.onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
@@ -89,7 +89,7 @@ export function ThreadHeaderUsageRing(props: {
 
 const styles = StyleSheet.create({
   button: {
-    width: 38,
+    width: RING_SIZE + 4,
     height: 44,
     alignItems: "center",
     justifyContent: "center",

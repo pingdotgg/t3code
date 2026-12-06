@@ -21,6 +21,7 @@ import Animated, {
 
 import { ModelBrandIcon } from "../../components/ModelBrandIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { MOBILE_MOTION } from "../../lib/designTokens";
@@ -281,6 +282,47 @@ export function ModelPresetRail(props: {
   }));
   const accessibilityText = detail ? `${model.label}, ${detail}` : model.label;
 
+  const headerLabel = (
+    <Animated.View
+      key={previewStop ? `${previewStop.id}:${previewStop.selectionKey}` : "active"}
+      entering={reducedMotion ? undefined : LABEL_ENTERING}
+      className="max-w-full flex-row items-center gap-2"
+    >
+      {model.driver ? (
+        <ModelBrandIcon
+          model={model.model}
+          driver={model.driver}
+          iconUrl={model.iconUrl}
+          size={18}
+        />
+      ) : null}
+      <Text textRole="title" className="shrink font-t3-semibold text-foreground" numberOfLines={1}>
+        {model.label}
+      </Text>
+      {detail ? (
+        <Text
+          textRole="title"
+          className="shrink"
+          numberOfLines={1}
+          style={{
+            color: previewStop?.available === false ? theme["--color-foreground-muted"] : accent,
+          }}
+        >
+          {detail}
+        </Text>
+      ) : null}
+      {props.onOpenSettings ? (
+        <SymbolView
+          name="chevron.right"
+          size={14}
+          weight="semibold"
+          tintColor={theme["--color-foreground-muted"]}
+          type="monochrome"
+        />
+      ) : null}
+    </Animated.View>
+  );
+
   return (
     <Animated.View
       accessibilityViewIsModal
@@ -290,49 +332,31 @@ export function ModelPresetRail(props: {
       pointerEvents="box-none"
       className="w-full max-w-[440px] gap-3 self-center"
     >
-      <View
-        pointerEvents="none"
-        accessible={count === 0}
-        accessibilityLabel={count === 0 ? accessibilityText : undefined}
-        accessibilityElementsHidden={count > 0}
-        importantForAccessibility={count > 0 ? "no-hide-descendants" : "auto"}
-        className="min-h-8 items-center justify-center px-4"
-      >
-        <Animated.View
-          key={previewStop ? `${previewStop.id}:${previewStop.selectionKey}` : "active"}
-          entering={reducedMotion ? undefined : LABEL_ENTERING}
-          className="max-w-full flex-row items-center gap-2"
-        >
-          {model.driver ? (
-            <ModelBrandIcon
-              model={model.model}
-              driver={model.driver}
-              iconUrl={model.iconUrl}
-              size={18}
-            />
-          ) : null}
-          <Text
-            textRole="title"
-            className="shrink font-t3-semibold text-foreground"
-            numberOfLines={1}
+      {props.onOpenSettings ? (
+        <View pointerEvents="box-none" className="items-center justify-center px-4">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`All models`}
+            accessibilityValue={count === 0 ? { text: accessibilityText } : undefined}
+            hitSlop={{ left: 8, right: 8 }}
+            onPress={props.onOpenSettings}
+            className="min-h-[44px] max-w-full justify-center active:opacity-70"
           >
-            {model.label}
-          </Text>
-          {detail ? (
-            <Text
-              textRole="title"
-              className="shrink"
-              numberOfLines={1}
-              style={{
-                color:
-                  previewStop?.available === false ? theme["--color-foreground-muted"] : accent,
-              }}
-            >
-              {detail}
-            </Text>
-          ) : null}
-        </Animated.View>
-      </View>
+            {headerLabel}
+          </Pressable>
+        </View>
+      ) : (
+        <View
+          pointerEvents="none"
+          accessible={count === 0}
+          accessibilityLabel={count === 0 ? accessibilityText : undefined}
+          accessibilityElementsHidden={count > 0}
+          importantForAccessibility={count > 0 ? "no-hide-descendants" : "auto"}
+          className="min-h-8 items-center justify-center px-4"
+        >
+          {headerLabel}
+        </View>
+      )}
 
       {count > 0 ? (
         <GestureDetector gesture={gesture}>
@@ -414,31 +438,6 @@ export function ModelPresetRail(props: {
             </View>
           </View>
         </GestureDetector>
-      ) : null}
-
-      {props.onOpenSettings ? (
-        <View className="flex-row items-center justify-center gap-2">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`All models`}
-            onPress={props.onOpenSettings}
-            className="min-h-[44px] items-center justify-center rounded-full border border-composer-border bg-composer-surface px-4 active:opacity-70"
-          >
-            <Text textRole="footnote" className="font-t3-medium text-foreground">
-              {gt`All models`}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt({ context: "verb, confirms model selection" })`Done`}
-            onPress={confirm}
-            className="min-h-[44px] items-center justify-center rounded-full bg-primary px-4 active:opacity-70"
-          >
-            <Text textRole="footnote" className="font-t3-semibold text-primary-foreground">
-              {gt({ context: "verb, confirms model selection" })`Done`}
-            </Text>
-          </Pressable>
-        </View>
       ) : null}
     </Animated.View>
   );
