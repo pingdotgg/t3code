@@ -437,6 +437,22 @@ export function CommandPalette(props: {
         ["copyThreadReference", gt`Copy PR link or thread`, ["reference", "clipboard"]],
       ] as const;
       actions.push(
+        {
+          key: "threadDetails",
+          kind: "action",
+          title: gt`Thread details`,
+          searchTerms: [
+            "details",
+            "inspector",
+            "info",
+            "servers",
+            "tasks",
+            "lineage",
+            "context",
+            "machine load",
+          ],
+          run: () => navigation.navigate("ThreadDetails", activeThreadRef),
+        },
         ...threadActions.map(([command, title, searchTerms]) => ({
           key: command,
           kind: "action" as const,

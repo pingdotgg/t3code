@@ -68,6 +68,7 @@ import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
 import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
+import { ThreadDetailsSheet } from "./features/threads/ThreadDetailsSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
@@ -841,6 +842,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadHandoff: createNativeStackScreen({
       screen: ThreadHandoffSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
+    }),
+    ThreadDetails: createNativeStackScreen({
+      screen: ThreadDetailsSheet,
+      linking: `${THREAD_LINKING_PREFIX}/details`,
+      options: sheetRoute({ detent: 0.6 }),
     }),
     GitOverview: createNativeStackScreen({
       screen: GitOverviewSheet,
