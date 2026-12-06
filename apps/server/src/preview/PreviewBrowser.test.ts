@@ -176,14 +176,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
   );
 
   it.effect.each([
-    { name: "a parent-directory entry", entry: `${ROOT}../escape` },
-    { name: "an entry outside the top directory", entry: "escape" },
+    {
+      name: "a parent-directory entry",
+      entry: `${ROOT}../escape`,
+      data: "escaped",
+      mode: 0o100644,
+    },
+    {
+      name: "an entry outside the top directory",
+      entry: "escape",
+      data: "escaped",
+      mode: 0o100644,
+    },
+    ...(hostPlatform === "win32"
+      ? []
+      : [
+          {
+            name: "an absolute symlink target",
+            entry: `${ROOT}bad-link`,
+            data: "/etc/passwd",
+            mode: 0o120777,
+          },
+          {
+            name: "an escaping relative symlink target",
+            entry: `${ROOT}bad-link`,
+            data: "../../escape",
+            mode: 0o120777,
+          },
+        ]),
   ])("rejects an archive with $name", (testCase) =>
     Effect.gen(function* () {
       const { browser, fs, path, baseDir, installRoot } = yield* makeHarness({
         archive: makeZip([
           { name: `${ROOT}${executableName}`, data: "#!/bin/sh\n", mode: 0o100755 },
-          { name: testCase.entry, data: "escaped", mode: 0o100644 },
+          { name: testCase.entry, data: testCase.data, mode: testCase.mode },
         ]),
       });
 
@@ -215,24 +241,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
         expect(
           yield* fs.readFileString(path.join(installRoot, "1.2.3", "Versions", "Current", "data")),
         ).toBe("payload");
-      }),
-    );
-
-    it.effect.each([
-      { name: "an absolute symlink target", target: "/etc/passwd" },
-      { name: "an escaping relative symlink target", target: "../../escape" },
-    ])("rejects an archive with $name", (testCase) =>
-      Effect.gen(function* () {
-        const { browser, fs, installRoot } = yield* makeHarness({
-          archive: makeZip([
-            { name: `${ROOT}${executableName}`, data: "#!/bin/sh\n", mode: 0o100755 },
-            { name: `${ROOT}bad-link`, data: testCase.target, mode: 0o120777 },
-          ]),
-        });
-
-        const error = yield* browser.executable.pipe(Effect.flip);
-        expect(error._tag).toBe("PreviewBrowserInstallError");
-        expect(yield* fs.readDirectory(installRoot)).toEqual([]);
       }),
     );
   }
