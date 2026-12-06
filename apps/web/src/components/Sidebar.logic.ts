@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
+  isProviderSessionDisconnected,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
@@ -1124,6 +1125,9 @@ export function resolveThreadStatusPill(input: {
     dotClass: "bg-sidebar-muted-foreground",
     pulse: false,
   };
+  if (isProviderSessionDisconnected(thread.runtime)) {
+    return { ...waiting, label: msg("Disconnected") };
+  }
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
 
   // A failed run goes to the inbox even while background work holds the thread.

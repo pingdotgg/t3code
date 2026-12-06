@@ -973,14 +973,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                       : null;
   const topStatus =
-    status === "connecting" || status === "reconnecting" || status === "offline"
+    status === "connecting" ||
+    status === "reconnecting" ||
+    status === "offline" ||
+    status === "disconnected"
       ? {
           label:
             status === "connecting"
               ? gt`Connecting`
               : status === "reconnecting"
                 ? gt`Reconnecting`
-                : gt`Offline`,
+                : status === "disconnected"
+                  ? gt`Disconnected`
+                  : gt`Offline`,
           icon: "connection" as const,
           className: "text-muted-foreground",
         }

@@ -1,5 +1,6 @@
 import {
   GoogleAccountVerificationUrl,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   type NodeId,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
@@ -15,6 +16,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
@@ -37,6 +39,13 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
     return "The target provider still has background work running. Wait for it to finish or stop it before retrying the handoff.";
   }
 }
+
+export const isAcpSessionAccessDenied = (error: unknown): boolean =>
+  Predicate.isTagged(error, "AcpRequestError") &&
+  Predicate.hasProperty(error, "code") &&
+  error.code === -32000 &&
+  Predicate.hasProperty(error, "method") &&
+  (error.method === "session/load" || error.method === "session/resume");
 
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
@@ -106,6 +115,7 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
  * `category` is the generic message of the innermost provider wrapper seen.
  */
 function curatedCauseMessages(cause: unknown): {
+  readonly code?: string;
   readonly known: string | undefined;
   readonly category: string | undefined;
 } {
@@ -203,6 +213,14 @@ function curatedCauseMessages(cause: unknown): {
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError":
           if ((cause as Record<string, unknown>).code !== -32000) break;
+          if (isAcpSessionAccessDenied(cause)) {
+            return {
+              code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+              known:
+                "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.",
+              category: categoryMessage(),
+            };
+          }
           return {
             known:
               "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
@@ -343,7 +361,7 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
+  const rawCode = input.code ?? curated.code ?? stringField(input.cause, "code") ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));

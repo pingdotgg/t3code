@@ -420,6 +420,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         probeError: new AcpRegistryOperationError({
           reason: "authentication_failed",
           message: "Login required.",
+          nativeSessions: { canList: true, canLoad: true, canResume: false },
           authMethods: [
             {
               id: "api-key",
@@ -442,6 +443,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         version: source === "local" ? null : "1.0.0",
         status: "warning",
         setup: { canAuthenticate: true },
+        nativeSessions: { canList: true, canLoad: true, canResume: false },
         auth: {
           status: "unauthenticated",
           type: "agent",

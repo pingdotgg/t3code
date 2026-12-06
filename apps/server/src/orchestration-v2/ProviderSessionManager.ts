@@ -267,6 +267,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly expectedDriver?: ProviderDriverKind;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
+    readonly preserveImportedSession?: boolean;
     readonly initialProviderItemIdentityVersion?: 2;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
@@ -3734,6 +3735,7 @@ export const layerWithOptions = (
                     ...(input.initialNativeThreadId === undefined
                       ? {}
                       : { initialNativeThreadId: input.initialNativeThreadId }),
+                    ...(input.preserveImportedSession ? { preserveImportedSession: true } : {}),
                     ...(input.initialProviderItemIdentityVersion === undefined
                       ? {}
                       : {

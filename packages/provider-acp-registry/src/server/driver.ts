@@ -316,7 +316,9 @@ function baseSnapshot(
     ...(input.message ? { message: input.message } : {}),
     models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
     ...(input.probe === undefined
-      ? {}
+      ? input.probeError?.nativeSessions === undefined
+        ? {}
+        : { nativeSessions: input.probeError.nativeSessions }
       : {
           nativeSessions: {
             canList: input.probe.probe.sessionManagement.canList,

@@ -1,3 +1,4 @@
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts";
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -5,6 +6,7 @@ export type ThreadListStatus =
   | "connecting"
   | "reconnecting"
   | "offline"
+  | "disconnected"
   | "approval"
   | "input"
   | "request"
@@ -34,6 +36,12 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
+
+export function isProviderSessionDisconnected(runtime: EnvironmentThreadShell["runtime"]): boolean {
+  return (
+    runtime?.status === "failed" && runtime.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+  );
+}
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
@@ -79,6 +87,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
+    if (isProviderSessionDisconnected(thread.runtime)) return "disconnected";
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
   return "ready";

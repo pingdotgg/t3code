@@ -462,7 +462,11 @@ describe("ACP Registry probe", () => {
       code: -32000,
       errorMessage: "login required",
     });
-    const authFailure = acpRegistryProbeFailure(cause, advertised);
+    const authFailure = acpRegistryProbeFailure(cause, advertised, undefined, {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+    });
+    expect(authFailure.nativeSessions).toEqual({ canList: true, canLoad: true, canResume: false });
     expect(authFailure.reason).toBe("authentication_failed");
     expect(authFailure.message).toBe("The ACP agent could not complete authentication.");
     expect(authFailure.cause).toBe(cause);

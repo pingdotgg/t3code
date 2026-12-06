@@ -377,6 +377,7 @@ export function acpRegistryProbeFailure(
   error: EffectAcpErrors.AcpError,
   authMethods: ReadonlyArray<AcpRegistryProbeAuthMethod> = [],
   authAction?: AcpRegistryUrlAuthAction,
+  initialized?: EffectAcpSchema.InitializeResponse,
 ): AcpRegistryOperationError {
   const detail = error._tag === "AcpTransportError" && error.detail ? error.detail : error.message;
   const authenticationFailed =
@@ -390,6 +391,15 @@ export function acpRegistryProbeFailure(
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),
+    ...(initialized?.agentCapabilities?.sessionCapabilities?.list == null
+      ? {}
+      : {
+          nativeSessions: {
+            canList: true,
+            canLoad: initialized.agentCapabilities.loadSession === true,
+            canResume: initialized.agentCapabilities.sessionCapabilities.resume != null,
+          },
+        }),
   });
 }
 
@@ -550,7 +560,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             }),
         ),
       );
-      const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
+      const initialization = yield* Ref.make<EffectAcpSchema.InitializeResponse | undefined>(
+        undefined,
+      );
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
@@ -567,14 +579,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           clientInfo: { name: "t3-code-provider-test", version: "0.0.0" },
           authenticateOnAuthRequired: false,
-          onInitialized: (initializeResult) =>
-            Ref.set(
-              authMethodsRef,
-              normalizeAcpRegistryAuthMethods(initializeResult.authMethods, {
-                command: resolved.spawn.command,
-                args: resolved.spawn.args,
-              }),
-            ),
+          onInitialized: (result) => Ref.set(initialization, result),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
@@ -647,10 +652,12 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       });
       const startResult = yield* Effect.result(runtime.start());
       if (Result.isFailure(startResult)) {
+        const initialized = yield* Ref.get(initialization);
         return yield* acpRegistryProbeFailure(
           startResult.failure,
-          yield* Ref.get(authMethodsRef),
+          normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
           yield* Ref.get(authActionRef),
+          initialized,
         );
       }
       const started = startResult.success;

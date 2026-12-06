@@ -29,6 +29,7 @@ import {
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { AcpRequestError } from "effect-acp/errors";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -2776,6 +2777,40 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         },
       },
     ]);
+  }),
+);
+
+effectIt.effect("keeps the imported conversation when its provider denies read access", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      resumeFailure: new ProviderAdapter.ProviderAdapterResumeThreadError({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerSessionId: ProviderSessionId.make("new-provider-session"),
+        providerThreadId: ProviderThreadId.make("new-provider-thread"),
+        cause: new AcpRequestError({
+          method: "session/load",
+          code: -32000,
+          errorMessage: "Unauthorized",
+        }),
+      }),
+    });
+    const initial = harness.projection();
+    harness.setProjection({
+      ...initial,
+      thread: { ...initial.thread, historyOrigin: "v1_import" },
+    });
+    yield* harness.startWithRetry;
+    const projection = harness.projection();
+    expect(projection.providerThreads.at(-1)?.nativeThreadRef?.nativeId).toBe(
+      "native-resume-thread",
+    );
+    expect(projection.runs.at(-1)?.status).toBe("failed");
+    expect(projection.turnItems).toMatchObject([
+      { type: "error", failure: { message: expect.stringContaining("Disconnected") } },
+    ]);
+    expect(harness.fallbackEnsureThread).not.toHaveBeenCalled();
+    expect(harness.startRootRun).not.toHaveBeenCalled();
   }),
 );
 
