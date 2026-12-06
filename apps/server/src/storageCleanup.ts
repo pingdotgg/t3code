@@ -115,8 +115,9 @@ const SETTLE_SCRIPT_GRACE_MS = 60_000;
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 // Archived/settled threads keep their checkpoint refs for 14 days (matching capture index idle expiry).
 const CHECKPOINT_RETENTION_DAYS = 14;
-// Active threads keep ordinal 0 (baseline for full-thread diff) plus the latest 50 turn refs per scope.
-const MAX_CHECKPOINT_REFS_PER_SCOPE = 50;
+// Active threads keep ordinal 0 (baseline for full-thread diff), the latest 50 turns per scope, and
+// the ref before the oldest of those turns, which its diff compares against.
+const KEPT_CHECKPOINT_REFS_PER_SCOPE = 50 + 1;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
@@ -2228,11 +2229,11 @@ const make = Effect.gen(function* () {
         CASE
           WHEN s.scope_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM orchestration_v2_projection_checkpoints c
-            WHERE c.scope_id = s.scope_id AND c.ordinal_within_scope > ${MAX_CHECKPOINT_REFS_PER_SCOPE}
+            WHERE c.scope_id = s.scope_id AND c.ordinal_within_scope > ${KEPT_CHECKPOINT_REFS_PER_SCOPE}
           ) THEN 1
           WHEN EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs r
-            WHERE r.thread_id = t.thread_id AND r.ordinal > ${MAX_CHECKPOINT_REFS_PER_SCOPE}
+            WHERE r.thread_id = t.thread_id AND r.ordinal > ${KEPT_CHECKPOINT_REFS_PER_SCOPE}
           ) THEN 1
           ELSE 0
         END AS "exceedsCap"
@@ -2442,7 +2443,7 @@ const make = Effect.gen(function* () {
           const positive = entries
             .filter((entry) => entry.ordinal > 0)
             .toSorted((left, right) => right.ordinal - left.ordinal);
-          for (const entry of positive.slice(MAX_CHECKPOINT_REFS_PER_SCOPE)) {
+          for (const entry of positive.slice(KEPT_CHECKPOINT_REFS_PER_SCOPE)) {
             if (!protectedSet?.has(entry.ordinal)) {
               refsToDelete.push(entry.ref);
             }

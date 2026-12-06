@@ -928,7 +928,7 @@ describe("checkpoint ref cleanup", () => {
           const { service, repo, addThread, listRefs } = yield* checkpointCleanupFixture();
           const ordinals = Array.from({ length: 61 }, (_, index) => index);
           const longRefs = yield* addThread("long-active", { ordinals });
-          // Fork from run 5 so ordinals 4 and 5 stay protected alongside ordinal 0 and 11..60.
+          // Fork from run 5 so ordinals 4 and 5 stay protected alongside ordinal 0 and 10..60.
           const forkRefs = yield* addThread("fork-from-5", {
             source: "long-active",
             sourceRunId: "run:long-active:5",
@@ -945,7 +945,7 @@ describe("checkpoint ref cleanup", () => {
             longRefs[0]!, // ordinal 0 baseline
             longRefs[4]!, // fork-point predecessor
             longRefs[5]!, // fork-point run
-            ...longRefs.slice(11, 61), // newest 50 turns (ordinals 11..60)
+            ...longRefs.slice(10, 61), // newest 50 turns (11..60) and the diff base of turn 11
             longRefs.at(-1)!, // legacy ref (ordinal 0)
             ...forkRefs,
           ];
