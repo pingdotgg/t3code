@@ -1894,14 +1894,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   };
 
-  const annotateProjectionQueuedRuns = (
-    projection: OrchestrationV2ThreadProjection,
-  ): Effect.Effect<OrchestrationV2ThreadProjection> => {
-    if (!projection.runs.some((run) => run.status === "queued")) {
-      return Effect.succeed(projection);
-    }
-    const activeRun = projection.runs.findLast(isLiveRun);
-    return Effect.gen(function* () {
+  const annotateProjectionQueuedRuns = Effect.fn("Orchestrator.annotateProjectionQueuedRuns")(
+    function* (projection: OrchestrationV2ThreadProjection) {
+      if (!projection.runs.some((run) => run.status === "queued")) {
+        return projection;
+      }
+      const activeRun = projection.runs.findLast(isLiveRun);
       let changed = false;
       const runs = yield* Effect.forEach(projection.runs, (run) => {
         if (run.status !== "queued") {
@@ -1921,8 +1919,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       });
       return changed ? { ...projection, runs } : projection;
-    });
-  };
+    },
+  );
 
   /** Unsupported goal controls can become new objectives in native providers. */
   const ensureGoalCommandSupported = Effect.fn("Orchestrator.ensureGoalCommandSupported")(
