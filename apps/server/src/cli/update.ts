@@ -1,9 +1,5 @@
 import * as HostProcess from "@l3tools/shared/HostProcess";
-import {
-  CLI_RELEASE_BASE_URL_ENV,
-  CLI_RELEASES_PAGE_URL,
-  cliSelfUpdateUnsupportedReason,
-} from "@l3tools/shared/cliRelease";
+import { CLI_RELEASES_PAGE_URL, cliSelfUpdateUnsupportedReason } from "@l3tools/shared/cliRelease";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -156,7 +152,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const runner = yield* ProcessRunner.ProcessRunner;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
-  const environment = yield* HostProcess.Environment;
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const httpClient = yield* HttpClient.HttpClient;
@@ -264,7 +259,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     httpClient,
     platform,
     arch,
-    releaseBaseUrl: environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined,
+    // The running executable is already trusted; another version must prove its download.
+    requireProvenance: !executableCurrent,
     validate: (staged) =>
       runStagedServicePreflight({
         runner,

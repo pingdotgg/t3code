@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as NodePath from "node:path";
 import * as TestClock from "effect/testing/TestClock";
@@ -25,6 +26,7 @@ import {
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
+  PINNED_RUNTIME_PROVENANCE_FILE,
   type PinnedRuntimeProgress,
   posixLauncherScript,
   prunePinnedRuntimes,
@@ -50,19 +52,41 @@ const releaseHttpClient = (checksums: string, requests: string[] = []) =>
     const body = new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
   });
-const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: string[] = []) =>
+const releaseUrl = (fileName: string) =>
+  `https://github.com/luinbytes/l3code/releases/download/v${version}/${fileName}`;
+const extractingRunner = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  commands: string[] = [],
+  archive: {
+    readonly members?: ReadonlyArray<string>;
+    readonly extract?: (stagingDir: string) => Effect.Effect<void, PlatformError.PlatformError>;
+  } = {},
+) =>
   ProcessRunner.ProcessRunner.of({
     run: (input) =>
       Effect.gen(function* () {
-        commands.push(input.command);
-        const targetIndex = input.args.indexOf("-C");
-        const stagingDir = input.args[targetIndex + 1];
-        if (input.command !== "tar" || stagingDir === undefined) {
+        commands.push(`${input.command} ${input.args[0]}`);
+        const listing = input.args[0] === "-tf";
+        const stagingDir = input.args[input.args.indexOf("-C") + 1];
+        if (input.command !== "tar" || (!listing && stagingDir === undefined)) {
           return yield* Effect.die(`unexpected command ${input.command}`);
         }
-        yield* fs.writeFileString(path.join(stagingDir, "l3"), "#!/bin/sh\n").pipe(Effect.orDie);
+        if (!listing && stagingDir !== undefined) {
+          yield* (
+            archive.extract ??
+            ((dir: string) =>
+              fs
+                .writeFileString(path.join(dir, "l3"), "#!/bin/sh\n")
+                .pipe(Effect.andThen(fs.chmod(path.join(dir, "l3"), 0o755))))
+          )(stagingDir).pipe(Effect.orDie);
+        }
         return {
-          stdout: "",
+          stdout: listing
+            ? (archive.members ?? [`l3-${version}-linux-x64/`, `l3-${version}-linux-x64/l3`])
+                .map((member) => `${member}\n`)
+                .join("")
+            : "",
           stderr: "",
           code: ChildProcessSpawner.ExitCode(0),
           timedOut: false,
@@ -90,7 +114,6 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         platform: "linux",
         arch: "x64",
         httpClient: releaseHttpClient(yield* validChecksums, requests),
-        releaseBaseUrl: "https://releases.example/download",
         runner: extractingRunner(fs, path, commands),
         validate: (staging) =>
           fs.exists(staging.entryPath).pipe(
@@ -100,12 +123,15 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       });
       assert.equal(paths.entryPath, path.join(paths.versionDir, "l3"));
       assert.deepEqual(pinnedRuntimeCommand(paths), { command: paths.entryPath, args: [] });
-      assert.deepEqual(requests, [
-        `https://releases.example/download/v${version}/SHA256SUMS`,
-        `https://releases.example/download/v${version}/${archiveName}`,
-      ]);
-      assert.deepEqual(commands, ["tar"]);
+      assert.deepEqual(requests, [releaseUrl("SHA256SUMS"), releaseUrl(archiveName)]);
+      assert.deepEqual(commands, ["tar -tf", "tar -xf"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
+      assert.deepEqual(
+        JSON.parse(
+          yield* fs.readFileString(path.join(paths.versionDir, PINNED_RUNTIME_PROVENANCE_FILE)),
+        ),
+        { url: releaseUrl(archiveName), sha256: yield* archiveHex(archiveBytes) },
+      );
       assert.isFalse(yield* fs.exists(path.join(paths.versionDir, "l3-runtime-archive")));
     }),
   );
@@ -189,8 +215,6 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
               ),
             ),
           ),
-          // "404" in the mirror's path must not read a server error as a missing release.
-          releaseBaseUrl: "https://updates.example.com/404/l3code",
           runner: extractingRunner(fs, path),
           validate: () => Effect.die("must not validate a missing archive"),
         }).pipe(Effect.flip);
@@ -528,39 +552,184 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
-  it.effect("reuses a cached runtime under a mirror only while the mirror lists it", () =>
+  // regression: a runtime staged from an old mirror setting must not be reused by an update
+  it.effect("reuses a cached runtime only when it records the published archive", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-runtime-mirror-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-runtime-cached-" });
       const cached = pinnedRuntimePaths(path, baseDir, version, "linux");
-      yield* fs.makeDirectory(path.dirname(cached.entryPath), { recursive: true });
-      yield* fs.writeFileString(cached.entryPath, "#!/bin/sh\n");
-      yield* fs.writeFileString(cached.sentinelPath, `${version}\n`);
-      const install = (checksums: string, requests: string[]) =>
-        ensurePinnedRuntimeInstalled({
-          baseDir,
-          version,
-          fs,
-          path,
-          platform: "linux",
-          arch: "x64",
-          httpClient: releaseHttpClient(checksums, requests),
-          // A signed mirror URL keeps its query on every file it serves.
-          releaseBaseUrl: "https://updates.example.com/l3code/?token=abc",
-          requirePublishedRelease: true,
-          runner: extractingRunner(fs, path),
-          validate: () => Effect.void,
+      const provenancePath = path.join(cached.versionDir, PINNED_RUNTIME_PROVENANCE_FILE);
+      const seed = Effect.fn(function* (provenance: unknown) {
+        yield* fs.makeDirectory(cached.versionDir, { recursive: true });
+        yield* fs.writeFileString(cached.entryPath, "cached\n");
+        yield* fs.writeFileString(cached.sentinelPath, `${version}\n`);
+        if (provenance !== undefined) {
+          yield* fs.writeFileString(provenancePath, JSON.stringify(provenance));
+        }
+      });
+      const install = (requests: string[]) =>
+        Effect.gen(function* () {
+          return yield* ensurePinnedRuntimeInstalled({
+            baseDir,
+            version,
+            fs,
+            path,
+            platform: "linux",
+            arch: "x64",
+            httpClient: releaseHttpClient(yield* validChecksums, requests),
+            requireProvenance: true,
+            runner: extractingRunner(fs, path),
+            validate: () => Effect.void,
+          });
+        });
+      const sha256 = yield* archiveHex(archiveBytes);
+
+      for (const provenance of [
+        undefined,
+        { url: `https://mirror.example.com/v${version}/${archiveName}`, sha256 },
+        { url: releaseUrl(archiveName), sha256: "0".repeat(64) },
+      ]) {
+        yield* seed(provenance);
+        const requests: string[] = [];
+        yield* install(requests);
+        assert.deepEqual(requests, [
+          releaseUrl("SHA256SUMS"),
+          releaseUrl("SHA256SUMS"),
+          releaseUrl(archiveName),
+        ]);
+        assert.equal(yield* fs.readFileString(cached.entryPath), "#!/bin/sh\n");
+        yield* fs.remove(cached.versionDir, { recursive: true });
+      }
+
+      yield* seed({ url: releaseUrl(archiveName), sha256 });
+      const requests: string[] = [];
+      assert.equal((yield* install(requests)).entryPath, cached.entryPath);
+      assert.deepEqual(requests, [releaseUrl("SHA256SUMS")]);
+      assert.equal(yield* fs.readFileString(cached.entryPath), "cached\n");
+    }),
+  );
+
+  it.effect("follows release redirects only to GitHub's release asset hosts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checksums = yield* validChecksums;
+      const install = (redirectTo: string, requests: string[]) =>
+        Effect.gen(function* () {
+          const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-redirect-" });
+          return yield* ensurePinnedRuntimeInstalled({
+            baseDir,
+            version,
+            fs,
+            path,
+            platform: "linux",
+            arch: "x64",
+            httpClient: HttpClient.make((request) => {
+              requests.push(request.url);
+              const url = new URL(request.url);
+              if (url.host === "github.com") {
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(null, {
+                      status: 302,
+                      headers: { location: `${redirectTo}${url.pathname}` },
+                    }),
+                  ),
+                );
+              }
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(url.pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes),
+                ),
+              );
+            }),
+            runner: extractingRunner(fs, path),
+            validate: () => Effect.void,
+          });
         });
 
-      const withdrawn = yield* install("", []).pipe(Effect.flip);
-      assert.include(withdrawn.message, `finding ${archiveName} in the l3 release checksums`);
-      const requests: string[] = [];
-      assert.equal((yield* install(yield* validChecksums, requests)).entryPath, cached.entryPath);
-      // Listed, so the cached runtime is used without downloading it again.
-      assert.deepEqual(requests, [
-        `https://updates.example.com/l3code/v${version}/SHA256SUMS?token=abc`,
-      ]);
+      const followed: string[] = [];
+      yield* install("https://release-assets.githubusercontent.com", followed);
+      assert.deepEqual(
+        followed.map((url) => new URL(url).host),
+        [
+          "github.com",
+          "release-assets.githubusercontent.com",
+          "github.com",
+          "release-assets.githubusercontent.com",
+        ],
+      );
+
+      const refused: string[] = [];
+      const error = yield* install("https://mirror.example.com", refused).pipe(Effect.flip);
+      assert.deepEqual(refused, [releaseUrl("SHA256SUMS")]);
+      assert.equal(error._tag, "PinnedRuntimeInstallError");
+      assert.equal(
+        error._tag === "PinnedRuntimeInstallError" ? error.downloadHost : undefined,
+        "mirror.example.com",
+      );
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "a member with an absolute path",
+      members: ["/etc/l3", `l3-${version}-linux-x64/l3`],
+      step: "/etc/l3 leaves its directory",
+    },
+    {
+      name: "a member that climbs out of the archive",
+      members: [`l3-${version}-linux-x64/../../l3`],
+      step: "leaves its directory",
+    },
+    {
+      name: "a symlink pointing outside the staging directory",
+      link: "/etc/passwd",
+      step: "escape links outside it",
+    },
+    { name: "a symlinked entrypoint", entryLink: true, step: "not an executable file" },
+    { name: "a non-executable entrypoint", mode: 0o644, step: "not an executable file" },
+  ])("refuses an archive with $name before running it", (row) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-unsafe-" });
+      let validated = false;
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(yield* validChecksums),
+        runner: extractingRunner(fs, path, [], {
+          ...(row.members === undefined ? {} : { members: row.members }),
+          extract: (dir) =>
+            Effect.gen(function* () {
+              const entry = path.join(dir, "l3");
+              if (row.entryLink === true) {
+                yield* fs.writeFileString(path.join(dir, "real-l3"), "#!/bin/sh\n");
+                yield* fs.chmod(path.join(dir, "real-l3"), 0o755);
+                yield* fs.symlink("real-l3", entry);
+              } else {
+                yield* fs.writeFileString(entry, "#!/bin/sh\n");
+                yield* fs.chmod(entry, row.mode ?? 0o755);
+              }
+              if (row.link !== undefined) {
+                yield* fs.makeDirectory(path.join(dir, "lib"));
+                yield* fs.symlink(row.link, path.join(dir, "lib", "escape"));
+              }
+            }),
+        }),
+        validate: () => Effect.sync(() => void (validated = true)),
+      }).pipe(Effect.flip);
+      assert.include(error.message, row.step);
+      assert.isFalse(validated);
+      assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
     }),
   );
 
@@ -598,121 +767,6 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.equal(validations, 1);
       assert.deepEqual(requests, []);
       assert.equal(yield* fs.readFileString(finalPaths.entryPath), "broken\n");
-    }),
-  );
-
-  it.effect("downloads draft preview release assets via the GitHub API when authenticated", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-preview-" });
-      const previewVersion = "1.2.4-preview.20261112.4603";
-      const previewArchive = `l3-${previewVersion}-linux-x64.tar.gz`;
-      const checksums = `${yield* archiveHex(archiveBytes)}  ${previewArchive}\n`;
-      const requests: Array<{
-        readonly url: string;
-        readonly accept: string | undefined;
-        readonly authorization: string | undefined;
-      }> = [];
-      const httpClient = HttpClient.make((request) => {
-        requests.push({
-          url: request.url,
-          accept: request.headers.accept,
-          authorization: request.headers.authorization,
-        });
-        if (
-          request.url ===
-          "https://api.github.com/repos/luinbytes/l3code/releases?per_page=100&page=1"
-        ) {
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              Response.json([
-                {
-                  tag_name: `v${previewVersion}`,
-                  draft: true,
-                  assets: [
-                    {
-                      name: "SHA256SUMS",
-                      url: "https://api.github.com/repos/luinbytes/l3code/releases/assets/101",
-                    },
-                    {
-                      name: previewArchive,
-                      url: "https://api.github.com/repos/luinbytes/l3code/releases/assets/102",
-                    },
-                  ],
-                },
-              ]),
-            ),
-          );
-        }
-        if (request.url === "https://api.github.com/repos/luinbytes/l3code/releases/assets/101") {
-          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(checksums)));
-        }
-        if (request.url === "https://api.github.com/repos/luinbytes/l3code/releases/assets/102") {
-          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(archiveBytes)));
-        }
-        return Effect.die(`unexpected url ${request.url}`);
-      });
-
-      const paths = yield* ensurePinnedRuntimeInstalled({
-        baseDir,
-        version: previewVersion,
-        fs,
-        path,
-        platform: "linux",
-        arch: "x64",
-        httpClient,
-        githubToken: "gh-secret",
-        runner: extractingRunner(fs, path),
-        validate: () => Effect.void,
-      });
-
-      assert.equal(paths.entryPath, path.join(paths.versionDir, "l3"));
-      assert.deepEqual(requests, [
-        {
-          url: "https://api.github.com/repos/luinbytes/l3code/releases?per_page=100&page=1",
-          accept: "application/vnd.github+json",
-          authorization: "Bearer gh-secret",
-        },
-        {
-          url: "https://api.github.com/repos/luinbytes/l3code/releases/assets/101",
-          accept: "application/octet-stream",
-          authorization: "Bearer gh-secret",
-        },
-        {
-          url: "https://api.github.com/repos/luinbytes/l3code/releases/assets/102",
-          accept: "application/octet-stream",
-          authorization: "Bearer gh-secret",
-        },
-      ]);
-    }),
-  );
-
-  it.effect("treats a missing preview release in the GitHub API as unpublished", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-preview-missing-" });
-      const previewVersion = "1.2.4-preview.20261112.9999";
-      const httpClient = HttpClient.make((request) =>
-        Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([]))),
-      );
-
-      const error = yield* ensurePinnedRuntimeInstalled({
-        baseDir,
-        version: previewVersion,
-        fs,
-        path,
-        platform: "linux",
-        arch: "x64",
-        httpClient,
-        githubToken: "gh-secret",
-        runner: extractingRunner(fs, path),
-        validate: () => Effect.void,
-      }).pipe(Effect.flip);
-
-      assert.isTrue(isUnpublishedRelease(error));
     }),
   );
 });

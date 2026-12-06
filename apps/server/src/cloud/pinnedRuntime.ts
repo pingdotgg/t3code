@@ -10,7 +10,13 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
@@ -18,10 +24,9 @@ import {
   cliArchivePlatformKey,
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
-  cliReleaseChannelOf,
   CLI_RELEASES_PAGE_URL,
-  cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
+  isCliReleaseAssetUrl,
   parseChecksums,
 } from "@l3tools/shared/cliRelease";
 
@@ -35,6 +40,13 @@ const PINNED_RUNTIME_DIR = "runtime";
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
 const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 const PINNED_RUNTIME_ARCHIVE_FILE = "l3-runtime-archive";
+/** Which verified archive a runtime came from; a sentinel alone may predate pinned downloads. */
+export const PINNED_RUNTIME_PROVENANCE_FILE = ".provenance";
+const PinnedRuntimeProvenance = Schema.fromJsonString(
+  Schema.Struct({ url: Schema.String, sha256: Schema.String }),
+);
+const decodeProvenance = Schema.decodeUnknownEffect(PinnedRuntimeProvenance);
+const encodeProvenance = Schema.encodeEffect(PinnedRuntimeProvenance);
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
 
@@ -118,10 +130,8 @@ interface PinnedRuntimeInstallInput {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
-  readonly releaseBaseUrl?: string | undefined;
-  readonly githubToken?: string | undefined;
-  /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
-  readonly requirePublishedRelease?: boolean;
+  /** Reuse a cached runtime only when it records the archive the release's SHA256SUMS lists. */
+  readonly requireProvenance?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
 }
 
@@ -151,78 +161,28 @@ const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8A
   return bytes;
 };
 
-const GITHUB_API_ORIGIN = "https://api.github.com";
-const GITHUB_RELEASE_INDEX_MAX_PAGES = 10;
+const MAX_RELEASE_REDIRECTS = 5;
 
-const GithubReleaseIndex = Schema.Array(
-  Schema.Struct({
-    tag_name: Schema.String,
-    assets: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          name: Schema.String,
-          url: Schema.String,
-        }),
-      ),
+/** Follows redirects itself, so every hop, not only the first URL, stays on GitHub's release hosts. */
+const releaseAssetClient = (httpClient: HttpClient.HttpClient) =>
+  httpClient.pipe(
+    HttpClient.transform((response, request) =>
+      isCliReleaseAssetUrl(request.url)
+        ? response
+        : Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.InvalidUrlError({
+                request,
+                description: "l3 release downloads only follow GitHub release hosts",
+              }),
+            }),
+          ),
     ),
-  }),
-);
-const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(GithubReleaseIndex),
-);
-
-const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
-  function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
-    const tag = `v${version}`;
-    for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
-      const url = cliReleaseIndexPageUrl(page);
-      const request = HttpClientRequest.get(url).pipe(
-        HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
-        HttpClientRequest.setHeader("Authorization", `Bearer ${githubToken}`),
-      );
-      const body = yield* httpClient.execute(request).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.text),
-        Effect.timeout(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT),
-        Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
-        Effect.mapError(
-          (cause) =>
-            new PinnedRuntimeInstallError({
-              step:
-                cause._tag === "TimeoutError"
-                  ? "listing l3 releases (timed out)"
-                  : "listing l3 releases",
-              httpStatus:
-                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
-                  ? cause.reason.response.status
-                  : undefined,
-              downloadHost: URL.parse(
-                HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
-              )?.host,
-              cause,
-            }),
-        ),
-      );
-      const releases = yield* decodeGithubReleaseIndex(body).pipe(
-        Effect.mapError(
-          (cause) =>
-            new PinnedRuntimeInstallError({
-              step: "decoding the l3 release index",
-              cause,
-            }),
-        ),
-      );
-      const release = releases.find((candidate) => candidate.tag_name === tag);
-      if (release !== undefined) {
-        return new Map((release.assets ?? []).map((asset) => [asset.name, asset.url] as const));
-      }
-      if (releases.length === 0) break;
-    }
-    return yield* new PinnedRuntimeInstallError({
-      step: `finding l3@${version} in GitHub releases`,
-    });
-  },
-);
+    HttpClient.followRedirects(MAX_RELEASE_REDIRECTS),
+    HttpClient.transformResponse(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+    ),
+  );
 
 const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(function* (
   httpClient: HttpClient.HttpClient,
@@ -231,8 +191,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   // Only a digest-checked asset resumes; anything else restarts at byte 0 on each retry.
   resume: boolean,
   onProgress?: (progress: PinnedRuntimeProgress) => void,
-  headers?: Readonly<Record<string, string>>,
 ) {
+  const client = releaseAssetClient(httpClient);
   // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
   let chunks: Array<Uint8Array> = [];
   let received = 0;
@@ -244,13 +204,10 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
       received = 0;
     }
     let request = HttpClientRequest.get(url);
-    if (headers !== undefined) {
-      request = HttpClientRequest.setHeaders(request, headers);
-    }
     if (received > 0) {
       request = HttpClientRequest.setHeader(request, "range", `bytes=${received}-`);
     }
-    return httpClient.execute(request);
+    return client.execute(request);
   }).pipe(
     // A resume answered 416 has nothing after the held bytes to send; the archive
     // checksum decides whether they are the whole file.
@@ -340,45 +297,6 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   );
 });
 
-const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_release_asset")(
-  function* (
-    input: PinnedRuntimeInstallInput,
-    fileName: string,
-    step: string,
-    resume: boolean,
-    releaseAssets: ReadonlyMap<string, string> | undefined,
-    onProgress?: (progress: PinnedRuntimeProgress) => void,
-  ) {
-    if (releaseAssets !== undefined) {
-      const assetUrl = releaseAssets.get(fileName);
-      if (assetUrl === undefined) {
-        return yield* new PinnedRuntimeInstallError({
-          step: `finding ${fileName} in the l3 release assets`,
-        });
-      }
-      const headers: Record<string, string> = { Accept: "application/octet-stream" };
-      if (input.githubToken !== undefined && URL.parse(assetUrl)?.origin === GITHUB_API_ORIGIN) {
-        headers["Authorization"] = `Bearer ${input.githubToken}`;
-      }
-      return yield* fetchReleaseAsset(
-        input.httpClient,
-        assetUrl,
-        step,
-        resume,
-        onProgress,
-        headers,
-      );
-    }
-    return yield* fetchReleaseAsset(
-      input.httpClient,
-      cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
-      step,
-      resume,
-      onProgress,
-    );
-  },
-);
-
 const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
@@ -389,13 +307,13 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
-  const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
-  const archive = yield* fetchNamedReleaseAsset(
-    input,
-    fileName,
+  const { fileName, expected } = yield* publishedArchive(input, platformKey);
+  const url = cliReleaseAssetUrl(input.version, fileName);
+  const archive = yield* fetchReleaseAsset(
+    input.httpClient,
+    url,
     "downloading the l3 release archive",
     true,
-    releaseAssets,
     input.onProgress,
   );
   input.onProgress?.({ stage: "verify" });
@@ -409,12 +327,83 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
       step: "verifying the l3 release archive checksum",
     });
   }
-  return archive;
+  return { archive, provenance: { url, sha256: expected } };
+});
+
+/** An archive member tar could write outside the staging directory. */
+const isUnsafeArchiveMember = (member: string): boolean =>
+  /^(?:[\\/]|[A-Za-z]:)/.test(member) || member.split(/[\\/]/).includes("..");
+
+const isInside = (path: Path.Path, root: string, candidate: string): boolean => {
+  const relative = path.relative(root, candidate);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+};
+
+const runTar = Effect.fn("cloud.pinned_runtime.run_tar")(function* (
+  input: PinnedRuntimeInstallInput,
+  args: ReadonlyArray<string>,
+  step: string,
+) {
+  return yield* input.runner
+    .run({
+      command: cliArchiveTarCommand(input.platform, process.env),
+      args,
+      timeout: PINNED_RUNTIME_INSTALL_TIMEOUT,
+    })
+    .pipe(
+      Effect.mapError((cause) => new PinnedRuntimeInstallError({ step, cause })),
+      Effect.filterOrFail(
+        (result) => result.code === 0,
+        (result) =>
+          new PinnedRuntimeInstallError({
+            step,
+            exitCode: Number(result.code),
+            stdoutLength: result.stdout.length,
+            stderrLength: result.stderr.length,
+          }),
+      ),
+    );
+});
+
+/**
+ * Tar refuses most escapes itself; this makes the refusal ours. No link may leave the staging
+ * directory, and the entrypoint must be a real executable inside it before anything runs it.
+ */
+const checkExtractedRuntime = Effect.fn("cloud.pinned_runtime.check_extracted")(function* (
+  input: PinnedRuntimeInstallInput,
+  stagingDir: string,
+  entryPath: string,
+) {
+  const { fs, path } = input;
+  const unsafe = (step: string) => new PinnedRuntimeInstallError({ step });
+  const entries = yield* fs.readDirectory(stagingDir, { recursive: true });
+  yield* Effect.forEach(
+    entries,
+    Effect.fnUntraced(function* (entry) {
+      const entryFile = path.join(stagingDir, entry);
+      if ((yield* fs.lstat(entryFile)).type !== "SymbolicLink") return;
+      const target = path.resolve(path.dirname(entryFile), yield* fs.readLink(entryFile));
+      if (!isInside(path, stagingDir, target)) {
+        return yield* unsafe(`checking the l3 release archive (${entry} links outside it)`);
+      }
+    }),
+    { concurrency: 16, discard: true },
+  );
+  const entry = yield* fs.lstat(entryPath);
+  const realStaging = yield* fs.realPath(stagingDir);
+  if (
+    entry.type !== "File" ||
+    (input.platform !== "win32" && (entry.mode & 0o111) === 0) ||
+    !isInside(path, realStaging, yield* fs.realPath(entryPath))
+  ) {
+    return yield* unsafe("checking the l3 release archive (its l3 is not an executable file)");
+  }
 });
 
 const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(function* (
   input: PinnedRuntimeInstallInput,
   stagingDir: string,
+  entryPath: string,
   archive: Uint8Array,
 ) {
   const { fs, path } = input;
@@ -427,28 +416,28 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
       ),
     );
   input.onProgress?.({ stage: "extract" });
-  const extractStep = "extracting the l3 release archive";
+  const listing = yield* runTar(input, ["-tf", archivePath], "listing the l3 release archive");
+  const unsafeMember = listing.stdout.split(/\r?\n/).find(isUnsafeArchiveMember);
+  if (unsafeMember !== undefined) {
+    return yield* new PinnedRuntimeInstallError({
+      step: `checking the l3 release archive (${unsafeMember} leaves its directory)`,
+    });
+  }
   // Strip the archive's stem directory so the executable lands at <versionDir>/l3.
-  yield* input.runner
-    .run({
-      command: cliArchiveTarCommand(input.platform, process.env),
-      args: ["-xf", archivePath, "-C", stagingDir, "--strip-components=1"],
-      timeout: PINNED_RUNTIME_INSTALL_TIMEOUT,
-    })
-    .pipe(
-      Effect.mapError((cause) => new PinnedRuntimeInstallError({ step: extractStep, cause })),
-      Effect.filterOrFail(
-        (result) => result.code === 0,
-        (result) =>
-          new PinnedRuntimeInstallError({
-            step: extractStep,
-            exitCode: Number(result.code),
-            stdoutLength: result.stdout.length,
-            stderrLength: result.stderr.length,
-          }),
-      ),
-    );
+  yield* runTar(
+    input,
+    ["-xf", archivePath, "-C", stagingDir, "--strip-components=1"],
+    "extracting the l3 release archive",
+  );
   yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
+  yield* checkExtractedRuntime(input, stagingDir, entryPath).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        Effect.fail(
+          new PinnedRuntimeInstallError({ step: "checking the extracted l3 release", cause }),
+        ),
+    }),
+  );
 });
 
 /** The release's archive for this machine and its checksum; fails when the release lists none. */
@@ -457,38 +446,12 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
   platformKey: CliArchivePlatformKey,
 ) {
   const fileName = cliArchiveFileName(input.version, platformKey);
-  const canUseGithubApi = input.releaseBaseUrl === undefined && input.githubToken !== undefined;
-  let releaseAssets: ReadonlyMap<string, string> | undefined;
-  const fetchChecksumsFromApi = Effect.gen(function* () {
-    releaseAssets = yield* resolveGithubReleaseAssets(
-      input.httpClient,
-      input.version,
-      input.githubToken!,
-    );
-    return yield* fetchNamedReleaseAsset(
-      input,
-      CLI_RELEASE_CHECKSUMS_FILE,
-      "downloading the l3 release checksums",
-      false,
-      releaseAssets,
-    );
-  });
-  // Preview releases stay GitHub drafts, so their public download URLs always 404.
-  const checksumsBytes =
-    canUseGithubApi && cliReleaseChannelOf(input.version) === "preview"
-      ? yield* fetchChecksumsFromApi
-      : yield* fetchNamedReleaseAsset(
-          input,
-          CLI_RELEASE_CHECKSUMS_FILE,
-          "downloading the l3 release checksums",
-          false,
-          undefined,
-        ).pipe(
-          Effect.catchIf(
-            (error) => canUseGithubApi && isUnpublishedRelease(error),
-            () => fetchChecksumsFromApi,
-          ),
-        );
+  const checksumsBytes = yield* fetchReleaseAsset(
+    input.httpClient,
+    cliReleaseAssetUrl(input.version, CLI_RELEASE_CHECKSUMS_FILE),
+    "downloading the l3 release checksums",
+    false,
+  );
   const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
   const expected = checksums.get(fileName);
   if (expected === undefined) {
@@ -496,7 +459,7 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
       step: `finding ${fileName} in the l3 release checksums`,
     });
   }
-  return { fileName, expected, releaseAssets };
+  return { fileName, expected };
 });
 
 const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
@@ -527,6 +490,27 @@ export function pinnedRuntimeFailureReason(
   return `Could not install l3@${targetVersion} while ${error.step}${failure ? ` (${failure})` : ""}, so l3 was left unchanged.`;
 }
 
+/** Whether a cached runtime records the archive and checksum the release publishes today. */
+const hasPublishedProvenance = Effect.fn("cloud.pinned_runtime.has_published_provenance")(
+  function* (input: PinnedRuntimeInstallInput, versionDir: string) {
+    const platformKey = cliArchivePlatformKey(input.platform, input.arch);
+    if (platformKey === undefined) {
+      return yield* new PinnedRuntimeInstallError({
+        step: `selecting a l3 release archive for ${input.platform}-${input.arch}`,
+      });
+    }
+    const { fileName, expected } = yield* publishedArchive(input, platformKey);
+    const recorded = yield* input.fs
+      .readFileString(input.path.join(versionDir, PINNED_RUNTIME_PROVENANCE_FILE))
+      .pipe(Effect.flatMap(decodeProvenance), Effect.option);
+    return (
+      Option.isSome(recorded) &&
+      recorded.value.sha256 === expected &&
+      recorded.value.url === cliReleaseAssetUrl(input.version, fileName)
+    );
+  },
+);
+
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
@@ -542,17 +526,11 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     ),
   );
   const alreadyPinned =
-    entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
+    entryExists &&
+    Option.isSome(sentinel) &&
+    sentinel.value.trim() === input.version &&
+    (input.requireProvenance !== true || (yield* hasPublishedProvenance(input, paths.versionDir)));
   if (alreadyPinned) {
-    if (input.requirePublishedRelease === true) {
-      const platformKey = cliArchivePlatformKey(input.platform, input.arch);
-      if (platformKey === undefined) {
-        return yield* new PinnedRuntimeInstallError({
-          step: `selecting a l3 release archive for ${input.platform}-${input.arch}`,
-        });
-      }
-      yield* publishedArchive(input, platformKey);
-    }
     input.onProgress?.({ stage: "cached" });
     yield* input.validate(paths);
     return paths;
@@ -581,7 +559,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const { archive, provenance } = yield* downloadArchive(input);
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,
@@ -603,18 +581,20 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   };
 
   return yield* Effect.gen(function* () {
-    yield* installFromArchive(input, stagingDir, archive);
+    yield* installFromArchive(input, stagingDir, stagingPaths.entryPath, archive);
 
     input.onProgress?.({ stage: "validate" });
     yield* input.validate(stagingPaths);
-    yield* fs
-      .writeFileString(stagingPaths.sentinelPath, `${input.version}\n`)
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new PinnedRuntimeInstallError({ step: "recording the completed install", cause }),
-        ),
-      );
+    yield* encodeProvenance(provenance).pipe(
+      Effect.flatMap((record) =>
+        fs.writeFileString(input.path.join(stagingDir, PINNED_RUNTIME_PROVENANCE_FILE), record),
+      ),
+      Effect.andThen(fs.writeFileString(stagingPaths.sentinelPath, `${input.version}\n`)),
+      Effect.mapError(
+        (cause) =>
+          new PinnedRuntimeInstallError({ step: "recording the completed install", cause }),
+      ),
+    );
     const published = yield* fs.rename(stagingDir, paths.versionDir).pipe(
       Effect.as(true),
       Effect.catch((cause) =>
