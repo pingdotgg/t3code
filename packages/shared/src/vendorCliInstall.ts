@@ -40,8 +40,9 @@ export function vendorCliBinary(driver: VendorCliInstallDriver): string {
 }
 
 /**
- * Where each script puts its CLI. None of them changes the PATH of a process that is already
- * running, so the server appends these to the PATH it gives providers.
+ * Where each script puts its CLI, given the env the script runs with. None of them changes the
+ * PATH of a process that is already running, so the server appends these to the PATH it gives
+ * providers.
  */
 function vendorCliInstallDirectory(
   driver: VendorCliInstallDriver,
@@ -51,11 +52,16 @@ function vendorCliInstallDirectory(
     readonly env: NodeJS.ProcessEnv;
   },
 ): string {
-  if (input.platform !== "win32") return `${input.home}/.local/bin`;
+  const windows = input.platform === "win32";
   const read = (name: string) =>
-    Object.entries(input.env)
-      .findLast(([key]) => key.toUpperCase() === name)?.[1]
-      ?.trim() || undefined;
+    (windows
+      ? Object.entries(input.env).findLast(([key]) => key.toUpperCase() === name)?.[1]
+      : input.env[name]
+    )?.trim() || undefined;
+  // OpenAI's scripts install into CODEX_INSTALL_DIR when it is set.
+  const codexDirectory = driver === "codex" ? read("CODEX_INSTALL_DIR") : undefined;
+  if (codexDirectory !== undefined) return codexDirectory;
+  if (!windows) return `${read("HOME") ?? input.home}/.local/bin`;
   const profile = read("USERPROFILE") ?? input.home;
   const localAppData = read("LOCALAPPDATA") ?? `${profile}\\AppData\\Local`;
   switch (driver) {

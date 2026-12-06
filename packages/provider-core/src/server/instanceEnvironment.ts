@@ -7,13 +7,14 @@ import * as Effect from "effect/Effect";
 import { expandHomeVariable } from "./pathExpansion.ts";
 
 /**
- * Appends the vendor CLI install folders after the PATH's own entries, so a CLI that T3 Code just
- * installed (`claude`, `codex`, `agy`) resolves by name without a restart and never shadows the
- * user's own copy. An environment without PATH stays without one.
- *
- * Only for envs that run or look up those CLIs; other providers keep the PATH they were given.
+ * Appends the vendor CLI install folders after PATH's own entries, so a CLI T3 Code just installed
+ * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.
+ * Only for envs that run those CLIs. `installEnv` locates the folders when `env` is an overlay.
  */
-export const withVendorCliInstallPath = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv) {
+export const withVendorCliInstallPath = Effect.fnUntraced(function* (
+  env: NodeJS.ProcessEnv,
+  installEnv: NodeJS.ProcessEnv = env,
+) {
   const platform = yield* HostProcess.Platform;
   const windows = platform === "win32";
   const key = windows
@@ -32,7 +33,7 @@ export const withVendorCliInstallPath = Effect.fnUntraced(function* (env: NodeJS
   const missing = vendorCliInstallDirectories({
     platform,
     home: yield* HostProcess.HomeDirectory,
-    env,
+    env: installEnv,
   }).filter((directory) => !present.has(normalize(directory)));
   if (missing.length === 0) return env;
   const joined = [...(current === "" ? [] : [current]), ...missing].join(delimiter);

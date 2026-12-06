@@ -63,6 +63,10 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     settings?: Parameters<typeof ServerSettings.layerTest>[0];
     /** The states an install passes through, whoever started it. */
     installStates?: ReadonlyArray<ProviderInstallState>;
+    /** A managed Antigravity runtime is on disk. */
+    managedRuntime?: boolean;
+    /** Operation ids the vendor service owns, running or queued. */
+    vendorOperations?: ReadonlyArray<string>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -93,6 +97,19 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           vendorStarts.push(input);
           return { ...state, driver: ProviderDriverKind.make(input.driver) };
         }),
+      cancel: (vendorDriver, operationId) =>
+        input.vendorOperations?.includes(operationId)
+          ? Effect.sync(() => {
+              calls.push(`vendor-cancel:${vendorDriver}`);
+              return { ...state, driver: ProviderDriverKind.make(vendorDriver) };
+            })
+          : Effect.fail(
+              new VendorCliInstallation.VendorCliInstallationError({
+                driver: vendorDriver,
+                operation: "cancel",
+                detail: "This installation is no longer current.",
+              }),
+            ),
       state: (vendorDriver) =>
         Effect.succeed({ ...state, driver: ProviderDriverKind.make(vendorDriver) }),
       changes: (vendorDriver) =>
@@ -135,7 +152,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           calls.push("cancel");
           return state;
         }),
-      state: Effect.succeed(state),
+      state: Effect.succeed({ ...state, canRemove: input.managedRuntime ?? false }),
       // Ends after its last state is handled, so `observed` marks the end of the service's watch.
       changes: Stream.fromIterable(input.installStates ?? [state]).pipe(
         Stream.ensuring(Deferred.succeed(observed, undefined)),
@@ -246,22 +263,39 @@ describe("provider installation routing", () => {
     { kind: "codex", config: { setupMode: "existing" }, expected: "vendor-start:codex" },
     { kind: "codex", config: { setupMode: "managed" }, expected: "codex-start" },
     { kind: "antigravity", config: {}, expected: "vendor-start:antigravity" },
-  ])("installs $kind with $config through $expected", ({ kind, config, expected }) =>
+    // Settings' Update and Reinstall keep maintaining a managed runtime that is already there.
+    { kind: "antigravity", config: {}, managedRuntime: true, expected: "start" },
+  ])(
+    "installs $kind with $config through $expected",
+    ({ kind, config, managedRuntime, expected }) =>
+      Effect.gen(function* () {
+        const id = ProviderInstanceId.make(kind);
+        const harness = yield* makeHarness({
+          managedRuntime: managedRuntime === true,
+          instance: instance(ProviderDriverKind.make(kind), id),
+          settings: {
+            providerInstances: { [id]: { driver: ProviderDriverKind.make(kind), config } },
+          },
+        });
+        yield* harness.router.start({ instanceId: id });
+        assert.deepEqual(harness.calls, [expected]);
+        // Only Antigravity has a fallback, and it is the managed runtime.
+        assert.strictEqual(
+          harness.vendorStarts[0]?.fallback !== undefined,
+          expected === "vendor-start:antigravity",
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    // A vendor request still waiting its turn is not the vendor's current state, but is its own.
+    { operationId: "vendor-queued", expected: "vendor-cancel:antigravity" },
+    { operationId: "install-1", expected: "cancel" },
+  ])("cancels Antigravity operation $operationId through $expected", ({ operationId, expected }) =>
     Effect.gen(function* () {
-      const id = ProviderInstanceId.make(kind);
-      const harness = yield* makeHarness({
-        instance: instance(ProviderDriverKind.make(kind), id),
-        settings: {
-          providerInstances: { [id]: { driver: ProviderDriverKind.make(kind), config } },
-        },
-      });
-      yield* harness.router.start({ instanceId: id });
+      const harness = yield* makeHarness({ vendorOperations: ["vendor-queued"] });
+      yield* harness.router.cancel({ instanceId, operationId });
       assert.deepEqual(harness.calls, [expected]);
-      // Only Antigravity has a fallback, and it is the managed runtime.
-      assert.strictEqual(
-        harness.vendorStarts[0]?.fallback !== undefined,
-        expected === "vendor-start:antigravity",
-      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

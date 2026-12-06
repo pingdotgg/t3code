@@ -1926,12 +1926,13 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     // alone. The terminal overlays this env on the host's, so start from the host PATH.
     const windows = (yield* HostProcess.Platform) === "win32";
     const isPath = (name: string) => (windows ? name.toUpperCase() === "PATH" : name === "PATH");
-    const hostPath = Object.entries(yield* HostProcess.Environment).filter(([name]) =>
-      isPath(name),
-    );
+    const hostEnvironment = yield* HostProcess.Environment;
+    const hostPath = Object.entries(hostEnvironment).filter(([name]) => isPath(name));
     const hasPath = Object.keys(resolved).some(isPath);
+    // Install folders follow the host's own HOME or USERPROFILE and LOCALAPPDATA, kept out of the overlay.
     resolved = yield* withVendorCliInstallPath(
       hasPath ? resolved : { ...Object.fromEntries(hostPath), ...resolved },
+      { ...hostEnvironment, ...resolved },
     );
   }
 

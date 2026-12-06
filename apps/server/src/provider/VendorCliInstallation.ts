@@ -51,6 +51,7 @@ export interface VendorCliExecutable {
 /** Another installer that takes over when the vendor script fails, as Antigravity's managed runtime does. */
 export interface VendorCliFallback {
   readonly start: Effect.Effect<ProviderInstallState, { readonly detail: string }>;
+  readonly state: Effect.Effect<ProviderInstallState>;
   readonly changes: Stream.Stream<ProviderInstallState>;
   readonly cancel: (operationId: string) => Effect.Effect<unknown, { readonly detail: string }>;
 }
@@ -87,11 +88,19 @@ const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
 const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
 const OUTPUT_TAIL_CHARS = 4_096;
-const FAILURE_OUTPUT_CHARS = 400;
+const FAILURE_OUTPUT_CHARS = 200;
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
 
 const isTerminal = (state: ProviderInstallState) =>
   state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
+// The fallback fields a client acts on; a change to any of them makes a finished operation stale.
+const FALLBACK_SHOWN_FIELDS = [
+  "operationId",
+  "phase",
+  "version",
+  "installedVersion",
+  "canRemove",
+] as const;
 const sameEnvironment = (left: NodeJS.ProcessEnv, right: NodeJS.ProcessEnv) => {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
@@ -100,7 +109,7 @@ const sameEnvironment = (left: NodeJS.ProcessEnv, right: NodeJS.ProcessEnv) => {
 /** The script's last lines, without color codes or URL queries, short enough for a status line. */
 function installerOutputSummary(output: string): string {
   const lines = output
-    .replace(/\u001b\[[0-9;?]*[A-Za-z]/gu, "")
+    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?)/gu, "")
     .replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gu, "$1")
     .split(/\r?\n|\r/u)
     .map((line) => line.trim())
@@ -154,6 +163,12 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
   const serviceScope = yield* Effect.scope;
   const scriptCommand = options.scriptCommand ?? defaultScriptCommand;
   const gate = yield* Semaphore.make(1);
+  // Held by the install that runs a script, for its whole run, so at most one script runs per driver.
+  const installers = {
+    claudeAgent: yield* Semaphore.make(1),
+    codex: yield* Semaphore.make(1),
+    antigravity: yield* Semaphore.make(1),
+  } satisfies Record<VendorCliInstallDriver, Semaphore.Semaphore>;
 
   const idle = (driver: VendorCliInstallDriver): ProviderInstallState => ({
     driver: ProviderDriverKind.make(driver),
@@ -174,11 +189,8 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
   // An install still running or waiting its turn, by operation id, for cancel.
   const operations = new Map<string, { fiber: Fiber.Fiber<void>; started: ProviderInstallState }>();
   // The newest operation per driver, which a request with the same environment joins.
-  const latest = new Map<
-    VendorCliInstallDriver,
-    { operationId: string; fiber: Fiber.Fiber<void>; env: NodeJS.ProcessEnv }
-  >();
-  // Watches a fallback after the operation that used it, so a later fallback operation supersedes it.
+  const latest = new Map<VendorCliInstallDriver, { operationId: string; env: NodeJS.ProcessEnv }>();
+  // Watches the fallback after an operation that had one, so a later change to it supersedes the result.
   const followers = new Map<VendorCliInstallDriver, Fiber.Fiber<void>>();
 
   const failure = (
@@ -316,8 +328,15 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           SubscriptionRef.update(state, (value) =>
             value.operationId === operationId ? { ...value, ...patch } : value,
           );
+        // The fallback state this operation's result covers; any later change to it makes the
+        // result stale. Read before each terminal state is published, so no change is missed.
+        let fallbackSeen: ProviderInstallState | undefined;
+        const settle = Effect.fnUntraced(function* (patch: Partial<ProviderInstallState>) {
+          if (input.fallback) fallbackSeen = yield* input.fallback.state;
+          yield* update(patch);
+        });
         const succeed = (executable: VendorCliExecutable) =>
-          update({
+          settle({
             phase: "succeeded",
             source: "local",
             executablePath: executable.executablePath,
@@ -337,19 +356,15 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           if (follower !== undefined) yield* Fiber.interrupt(follower);
           yield* SubscriptionRef.set(state, next);
         });
-        // A different environment waits for the running install, then verifies (or installs) itself.
-        if (previous === undefined) yield* begin;
-        let fallbackOperationId: string | null | undefined;
+        // A request that finds a script running waits for it, then verifies (or installs) itself.
+        const holding = yield* installers[driver].takeIfAvailable(1);
+        if (holding) yield* begin;
 
         // Mirrors the fallback's own operation into this one, so clients follow one operation id.
         const runFallback = Effect.fnUntraced(function* (fallback: VendorCliFallback) {
-          const started = yield* fallback.start.pipe(
-            Effect.mapError((error) => failure(driver, "install", error.detail)),
-          );
-          const fallbackId = started.operationId;
-          fallbackOperationId = fallbackId;
-          const mirror = (value: ProviderInstallState) =>
-            update({
+          const mirror = (value: ProviderInstallState) => {
+            fallbackSeen = value;
+            return update({
               phase: value.phase,
               downloadedBytes: value.downloadedBytes,
               totalBytes: value.totalBytes,
@@ -360,26 +375,35 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
               canRemove: value.canRemove,
               message: value.message,
             });
-          yield* mirror(started);
-          if (fallbackId === null || isTerminal(started)) return;
-          yield* fallback.changes.pipe(
-            Stream.filter((value) => value.operationId === fallbackId),
-            Stream.takeUntil(isTerminal),
-            Stream.runForEach(mirror),
-            Effect.onInterrupt(() => fallback.cancel(fallbackId).pipe(Effect.ignore)),
+          };
+          // Once the fallback has an operation, a cancel of this one always cancels it too.
+          yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const started = yield* restore(fallback.start).pipe(
+                Effect.mapError((error) => failure(driver, "install", error.detail)),
+              );
+              const fallbackId = started.operationId;
+              yield* mirror(started);
+              if (fallbackId === null || isTerminal(started)) return;
+              yield* restore(
+                fallback.changes.pipe(
+                  Stream.filter((value) => value.operationId === fallbackId),
+                  Stream.takeUntil(isTerminal),
+                  Stream.runForEach(mirror),
+                ),
+              ).pipe(Effect.onInterrupt(() => fallback.cancel(fallbackId).pipe(Effect.ignore)));
+            }),
           );
         });
 
-        // Once a fallback operation other than the one this install used starts (or the fallback
-        // is removed), this result is stale; going idle shows the fallback's own state again.
-        const followFallback = Effect.fnUntraced(function* (fallback: VendorCliFallback) {
-          const ids = fallback.changes.pipe(Stream.map((value) => value.operationId));
-          const seen =
-            fallbackOperationId !== undefined
-              ? fallbackOperationId
-              : Option.getOrNull(yield* Stream.runHead(ids));
-          yield* ids.pipe(
-            Stream.filter((id) => id !== seen),
+        // Once the fallback state changes (a new operation, a remove, an update check), this
+        // result is stale; going idle shows the fallback's own state again.
+        const followFallback = Effect.fnUntraced(function* (
+          fallback: VendorCliFallback,
+          seen: ProviderInstallState,
+        ) {
+          yield* fallback.changes.pipe(
+            Stream.filter((value) => FALLBACK_SHOWN_FIELDS.some((key) => value[key] !== seen[key])),
             Stream.runHead,
           );
           yield* SubscriptionRef.update(state, (value) =>
@@ -387,11 +411,8 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           );
         });
 
-        const work = Effect.gen(function* () {
-          if (previous !== undefined) {
-            yield* Fiber.await(previous.fiber);
-            yield* begin;
-          }
+        const run = Effect.gen(function* () {
+          if (!holding) yield* begin;
           const existing = yield* verify.pipe(Effect.option);
           if (Option.isSome(existing)) return yield* succeed(existing.value);
           yield* update({ phase: "downloading", message: `Running the ${name} installer.` });
@@ -409,6 +430,8 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
                     ]
                       .filter(Boolean)
                       .join(" "),
+                    // The full tail stays internal; the message carries only a scrubbed summary.
+                    script.success.output,
                   )
                 : undefined;
           if (scriptFailure === undefined) {
@@ -428,10 +451,12 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
             },
           );
           yield* runFallback(input.fallback);
-        }).pipe(
+        });
+
+        const work = Effect.interruptible(run).pipe(
           Effect.onExit((exit) =>
             Exit.isFailure(exit)
-              ? update(
+              ? settle(
                   Cause.hasInterruptsOnly(exit.cause)
                     ? { phase: "cancelled", message: "Installation cancelled." }
                     : {
@@ -447,19 +472,37 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           Effect.ignoreCause,
           Effect.ensuring(
             Effect.gen(function* () {
-              operations.delete(operationId);
-              if (latest.get(driver)?.operationId === operationId) latest.delete(driver);
               const current = yield* SubscriptionRef.get(state);
               if (input.fallback && current.operationId === operationId) {
-                const follower = yield* Effect.forkIn(followFallback(input.fallback), serviceScope);
+                const seen = fallbackSeen ?? (yield* input.fallback.state);
+                const follower = yield* Effect.forkIn(
+                  followFallback(input.fallback, seen),
+                  serviceScope,
+                );
                 followers.set(driver, follower);
               }
             }),
           ),
         );
-        const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
+        // Uninterruptible outside `work`, so the permit and the bookkeeping are always released;
+        // only waiting for the permit and `run` itself can be interrupted.
+        const fiber = yield* Effect.forkIn(
+          Effect.gen(function* () {
+            if (!holding) yield* Effect.interruptible(installers[driver].take(1));
+            yield* work.pipe(Effect.ensuring(installers[driver].release(1)));
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                operations.delete(operationId);
+                if (latest.get(driver)?.operationId === operationId) latest.delete(driver);
+              }),
+            ),
+          ),
+          serviceScope,
+          { uninterruptible: true },
+        );
         operations.set(operationId, { fiber, started: next });
-        latest.set(driver, { operationId, fiber, env: input.env });
+        latest.set(driver, { operationId, env: input.env });
         return next;
       }).pipe(Effect.uninterruptible),
     );

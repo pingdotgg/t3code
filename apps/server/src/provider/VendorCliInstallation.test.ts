@@ -5,6 +5,7 @@ import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contract
 import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -53,13 +54,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
         `mkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\n`,
       );
       const phases: Array<ProviderInstallState["phase"]> = [];
-      const started = yield* service.start({ driver: "claudeAgent", env });
-      const done = yield* service.changes("claudeAgent").pipe(
-        Stream.tap((state) => Effect.sync(() => phases.push(state.phase))),
+      const subscribed = yield* Deferred.make<void>();
+      const watching = yield* service.changes("claudeAgent").pipe(
+        Stream.tap((state) =>
+          Effect.sync(() => phases.push(state.phase)).pipe(
+            Effect.andThen(Deferred.succeed(subscribed, undefined)),
+          ),
+        ),
         Stream.filter((state) => isTerminal(state)),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
+        Effect.forkScoped,
       );
+      yield* Deferred.await(subscribed);
+      const started = yield* service.start({ driver: "claudeAgent", env });
+      const done = yield* Fiber.join(watching);
       assert.strictEqual(done.operationId, started.operationId);
       assert.deepInclude(done, {
         driver: ProviderDriverKind.make("claudeAgent"),
@@ -148,6 +157,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
             })).pipe(Effect.forkDetach),
           ),
         ),
+        state: SubscriptionRef.get(fallbackState),
         changes: SubscriptionRef.changes(fallbackState),
         cancel: () => Effect.void,
       };
@@ -171,30 +181,74 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
         executablePath: "/managed/agy",
         canRemove: true,
       });
+      const supersededBy = Effect.fnUntraced(function* (
+        operationId: string | null,
+        change: (state: ProviderInstallState) => ProviderInstallState,
+      ) {
+        yield* finished("antigravity", operationId);
+        const idle = yield* service.changes("antigravity").pipe(
+          Stream.filter((state) => state.phase === "idle"),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* SubscriptionRef.update(fallbackState, change);
+        yield* Fiber.join(idle);
+      });
       // A later managed remove supersedes the result, so Settings stops offering Remove.
-      yield* SubscriptionRef.update(fallbackState, (state) => ({
+      yield* supersededBy(started.operationId, (state) => ({
         ...state,
         operationId: null,
         phase: "idle" as const,
         canRemove: false,
       }));
-      yield* service.changes("antigravity").pipe(
-        Stream.filter((state) => state.phase === "idle"),
-        Stream.runHead,
-      );
+      // The same holds for a script install next to an older managed runtime, whose remove and
+      // update checks leave its operation id unchanged.
+      yield* SubscriptionRef.update(fallbackState, (state) => ({
+        ...state,
+        canRemove: true,
+        installedVersion: "1.5.7",
+      }));
+      const verify = Effect.succeed({ executablePath: "/usr/local/bin/agy", version: "1.6.0" });
+      const local = yield* service.start({
+        driver: "antigravity",
+        env: { ...env, RUN: "local" },
+        verify,
+        fallback,
+      });
+      yield* supersededBy(local.operationId, (state) => ({
+        ...state,
+        canRemove: false,
+        installedVersion: null,
+      }));
+      const checked = yield* service.start({
+        driver: "antigravity",
+        env: { ...env, RUN: "checked" },
+        verify,
+        fallback,
+      });
+      yield* supersededBy(checked.operationId, (state) => ({ ...state, version: "1.6.1" }));
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("shares one script run but verifies each environment on its own PATH", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // A later run records whether it started while the first one was still running.
       const { fs, home, service, env, finished } = yield* makeHarness(
-        `[ -e "$T3_TEST_HOME/ran" ] && exit 0\ntouch "$T3_TEST_HOME/ran"\nread _ < "$T3_TEST_HOME/gate"\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\n`,
+        `if [ -e "$T3_TEST_HOME/ran" ]; then [ -e "$T3_TEST_HOME/done" ] || touch "$T3_TEST_HOME/overlap"; exit 0; fi\ntouch "$T3_TEST_HOME/ran"\necho ready > "$T3_TEST_HOME/ready"\nread _ < "$T3_TEST_HOME/gate"\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\ntouch "$T3_TEST_HOME/done"\n`,
       );
-      yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${home}/gate`]));
+      yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${home}/gate`, `${home}/ready`]));
       const first = yield* service.start({ driver: "claudeAgent", env });
+      yield* fs.readFileString(`${home}/ready`);
       const joined = yield* service.start({ driver: "claudeAgent", env });
       assert.strictEqual(joined.operationId, first.operationId);
+      // Cancelling a request that waits its turn must not let the next one skip the running script.
+      const waiting = yield* service.start({
+        driver: "claudeAgent",
+        env: { ...env, WAITING: "1" },
+      });
+      const cancelled = yield* service.cancel("claudeAgent", waiting.operationId!);
+      assert.strictEqual(cancelled.phase, "cancelled");
       // Without the vendor folder on PATH, the CLI the script installs stays out of reach.
       const other = yield* service.start({
         driver: "claudeAgent",
@@ -207,6 +261,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
       yield* fs.writeFileString(`${home}/gate`, "go\n");
       assert.strictEqual((yield* Fiber.join(firstDone)).phase, "succeeded");
       assert.strictEqual((yield* finished("claudeAgent", other.operationId)).phase, "failed");
+      assert.isFalse(yield* fs.exists(`${home}/overlap`));
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

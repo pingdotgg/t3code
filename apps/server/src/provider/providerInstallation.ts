@@ -130,42 +130,47 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
 
   // Google's script first, so `agy` lands on PATH like a manual install; the managed runtime
   // when the script fails or its CLI cannot run here. Clients see one operation either way.
+  // A managed runtime that is already there keeps its own updates and reinstalls.
   const antigravityRoute = (env: NodeJS.ProcessEnv): InstallRoute => {
     const managed = managedRoute(antigravityInstallation);
+    const vendorStart = vendorInstallation.start({
+      driver: "antigravity",
+      env,
+      verify: antigravityInstallation.resolveCompatiblePath(env).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VendorCliInstallation.VendorCliInstallationError({
+              driver: "antigravity",
+              operation: "verify",
+              detail: cause.detail,
+              cause,
+            }),
+        ),
+        Effect.filterOrFail(
+          (executable) => executable !== null,
+          () =>
+            new VendorCliInstallation.VendorCliInstallationError({
+              driver: "antigravity",
+              operation: "verify",
+              detail: "No compatible Antigravity CLI is on PATH.",
+            }),
+        ),
+      ),
+      fallback: antigravityInstallation,
+    });
     return {
       ...managed,
-      start: vendorInstallation.start({
-        driver: "antigravity",
-        env,
-        verify: antigravityInstallation.resolveCompatiblePath(env).pipe(
-          Effect.mapError(
-            (cause) =>
-              new VendorCliInstallation.VendorCliInstallationError({
-                driver: "antigravity",
-                operation: "verify",
-                detail: cause.detail,
-                cause,
-              }),
-          ),
-          Effect.filterOrFail(
-            (executable) => executable !== null,
-            () =>
-              new VendorCliInstallation.VendorCliInstallationError({
-                driver: "antigravity",
-                operation: "verify",
-                detail: "No compatible Antigravity CLI is on PATH.",
-              }),
-          ),
+      start: antigravityInstallation.state.pipe(
+        Effect.flatMap((runtime) => (runtime.canRemove ? managed.start : vendorStart)),
+      ),
+      // The vendor service refuses only ids it does not own (running, queued, or current).
+      cancel: (operationId) =>
+        vendorInstallation.cancel("antigravity", operationId).pipe(
+          Effect.catchTags({
+            VendorCliInstallationError: () => antigravityInstallation.cancel(operationId),
+          }),
         ),
-        fallback: antigravityInstallation,
-      }),
-      cancel: Effect.fnUntraced(function* (operationId: string) {
-        const vendor = yield* vendorInstallation.state("antigravity");
-        return vendor.operationId === operationId
-          ? yield* vendorInstallation.cancel("antigravity", operationId)
-          : yield* antigravityInstallation.cancel(operationId);
-      }),
-      // The vendor operation is the newest news until a later managed operation sets it back to idle.
+      // The vendor operation is the newest news until the managed state changes and sets it to idle.
       changes: Stream.zipLatest(
         vendorInstallation.changes("antigravity"),
         antigravityInstallation.changes,
