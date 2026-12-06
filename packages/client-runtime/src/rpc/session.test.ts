@@ -937,7 +937,7 @@ describe("RpcSessionFactory", () => {
     }),
   );
 
-  it.effect("omits RPC tracing fields from outgoing requests even inside an active span", () =>
+  it.effect("preserves RPC tracing fields on outgoing requests inside an active span", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();
       const session = yield* factory.connect(PREPARED);
@@ -971,11 +971,10 @@ describe("RpcSessionFactory", () => {
             message._tag === "Request",
         );
       expect(rawRequests).toHaveLength(2);
-      for (const raw of rawRequests) {
-        expect("traceId" in raw).toBe(false);
-        expect("spanId" in raw).toBe(false);
-        expect("sampled" in raw).toBe(false);
-      }
+      const probeRaw = rawRequests[1];
+      expect(typeof probeRaw?.traceId).toBe("string");
+      expect(typeof probeRaw?.spanId).toBe("string");
+      expect(typeof probeRaw?.sampled).toBe("boolean");
     }),
   );
 
