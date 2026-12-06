@@ -286,9 +286,18 @@ const linkLabel = (label: string | undefined) =>
     .trim()
     .replace(/[[\]\\*_`~<&]/g, "\\$&");
 
-/** A written label as the text a Markdown renderer shows: its backslash escapes resolved. */
-export const threadLinkLabelText = (label: string) =>
-  label.replace(new RegExp(ESCAPED_CHARACTER, "g"), (escaped) => escaped.slice(1));
+const LABEL_SYNTAX = /[\\&*_`~<[]/;
+const plainText = (node: Nodes): string =>
+  "value" in node ? node.value : "children" in node ? node.children.map(plainText).join("") : "";
+
+/** A written label as the text a Markdown renderer shows: escapes, entities and emphasis resolved. */
+export function threadLinkLabelText(label: string): string {
+  if (!LABEL_SYNTAX.test(label)) return label;
+  // Parsed as link text, as the renderer reads it, so a label starting `#` or `-` stays inline.
+  const link = markdownParser.parse(`[${label}](x)`).children[0];
+  const text = link?.type === "paragraph" ? link.children[0] : undefined;
+  return text?.type === "link" ? plainText(text) : label;
+}
 
 /** Without a label, an autolink: clients show the thread's current title. */
 export function formatThreadLink(ref: ThreadLink, label?: string): string {

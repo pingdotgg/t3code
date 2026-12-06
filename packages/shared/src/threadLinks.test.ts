@@ -208,6 +208,16 @@ describe("thread links", () => {
     expect(relabelThreadLinks(written, local, () => "")).toBe(written);
   });
 
+  it("reads a written label as the text it shows when it stands in for the title", () => {
+    const title = (_ref: ScopedThreadRef, label: string | undefined) => label;
+    expect(
+      relabelThreadLinks("[R&amp;D *notes* `v2`](t3-thread://v2/there/t1)", local, title),
+    ).toBe("[R\\&D notes v2](t3-thread://v2/there/t1)");
+    expect(relabelThreadLinks("[# Plan](t3-thread://v2/there/t1)", local, title)).toBe(
+      "[# Plan](t3-thread://v2/there/t1)",
+    );
+  });
+
   it("writes a titleless autolink that opens that exact thread", () => {
     const link = formatThreadLink(ref("env-1", "thread:delegated-task:mcp%3A1"));
     expect(link).toBe("<t3-thread://v2/env-1/thread:delegated-task:mcp%3A1>");
