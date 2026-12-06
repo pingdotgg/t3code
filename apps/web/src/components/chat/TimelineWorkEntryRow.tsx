@@ -673,7 +673,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           workEntry.questionAnswer ||
           showsPlainToolOutput ||
           (isReasoning &&
-            (workEntry.detail?.trim() || (item?.type === "reasoning" && item.textOmitted === true))),
+            (workEntry.detail?.trim() ||
+              (item?.type === "reasoning" && item.textOmitted === true))),
         ));
   const iconWrapperClass = cn(
     "flex size-3.5 items-center justify-center",

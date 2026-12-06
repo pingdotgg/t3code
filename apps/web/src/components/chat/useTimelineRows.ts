@@ -96,16 +96,8 @@ export function useIncrementalTimelineRows(
 }
 
 function sameStableRowsInput(a: StableTimelineRowsInput, b: StableTimelineRowsInput): boolean {
-  const {
-    expandedWorkGroupIds: aGroups,
-    pendingApprovalRequestIds: aApprovals,
-    ...aRest
-  } = a;
-  const {
-    expandedWorkGroupIds: bGroups,
-    pendingApprovalRequestIds: bApprovals,
-    ...bRest
-  } = b;
+  const { expandedWorkGroupIds: aGroups, pendingApprovalRequestIds: aApprovals, ...aRest } = a;
+  const { expandedWorkGroupIds: bGroups, pendingApprovalRequestIds: bApprovals, ...bRest } = b;
   return shallow(aGroups, bGroups) && shallow(aApprovals, bApprovals) && shallow(aRest, bRest);
 }
 

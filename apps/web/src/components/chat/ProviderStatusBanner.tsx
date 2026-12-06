@@ -4,7 +4,6 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import {
-  AuthProvidersManageScope,
   type EnvironmentId,
   isManagedDriverAllowed,
   type ProviderInstanceId,

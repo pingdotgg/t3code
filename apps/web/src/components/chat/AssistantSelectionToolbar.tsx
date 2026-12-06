@@ -204,7 +204,8 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
   const cite = () => {
-    if (!selection || tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
+    if (!selection || tooLong || !onCite?.(selection.citation, selection.sourceAnchor))
+      return false;
     window.getSelection()?.removeAllRanges();
     dismiss();
     return true;
