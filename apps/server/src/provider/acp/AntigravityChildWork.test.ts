@@ -451,7 +451,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
-  it.effect("counts a detached child whose response was cut off as no longer at work", () =>
+  it.effect("counts a detached child a server stop left idle as no longer at work", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -469,8 +469,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               ),
             ),
           );
-      const step = (type: string, status: string) =>
-        JSON.stringify({ step_index: 1, source: "MODEL", type, status }) + "\n";
+      const step = (type: string, status: string, createdAt?: string) =>
+        JSON.stringify({ step_index: 1, source: "MODEL", type, status, created_at: createdAt }) +
+        "\n";
       const child = (id: string, callId: string, lastStep: string) =>
         Effect.all([
           write([ROOT, ".system_generated", "subagents", `${id}.json`], {
@@ -515,6 +516,49 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "\n",
       );
 
+      // agy tells the parent a restart stopped its subagents and background tasks; it names no child.
+      yield* write([ROOT, ".system_generated", "messages", "restart.json"], {
+        sender: "system",
+        timestamp: "2026-12-06T10:05:00Z",
+        content:
+          "[Notice] All your subagents and background tasks have been stopped due to server restart.",
+      });
+      // A child that ended its turn to wait on a background task the restart killed is never woken.
+      yield* child(
+        "parked",
+        "call_parked",
+        step("PLANNER_RESPONSE", "DONE", "2026-12-06T10:00:00Z"),
+      );
+      // A sibling's idle report quoting that text is no restart notice: this child is still waiting.
+      yield* child(
+        "quoted",
+        "call_quoted",
+        step("PLANNER_RESPONSE", "DONE", "2026-12-06T10:20:00Z"),
+      );
+      yield* write([ROOT, ".system_generated", "messages", "idle.json"], {
+        sender: "system",
+        timestamp: "2026-12-06T10:30:00Z",
+        sourceMetadata: { conversationId: "sibling" },
+        content: "[Notice] Subagent sibling has gone idle: stopped due to server restart.",
+      });
+      // One that finished a turn after the restart was revived, so it is at work.
+      yield* child(
+        "revived",
+        "call_revived",
+        step("PLANNER_RESPONSE", "DONE", "2026-12-06T10:10:00Z"),
+      );
+      yield* child(
+        "parkedWoken",
+        "call_parked_woken",
+        step("PLANNER_RESPONSE", "DONE", "2026-12-06T10:00:00Z"),
+      );
+      yield* write(["parkedWoken", ".system_generated", "messages", "wake.json"], {
+        id: "wake",
+        sender: ROOT,
+        priority: "MESSAGE_PRIORITY_HIGH",
+        content: "finish the task",
+      });
+
       // An inbox that cannot be read in full proves no absence of a wake, so these stay at work.
       yield* child("many", "call_many", step("PLANNER_RESPONSE", "CANCELED"));
       yield* Effect.forEach(
@@ -531,7 +575,16 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       yield* child("garbled", "call_garbled", step("PLANNER_RESPONSE", "CANCELED"));
       yield* write(["garbled", ".system_generated", "messages", "read.json"], "{not json");
 
-      const atWork = ["call_tool", "call_woken", "call_dequeued", "call_many", "call_garbled"];
+      const atWork = [
+        "call_tool",
+        "call_woken",
+        "call_dequeued",
+        "call_revived",
+        "call_quoted",
+        "call_parked_woken",
+        "call_many",
+        "call_garbled",
+      ];
       expect(
         (yield* readAntigravityDetachedChildrenAtWork({
           profileDirectory: profile,
@@ -545,7 +598,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         (yield* readAntigravityChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          toolCallIds: ["call_cut", ...atWork],
+          toolCallIds: ["call_cut", "call_parked", ...atWork],
           childSessionIds: new Map([["call_many", "many"]]),
         })).toSorted(),
       ).toEqual(atWork.toSorted());

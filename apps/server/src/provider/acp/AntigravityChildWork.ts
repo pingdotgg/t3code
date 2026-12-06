@@ -1298,6 +1298,25 @@ function lastReportTimes(parentInbox: ReadonlyArray<ChildMessage>) {
   return reported;
 }
 
+/** When agy last told the parent a server restart stopped its subagents and background tasks. */
+function lastRestartNoticeTime(parentInbox: ReadonlyArray<ChildMessage>) {
+  let latest: number | undefined;
+  for (const message of parentInbox) {
+    // A child's idle report quotes its last response, so only a notice that names no child counts.
+    if (
+      message.sender !== "system" ||
+      message.sourceMetadata?.conversationId !== undefined ||
+      !(message.content ?? "").startsWith("[Notice]") ||
+      !message.content?.includes("stopped due to server restart")
+    ) {
+      continue;
+    }
+    const time = messageTime(message, Number.NaN);
+    if (!Number.isNaN(time)) latest = Math.max(latest ?? time, time);
+  }
+  return latest;
+}
+
 /** A reported child is at work again once the parent writes to it (e.g. `send_message`) after its report. */
 function instructedSinceReport(
   reported: ReadonlyMap<string | undefined, number>,
@@ -1583,13 +1602,26 @@ async function readLastTranscriptLine(
 }
 
 /**
- * agy marks a response a server stop cut off `CANCELED` and never resumes it, so no report ever
- * comes. A queued wake or a later step (the parent messaged the child) means it is alive again.
- * An inbox that cannot be read in full proves nothing, so that child stays at work.
+ * A server stop leaves a child idle for good in two ways, and agy resumes neither: its response is
+ * cut off (`CANCELED`), or it ended a turn to wait on a background task the restart then killed
+ * (`DONE` before the parent's restart notice). A queued wake or a later step means it is alive
+ * again. An inbox that cannot be read in full proves nothing, so that child stays at work.
  */
-async function isCutOffAndIdle(profileRoot: string, childId: string): Promise<boolean> {
+async function isStoppedAndIdle(
+  profileRoot: string,
+  childId: string,
+  restartedAt: number | undefined,
+): Promise<boolean> {
   const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
-  if (lastStep?.type !== "PLANNER_RESPONSE" || lastStep.status !== "CANCELED") return false;
+  if (lastStep?.type !== "PLANNER_RESPONSE") return false;
+  const stepAt = parseTranscriptTimestamp(lastStep.created_at);
+  const cutOff = lastStep.status === "CANCELED";
+  const parkedThroughRestart =
+    lastStep.status === "DONE" &&
+    restartedAt !== undefined &&
+    stepAt !== undefined &&
+    DateTime.toEpochMillis(stepAt) < restartedAt;
+  if (!cutOff && !parkedThroughRestart) return false;
   return (await unreadWakingInboxMessage(profileRoot, childId)) === false;
 }
 
@@ -1710,17 +1742,24 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         detachedCount += 1;
         childIds.add(convId);
       }
-      let reported: ReadonlyMap<string | undefined, number> | null | undefined;
-      const getReported = async (): Promise<ReadonlyMap<string | undefined, number> | null> => {
-        if (reported === undefined) {
+      let parent:
+        | { reported: ReadonlyMap<string | undefined, number>; restartedAt: number | undefined }
+        | null
+        | undefined;
+      const getParent = async () => {
+        if (parent === undefined) {
           try {
-            reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+            const inbox = await readInbox(profileRoot, input.rootSessionId);
+            parent = {
+              reported: lastReportTimes(inbox),
+              restartedAt: lastRestartNoticeTime(inbox),
+            };
           } catch {
             // Fail closed for classic children without discarding confirmed roster matches.
-            reported = null;
+            parent = null;
           }
         }
-        return reported;
+        return parent;
       };
       const taskIdsByChildSessionId = new Map<string, Array<string>>();
       if (input.childSessionIds !== undefined) {
@@ -1740,8 +1779,9 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           // live roster state in members.json takes precedence over historical inbox entries.
           if (swarmMember.killed || swarmMember.parked || swarmMember.stopped) continue;
         } else {
-          const reportedAt = await getReported();
-          if (reportedAt === null) continue;
+          const parentState = await getParent();
+          if (parentState === null) continue;
+          const reportedAt = parentState.reported;
           if (reportedAt.has(childId)) {
             try {
               childMessages = await readInbox(profileRoot, childId);
@@ -1756,7 +1796,12 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-        if (swarmMember === undefined && (await isCutOffAndIdle(profileRoot, childId))) continue;
+        if (
+          swarmMember === undefined &&
+          (await isStoppedAndIdle(profileRoot, childId, (await getParent())?.restartedAt))
+        ) {
+          continue;
+        }
         let matchedDirectly = false;
         const directTaskId = `swarm:${childId}`;
         if (input.toolCallIds.includes(directTaskId)) {
@@ -1812,11 +1857,13 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     if (profileRoot === undefined) return children;
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
-    const reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+    const parentInbox = await readInbox(profileRoot, input.rootSessionId);
+    const reported = lastReportTimes(parentInbox);
+    const restartedAt = lastRestartNoticeTime(parentInbox);
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
-      if (await isCutOffAndIdle(profileRoot, childId)) continue;
+      if (await isStoppedAndIdle(profileRoot, childId, restartedAt)) continue;
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
       if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;
