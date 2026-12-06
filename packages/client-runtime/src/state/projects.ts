@@ -168,9 +168,11 @@ export function inferProjectTitleFromPath(value: string): string {
   const normalized = normalizeProjectPathForDispatch(value);
   const absolutePath = splitAbsolutePath(normalized);
   if (absolutePath) {
-    // A `//server/share` root has no segments of its own but is still named after its share.
+    // A `//server/share` or `\\server\share` root has no segments of its own but is still named after its share.
     const rootName =
-      absolutePath.separator === "/" ? normalized.split("/").findLast(Boolean) : undefined;
+      absolutePath.separator === "/" || isUncPath(normalized)
+        ? splitPathSegments(absolutePath.root, absolutePath.separator).findLast(Boolean)
+        : undefined;
     return absolutePath.segments.findLast(Boolean) ?? rootName ?? normalized;
   }
   const segments = normalized.split(/[/\\]/);

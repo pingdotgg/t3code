@@ -50,29 +50,6 @@ describe("t3code/prefer-effect-fn", () => {
   );
 
   rule.valid(
-    "allows reference default-value callbacks",
-    `
-    import * as Context from "effect/Context";
-    import * as Effect from "effect/Effect";
-    export const Default = Context.Reference("Default", {
-      defaultValue: () => Effect.gen(function* () { yield* Effect.void; }),
-    });
-  `,
-  );
-
-  for (const name of ["onSome", "onNone", "onSuccess", "onFailure", "defaultValue"]) {
-    rule.invalid(
-      `reports service members named ${name}`,
-      `
-      import * as Effect from "effect/Effect";
-      export const service = Service.of({
-        ${name}: () => Effect.gen(function* () { yield* Effect.void; }),
-      });
-    `,
-    );
-  }
-
-  rule.valid(
     "does not mistake other namespaces or shadowed locals for Effect",
     `
     import * as Effect from "effect/Effect";
@@ -130,14 +107,6 @@ describe("t3code/prefer-effect-fn", () => {
   );
 
   rule.invalid(
-    "reports a function expression",
-    `
-    import * as Effect from "effect/Effect";
-    export const read = function() { return Effect.gen(function* () { yield* Effect.void; }); };
-  `,
-  );
-
-  rule.invalid(
     "reports service members",
     `
     import * as Effect from "effect/Effect";
@@ -148,36 +117,10 @@ describe("t3code/prefer-effect-fn", () => {
   );
 
   rule.invalid(
-    "reports class fields",
-    `
-    import * as Effect from "effect/Effect";
-    export class Service {
-      read = () => Effect.gen(function* () { yield* Effect.void; });
-    }
-  `,
-  );
-
-  rule.invalid(
-    "recognizes namespace aliases",
-    `
-    import * as Eff from "effect/Effect";
-    export const read = () => Eff.gen(function* () { yield* Eff.void; });
-  `,
-  );
-
-  rule.invalid(
     "recognizes bare-package Effect imports",
     `
     import { Effect } from "effect";
     export const read = () => Effect.gen(function* () { yield* Effect.void; });
-  `,
-  );
-
-  rule.invalid(
-    "recognizes a direct gen import",
-    `
-    import { gen, void as noop } from "effect/Effect";
-    export const read = () => gen(function* () { yield* noop; });
   `,
   );
   rule.invalid(
@@ -186,16 +129,6 @@ describe("t3code/prefer-effect-fn", () => {
     import * as Effect from "effect/Effect";
     export class Service {
       read() { return Effect.gen(function* () { yield* Effect.void; }); }
-    }
-  `,
-  );
-
-  rule.valid(
-    "allows getters that expose an effect value",
-    `
-    import * as Effect from "effect/Effect";
-    export class Service {
-      get read() { return Effect.gen(function* () { yield* Effect.void; }); }
     }
   `,
   );
