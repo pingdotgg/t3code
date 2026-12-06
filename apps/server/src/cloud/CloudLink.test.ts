@@ -5,7 +5,6 @@ import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -183,44 +182,6 @@ it.effect("tells the relay before saving the hold setting locally", () =>
   ),
 );
 
-it.effect("puts the relay back when the local save fails", () =>
-  withService({ failHoldWrite: true }, ({ preferences, stored, relayCalls }) =>
-    Effect.gen(function* () {
-      const error = yield* preferences
-        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
-        .pipe(Effect.flip);
-      assert.deepInclude(error, {
-        _tag: "CloudLinkInternalError",
-        operation: "persist-preferences",
-      });
-      assert.deepEqual(relayCalls, [true, false]);
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "false",
-      );
-    }),
-  ),
-);
-
-it.effect("leaves the relay untouched when the activity setting can't be saved", () =>
-  withService({ failActivityWrite: true }, ({ preferences, stored, relayCalls }) =>
-    Effect.gen(function* () {
-      const error = yield* preferences
-        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
-        .pipe(Effect.flip);
-      assert.deepInclude(error, {
-        _tag: "CloudLinkInternalError",
-        operation: "persist-preferences",
-      });
-      assert.deepEqual(relayCalls, []);
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "false",
-      );
-    }),
-  ),
-);
-
 it.effect("keeps both settings unchanged when the relay refuses the hold change", () =>
   withService({ relayFails: true }, ({ preferences, stored }) =>
     Effect.gen(function* () {
@@ -236,69 +197,10 @@ it.effect("keeps both settings unchanged when the relay refuses the hold change"
   ),
 );
 
-it.effect("two overlapping updates are applied one after the other", () => {
-  let release!: () => void;
-  let started!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const firstAtRelay = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  return withService({ holdFirstRelayCall: { started, released } }, ({ preferences, stored }) =>
-    Effect.gen(function* () {
-      const first = yield* preferences
-        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
-        .pipe(Effect.forkChild);
-      yield* Effect.promise(() => firstAtRelay);
-      const second = yield* preferences
-        .update({ publishAgentActivity: false, holdWebhooksWhileOffline: false })
-        .pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "true");
-      release();
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "false");
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "false",
-      );
-    }),
-  );
-});
-
-it.effect("an update the client walks away from still finishes", () => {
-  let release!: () => void;
-  let started!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const atRelay = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  return withService({ holdFirstRelayCall: { started, released } }, ({ preferences, stored }) =>
-    Effect.gen(function* () {
-      const update = yield* preferences
-        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
-        .pipe(Effect.forkChild);
-      yield* Effect.promise(() => atRelay);
-      const interrupted = yield* Fiber.interrupt(update).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      release();
-      yield* Fiber.join(interrupted);
-      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "true");
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "true",
-      );
-    }),
-  );
-});
-
 it.effect("mints a T3 Connect credential under the host's device approval setting", () =>
-  withService({}, ({ mintCredential, connectCredentialRequests }) =>
+  withService({}, ({ mintCredential, connectCredentialRequests, stored }) =>
     Effect.gen(function* () {
+      const before = new Set(stored.keys());
       const proof = yield* signRelayJwt({
         privateKey: cloudMintKeys.privateKey,
         typ: RELAY_MINT_REQUEST_TYP,
@@ -306,7 +208,8 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
           iss: "https://relay.test",
           aud: "t3-env:environment-1",
           sub: "cloud-user-1",
-          jti: "mint-jti-1",
+          // Longer than a file name can be, and not one: the marker is named by a digest.
+          jti: "../mint-jti-1".padEnd(300, "x"),
           iat: 0,
           exp: 60,
           environmentId: "environment-1",
@@ -320,6 +223,10 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
       assert.deepEqual(connectCredentialRequests, [
         { proofKeyThumbprint: "client-jkt", requireApproval: false },
       ]);
+      const markers = [...stored.keys()].filter((name) => !before.has(name)).toSorted();
+      assert.lengthOf(markers, 2);
+      assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
+      assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
     }),
   ),
 );

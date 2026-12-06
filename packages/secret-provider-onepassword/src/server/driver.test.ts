@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,7 @@ type OpResult = {
   readonly stderr?: string;
   readonly code?: number;
   readonly hang?: boolean;
+  readonly delay?: Duration.Input;
 };
 
 function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
@@ -37,11 +39,15 @@ function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
           invocations.push(args);
           Deferred.doneUnsafe(spawned, Effect.void);
           const result = answer(args);
+          const exitCode = result.hang
+            ? Effect.never
+            : Effect.sleep(result.delay ?? 0).pipe(
+                Effect.as(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+              );
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: result.hang
-              ? Effect.never
-              : Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+            exitCode,
+            exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),

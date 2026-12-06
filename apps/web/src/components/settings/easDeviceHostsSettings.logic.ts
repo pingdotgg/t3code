@@ -3,20 +3,26 @@ import {
   type EasDeviceHostConfig as EasDeviceHostConfigType,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { msg, plural, part } from "gt-react";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 export const parseEasDeviceHostDraft = Schema.decodeUnknownOption(EasDeviceHostConfig);
 
-export const newEasDeviceHost = (id: string): EasDeviceHostConfigType => ({
+export const newEasDeviceHost = (
+  id: string,
+  resolve: MessageResolver = m,
+): EasDeviceHostConfigType => ({
   kind: "eas",
   id,
-  label: "EAS Simulator",
+  label: resolve(msg("Expo Simulators")),
   accessToken: "",
   maxSessionMinutes: 30,
   idleMinutes: 10,
   maxConcurrentSessions: 2,
 });
 
-/** Adds, replaces, or removes one EAS host. */
+/** Adds, replaces, or removes one Expo host. */
 /**
  * With `keepToken`, the environment keeps the token it holds: a saved token arrives redacted, and
  * one environment's token says nothing about another's. One new to the host uses its own Expo login.
@@ -35,8 +41,14 @@ export function updateEasDeviceHosts(
     : [...hosts, next];
 }
 
-export function easSessionLimits(host: EasDeviceHostConfigType) {
-  const sessions =
-    host.maxConcurrentSessions === 1 ? "1 session" : `${host.maxConcurrentSessions} sessions`;
-  return `Up to ${sessions} at once, each stopped after ${host.maxSessionMinutes} min or ${host.idleMinutes} idle min`;
+export function easSessionLimits(host: EasDeviceHostConfigType, resolve: MessageResolver = m) {
+  return resolve(
+    msg`Up to ${plural(
+      { sessions: host.maxConcurrentSessions },
+      {
+        one: part`${{ sessions: host.maxConcurrentSessions }} session`,
+        other: part`${{ sessions: host.maxConcurrentSessions }} sessions`,
+      },
+    )} at once, each stopped after ${{ maxMinutes: host.maxSessionMinutes }} min or ${{ idleMinutes: host.idleMinutes }} idle min`,
+  );
 }

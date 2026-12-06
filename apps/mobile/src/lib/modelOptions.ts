@@ -3,6 +3,8 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { msg } from "gt-react-native";
+import { m } from "../i18n/messages";
 
 import type {
   ModelCapabilities,
@@ -12,7 +14,6 @@ import type {
   ServerConfig as T3ServerConfig,
 } from "@t3tools/contracts";
 import {
-  disallowedProviderMessage,
   isManagedDriverAllowed,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
@@ -24,6 +25,12 @@ import {
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 
+/** The contracts `disallowedProviderMessage` English, as translatable sentences. */
+function disallowedProviderText(organization: string | undefined, label: string): string {
+  return organization === undefined
+    ? m(msg`Your organization policy does not allow the ${{ label }} provider.`)
+    : m(msg`${{ organization }}'s policy does not allow the ${{ label }} provider.`);
+}
 export type ModelOption = {
   readonly key: string;
   readonly label: string;
@@ -47,11 +54,12 @@ export type ModelOption = {
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
   readonly providerUpdateRequired?: ProviderUpdateRequired;
+  readonly providerSubProviders?: T3ServerConfig["providers"][number]["subProviders"];
 };
 
 type ProviderUpdateRequired = Pick<
   T3ServerConfig["providers"][number],
-  "driver" | "updateRequiredModels"
+  "driver" | "updateRequiredModels" | "versionAdvisory"
 >;
 
 export type ProviderGroup = {
@@ -59,6 +67,7 @@ export type ProviderGroup = {
   readonly providerLabel: string;
   readonly models: ReadonlyArray<ModelOption>;
   readonly updateRequired?: ProviderUpdateRequired;
+  readonly subProviders?: ModelOption["providerSubProviders"];
 };
 
 function providerDisplayLabel(provider: {
@@ -128,10 +137,13 @@ function selectionDriver(
 
 /** Whether the environment's managed policy leaves this driver out; the server refuses its turns. */
 function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: string | undefined) {
+  // Most environments have no policy, and the driver kind check runs a schema per provider.
+  const policy = config?.managedPolicy;
   return (
+    policy !== undefined &&
     driver !== undefined &&
     isProviderDriverKind(driver) &&
-    !isManagedDriverAllowed(config?.managedPolicy, driver)
+    !isManagedDriverAllowed(policy, driver)
   );
 }
 
@@ -160,14 +172,29 @@ function normalizeSelectionOptions(
       };
 }
 
-/** The config as a project at `cwd` sees it, with that project's own provider models. */
+const configsForCwd = new WeakMap<T3ServerConfig, Map<string | null, T3ServerConfig>>();
+
+/**
+ * The config as a project at `cwd` sees it, with that project's own provider models. The same
+ * config and cwd give the same object, so options built from it stay cached.
+ */
 export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
   config: C,
   cwd: string | null,
 ): C {
   if (!config) return config;
-  const providers = resolveProvidersForCwd(config.providers, cwd);
-  return providers === config.providers ? config : { ...config, providers };
+  let byCwd = configsForCwd.get(config);
+  if (!byCwd) {
+    byCwd = new Map();
+    configsForCwd.set(config, byCwd);
+  }
+  let resolved = byCwd.get(cwd);
+  if (!resolved) {
+    const providers = resolveProvidersForCwd(config.providers, cwd);
+    resolved = providers === config.providers ? config : { ...config, providers };
+    byCwd.set(cwd, resolved);
+  }
+  return resolved as C;
 }
 
 /** Require explicit projectId or null so omissions cannot bypass project provider disablement. */
@@ -218,18 +245,22 @@ export function describeUnavailableModelSelection(
       instanceId: selection.instanceId,
     });
     return {
-      title: "Provider not allowed",
-      detail: `${disallowedProviderMessage(config?.managedPolicy?.organization, label)} Choose another model.`,
+      title: m(msg("Provider not allowed")),
+      detail: m(
+        msg`${{ message: disallowedProviderText(config?.managedPolicy?.organization, label) }} Choose another model.`,
+      ),
     };
   }
   return isDisabledForProject(config, provider, selection.instanceId, projectId)
     ? {
-        title: "Model turned off for this project",
-        detail: "Turn it back on from web or desktop, or choose another model.",
+        title: m(msg("Model turned off for this project")),
+        detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
       }
     : {
-        title: "Antigravity model unavailable",
-        detail: "Set up Antigravity on web or desktop, or choose another model.",
+        title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
+        detail: m(
+          msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
+        ),
       };
 }
 
@@ -287,12 +318,73 @@ export function resolveNewTaskModelSelection(input: {
   );
 }
 
+// Rows built after a pick on another instance carry no options for the thread's own model.
+export function withStoredThreadModelOptions(
+  selection: ModelSelection,
+  stored: ModelSelection,
+): ModelSelection {
+  if (
+    (selection.options?.length ?? 0) > 0 ||
+    !stored.options?.length ||
+    selection.instanceId !== stored.instanceId ||
+    selection.model !== stored.model
+  ) {
+    return selection;
+  }
+  return { ...selection, options: stored.options };
+}
+
+// A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
+// settings each rebuild options for every model it offers, hundreds with some providers.
+const modelOptionsCache = new WeakMap<T3ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+
 export function buildModelOptions(
   config: T3ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
   includeHidden = false,
+): ReadonlyArray<ModelOption> {
+  if (!config) {
+    return computeModelOptions(
+      config,
+      fallbackModelSelection,
+      providerInstanceId,
+      projectId,
+      includeHidden,
+    );
+  }
+  let byArguments = modelOptionsCache.get(config);
+  if (!byArguments) {
+    byArguments = new Map();
+    modelOptionsCache.set(config, byArguments);
+  }
+  const key = JSON.stringify([
+    fallbackModelSelection,
+    providerInstanceId ?? null,
+    projectId,
+    includeHidden,
+  ]);
+  let options = byArguments.get(key);
+  if (!options) {
+    options = computeModelOptions(
+      config,
+      fallbackModelSelection,
+      providerInstanceId,
+      projectId,
+      includeHidden,
+    );
+    byArguments.set(key, options);
+  }
+  return options;
+}
+
+function computeModelOptions(
+  config: T3ServerConfig | null | undefined,
+  fallbackModelSelection: ModelSelection | null,
+  providerInstanceId: ModelSelection["instanceId"] | undefined,
+  projectId: ProjectId | null,
+  includeHidden: boolean,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const lockedProvider = config?.providers.find(
@@ -362,7 +454,11 @@ export function buildModelOptions(
     const providerLabel = providerDisplayLabel(provider);
     const providerBadge = providerBadgeFor(provider.instanceId);
     const updateRequired = provider.updateRequiredModels?.length
-      ? { driver: provider.driver, updateRequiredModels: provider.updateRequiredModels }
+      ? {
+          driver: provider.driver,
+          updateRequiredModels: provider.updateRequiredModels,
+          ...(provider.versionAdvisory ? { versionAdvisory: provider.versionAdvisory } : {}),
+        }
       : undefined;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
@@ -393,6 +489,7 @@ export function buildModelOptions(
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
+        ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
         selection: normalizeSelectionOptions(
           {
@@ -411,7 +508,7 @@ export function buildModelOptions(
       fallbackModelSelection.instanceId === providerInstanceId) &&
     (!config?.settings?.providerModelPreferences?.[
       fallbackModelSelection.instanceId
-    ]?.hiddenModels.includes(fallbackModelSelection.model) ||
+    ]?.hiddenModels?.includes(fallbackModelSelection.model) ||
       config?.providers
         .find((provider) => provider.instanceId === fallbackModelSelection.instanceId)
         ?.models.find((model) => model.slug === fallbackModelSelection.model)?.isCustom)
@@ -476,6 +573,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       providerLabel: string;
       models: ModelOption[];
       updateRequired: ProviderUpdateRequired | undefined;
+      subProviders: ModelOption["providerSubProviders"];
     }
   >();
   for (const option of options) {
@@ -483,11 +581,13 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     if (existing) {
       existing.models.push(option);
       existing.updateRequired ??= option.providerUpdateRequired;
+      existing.subProviders ??= option.providerSubProviders;
     } else {
       groups.set(option.providerKey, {
         providerLabel: option.providerLabel,
         models: [option],
         updateRequired: option.providerUpdateRequired,
+        subProviders: option.providerSubProviders,
       });
     }
   }
@@ -497,5 +597,6 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     providerLabel: group.providerLabel,
     models: group.models,
     ...(group.updateRequired ? { updateRequired: group.updateRequired } : {}),
+    ...(group.subProviders ? { subProviders: group.subProviders } : {}),
   }));
 }

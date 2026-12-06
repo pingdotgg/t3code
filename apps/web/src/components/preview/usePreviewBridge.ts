@@ -1,9 +1,11 @@
 import type {
   DesktopPreviewTabState,
   PreviewReportStatusInput,
+  PreviewSessionSnapshot,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { truncatePreviewTitle } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { recordFaviconForThread } from "~/browserFaviconStore";
@@ -121,10 +123,30 @@ function shouldClearBrowserPointer(
   return current.url !== previous.url;
 }
 
+function projectDesktopNavStatus(
+  status: DesktopPreviewTabState["navStatus"],
+): PreviewSessionSnapshot["navStatus"] {
+  switch (status.kind) {
+    case "Idle":
+      return { _tag: "Idle" };
+    case "LoadFailed":
+      return {
+        _tag: "LoadFailed",
+        url: status.url,
+        title: status.title,
+        code: status.code,
+        description: status.description,
+      };
+    default:
+      return { _tag: status.kind, url: status.url, title: status.title };
+  }
+}
+
 export function projectDesktopState(state: DesktopPreviewTabState): DesktopPreviewOverlay {
   const navOrigin = state.navStatus.kind === "Idle" ? null : originOf(state.navStatus.url);
   return {
     hasWebContents: state.webContentsId !== null,
+    navStatus: projectDesktopNavStatus(state.navStatus),
     canGoBack: state.canGoBack,
     canGoForward: state.canGoForward,
     loading: state.navStatus.kind === "Loading",
@@ -134,6 +156,7 @@ export function projectDesktopState(state: DesktopPreviewTabState): DesktopPrevi
     audioMuted: state.audioMuted,
     audible: state.audible,
     controller: state.controller,
+    viewerSize: state.viewerSize,
     favicon: state.favicon && originOf(state.favicon.pageUrl) === navOrigin ? state.favicon : null,
   };
 }
@@ -168,27 +191,10 @@ export function buildReportInput(args: {
     canGoBack: state.canGoBack,
     canGoForward: state.canGoForward,
   };
-  if (status.kind === "LoadFailed") {
-    return {
-      input: {
-        ...base,
-        navStatus: {
-          _tag: "LoadFailed",
-          url: status.url,
-          title: status.title,
-          code: status.code,
-          description: status.description,
-        },
-      },
-      lastReportedUrl: status.url,
-      lastReportedKind: "LoadFailed",
-      lastReportedTitle: status.title,
-    };
-  }
   return {
     input: {
       ...base,
-      navStatus: { _tag: status.kind, url: status.url, title: status.title },
+      navStatus: projectDesktopNavStatus({ ...status, title: truncatePreviewTitle(status.title) }),
     },
     lastReportedUrl: status.url,
     lastReportedKind: status.kind,

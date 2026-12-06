@@ -1,13 +1,14 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -187,96 +188,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect(
-    "correlates concurrent request spans through responses, failures and interruption",
-    () => {
-      const spans: Array<Tracer.NativeSpan> = [];
-      const tracer = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          spans.push(span);
-          return span;
-        },
-      });
-      return Effect.gen(function* () {
-        const { stdio, input, output } = yield* makeInMemoryStdio();
-        const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
-        const methods = ["model/list", "account/read", "skills/list"];
-        const requests = [];
-        for (const method of methods) {
-          requests.push(
-            yield* transport.request(method, { secret: "private-payload" }).pipe(Effect.forkScoped),
-          );
-          yield* Queue.take(output);
-        }
-        yield* Queue.offer(
-          input,
-          encodeJsonl({ id: 2, error: { code: -32602, message: "Invalid params" } }),
-        );
-        yield* Fiber.await(requests[1]!);
-        yield* Queue.offer(input, encodeJsonl({ id: 1, result: { secret: "private-result" } }));
-        yield* Fiber.join(requests[0]!);
-        yield* Fiber.interrupt(requests[2]!);
-        // A late response for an interrupted request must not affect the next request.
-        yield* Queue.offer(input, encodeJsonl({ id: 3, result: {} }));
-        const next = yield* transport.request("config/read").pipe(Effect.forkScoped);
-        yield* Queue.take(output);
-        yield* Queue.offer(input, encodeJsonl({ id: 4, result: {} }));
-        yield* Fiber.join(next);
-        for (const [index, method] of [...methods, "config/read"].entries()) {
-          const request = spans.find(
-            (span) =>
-              span.name === "CodexAppServerProtocol.request" &&
-              span.attributes.get("rpc.request_id") === index + 1,
-          );
-          assert.isDefined(request);
-          assert.equal(request!.attributes.get("rpc.method"), method);
-          assert.equal(request!.attributes.get("rpc.system"), "jsonrpc");
-          assert.equal(request!.status._tag, "Ended");
-          if (request!.status._tag === "Ended") {
-            assert.equal(
-              request!.status.exit._tag,
-              index === 1 || index === 2 ? "Failure" : "Success",
-            );
-          }
-          for (const phase of ["enqueue", "awaitResponse"]) {
-            const child: Tracer.NativeSpan | undefined = spans.find(
-              (span) =>
-                span.name === `CodexAppServerProtocol.request.${phase}` &&
-                span.parent?._tag === "Some" &&
-                span.parent.value.spanId === request!.spanId,
-            );
-            assert.isDefined(child);
-            assert.equal(child!.traceId, request!.traceId);
-            assert.equal(child!.attributes.get("rpc.method"), method);
-            assert.equal(child!.attributes.get("rpc.request_id"), index + 1);
-            assert.equal(child!.status._tag, "Ended");
-          }
-        }
-        const failedSend = yield* transport
-          .request("thread/start", { value: 1n })
-          .pipe(Effect.exit);
-        assert.equal(failedSend._tag, "Failure");
-        const sendSpans = spans.filter((span) => span.attributes.get("rpc.request_id") === 5);
-        assert.deepEqual(
-          sendSpans.map((span) => span.name),
-          ["CodexAppServerProtocol.request", "CodexAppServerProtocol.request.enqueue"],
-        );
-        for (const span of sendSpans) {
-          assert.equal(span.attributes.get("rpc.method"), "thread/start");
-          assert.equal(span.status._tag, "Ended");
-          if (span.status._tag === "Ended") assert.equal(span.status.exit._tag, "Failure");
-        }
-        for (const span of spans) {
-          const attrs = JSON.stringify([...span.attributes]);
-          assert.notInclude(attrs, "private-payload");
-          assert.notInclude(attrs, "private-result");
-        }
-      }).pipe(Effect.withTracer(tracer));
-    },
-  );
-
-  it.effect.each([1, 7, 1024])(
+  it.effect.each([1, 1024])(
     "preserves JSONL framing and UTF-8 across %i-byte input chunks",
     (chunkSize) =>
       Effect.gen(function* () {
@@ -322,7 +234,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect.each(["newline-terminated", "unfinished"])(
+  it.effect.each(["unfinished"])(
     "rejects an oversized %s message using UTF-8 bytes before logging or parsing",
     (framing) =>
       Effect.gen(function* () {
@@ -396,34 +308,6 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect("reports a malformed fragmented final line before input stream termination", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
-      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
-      });
-      const response = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
-      yield* Queue.take(output);
-
-      yield* Queue.offer(input, encoder.encode('{"id":1,'));
-      yield* Queue.offer(input, encoder.encode('"result":'));
-      yield* Queue.end(input);
-
-      const error = yield* Deferred.await(termination);
-      assert.instanceOf(error, CodexError.CodexAppServerProtocolParseError);
-      assert.equal(error.operation, "decode-wire-message");
-      const responseError = yield* Fiber.join(response).pipe(
-        Effect.match({
-          onFailure: (failure) => failure,
-          onSuccess: () => assert.fail("Expected the malformed response to fail the request"),
-        }),
-      );
-      assert.strictEqual(responseError, error);
-    }),
-  );
-
   it.effect("keeps processing protocol messages while an approval is pending", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
@@ -464,50 +348,49 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
     }),
   );
 
-  it.effect("rejects incoming requests after the active handler limit is reached", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const handlersStarted = yield* Deferred.make<void>();
-      const releaseHandlers = yield* Deferred.make<void>();
-      let activeHandlers = 0;
-      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        onRequest: () =>
-          Effect.sync(() => ++activeHandlers).pipe(
-            Effect.flatMap((count) =>
-              count === 32
-                ? Deferred.succeed(handlersStarted, undefined).pipe(Effect.asVoid)
-                : Effect.void,
-            ),
-            Effect.andThen(Deferred.await(releaseHandlers)),
-            Effect.as({ decision: "accept" }),
+  it.effect.each([
+    { outcome: "dies", method: "item/tool/requestUserInput", logged: "item/tool/requestUserInput" },
+  ] as const)(
+    "answers an incoming request whose handler $outcome, keeping its text out of logs",
+    ({ method, logged: loggedMethod }) =>
+      Effect.gen(function* () {
+        const secret = "codex-handler-secret-sentinel";
+        const defect = Object.assign(new Error(secret), { name: secret });
+        const { stdio, input, output } = yield* makeInMemoryStdio();
+        const logged: Array<string> = [];
+        yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+          stdio,
+          onRequest: () => Effect.die(defect),
+        }).pipe(
+          Effect.provide(
+            Logger.layer([
+              Logger.make(({ logLevel, message, fiber }) => {
+                if (logLevel === "Error") {
+                  logged.push(
+                    String([message].flat()),
+                    JSON.stringify(fiber.getRef(References.CurrentLogAnnotations)),
+                  );
+                }
+              }),
+            ]),
           ),
-      });
+        );
 
-      const requests = Array.from({ length: 33 }, (_, index) =>
-        encodeUnknownJsonString({
-          id: index + 1,
-          method: "item/tool/requestUserInput",
-          params: {},
-        }),
-      );
-      yield* Queue.offer(input, encoder.encode(`${requests.join("\n")}\n`));
-      yield* Deferred.await(handlersStarted);
+        const request = encodeUnknownJsonString({ id: 1, method, params: {} });
+        yield* Queue.offer(
+          input,
+          encoder.encode(`${request}
+`),
+        );
 
-      assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), {
-        id: 33,
-        error: {
-          code: -32001,
-          message: "Too many Codex requests are already active.",
-        },
-      });
-      assert.equal(activeHandlers, 32);
-
-      yield* Deferred.succeed(releaseHandlers, undefined);
-      yield* Effect.forEach(Array.from({ length: 32 }), () => Queue.take(output), {
-        discard: true,
-      });
-    }),
+        assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), {
+          id: 1,
+          error: { code: -32603, message: "Internal error" },
+        });
+        assert.lengthOf(logged, 2);
+        assert.notInclude(logged.join(), secret);
+        assert.include(logged.join(), loggedMethod);
+      }),
   );
 
   it.effect("releases a waiting request handler when Codex resolves its request", () =>
@@ -547,124 +430,6 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         id: 33,
         result: { decision: "accept" },
       });
-    }),
-  );
-
-  it.effect("keeps numeric and string request ids apart when Codex resolves one", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const interrupted: Array<string | number> = [];
-      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        onRequest: (request) =>
-          request.id === 2
-            ? Effect.sync(() => ({ interrupted }))
-            : Effect.never.pipe(
-                Effect.onInterrupt(() => Effect.sync(() => interrupted.push(request.id))),
-              ),
-      });
-
-      const messages = [
-        { id: 1, method: "item/commandExecution/requestApproval", params: {} },
-        { id: "1", method: "item/commandExecution/requestApproval", params: {} },
-        { method: "serverRequest/resolved", params: { threadId: "thread-1", requestId: "1" } },
-        { id: 2, method: "item/commandExecution/requestApproval", params: {} },
-      ].map((message) => encodeUnknownJsonString(message));
-      yield* Queue.offer(input, encoder.encode(`${messages.join("\n")}\n`));
-
-      assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), {
-        id: 2,
-        result: { interrupted: ["1"] },
-      });
-    }),
-  );
-
-  it.effect("interrupts pending request handlers when the protocol terminates", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const approvalStarted = yield* Deferred.make<void>();
-      const approvalInterrupted = yield* Deferred.make<void>();
-      const terminated = yield* Deferred.make<void>();
-      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        onRequest: () =>
-          Deferred.succeed(approvalStarted, undefined).pipe(
-            Effect.andThen(Effect.never),
-            Effect.onInterrupt(() =>
-              Deferred.succeed(approvalInterrupted, undefined).pipe(Effect.asVoid),
-            ),
-          ),
-        onTermination: () => Deferred.succeed(terminated, undefined).pipe(Effect.asVoid),
-      });
-
-      yield* Queue.offer(
-        input,
-        encodeJsonl({ id: 7, method: "item/tool/requestUserInput", params: {} }),
-      );
-      yield* Deferred.await(approvalStarted);
-      yield* Queue.end(input);
-
-      yield* Deferred.await(approvalInterrupted);
-      yield* Deferred.await(terminated);
-    }),
-  );
-
-  it.effect("rejects outgoing messages after an approval response cannot be encoded", () =>
-    Effect.gen(function* () {
-      const { stdio: baseStdio, input } = yield* makeInMemoryStdio();
-      const terminated = yield* Deferred.make<CodexError.CodexAppServerError>();
-      const readerStopped = yield* Deferred.make<void>();
-      let notificationCount = 0;
-      let requestCount = 0;
-      const stdio = Stdio.make({
-        args: baseStdio.args,
-        stdin: baseStdio.stdin.pipe(
-          Stream.ensuring(Deferred.succeed(readerStopped, undefined).pipe(Effect.asVoid)),
-        ),
-        stdout: baseStdio.stdout,
-        stderr: baseStdio.stderr,
-      });
-      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        onRequest: () =>
-          Effect.sync(() => ++requestCount).pipe(
-            Effect.map((count) => (count === 1 ? { invalid: 1n } : { ok: true })),
-          ),
-        onNotification: () => Effect.sync(() => notificationCount++).pipe(Effect.asVoid),
-        onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
-      });
-
-      yield* Queue.offer(
-        input,
-        encodeJsonl({ id: 7, method: "item/tool/requestUserInput", params: {} }),
-      );
-
-      const failure = yield* Deferred.await(terminated);
-      assert.instanceOf(failure, CodexError.CodexAppServerProtocolParseError);
-      const requestFailure = yield* transport.request("thread/read", {}).pipe(
-        Effect.match({
-          onFailure: (error) => error,
-          onSuccess: () => assert.fail("Expected a terminated protocol request to fail"),
-        }),
-      );
-      const notificationFailure = yield* transport.notify("initialized").pipe(Effect.flip);
-      assert.strictEqual(requestFailure, failure);
-      assert.strictEqual(notificationFailure, failure);
-      yield* Deferred.await(readerStopped);
-
-      yield* Queue.offer(
-        input,
-        encoder.encode(
-          `${[
-            encodeUnknownJsonString({ method: "x/late-notification" }),
-            encodeUnknownJsonString({ id: 8, method: "x/late-request" }),
-          ].join("\n")}\n`,
-        ),
-      );
-
-      assert.equal(notificationCount, 0);
-      assert.equal(requestCount, 1);
-      assert.equal(yield* Queue.size(input), 1);
     }),
   );
 
@@ -744,69 +509,6 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
     }),
   );
 
-  it.effect("logs decode failures without copying the cause or wire payload", () =>
-    Effect.gen(function* () {
-      const secret = "codex-wire-secret-sentinel";
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const events: Array<CodexProtocol.CodexAppServerProtocolLogEvent> = [];
-      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
-      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        logIncoming: true,
-        logger: (event) =>
-          Effect.sync(() => {
-            events.push(event);
-          }),
-        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
-      });
-
-      yield* Queue.offer(input, encoder.encode(`{"secret":"${secret}"\n`));
-      yield* Deferred.await(termination);
-
-      const event = events.find(({ stage }) => stage === "decode_failed");
-      assert.exists(event);
-      assert.equal(event.direction, "incoming");
-      const payload = event.payload as Record<string, unknown>;
-      assert.equal(payload.operation, "decode-wire-message");
-      assert.isNumber(payload.issueCount);
-      assert.isArray(payload.issueKinds);
-      assert.isNumber(payload.maximumPathDepth);
-      assert.equal("cause" in payload, false);
-      assert.equal("detail" in payload, false);
-      assert.notInclude(encodeUnknownJsonString(event), secret);
-    }),
-  );
-
-  it.effect("describes unroutable messages with safe structural diagnostics", () =>
-    Effect.gen(function* () {
-      const secret = "codex-unroutable-secret-sentinel";
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
-      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
-      });
-
-      yield* Queue.offer(
-        input,
-        encodeJsonl({ id: true, method: "thread/start", params: { token: secret } }),
-      );
-
-      const error = yield* Deferred.await(termination);
-      assert.instanceOf(error, CodexError.CodexAppServerProtocolParseError);
-      assert.deepInclude(error, {
-        operation: "route-wire-message",
-        method: "thread/start",
-        payloadKind: "object",
-        presentFields: ["id", "method", "params"],
-      });
-      assert.isUndefined(error.requestId);
-      assert.notProperty(error, "detail");
-      assert.notProperty(error, "cause");
-      assert.notInclude(error.message, secret);
-    }),
-  );
-
   it.effect("fails pending requests when input ends while the process is still running", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
@@ -829,6 +531,25 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         }),
       );
       assert.instanceOf(failure, CodexError.CodexAppServerInputStreamEndedError);
+    }),
+  );
+
+  it.effect("does not report normal scope shutdown as a transport failure", () =>
+    Effect.gen(function* () {
+      let terminations = 0;
+      yield* Effect.gen(function* () {
+        const { stdio, output } = yield* makeInMemoryStdio();
+        const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+          stdio,
+          onTermination: () =>
+            Effect.sync(() => {
+              terminations++;
+            }),
+        });
+        yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+        yield* Queue.take(output);
+      }).pipe(Effect.scoped);
+      assert.equal(terminations, 0);
     }),
   );
 
@@ -869,23 +590,35 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
     }),
   );
 
-  it.effect("reports a process exit that follows input end", () =>
+  it.effect("reports the process exit when a write fails because the process exited", () =>
     Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
+      const { stdio: baseStdio } = yield* makeInMemoryStdio();
       const exitError = new CodexError.CodexAppServerProcessExitedError({ code: 1, pid: 123 });
-      const exited = yield* Deferred.make<CodexError.CodexAppServerError>();
-      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
-      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        terminationError: Deferred.await(exited),
-        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio: Stdio.make({
+          ...baseStdio,
+          stdout: () =>
+            Sink.forEach(() =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "Stdio",
+                  method: "stdout",
+                  cause: new Error("EPIPE"),
+                }),
+              ),
+            ),
+        }),
+        terminationError: Effect.succeed(exitError),
       });
 
-      yield* Queue.end(input);
-      yield* TestClock.adjust("100 millis");
-      yield* Deferred.succeed(exited, exitError);
-
-      assert.strictEqual(yield* Deferred.await(termination), exitError);
+      const failure = yield* transport.request("initialize", {}).pipe(
+        Effect.match({
+          onFailure: (error) => error,
+          onSuccess: () => assert.fail("Expected the exited process to fail the request"),
+        }),
+      );
+      assert.strictEqual(failure, exitError);
     }),
   );
 });

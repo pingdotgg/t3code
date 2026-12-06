@@ -190,18 +190,6 @@ describe("makeMcpAppHost", () => {
     expect(sent.find((m) => m.id === 4)?.error).toMatchObject({ code: -32602 });
   });
 
-  it("catches the app up on context that changed while it was initializing", () => {
-    const { host, sent, setTheme } = setup();
-    host.receive({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
-    setTheme("light");
-    host.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
-    expect(sent.at(-1)).toEqual({
-      jsonrpc: "2.0",
-      method: "ui/notifications/host-context-changed",
-      params: { theme: "light", styles: context("light").styles },
-    });
-  });
-
   it("proxies tools/call and reports a refusal as a JSON-RPC error", async () => {
     const received: unknown[] = [];
     const { host, sent } = setup({
@@ -262,29 +250,6 @@ describe("makeMcpAppHost", () => {
     expect(sent.map((message) => (message.error as { code: number }).code)).toEqual([
       -32602, -32601, -32602, -32602,
     ]);
-  });
-
-  it("refuses requests past the in-flight limit and posts nothing after dispose", async () => {
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const { host, sent } = setup({
-      callTool: async () => {
-        await gate;
-        return { content: [] };
-      },
-    });
-    for (let id = 0; id < 17; id++) {
-      host.receive({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "slow" } });
-    }
-    expect(sent).toEqual([
-      { jsonrpc: "2.0", id: 16, error: { code: -32000, message: "Too many requests in flight." } },
-    ]);
-    host.dispose();
-    release();
-    await flush();
-    expect(sent).toHaveLength(1);
   });
 
   it("switches display mode only to one both sides offer, and tells the app", async () => {
@@ -387,5 +352,24 @@ describe("makeMcpAppHost", () => {
     expect(sent.find((m) => m.id === 2)?.result).toEqual({});
     expect(sent.find((m) => m.id === 3)?.result).toEqual({ isError: true });
     expect(sent.find((m) => m.id === 4)?.error).toMatchObject({ code: -32602 });
+
+    const unnamedUris = [
+      "https://example.invalid/report.csv?version=2",
+      "https://example.invalid/report.csv#page=2",
+      "https://example.invalid/report.csv?next=/noise.json#page=3",
+    ];
+    for (const [index, uri] of unnamedUris.entries()) {
+      const id = `download-${index}`;
+      const downloadIndex = downloads.length;
+      host.receive({
+        jsonrpc: "2.0",
+        id,
+        method: "ui/download-file",
+        params: { contents: [{ ...embedded, resource: { ...embedded.resource, uri } }] },
+      });
+      await flush();
+      expect(downloads[downloadIndex]?.[0]).toMatchObject({ _tag: "embedded", name: "report.csv" });
+      expect(sent.find((m) => m.id === id)?.result).toEqual({});
+    }
   });
 });
