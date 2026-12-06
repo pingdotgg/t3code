@@ -2346,8 +2346,8 @@ it.live(
         yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: nestedFailRef }),
       );
 
-      // 3. Strict restore fails on missing submodule ref, submodule index lock, and enumeration failure,
-      //    and never invokes onConfirmedWorkspaceUnchanged once root has been restored.
+      // 3. Strict restore preflights missing submodule refs and enumeration failures before mutating
+      //    root, and never invokes onConfirmedWorkspaceUnchanged once root has been mutated.
       const targetRef = CheckpointRef.make("refs/t3/checkpoints/strict-target");
       yield* driver.checkpoints.captureCheckpoint({
         cwd: root,
@@ -2357,7 +2357,7 @@ it.live(
       yield* fileSystem.writeFileString(path.join(root, "file.txt"), "edited\n");
       yield* fileSystem.writeFileString(path.join(libraryCwd, "file.txt"), "edited\n");
 
-      // 3a. Missing submodule ref.
+      // 3a. Missing submodule ref is refused before mutating root.
       yield* git(libraryCwd, ["update-ref", "-d", targetRef]);
       let unchanged = false;
       const missingRefErr = yield* driver.checkpoints
@@ -2375,7 +2375,12 @@ it.live(
       if (missingRefErr._tag === "VcsProcessExitError") {
         assert.match(missingRefErr.detail, /Submodule checkpoint ref is unavailable/);
       }
-      assert.isFalse(unchanged);
+      assert.isTrue(unchanged);
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(root, "file.txt")), "edited\n");
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(libraryCwd, "file.txt")),
+        "edited\n",
+      );
 
       // Re-capture cleanly so both root and submodule have targetRef.
       yield* fileSystem.writeFileString(path.join(root, "file.txt"), "v0\n");
@@ -2385,9 +2390,10 @@ it.live(
         checkpointRef: targetRef,
         strictSubmodules: true,
       });
+      yield* fileSystem.writeFileString(path.join(root, "file.txt"), "edited\n");
       yield* fileSystem.writeFileString(path.join(libraryCwd, "file.txt"), "edited\n");
 
-      // 3b. Submodule index.lock.
+      // 3b. Submodule index.lock occurs after root has been restored -> must report unchanged = false.
       const subGitDir = (yield* git(libraryCwd, ["rev-parse", "--git-dir"])).stdout.trim();
       const subLockFile = path.resolve(libraryCwd, subGitDir, "index.lock");
       yield* fileSystem.writeFileString(subLockFile, "");
@@ -2410,7 +2416,8 @@ it.live(
       }
       assert.isFalse(unchanged);
 
-      // 3c. Submodule enumeration failure.
+      // 3c. Submodule enumeration failure is refused before mutating root.
+      yield* fileSystem.writeFileString(path.join(root, "file.txt"), "edited-before-enum\n");
       failSubmoduleForeach = true;
       unchanged = false;
       const restoreEnumErr = yield* driver.checkpoints
@@ -2426,7 +2433,126 @@ it.live(
         .pipe(Effect.flip);
       failSubmoduleForeach = false;
       assert.strictEqual(restoreEnumErr._tag, "VcsProcessExitError");
-      assert.isFalse(unchanged);
+      assert.isTrue(unchanged);
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(root, "file.txt")),
+        "edited-before-enum\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "preserves >515 ignored files across .gitignore changes and refuses ignored-file collisions before mutating",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-many-ignored-" });
+      yield* git(cwd, ["init", "-b", "main"]);
+      yield* git(cwd, ["config", "user.email", "test@example.com"]);
+      yield* git(cwd, ["config", "user.name", "Test"]);
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.log\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "base\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "initial"]);
+
+      // Baseline checkpoint does NOT ignore `*.env` or `ignored-dir/`.
+      const baseRef = CheckpointRef.make("refs/t3/checkpoints/many-ignored/base");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: baseRef });
+
+      // Update `.gitignore` and create 520 ignored files + an ignored directory + non-ignored untracked file.
+      yield* fileSystem.writeFileString(
+        path.join(cwd, ".gitignore"),
+        "*.log\n*.env\nignored-dir/\n",
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "edited\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "untracked-drop.txt"), "drop-me\n");
+      yield* fileSystem.makeDirectory(path.join(cwd, "ignored-dir"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "ignored-dir", "nested-secret.txt"),
+        "nested-secret\n",
+      );
+      const ignoredCount = 520;
+      for (let i = 0; i < ignoredCount; i += 1) {
+        yield* fileSystem.writeFileString(path.join(cwd, `local_${i}.env`), `SECRET=${i}\n`);
+      }
+
+      let preserved = false;
+      const restored = yield* driver.checkpoints.restoreCheckpoint({
+        cwd,
+        checkpointRef: baseRef,
+        fallbackToHead: false,
+        preserveIgnoredFiles: true,
+        onConfirmedIgnoredFilesPreserved: () => {
+          preserved = true;
+        },
+      });
+      assert.isTrue(restored);
+      assert.isTrue(preserved);
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "tracked.txt")), "base\n");
+      assert.isFalse(yield* fileSystem.exists(path.join(cwd, "untracked-drop.txt")));
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "ignored-dir", "nested-secret.txt")),
+        "nested-secret\n",
+      );
+      for (let i = 0; i < ignoredCount; i += 1) {
+        assert.strictEqual(
+          yield* fileSystem.readFileString(path.join(cwd, `local_${i}.env`)),
+          `SECRET=${i}\n`,
+        );
+      }
+
+      // Collision check: checkpoint tracks `.env` while workspace has an untracked ignored `.env`.
+      yield* fileSystem.writeFileString(path.join(cwd, ".env"), "TEMPLATE=1\n");
+      yield* git(cwd, ["add", ".env"]);
+      yield* git(cwd, ["commit", "-m", "track env template"]);
+      const trackedEnvRef = CheckpointRef.make("refs/t3/checkpoints/many-ignored/tracked-env");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: trackedEnvRef });
+
+      yield* git(cwd, ["rm", "--cached", ".env"]);
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.log\n.env\n");
+      yield* fileSystem.writeFileString(path.join(cwd, ".env"), "LOCAL_SECRET=keep\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "unsaved-edit\n");
+      yield* git(cwd, ["add", ".gitignore"]);
+      yield* git(cwd, ["commit", "-m", "ignore local env"]);
+
+      const preflightErr = yield* driver.checkpoints
+        .hasCheckpointRef({
+          cwd,
+          checkpointRef: trackedEnvRef,
+          strictSubmodules: true,
+          preserveIgnoredFiles: true,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(preflightErr._tag, "VcsProcessExitError");
+
+      let unchanged = false;
+      const restoreErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd,
+          checkpointRef: trackedEnvRef,
+          fallbackToHead: false,
+          strictSubmodules: true,
+          preserveIgnoredFiles: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            unchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(restoreErr._tag, "VcsProcessExitError");
+      assert.isTrue(unchanged);
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, ".env")),
+        "LOCAL_SECRET=keep\n",
+      );
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "tracked.txt")),
+        "unsaved-edit\n",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

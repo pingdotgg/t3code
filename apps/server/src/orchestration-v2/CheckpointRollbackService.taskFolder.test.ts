@@ -782,6 +782,47 @@ it.live(
         // Preflight must reject the missing submodule ref BEFORE mutating provider history or files.
         assert.equal(state.providerRewindCalls ?? 0, rewindsBefore);
         assert.equal(yield* read(path.join(folders.api, "README.md")), "parent-edit-2\n");
+
+        // Also stage deletion of the dirty submodule (`git rm --cached sub`) and confirm preflight
+        // STILL rejects the missing submodule target ref BEFORE mutating provider history or `sub`!
+        yield* write(path.join(subCwd, "sub.txt"), "dirty-staged-deleted-sub\n");
+        yield* thread.run(folders.api, "rm", "--cached", "sub");
+        const failedStagedDel = yield* thread.rewind(0).pipe(Effect.flip);
+        assert.equal(failedStagedDel.reason, "unexpected-failure");
+        assert.equal(state.providerRewindCalls ?? 0, rewindsBefore);
+        assert.equal(yield* read(path.join(subCwd, "sub.txt")), "dirty-staged-deleted-sub\n");
+        assert.equal(yield* thread.run(folders.api, "diff", "--cached", "--name-status"), "D\tsub");
+        // Restore index & clean submodule state before testing ignored-file collision preflight.
+        yield* thread.run(folders.api, "reset", "--", "sub");
+        yield* write(path.join(subCwd, "sub.txt"), "sub-v0\n");
+
+        // Local ignored `.env` colliding with a checkpoint-tracked `.env` template must be refused
+        // BEFORE provider rewind and preserve `.env` intact.
+        yield* thread.turn(
+          3,
+          Effect.all([
+            write(path.join(folders.web, ".env"), "TEMPLATE=1\n"),
+            write(path.join(folders.web, ".gitignore"), "*.log\n"),
+          ]).pipe(
+            Effect.andThen(thread.run(folders.web, "add", ".env", ".gitignore")),
+            Effect.andThen(thread.run(folders.web, "commit", "-m", "track env template")),
+          ),
+        );
+        yield* thread.turn(
+          4,
+          Effect.gen(function* () {
+            yield* thread.run(folders.web, "rm", "--cached", ".env");
+            yield* write(path.join(folders.web, ".gitignore"), "*.log\n.env\n");
+            yield* write(path.join(folders.web, ".env"), "LOCAL_SECRET=live\n");
+            yield* thread.run(folders.web, "add", ".gitignore");
+            yield* thread.run(folders.web, "commit", "-m", "ignore local env");
+          }),
+        );
+        const rewindsBeforeEnvCollision = state.providerRewindCalls ?? 0;
+        const envCollisionErr = yield* thread.rewind(3).pipe(Effect.flip);
+        assert.equal(envCollisionErr.reason, "unexpected-failure");
+        assert.equal(state.providerRewindCalls ?? 0, rewindsBeforeEnvCollision);
+        assert.equal(yield* read(path.join(folders.web, ".env")), "LOCAL_SECRET=live\n");
       }).pipe(Effect.provide(layerFor(state, { projectIsRepository: true }))),
     );
   },

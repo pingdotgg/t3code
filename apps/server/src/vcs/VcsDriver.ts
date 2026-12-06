@@ -20,6 +20,10 @@ export interface VcsCaptureCheckpointInput {
   readonly excludePaths?: ReadonlyArray<string>;
   /** Propagate submodule enumeration and nested capture failures instead of skipping them. */
   readonly strictSubmodules?: boolean;
+  /** Fail closed if any file or index tree cannot be captured completely (no --ignore-errors). */
+  readonly requireCompleteSnapshot?: boolean;
+  /** Additional checkpoint refs whose gitlinks should be included when enumerating strict submodules. */
+  readonly submoduleContextRefs?: ReadonlyArray<CheckpointRef>;
   /** Optional ref where the original Git index tree is also captured (recursively in submodules). */
   readonly indexCheckpointRef?: CheckpointRef;
   /** Called only when the original index tree was captured cleanly across root and populated submodules. */
@@ -66,6 +70,8 @@ export interface VcsRestoreCheckpointInput {
   readonly onConfirmedWorkspaceUnchanged?: () => void;
   /** Propagate missing submodule refs, enumeration failures, and nested restore failures. */
   readonly strictSubmodules?: boolean;
+  /** Additional checkpoint refs whose gitlinks should be included when enumerating strict submodules. */
+  readonly submoduleContextRefs?: ReadonlyArray<CheckpointRef>;
   /** Preserve pre-existing ignored untracked files across `.gitignore` changes during `git clean`. */
   readonly preserveIgnoredFiles?: boolean;
   /** Optional ref holding the original Git index tree to restore instead of resetting to HEAD. */
@@ -106,6 +112,8 @@ export interface VcsListAuthoredPathsInput {
 export interface VcsDeleteCheckpointRefsInput {
   readonly cwd: string;
   readonly checkpointRefs: ReadonlyArray<CheckpointRef>;
+  /** Additional checkpoint refs whose gitlinks should be included when cleaning submodule refs. */
+  readonly submoduleContextRefs?: ReadonlyArray<CheckpointRef>;
 }
 
 export interface VcsCheckpointOps {
@@ -125,7 +133,12 @@ export interface VcsCheckpointOps {
   readonly hasCheckpointRef: (
     input: Pick<
       VcsRestoreCheckpointInput,
-      "cwd" | "checkpointRef" | "excludePaths" | "strictSubmodules"
+      | "cwd"
+      | "checkpointRef"
+      | "excludePaths"
+      | "strictSubmodules"
+      | "submoduleContextRefs"
+      | "preserveIgnoredFiles"
     >,
   ) => Effect.Effect<boolean, VcsError>;
   /**

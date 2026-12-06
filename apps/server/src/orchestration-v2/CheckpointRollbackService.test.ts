@@ -2511,4 +2511,83 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         );
       }),
   );
+
+  it.effect(
+    "revalidates imported-history creation identity before resuming file restoration after an index-lock retry",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+
+        // 1. Creation history becomes ambiguous (verifier returns null) before resuming provider-rewound.
+        const ambiguousId = ThreadId.make(
+          `import:${providerInstanceId}:resume-ambiguous-after-lock`,
+        );
+        const ambiguous = yield* setupImportedRollback(
+          "resume-ambiguous-after-lock",
+          [originalImportCreationEventId(ambiguousId)],
+          {
+            restore: (attempt, scopeId, checkpointId) =>
+              attempt === 1
+                ? Effect.fail(
+                    new CheckpointService.CheckpointRestoreError({
+                      scopeId,
+                      checkpointId,
+                      workspaceUnchanged: true,
+                      cause: new VcsProcessExitError({
+                        operation: "GitVcsDriver.checkpoints.restoreCheckpoint",
+                        command: "git",
+                        cwd: "/synthetic-worktrees/import-resume-ambiguous-after-lock",
+                        exitCode: 128,
+                        detail: GIT_INDEX_LOCKED_DETAIL,
+                        failureKind: "command-failed",
+                      }),
+                    }),
+                  )
+                : Effect.void,
+          },
+        );
+        const lockErr = yield* Effect.flip(ambiguous.runRollback(true));
+        assert.equal(lockErr.reason, "rollback-commit-failed");
+        assert.deepEqual(ambiguous.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+
+        // Insert an unverified creation event so imported-history verification now returns null.
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, application_event_version, aggregate_kind, stream_id, stream_version,
+            event_type, occurred_at, command_id, causation_event_id, correlation_id,
+            actor_kind, payload_json, metadata_json
+          )
+          VALUES (
+            'evt-unverified-reimport-before-resume',
+            2, 'thread', ${ambiguous.threadId}, 99,
+            'thread.created', ${nowIso}, NULL, NULL, NULL,
+            'system', ${ambiguous.createdPayloadJson}, '{}'
+          )
+        `;
+        const verifiedNow = yield* store.verifyImportedThreadRollbackHistory({
+          threadId: ambiguous.threadId,
+          historyOrigin: "v1_import",
+          requestId: ambiguous.requestId,
+        });
+        assert.isNull(verifiedNow);
+
+        // Resuming from provider-rewound must abort BEFORE invoking file restoration again.
+        const resumeErr = yield* Effect.flip(ambiguous.runRollback(true));
+        assert.equal(resumeErr.reason, "rollback-partially-applied");
+        assert.deepEqual(ambiguous.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.isUndefined((yield* store.getThread(ambiguous.threadId)).rollbackCompletedRequestId);
+        assert.equal(
+          (yield* store.getRun(ambiguous.threadId, ambiguous.runId))?.status,
+          "completed",
+        );
+
+        // Subsequent replays stay aborted without invoking file restoration.
+        const replayErr = yield* Effect.flip(ambiguous.runRollback(true));
+        assert.equal(replayErr.reason, "rollback-partially-applied");
+        assert.deepEqual(ambiguous.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+      }),
+  );
 });

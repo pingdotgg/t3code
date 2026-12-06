@@ -285,8 +285,34 @@ export function runOrchestratorV2Scenario(
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const storedEventGroups: Array<ReadonlyArray<OrchestrationV2StoredEvent>> = [];
       const observedStoredEvents = yield* Ref.make<Array<OrchestrationV2StoredEvent>>([]);
+      type RollbackSettlement =
+        | { readonly outcome: "completed" }
+        | { readonly outcome: "failed"; readonly message: string };
+      const matchRollbackSettlement = (
+        stored: OrchestrationV2StoredEvent,
+        threadId: ThreadId,
+        requestId: CommandId,
+      ): RollbackSettlement | undefined => {
+        if (stored.event.type !== "thread.metadata-updated" || stored.event.threadId !== threadId) {
+          return undefined;
+        }
+        if (stored.event.payload.rollbackCompletedRequestId === requestId) {
+          return { outcome: "completed" };
+        }
+        if (stored.event.payload.rollbackFailure?.requestId === requestId) {
+          return { outcome: "failed", message: stored.event.payload.rollbackFailure.message };
+        }
+        return undefined;
+      };
       let releaseWatch:
         | { readonly threadId: ThreadId; readonly released: Deferred.Deferred<void> }
+        | undefined;
+      let rollbackWatch:
+        | {
+            readonly threadId: ThreadId;
+            readonly requestId: CommandId;
+            readonly settled: Deferred.Deferred<RollbackSettlement>;
+          }
         | undefined;
       yield* orchestrator.streamStoredEvents.pipe(
         Stream.runForEach((stored) =>
@@ -298,6 +324,19 @@ export function runOrchestratorV2Scenario(
                 stored.event.payload.status === "stopped"
                 ? Deferred.succeed(releaseWatch.released, undefined)
                 : Effect.void,
+            ),
+            Effect.andThen(
+              Effect.suspend(() => {
+                if (rollbackWatch === undefined) return Effect.void;
+                const settlement = matchRollbackSettlement(
+                  stored,
+                  rollbackWatch.threadId,
+                  rollbackWatch.requestId,
+                );
+                return settlement === undefined
+                  ? Effect.void
+                  : Deferred.succeed(rollbackWatch.settled, settlement);
+              }),
             ),
           ),
         ),
@@ -472,17 +511,29 @@ export function runOrchestratorV2Scenario(
           );
         });
 
-      const waitForRollbackSettled = (
+      const waitForRollbackSettled = Effect.fn("scenario.waitForRollbackSettled")(function* (
         threadId: ThreadId,
         requestId: CommandId,
-        attemptsRemaining = SCENARIO_WAIT_ATTEMPTS,
-        deadlineAt = scenarioWaitDeadline(),
-      ): Effect.Effect<
+      ): Effect.fn.Return<
         void,
-        Orchestrator.OrchestratorV2Error | OrchestratorV2ScenarioStepError,
-        never
-      > =>
-        Effect.gen(function* () {
+        Orchestrator.OrchestratorV2Error | OrchestratorV2ScenarioStepError
+      > {
+        const settled = yield* Deferred.make<RollbackSettlement>();
+        rollbackWatch = { threadId, requestId, settled };
+        return yield* Effect.gen(function* () {
+          const observed = yield* Ref.get(observedStoredEvents);
+          for (const stored of observed) {
+            const matched = matchRollbackSettlement(stored, threadId, requestId);
+            if (matched !== undefined) {
+              if (matched.outcome === "failed") {
+                return yield* new OrchestratorV2ScenarioStepError({
+                  scenario: scenario.name,
+                  step: `await_rollback_settled:${threadId}:${requestId}:failed=${matched.message}`,
+                });
+              }
+              return;
+            }
+          }
           const projection = yield* orchestrator.getThreadProjection(threadId);
           if (projection.thread.rollbackCompletedRequestId === requestId) {
             return;
@@ -493,20 +544,31 @@ export function runOrchestratorV2Scenario(
               step: `await_rollback_settled:${threadId}:${requestId}:failed=${projection.thread.rollbackFailure.message}`,
             });
           }
-          if (scenarioWaitExhausted(attemptsRemaining, deadlineAt)) {
+          const outcome = yield* Deferred.await(settled).pipe(
+            Effect.timeoutOption(Duration.millis(SCENARIO_WAIT_DEADLINE_MS)),
+            Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+          );
+          if (Option.isNone(outcome)) {
+            const latest = yield* orchestrator.getThreadProjection(threadId);
             return yield* new OrchestratorV2ScenarioStepError({
               scenario: scenario.name,
-              step: `await_rollback_settled:${threadId}:${requestId}:pending=${projection.thread.rollbackRequestId ?? "none"}:completed=${projection.thread.rollbackCompletedRequestId ?? "none"}`,
+              step: `await_rollback_settled:${threadId}:${requestId}:pending=${latest.thread.rollbackRequestId ?? "none"}:completed=${latest.thread.rollbackCompletedRequestId ?? "none"}`,
             });
           }
-          yield* yieldToRuntime;
-          return yield* waitForRollbackSettled(
-            threadId,
-            requestId,
-            attemptsRemaining - 1,
-            deadlineAt,
-          );
-        });
+          if (outcome.value.outcome === "failed") {
+            return yield* new OrchestratorV2ScenarioStepError({
+              scenario: scenario.name,
+              step: `await_rollback_settled:${threadId}:${requestId}:failed=${outcome.value.message}`,
+            });
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              rollbackWatch = undefined;
+            }),
+          ),
+        );
+      });
 
       const waitForRunTurnItem = (
         threadId: ThreadId,

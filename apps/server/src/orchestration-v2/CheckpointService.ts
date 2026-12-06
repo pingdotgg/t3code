@@ -254,12 +254,13 @@ export interface CheckpointServiceV2Shape {
     }>,
     CheckpointServiceV2Error
   >;
-  /** Preflight-validates target checkpoints (including populated submodules) without mutating files. */
+  /** Preflight-validates target checkpoints (including populated submodules and ignored-file safety) without mutating files. */
   readonly validateRestoreTargets: (input: {
     readonly targets: ReadonlyArray<{
       readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
       readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
     }>;
+    readonly scopes?: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
@@ -911,17 +912,22 @@ export const layer: Layer.Layer<
     const validateRestoreTargets: CheckpointServiceV2Shape["validateRestoreTargets"] = Effect.fn(
       "CheckpointService.validateRestoreTargets",
     )(function* (input) {
+      const nested =
+        input.scopes === undefined ? undefined : yield* resolveNestedScopePaths(input.scopes);
       for (const target of input.targets) {
         if (target.checkpoint.status !== "ready") {
           return yield* Effect.flip(
             restoreFailed(target, `Checkpoint status is ${target.checkpoint.status}.`, true),
           );
         }
+        const excludePaths = nested?.get(target.scope.id);
         const exists = yield* checkpointStore
           .hasCheckpointRef({
             cwd: target.scope.cwd,
             checkpointRef: target.checkpoint.ref,
+            ...(excludePaths === undefined ? {} : { excludePaths }),
             strictSubmodules: true,
+            preserveIgnoredFiles: true,
           })
           .pipe(Effect.catch((cause) => Effect.flip(restoreFailed(target, cause, true))));
         if (!exists) {
@@ -932,13 +938,14 @@ export const layer: Layer.Layer<
 
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
       function* (input) {
-        yield* validateRestoreTargets({ targets: input.targets });
+        yield* validateRestoreTargets({ targets: input.targets, scopes: input.scopes });
         const attemptId = yield* random.uuidV4();
         const nested = yield* resolveNestedScopePaths(input.scopes);
         const snapshots: Array<{
+          readonly target: RestoreTarget;
           readonly snapshot: Pick<
             CheckpointStore.RestoreCheckpointInput,
-            "cwd" | "checkpointRef" | "excludePaths"
+            "cwd" | "checkpointRef" | "excludePaths" | "submoduleContextRefs"
           >;
           readonly indexCheckpointRef: CheckpointRef;
           readonly indexCaptured: boolean;
@@ -1001,6 +1008,9 @@ export const layer: Layer.Layer<
                 .deleteCheckpointRefs({
                   cwd: entry.snapshot.cwd,
                   checkpointRefs: [entry.snapshot.checkpointRef, entry.indexCheckpointRef],
+                  ...(entry.snapshot.submoduleContextRefs === undefined
+                    ? {}
+                    : { submoduleContextRefs: entry.snapshot.submoduleContextRefs }),
                 })
                 .pipe(Effect.ignore),
             { discard: true },
@@ -1010,16 +1020,17 @@ export const layer: Layer.Layer<
           Effect.gen(function* () {
             const exit = yield* Effect.exit(
               restoreInterruptibility(
-                Effect.forEach(
-                  input.targets,
-                  (target) =>
-                    withWorkspaceLock(
+                Effect.gen(function* () {
+                  // Phase 1: capture complete worktree + index recovery snapshots across all targets before mutating any folder.
+                  for (const target of input.targets) {
+                    yield* withWorkspaceLock(
                       target.scope.cwd,
                       Effect.gen(function* () {
                         const excludePaths = nested.get(target.scope.id);
                         const folder = {
                           cwd: target.scope.cwd,
                           ...(excludePaths === undefined ? {} : { excludePaths }),
+                          submoduleContextRefs: [target.checkpoint.ref],
                         };
                         const preRewindRef = yield* scopeRef(
                           target.scope.id,
@@ -1035,27 +1046,60 @@ export const layer: Layer.Layer<
                           checkpointRef: preRewindRef,
                           indexCheckpointRef: preRewindIndexRef,
                           strictSubmodules: true,
+                          requireCompleteSnapshot: true,
                           onConfirmedIndexCaptured: () => {
                             indexCaptured = true;
                           },
                         });
-                        const entry = {
+                        if (!indexCaptured) {
+                          yield* checkpointStore
+                            .deleteCheckpointRefs({
+                              cwd: target.scope.cwd,
+                              checkpointRefs: [preRewindRef, preRewindIndexRef],
+                              submoduleContextRefs: [target.checkpoint.ref],
+                            })
+                            .pipe(Effect.ignore);
+                          return yield* Effect.fail(
+                            "Could not capture a complete index recovery snapshot.",
+                          );
+                        }
+                        snapshots.push({
+                          target,
                           snapshot: { ...folder, checkpointRef: preRewindRef },
                           indexCheckpointRef: preRewindIndexRef,
                           indexCaptured,
                           forwardIgnoredFilesPreserved: false,
                           modified: false,
                           unrecovered: false,
+                        });
+                      }),
+                    ).pipe(
+                      Effect.catch((cause) => Effect.flip(restoreFailed(target, cause, true))),
+                    );
+                  }
+
+                  // Phase 2: apply target restores now that every target has a complete recovery snapshot.
+                  for (const entry of snapshots) {
+                    yield* withWorkspaceLock(
+                      entry.target.scope.cwd,
+                      Effect.gen(function* () {
+                        const folder = {
+                          cwd: entry.target.scope.cwd,
+                          ...(entry.snapshot.excludePaths === undefined
+                            ? {}
+                            : { excludePaths: entry.snapshot.excludePaths }),
+                          ...(entry.snapshot.submoduleContextRefs === undefined
+                            ? {}
+                            : { submoduleContextRefs: entry.snapshot.submoduleContextRefs }),
                         };
-                        snapshots.push(entry);
                         // What this process knew of the folder no longer holds.
-                        repositoryStates.delete(target.scope.id);
+                        repositoryStates.delete(entry.target.scope.id);
                         let targetConfirmedUnchanged = false;
                         entry.modified = true;
                         const restored = yield* checkpointStore
                           .restoreCheckpoint({
                             ...folder,
-                            checkpointRef: target.checkpoint.ref,
+                            checkpointRef: entry.target.checkpoint.ref,
                             fallbackToHead: false,
                             strictSubmodules: true,
                             preserveIgnoredFiles: true,
@@ -1081,10 +1125,12 @@ export const layer: Layer.Layer<
                         }
                       }),
                     ).pipe(
-                      Effect.catch((cause) => Effect.flip(restoreFailed(target, cause, false))),
-                    ),
-                  { discard: true },
-                ),
+                      Effect.catch((cause) =>
+                        Effect.flip(restoreFailed(entry.target, cause, false)),
+                      ),
+                    );
+                  }
+                }),
               ),
             );
             if (Exit.isSuccess(exit)) {

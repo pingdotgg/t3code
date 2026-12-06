@@ -780,6 +780,27 @@ export const layer: Layer.Layer<
         if (!validation.ok) {
           return yield* failPartiallyApplied();
         }
+        if (progress.verifiedCreation !== null) {
+          const currentCreation = yield* threadCommands
+            .withLock(
+              input.threadId,
+              Effect.suspend(() =>
+                projections.verifyImportedThreadRollbackHistory({
+                  threadId: input.threadId,
+                  historyOrigin: context.thread.historyOrigin,
+                  ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+                }),
+              ),
+            )
+            .pipe(Effect.retry({ times: 2 }));
+          if (
+            currentCreation === null ||
+            currentCreation.creationSequence !== progress.verifiedCreation.creationSequence ||
+            currentCreation.creationEventId !== progress.verifiedCreation.creationEventId
+          ) {
+            return yield* failPartiallyApplied();
+          }
+        }
         const { checkpoint, scope } = validation;
         const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
         let unrestorableLabels = progress.unrestorableLabels;
@@ -1061,8 +1082,11 @@ export const layer: Layer.Layer<
       });
       if (restoreFiles) {
         if (restoreTargets.length === 0) return yield* invalidTarget();
-        // Preflight-check all target refs (root + populated submodules) before mutating provider history.
-        yield* checkpoints.validateRestoreTargets({ targets: restoreTargets });
+        // Preflight-check all target refs (root + populated submodules + ignored-file safety) before mutating provider history.
+        yield* checkpoints.validateRestoreTargets({
+          targets: restoreTargets,
+          scopes: [scope, ...repositories],
+        });
       }
 
       const modelSelection = context.thread.modelSelection;

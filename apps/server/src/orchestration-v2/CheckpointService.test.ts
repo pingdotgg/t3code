@@ -1310,9 +1310,65 @@ it.live(
         assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-attempts/"), []);
         assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), []);
 
-        // 2. Uncertain recovery: Repo A has an unmerged index (conflict) so index snapshot cannot be
-        //    captured -> compensation restores working tree but reports workspaceUnchanged: false
-        //    and retains recovery refs.
+        // 2. Force-added ignored file with distinct working-tree content is preserved faithfully
+        //    under compensation (both staged blob in index AND distinct working copy on disk).
+        yield* fileSystem.writeFileString(path.join(repoA, "forced.log"), "forced-staged-v1\n");
+        yield* git(repoA, ["add", "-f", "forced.log"]);
+        yield* fileSystem.writeFileString(path.join(repoA, "forced.log"), "forced-working-v2\n");
+        const forcedCompErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        assert.equal(forcedCompErr._tag, "CheckpointRestoreError");
+        if (forcedCompErr._tag === "CheckpointRestoreError") {
+          assert.isTrue(forcedCompErr.workspaceUnchanged);
+        }
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(repoA, "forced.log")),
+          "forced-working-v2\n",
+        );
+        assert.equal((yield* git(repoA, ["show", ":forced.log"])).stdout, "forced-staged-v1\n");
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+        yield* git(repoA, ["rm", "-f", "forced.log"]);
+
+        // 3. Unreadable (0o000) untracked file fails closed during pre-rewind snapshot capture
+        //    BEFORE mutating any repository and leaves the unreadable file untouched.
+        const unreadablePath = path.join(repoA, "unreadable-untracked.txt");
+        yield* fileSystem.writeFileString(unreadablePath, "keep-unreadable\n");
+        yield* fileSystem.chmod(unreadablePath, 0o000);
+        const unreadableErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(fileSystem.chmod(unreadablePath, 0o644).pipe(Effect.ignore)),
+          );
+        assert.equal(unreadableErr._tag, "CheckpointRestoreError");
+        if (unreadableErr._tag === "CheckpointRestoreError") {
+          assert.isTrue(unreadableErr.workspaceUnchanged);
+        }
+        assert.equal(yield* fileSystem.readFileString(unreadablePath), "keep-unreadable\n");
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(repoA, "tracked.txt")),
+          "working-v2\n",
+        );
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+        yield* fileSystem.remove(unreadablePath);
+
+        // 4. Unmerged index (conflict) fails closed in pre-rewind snapshot capture BEFORE mutating
+        //    Repo A or Repo B, keeping conflict state intact with zero dangling recovery refs.
         yield* git(repoA, ["reset", "--hard", "HEAD"]);
         yield* git(repoA, ["checkout", "-b", "conflict-branch"]);
         yield* fileSystem.writeFileString(path.join(repoA, "tracked.txt"), "branch-side\n");
@@ -1327,6 +1383,9 @@ it.live(
           args: ["merge", "conflict-branch"],
           allowNonZeroExit: true,
         });
+        const conflictContentsBefore = yield* fileSystem.readFileString(
+          path.join(repoA, "tracked.txt"),
+        );
 
         const uncertainErr = yield* checkpoints
           .restore({
@@ -1341,14 +1400,17 @@ it.live(
 
         assert.equal(uncertainErr._tag, "CheckpointRestoreError");
         if (uncertainErr._tag === "CheckpointRestoreError") {
-          assert.isFalse(uncertainErr.workspaceUnchanged);
+          assert.isTrue(uncertainErr.workspaceUnchanged);
         }
-        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-attempts/"), 1);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(repoA, "tracked.txt")),
+          conflictContentsBefore,
+        );
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
 
-        // 3. Uncertain ignored-file recovery: target checkpoint tracks `.env`, which is currently
-        //    untracked and ignored -> forward restore overwrites `.env`, so compensation cannot
-        //    prove full recovery -> reports workspaceUnchanged: false and retains BOTH worktree
-        //    and index recovery refs.
+        // 5. Ignored-file collision: target checkpoint tracks `.env`, which is currently untracked
+        //    and ignored -> refused in preflight BEFORE mutating files, preserving `.env` intact.
         yield* git(repoA, ["merge", "--abort"]);
         yield* git(repoA, ["reset", "--hard", "HEAD"]);
         yield* fileSystem.writeFileString(path.join(repoA, ".gitignore"), "*.log\n");
@@ -1372,8 +1434,6 @@ it.live(
         yield* git(repoA, ["add", ".gitignore"]);
         yield* git(repoA, ["commit", "-m", "ignore env"]);
 
-        const beforeWorktreeRefs = yield* listRefs(repoA, "/pre-rewind-attempts/");
-        const beforeIndexRefs = yield* listRefs(repoA, "/pre-rewind-index-attempts/");
         yield* fileSystem.writeFileString(repoBLock, "");
         const ignoredCollisionErr = yield* checkpoints
           .restore({
@@ -1388,17 +1448,259 @@ it.live(
 
         assert.equal(ignoredCollisionErr._tag, "CheckpointRestoreError");
         if (ignoredCollisionErr._tag === "CheckpointRestoreError") {
-          assert.isFalse(ignoredCollisionErr.workspaceUnchanged);
+          assert.isTrue(ignoredCollisionErr.workspaceUnchanged);
         }
         assert.equal(
-          (yield* listRefs(repoA, "/pre-rewind-attempts/")).length,
-          beforeWorktreeRefs.length + 1,
+          yield* fileSystem.readFileString(path.join(repoA, ".env")),
+          "LOCAL_SECRET=live\n",
         );
-        assert.equal(
-          (yield* listRefs(repoA, "/pre-rewind-index-attempts/")).length,
-          beforeIndexRefs.length + 1,
-        );
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
       }).pipe(Effect.provide(layerService));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.live(
+  "preflights, snapshots, and compensates a populated dirty submodule staged for deletion (git rm --cached)",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+      const initRepo = Effect.fn("initStagedSubmoduleDeleteRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "base\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+
+      const subSrc = yield* initRepo("t3-rm-sub-src-");
+      const repoA = yield* initRepo("t3-rm-repo-a-");
+      const repoB = yield* initRepo("t3-rm-repo-b-");
+      yield* git(repoA, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repoA, ["commit", "-m", "add submodule"]);
+      const subCwd = path.join(repoA, "sub");
+
+      const listRefs = (cwd: string, needle: string) =>
+        git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) => result.stdout.split("\n").filter((line) => line.includes(needle))),
+        );
+
+      const layerService = makeRealCheckpointServiceLayer(
+        Layer.succeed(VcsProcess.VcsProcess, realVcsProcess),
+        repoA,
+        "t3-rm-sub-recovery-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:rm-sub-a"),
+          threadId: ThreadId.make("thread:rm-sub"),
+          runId: RunId.make("run:rm-sub:1"),
+          nodeId: NodeId.make("node:rm-sub:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:rm-sub"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:rm-sub-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/rm-sub-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/rm-sub-b/0");
+        yield* store.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefA,
+          strictSubmodules: true,
+        });
+        yield* store.captureCheckpoint({
+          cwd: repoB,
+          checkpointRef: targetRefB,
+          strictSubmodules: true,
+        });
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:rm-sub-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:rm-sub-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        // Stage deletion of the submodule (`git rm --cached sub`) while leaving `sub` populated and dirty.
+        yield* fileSystem.writeFileString(path.join(repoA, "file.txt"), "root-edit\n");
+        yield* fileSystem.writeFileString(path.join(subCwd, "file.txt"), "sub-staged\n");
+        yield* git(subCwd, ["add", "file.txt"]);
+        yield* fileSystem.writeFileString(path.join(subCwd, "file.txt"), "sub-working-dirty\n");
+        yield* git(repoA, ["rm", "--cached", "sub"]);
+
+        // 1. Clean compensation when Repo B is locked: preserves `sub`'s working+staged edits AND
+        //    preserves `git rm --cached sub` in Repo A's index, cleaning up all recovery refs.
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        yield* fileSystem.writeFileString(repoBLock, "");
+        const cleanCompErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        assert.equal(cleanCompErr._tag, "CheckpointRestoreError");
+        if (cleanCompErr._tag === "CheckpointRestoreError") {
+          assert.isTrue(cleanCompErr.workspaceUnchanged);
+        }
+        assert.equal(yield* fileSystem.readFileString(path.join(repoA, "file.txt")), "root-edit\n");
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(subCwd, "file.txt")),
+          "sub-working-dirty\n",
+        );
+        assert.equal((yield* git(subCwd, ["show", ":file.txt"])).stdout, "sub-staged\n");
+        assert.equal(
+          (yield* git(repoA, ["diff", "--cached", "--name-status"])).stdout.trim(),
+          "D\tsub",
+        );
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+        assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), []);
+      }).pipe(Effect.provide(layerService));
+
+      // 2. When `sub` fails during compensation, must report workspaceUnchanged: false and
+      //    retain recovery refs in BOTH root and `sub`!
+      let armed = false;
+      const armedVcsProcess = Layer.succeed(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (armed && input.cwd === subCwd && input.args.includes("restore")) {
+            return Effect.fail(
+              new VcsProcessExitError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                exitCode: 128,
+                detail: GIT_INDEX_LOCKED_DETAIL,
+                failureKind: "command-failed",
+              }),
+            );
+          }
+          if (input.cwd === repoB && input.args.includes("restore")) {
+            armed = true;
+          }
+          return realVcsProcess.run(input);
+        },
+      });
+      const armedLayer = makeRealCheckpointServiceLayer(
+        armedVcsProcess,
+        repoA,
+        "t3-rm-sub-failed-comp-",
+      );
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:rm-sub-a"),
+          threadId: ThreadId.make("thread:rm-sub"),
+          runId: RunId.make("run:rm-sub:1"),
+          nodeId: NodeId.make("node:rm-sub:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:rm-sub"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:rm-sub-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:rm-sub-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: CheckpointRef.make("refs/t3/checkpoints/rm-sub-a/0"),
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:rm-sub-b:0"),
+          scopeId: scopeB.id,
+          ref: CheckpointRef.make("refs/t3/checkpoints/rm-sub-b/0"),
+        };
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        const failedCompErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        yield* fileSystem.remove(repoBLock);
+        assert.isTrue(armed);
+        assert.equal(failedCompErr._tag, "CheckpointRestoreError");
+        if (failedCompErr._tag === "CheckpointRestoreError") {
+          assert.isFalse(failedCompErr.workspaceUnchanged);
+        }
+        assert.equal(
+          (yield* git(repoA, ["diff", "--cached", "--name-status"])).stdout.trim(),
+          "D\tsub",
+        );
+        // Recovery refs must be retained on BOTH root and the staged-deleted submodule!
+        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), 1);
+      }).pipe(Effect.provide(armedLayer));
     }).pipe(
       Effect.scoped,
       Effect.provide(
