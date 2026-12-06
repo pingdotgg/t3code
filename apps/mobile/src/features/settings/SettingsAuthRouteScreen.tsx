@@ -50,18 +50,24 @@ const AUTH_BRAND_LOGO = (
   </View>
 );
 
-const OAUTH_PROVIDERS: ReadonlyArray<{
-  readonly id: AuthOAuthProvider;
-  readonly label: string;
-  readonly strategy: SupportedOAuthStrategy;
-}> = [
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
-  { id: "apple", label: "Apple", strategy: "oauth_apple" },
-  { id: "github", label: "GitHub", strategy: "oauth_github" },
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
-  { id: "google", label: "Google", strategy: "oauth_google" },
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
-  { id: "microsoft", label: "Microsoft", strategy: "oauth_microsoft" },
+const OAUTH_PROVIDER_ROWS: ReadonlyArray<
+  ReadonlyArray<{
+    readonly id: AuthOAuthProvider;
+    readonly label: string;
+    readonly strategy: SupportedOAuthStrategy;
+  }>
+> = [
+  [
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
+    { id: "apple", label: "Apple", strategy: "oauth_apple" },
+    { id: "github", label: "GitHub", strategy: "oauth_github" },
+  ],
+  [
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
+    { id: "google", label: "Google", strategy: "oauth_google" },
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- identity provider brand name
+    { id: "microsoft", label: "Microsoft", strategy: "oauth_microsoft" },
+  ],
 ];
 
 function userInitials(name: string | null | undefined, email: string | null | undefined): string {
@@ -191,7 +197,6 @@ function SignInAccountScreen(props: {
   readonly onOpenNativeAuth: () => void;
 }) {
   const gt = useGT();
-  const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const { isLoaded: isSignInLoaded, signIn, setActive } = useSignIn();
   const { isLoaded: isSignUpLoaded, signUp } = useSignUp();
 
@@ -351,7 +356,7 @@ function SignInAccountScreen(props: {
         showsVerticalScrollIndicator={false}
         contentContainerClassName="px-5 pt-5"
       >
-        <View collapsable={false} className="w-full max-w-[520px] gap-4 self-center">
+        <View collapsable={false} className="w-full max-w-[520px] gap-5 self-center">
           <View collapsable={false} className="flex-row items-center gap-3">
             <View className="rounded-[10px] border border-border/70 p-px">
               <Image
@@ -384,8 +389,6 @@ function SignInAccountScreen(props: {
             </Pressable>
           </View>
 
-          <View className="h-px bg-border/60" />
-
           {errorMessage ? (
             <View
               collapsable={false}
@@ -405,55 +408,52 @@ function SignInAccountScreen(props: {
 
           {step.kind === "start" ? (
             <>
-              <View collapsable={false}>
-                <Text textRole="footnote" className="mb-1 font-t3-medium text-foreground-muted">
+              <View collapsable={false} className="gap-2.5">
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
                   {gt`Continue with`}
                 </Text>
-                {OAUTH_PROVIDERS.map((provider, index) => {
-                  const isLoading = activeOAuth === provider.id;
-                  return (
-                    <View key={provider.id} collapsable={false}>
-                      <RowPressable
-                        accessibilityRole="button"
-                        accessibilityLabel={gt`Continue with ${{ provider: provider.label }}`}
-                        accessibilityState={{ disabled: busy, busy: isLoading }}
-                        disabled={busy || !isSignInLoaded}
-                        onPress={() =>
-                          void handleOAuthPress(provider.id, provider.label, provider.strategy)
-                        }
-                        android_ripple={{ color: rippleStyle.backgroundColor }}
-                        unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
-                      >
-                        <View className="min-h-12.5 flex-row items-center gap-3.5 py-2.5">
-                          <AuthProviderIcon provider={provider.id} size={18} />
-                          <Text className="min-w-0 flex-1 font-t3-medium text-[15px] text-foreground">
-                            {provider.label}
-                          </Text>
-                          {isLoading ? (
-                            <AppActivityIndicator
-                              colorClassName="accent-foreground-muted"
-                              size="small"
-                            />
-                          ) : (
-                            <SymbolView
-                              name="chevron.right"
-                              size={14}
-                              tintColorClassName="accent-chevron"
-                              type="monochrome"
-                              weight="semibold"
-                            />
-                          )}
-                        </View>
-                      </RowPressable>
-                      {index < OAUTH_PROVIDERS.length - 1 ? (
-                        <View className="h-px bg-border/50" />
-                      ) : null}
+                <View collapsable={false} className="gap-2.5">
+                  {OAUTH_PROVIDER_ROWS.map((row) => (
+                    <View
+                      key={row.map((provider) => provider.id).join("-")}
+                      collapsable={false}
+                      className="flex-row gap-2.5"
+                    >
+                      {row.map((provider) => {
+                        const isLoading = activeOAuth === provider.id;
+                        return (
+                          <Pressable
+                            key={provider.id}
+                            accessibilityRole="button"
+                            accessibilityLabel={gt`Continue with ${{ provider: provider.label }}`}
+                            accessibilityState={{ disabled: busy, busy: isLoading }}
+                            disabled={busy || !isSignInLoaded}
+                            onPress={() =>
+                              void handleOAuthPress(provider.id, provider.label, provider.strategy)
+                            }
+                            className="min-h-11.5 flex-1 flex-row items-center justify-center gap-2.5 rounded-[10px] border border-border bg-card px-3 active:bg-subtle-strong disabled:opacity-50"
+                          >
+                            {isLoading ? (
+                              <AppActivityIndicator
+                                colorClassName="accent-foreground-muted"
+                                size="small"
+                              />
+                            ) : (
+                              <AuthProviderIcon provider={provider.id} size={18} />
+                            )}
+                            <Text
+                              className="font-t3-medium text-[15px] text-foreground"
+                              numberOfLines={1}
+                            >
+                              {provider.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
                     </View>
-                  );
-                })}
+                  ))}
+                </View>
               </View>
-
-              <View className="h-px bg-border/60" />
 
               <View collapsable={false} className="gap-2.5">
                 <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -735,15 +735,11 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
             </Pressable>
           </View>
 
-          <View className="h-px bg-border/60" />
-
           <HostRequestsSection />
 
           <T3ConnectServersSection environmentsState={environmentsState} />
 
-          <View className="h-px bg-border/60" />
-
-          <View collapsable={false}>
+          <View collapsable={false} className="gap-1">
             <Text textRole="footnote" className="mb-1 font-t3-medium text-foreground-muted">
               {gt`Account & security`}
             </Text>
@@ -778,7 +774,6 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
                 />
               </View>
             </RowPressable>
-            <View className="h-px bg-border/60" />
             <RowPressable
               accessibilityRole="button"
               accessibilityLabel={gt`Sign out`}

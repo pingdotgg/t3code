@@ -199,8 +199,8 @@ Trace ID: ${{ traceId }}`
           </Text>
         </View>
       ) : environments.length > 0 ? (
-        <View collapsable={false}>
-          {environments.map((environment, index) => {
+        <View collapsable={false} className="gap-1">
+          {environments.map((environment) => {
             const isTunnel = environment.endpoint.providerKind === "cloudflare_tunnel";
             return (
               <ServerRow
@@ -209,7 +209,6 @@ Trace ID: ${{ traceId }}`
                 subtitle={linkedAtLabel(environment.linkedAt, locale, resolveMessage)}
                 statusLabel={endpointLabel(environment, resolveMessage)}
                 statusTone={isTunnel ? "success" : "muted"}
-                isLast={index === environments.length - 1}
                 accessory={
                   deregisteringEnvironmentId === environment.environmentId ? (
                     <View className="size-11 items-center justify-center">
@@ -294,36 +293,32 @@ function ServerRow(props: {
   readonly subtitle: string;
   readonly statusLabel: string;
   readonly statusTone: "success" | "muted";
-  readonly isLast: boolean;
   readonly accessory?: ReactNode;
 }) {
   return (
-    <View collapsable={false}>
-      <View collapsable={false} className="flex-row items-center gap-3 py-3">
-        <View className="min-w-0 flex-1 gap-1">
-          <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
-            {props.title}
+    <View collapsable={false} className="flex-row items-center gap-3 py-2.5">
+      <View className="min-w-0 flex-1 gap-1">
+        <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
+          {props.title}
+        </Text>
+        <View className="flex-row flex-wrap items-center gap-1.5">
+          <View
+            className={
+              props.statusTone === "success"
+                ? "size-1.5 rounded-full bg-adaptive-emerald-600-400"
+                : "size-1.5 rounded-full bg-foreground-muted"
+            }
+          />
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.statusLabel}
           </Text>
-          <View className="flex-row flex-wrap items-center gap-1.5">
-            <View
-              className={
-                props.statusTone === "success"
-                  ? "size-1.5 rounded-full bg-adaptive-emerald-600-400"
-                  : "size-1.5 rounded-full bg-foreground-muted"
-              }
-            />
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.statusLabel}
-            </Text>
-            <Text className="text-xs text-foreground-muted">·</Text>
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.subtitle}
-            </Text>
-          </View>
+          <Text className="text-xs text-foreground-muted">·</Text>
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.subtitle}
+          </Text>
         </View>
-        {props.accessory}
       </View>
-      {!props.isLast ? <View className="h-px bg-border/60" /> : null}
+      {props.accessory}
     </View>
   );
 }
