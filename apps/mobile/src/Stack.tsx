@@ -70,6 +70,8 @@ import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
+import { ContextAgentBoardSheet } from "./features/threads/contextAgent/ContextAgentBoardSheet";
+import { ContextAgentCardAgentSheet } from "./features/threads/contextAgent/ContextAgentCardAgentSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
@@ -816,6 +818,15 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadAgents: createNativeStackScreen({
       screen: ThreadAgentsSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
+    }),
+    ContextAgentBoard: createNativeStackScreen({
+      screen: ContextAgentBoardSheet,
+      options: sheetRoute({ detent: 0.75, androidMaxDetent: 0.95 }),
+    }),
+    // Android formSheets can't host the agent's text box.
+    ContextAgentCardAgent: createNativeStackScreen({
+      screen: ContextAgentCardAgentSheet,
+      options: sheetRoute({ detent: 0.9, android: "fullScreen" }),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,
