@@ -23,7 +23,7 @@ export type ReadAloudAway = "above" | "below";
  * How far to scroll so `target` sits in the follow band of `view`, or 0. While the user's own
  * scroll is recent, or has left the word out of view, following waits and never pulls them back.
  */
-export function readAloudFollowDelta(input: {
+function readAloudFollowDelta(input: {
   readonly target: ReadAloudSpan;
   readonly view: ReadAloudSpan;
   readonly userScrolledAt: number | null;
@@ -49,7 +49,7 @@ export function readAloudFollowDelta(input: {
  * Where `target`, measured at feed scroll `offset`, lies at feed scroll `now`: outside `view`
  * above or below it, or null while any of it shows.
  */
-export function readAloudAway(input: {
+function readAloudAway(input: {
   readonly target: ReadAloudSpan;
   readonly offset: number;
   readonly now: number;

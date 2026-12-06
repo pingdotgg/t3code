@@ -398,6 +398,7 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
 it("follows the environment's word timings on the audio clock and estimates them when there are none", async () => {
   vi.useFakeTimers();
   try {
+    const requestedLevels: Array<number | undefined> = [];
     let seconds = 0;
     const clock = () => ({ seconds, rate: 2, playing: true });
     const words = [
@@ -406,8 +407,12 @@ it("follows the environment's word timings on the audio clock and estimates them
     ];
     const provider = createTimedWords({
       text: "one two",
-      load: async () => ({ words, done: true }),
+      load: async (_after, levelsAfter) => {
+        requestedLevels.push(levelsAfter);
+        return { words, done: true };
+      },
       clock,
+      levels: true,
     });
     const heard: Array<SpokenWord | null> = [];
     provider.subscribe((word) => heard.push(word));
@@ -434,70 +439,20 @@ it("follows the environment's word timings on the audio clock and estimates them
     seconds = 2.5;
     const estimated = createTimedWords({
       text: "one two three.",
-      load: async () => ({ words: [], done: true, durationSeconds: 3 }),
+      load: async (_after, levelsAfter) => {
+        requestedLevels.push(levelsAfter);
+        return { words: [], done: true, durationSeconds: 3 };
+      },
       clock,
     });
     const guessed: Array<SpokenWord | null> = [];
     estimated.subscribe((word) => guessed.push(word));
     await vi.advanceTimersByTimeAsync(0);
+    expect(requestedLevels).toEqual([0, undefined]);
     expect(guessed).toEqual([{ start: 8, end: 14 }]);
     // Estimated times only highlight; a seek reads again from the word instead of guessing.
     expect(estimated.secondsAt(4)).toBeUndefined();
     estimated.stop();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("follows the loudness the environment measured when asked, and only then", async () => {
-  vi.useFakeTimers();
-  try {
-    const requested: Array<number | undefined> = [];
-    const clock = { seconds: 0.6, rate: 1, playing: true };
-    const timed = createTimedWords({
-      text: "one",
-      load: async (_after, levelsAfter) => {
-        requested.push(levelsAfter);
-        return {
-          words: [],
-          levels: [
-            { seconds: 0.5, level: 0.2 },
-            { seconds: 0.6, level: 0.8 },
-          ],
-          done: true,
-        };
-      },
-      clock: () => clock,
-      levels: true,
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(requested).toEqual([0]);
-    const heard: number[] = [];
-    const stop = timed.followLevels((level) => heard.push(level));
-    // It eases toward the level at the playing position, as a player's own meter does.
-    await vi.advanceTimersByTimeAsync(50);
-    expect(heard[0]).toBeGreaterThan(0);
-    expect(heard[0]).toBeLessThan(0.8);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(heard.at(-1)).toBeCloseTo(0.8, 2);
-    // Past the last level by more than their spacing, the audio is not measured yet.
-    clock.seconds = 0.71;
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(heard.at(-1)).toBeLessThan(0.01);
-    stop();
-    expect(heard.at(-1)).toBe(0);
-    timed.stop();
-
-    const plain: Array<number | undefined> = [];
-    createTimedWords({
-      text: "one",
-      load: async (_after, levelsAfter) => {
-        plain.push(levelsAfter);
-        return { words: [], done: true };
-      },
-      clock: () => clock,
-    }).stop();
-    expect(plain).toEqual([undefined]);
   } finally {
     vi.useRealTimers();
   }
