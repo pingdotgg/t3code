@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { setAndroidThreadOnScreen } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import { routeAgentNotificationResponseOnce, threadDeepLinkOnScreen } from "./notificationPayload";
@@ -31,7 +32,14 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
   void consumeLastAgentNotificationResponse({
     getLastResponse: () => Notifications.getLastNotificationResponseAsync(),
-    clearLastResponse: () => Notifications.clearLastNotificationResponseAsync(),
+    clearLastResponse: async () => {
+      await Notifications.clearLastNotificationResponseAsync();
+      try {
+        await consumeAndroidLaunchIntent("notification");
+      } catch (error) {
+        console.warn("[notifications] failed to consume launch notification intent", error);
+      }
+    },
     handleResponse,
   });
 

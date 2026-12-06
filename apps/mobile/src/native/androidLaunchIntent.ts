@@ -2,7 +2,7 @@ import { requireOptionalNativeModule } from "expo";
 import { Platform } from "react-native";
 
 interface AndroidLaunchIntentControls {
-  consumeLaunchIntent?(kind: "url" | "shortcut"): Promise<boolean> | boolean;
+  consumeLaunchIntent?(kind: "url" | "shortcut" | "notification"): Promise<boolean> | boolean;
 }
 
 const native =
@@ -15,7 +15,9 @@ const native =
  * in-process JS reload cannot replay it. Returns true on iOS and on older Android
  * binaries that do not expose `consumeLaunchIntent` yet.
  */
-export async function consumeAndroidLaunchIntent(kind: "url" | "shortcut"): Promise<boolean> {
+export async function consumeAndroidLaunchIntent(
+  kind: "url" | "shortcut" | "notification",
+): Promise<boolean> {
   if (Platform.OS !== "android") return true;
   if (typeof native?.consumeLaunchIntent !== "function") return true;
   return await native.consumeLaunchIntent(kind);
