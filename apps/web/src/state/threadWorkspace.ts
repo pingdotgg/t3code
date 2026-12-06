@@ -6,7 +6,11 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
-import { dispatchCommandPalette, isCommandPaletteMounted } from "../commandPaletteStore";
+import {
+  dispatchCommandPalette,
+  isCommandPaletteMounted,
+  useCommandPaletteStore,
+} from "../commandPaletteStore";
 import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "./projects";
@@ -34,6 +38,14 @@ registerThreadOverlay((threadKey) => {
   const current = appAtomRegistry.get(threadWorkspaceDialogAtom);
   if (current !== null && scopedThreadKey(current.thread) !== threadKey) {
     appAtomRegistry.set(threadWorkspaceDialogAtom, null);
+  }
+  const palette = useCommandPaletteStore.getState();
+  if (
+    palette.open &&
+    palette.openIntent?.kind === "change-workspace-folder" &&
+    scopedThreadKey(palette.openIntent.target.thread) !== threadKey
+  ) {
+    dispatchCommandPalette({ _tag: "SetOpen", open: false });
   }
 });
 

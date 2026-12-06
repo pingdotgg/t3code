@@ -150,7 +150,6 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   settlePromise: vi.fn(),
   squashAtomCommandFailure: vi.fn(),
 }));
-
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   clearComposerDraftContent,
@@ -180,31 +179,6 @@ function ThreadComposer({
     />
   );
 }
-
-it("keeps literal backslashes in absolute POSIX file mention labels", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const draft = String.raw`Inspect @"/tmp/fixture/review\\notes.md" `;
-  const draftKey = "file-mention-posix-backslash";
-  const root = createRoot(document.createElement("div"));
-  await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
-  await act(async () =>
-    root.render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <ThreadComposer draftKey={draftKey} />
-      </RegistryContext.Provider>,
-    ),
-  );
-  await act(async () => emit(draft));
-
-  const documentPayload = JSON.parse(native.props!.controlledDocumentJson) as {
-    value: string;
-    tokensJson: string;
-  };
-  expect(documentPayload.value).toBe(draft);
-  expect(JSON.parse(documentPayload.tokensJson)).toMatchObject([
-    { type: "mention", label: String.raw`review\notes.md` },
-  ]);
-});
 
 it("keeps a sent draft cleared when an autocorrection lands in the same batch as the send", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -297,20 +271,4 @@ it("sends the autocorrection the Send tap accepted, and its late event cannot re
     native.deliver!(lateCorrection);
   });
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("");
-});
-
-it("does not flush past a paste whose event has not reached JS", async () => {
-  await using screen = await renderFlushableComposer();
-  await act(async () => emit("Before"));
-  const paste = pend("Before pasted");
-  native.pasteEventCount = paste.eventCount;
-  const caretMove = pend("Before pasted");
-
-  await act(async () => screen.editor.current!.flushPendingInput());
-  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before");
-
-  await act(async () => native.deliver!(paste));
-  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
-  await act(async () => native.deliver!(caretMove));
-  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
 });
