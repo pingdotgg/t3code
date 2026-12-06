@@ -1,4 +1,4 @@
-import { randomUUID } from "../lib/utils";
+import { cn, randomUUID } from "../lib/utils";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -7,19 +7,34 @@ import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import {
   AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ModelSelection,
   type ThreadGroup,
   type ThreadGroupSuggestions,
 } from "@t3tools/contracts";
+import { pickModelSelection } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon, BotIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { create } from "zustand";
 
+import { useEnvironmentSettings } from "../hooks/useSettings";
+import {
+  getTextGenerationModelOptionsByInstance,
+  resolveAppModelSelectionState,
+} from "../modelSelection";
 import { readThreadShells, useThreadShells, useDelegatedUnderParent } from "../state/entities";
-import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { useEnvironmentsWithScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useTextGenerationTargets } from "../textGenerators";
+import { ProviderModelPicker } from "./chat/ProviderModelPicker";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settings/settingsLayout";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import {
@@ -130,14 +145,61 @@ export function useSetThreadGroups() {
   };
 }
 
+/** The model for one Organize run. It starts at the machine's text generation model and is not saved. */
+function OrganizeModelPicker(props: {
+  readonly environmentId: EnvironmentId;
+  readonly value: ModelSelection | null;
+  readonly disabled: boolean;
+  readonly onChange: (selection: ModelSelection) => void;
+}) {
+  const settings = useEnvironmentSettings(props.environmentId);
+  const providers = useEnvironmentProviders().get(props.environmentId);
+  const targets = useTextGenerationTargets({
+    environmentId: props.environmentId,
+    settings,
+    providers: (providers ?? []).filter((provider) => provider.supportsTextGeneration !== false),
+    projectId: null,
+    selections: [props.value, settings.textGenerationModelSelection],
+  });
+  if (!targets.entries.some((entry) => entry.enabled && entry.isAvailable)) return null;
+  const selection = resolveAppModelSelectionState(
+    props.value ? { ...settings, textGenerationModelSelection: props.value } : settings,
+    targets.providers,
+    targets.entries,
+  );
+  return (
+    <ProviderModelPicker
+      environmentId={props.environmentId}
+      activeInstanceId={selection.instanceId}
+      model={selection.model}
+      lockedProvider={null}
+      instanceEntries={targets.entries}
+      modelOptionsByInstance={getTextGenerationModelOptionsByInstance(
+        settings,
+        targets.providers,
+        selection.instanceId,
+        selection.model,
+      )}
+      disabled={props.disabled}
+      triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "w-full text-left")}
+      onInstanceModelChange={(instanceId, model) =>
+        props.onChange(pickModelSelection(selection, instanceId, model))
+      }
+    />
+  );
+}
+
 function ThreadGroupDialog({ request }: { request: Request }) {
   const gt = useGT();
   const m = useMessages();
+  const hostSelectId = useId();
   const environments = useEnvironmentIdentities();
   const primary = usePrimaryEnvironmentId();
   const permitted = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const hosts = environments.filter((env) => permitted.has(env.environmentId));
   const [hostId, setHostId] = useState(primary);
+  // Null runs the machine's own text generation model.
+  const [model, setModel] = useState<ModelSelection | null>(null);
   const host = hosts.find((env) => env.environmentId === hostId) ?? hosts[0];
   const shells = useThreadShells();
   const all = filterVisibleThreadListThreads(shells, {
@@ -183,6 +245,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
       input: {
         titles: candidates.map((t) => t.title.slice(0, 256)),
         groups: existing.map((g) => g.name),
+        ...(model ? { modelSelection: model } : {}),
       },
     });
     setBusy(false);
@@ -262,8 +325,10 @@ function ThreadGroupDialog({ request }: { request: Request }) {
                   : proposals
                     ? gt`Choose which threads to group. New groups need at least two threads.`
                     : !candidates.length
-                      ? gt`There are no ungrouped threads to organize.`
-                      : gt`Send up to 100 ungrouped thread titles and group names to the text generation model on ${{ machine: host?.label ?? "" }}. Review matches before applying them.`}
+                      ? gt`No ungrouped threads to organize.`
+                      : hosts.length === 1 && host
+                        ? gt`A model on ${{ machine: host.label }} suggests groups for up to 100 ungrouped threads. Only titles and existing group names are sent, not messages. Nothing changes until you review and apply.`
+                        : gt`A model suggests groups for up to 100 ungrouped threads. Only titles and existing group names are sent, not messages. Nothing changes until you review and apply.`}
               </DialogDescription>
             ) : null}
             {removing ? (
@@ -305,24 +370,48 @@ function ThreadGroupDialog({ request }: { request: Request }) {
                   ))}
               </div>
             ) : null}
-            {organizing && !proposals && hosts.length > 1 ? (
-              <Select
-                items={hosts.map((h) => ({ value: h.environmentId, label: h.label }))}
-                value={host?.environmentId ?? null}
-                onValueChange={setHostId}
-                disabled={busy}
-              >
-                <SelectTrigger aria-label={gt`Environment`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  {hosts.map((h) => (
-                    <SelectItem key={h.environmentId} value={h.environmentId}>
-                      {h.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+            {organizing && !proposals && host && candidates.length > 0 ? (
+              <div className="grid grid-cols-[minmax(max-content,1fr)_minmax(0,13.5rem)] items-center gap-x-4 gap-y-2.5 text-sm">
+                {hosts.length > 1 ? (
+                  <>
+                    <label
+                      htmlFor={hostSelectId}
+                      className="whitespace-nowrap text-muted-foreground"
+                    >
+                      {gt`Run on`}
+                    </label>
+                    <Select
+                      items={hosts.map((h) => ({ value: h.environmentId, label: h.label }))}
+                      value={host.environmentId}
+                      onValueChange={(id) => {
+                        setHostId(id);
+                        setModel(null);
+                      }}
+                      disabled={busy}
+                    >
+                      <SelectTrigger id={hostSelectId} size="sm" aria-label={gt`Run on`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {hosts.map((h) => (
+                          <SelectItem key={h.environmentId} value={h.environmentId}>
+                            {h.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </>
+                ) : null}
+                <span className="whitespace-nowrap text-muted-foreground">
+                  {gt`Model (this run)`}
+                </span>
+                <OrganizeModelPicker
+                  environmentId={host.environmentId}
+                  value={model}
+                  disabled={busy}
+                  onChange={setModel}
+                />
+              </div>
             ) : null}
             {proposals?.map(({ group, members }) => (
               <div key={key(members[0]!)} className="mb-3 last:mb-0">
@@ -382,7 +471,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
               }
             >
               {generating
-                ? gt`Finding matches…`
+                ? gt`Suggesting groups…`
                 : noMatches
                   ? gt`Done`
                   : organizing
