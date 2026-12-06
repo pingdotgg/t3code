@@ -19395,6 +19395,14 @@
   "be82bbfef472ab44": "No se encontraron ajustes",
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
   "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "bc3081622d754cb0": "Espera a que termine o detenlo primero",
+  "c2dfef76d41696fa": "Mover al nivel superior",
+  "822c9bd1468ccea8": "No se pudo mover el hilo",
+  "ea5212bf93f90549": "Movido",
+  "fa2776f385c68f3f": "Hilo padre anterior",
+  "f043b62d904321fd": "No se pudo mover el hilo",
+  "0445ef25c6ee2234": ["Mover ", ["threadTitle"], " al nivel superior"],
+  "10c414d7137575ec": "Mover al nivel superior. Espera a que termine o detenlo primero.",
   "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
   "7d79f3ae32610465": [
     {

@@ -19425,6 +19425,14 @@
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "bc3081622d754cb0": "Espere terminar ou pare primeiro",
+  "c2dfef76d41696fa": "Mover para o nível superior",
+  "822c9bd1468ccea8": "Falha ao mover a conversa",
+  "ea5212bf93f90549": "Movida",
+  "fa2776f385c68f3f": "Conversa principal anterior",
+  "f043b62d904321fd": "Não foi possível mover a conversa",
+  "0445ef25c6ee2234": ["Mover ", ["threadTitle"], " para o nível superior"],
+  "10c414d7137575ec": "Mover para o nível superior. Espere terminar ou pare primeiro.",
   "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
   "7d79f3ae32610465": [
     {

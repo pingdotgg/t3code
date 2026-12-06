@@ -19176,6 +19176,14 @@
   "be82bbfef472ab44": "No settings found",
   "6dc60d2bf74253b3": "Show all navigation entries",
   "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "bc3081622d754cb0": "Wait for it to finish or stop it first",
+  "c2dfef76d41696fa": "Pop out to top level",
+  "822c9bd1468ccea8": "Failed to pop out thread",
+  "ea5212bf93f90549": "Popped out",
+  "fa2776f385c68f3f": "Former parent",
+  "f043b62d904321fd": "Could not pop out thread",
+  "0445ef25c6ee2234": ["Pop out ", ["threadTitle"], " to top level"],
+  "10c414d7137575ec": "Pop out to top level. Wait for it to finish or stop it first.",
   "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
   "7d79f3ae32610465": [
     {

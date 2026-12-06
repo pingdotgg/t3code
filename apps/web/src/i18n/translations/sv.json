@@ -19290,6 +19290,14 @@
   "be82bbfef472ab44": "Inga inställningar hittades",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "bc3081622d754cb0": "Vänta tills den är klar eller stoppa den först",
+  "c2dfef76d41696fa": "Flytta till översta nivån",
+  "822c9bd1468ccea8": "Kunde inte flytta tråden",
+  "ea5212bf93f90549": "Flyttad",
+  "fa2776f385c68f3f": "Tidigare överordnad tråd",
+  "f043b62d904321fd": "Kunde inte flytta tråden",
+  "0445ef25c6ee2234": ["Flytta ", ["threadTitle"], " till översta nivån"],
+  "10c414d7137575ec": "Flytta till översta nivån. Vänta tills den är klar eller stoppa den först.",
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
   "7d79f3ae32610465": [
     {
