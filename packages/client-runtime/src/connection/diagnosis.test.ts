@@ -153,6 +153,26 @@ describe("presentConnectionDiagnosis", () => {
     );
     expect(missing?.headline).toBe("T3 Code on Mac mini did not receive this device's sign-in");
     expect(missing?.steps.join(" ")).toContain("Authorization header");
+    expect(missing?.steps.join(" ")).toContain("pair this device again");
+
+    const missingViaRelay = diagnose(
+      backoff(
+        mapRemoteEnvironmentError(
+          new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: "missing_credential",
+            traceId: "trace-missing-relay",
+          }),
+          "relay",
+        ),
+      ),
+      "relay",
+    );
+    expect(missingViaRelay?.headline).toBe(
+      "T3 Code on Mac mini did not receive this device's sign-in",
+    );
+    expect(missingViaRelay?.steps.join(" ")).toContain("sign out of T3 Connect and sign in again");
+    expect(missingViaRelay?.steps.join(" ")).not.toContain("pair");
 
     const proofRejected = diagnose(
       backoff(
@@ -172,6 +192,29 @@ describe("presentConnectionDiagnosis", () => {
       "T3 Code on Mac mini rejected this device's sign-in proof",
     );
     expect(proofRejected?.steps.join(" ")).not.toContain("expired or was revoked");
+    expect(proofRejected?.steps.join(" ")).toContain("pair this device again");
+
+    const proofRejectedViaRelay = diagnose(
+      backoff(
+        mapRemoteDpopEnvironmentError(
+          new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: "invalid_credential",
+            dpopFailureReason: "request_mismatch",
+            traceId: "trace-proof-relay",
+          }),
+          "relay",
+        ),
+      ),
+      "relay",
+    );
+    expect(proofRejectedViaRelay?.headline).toBe(
+      "T3 Code on Mac mini rejected this device's sign-in proof",
+    );
+    expect(proofRejectedViaRelay?.steps.join(" ")).toContain(
+      "sign out of T3 Connect and sign in again",
+    );
+    expect(proofRejectedViaRelay?.steps.join(" ")).not.toContain("pair");
 
     const forbidden = diagnose(
       backoff(
