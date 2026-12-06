@@ -199,7 +199,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
             source.kind === "device" ? readLoadedDeviceState(activeThreadRef.environmentId) : null,
         });
       }
-      useRightPanelStore.getState().setMaximized(activeThreadRef, false);
       useRightPanelStore.getState().close(activeThreadRef);
     }
   };
