@@ -3919,15 +3919,32 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             const { profileDirectory, appendSteps } =
               yield* makeSessionStepAppender("t3-agy-deferred-404-");
 
-            const steerDispatchGate = {
-              reached: yield* Deferred.make<void>(),
-              release: yield* Deferred.make<void>(),
-            };
             const opened = yield* openSessionWithRunningCommand(
               { WaitMsBeforeAsync: 10000 },
               undefined,
               { agentVersion: "1.5.11", holdsFirstPrompt: false },
-              { profileDirectory, steerDispatchGate },
+              {
+                profileDirectory,
+                onSteerPrompt: ({ send }) =>
+                  Effect.gen(function* () {
+                    if (retrySucceeds) {
+                      appendSteps([
+                        [14, Buffer.from("continue")],
+                        [15, Buffer.from("Recovered answer")],
+                      ]);
+                      yield* send({
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "Recovered answer" },
+                      });
+                    } else {
+                      appendSteps([
+                        [14, Buffer.from("continue")],
+                        [17, notFoundError],
+                      ]);
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              },
             );
             yield* opened.startTurn(1, false);
             yield* opened.throughPromptSettled;
@@ -3966,24 +3983,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               "turn.terminal",
               "deferred 404 should auto-retry instead of finalizing immediately",
             );
-            yield* Deferred.await(steerDispatchGate.reached);
-            if (retrySucceeds) {
-              appendSteps([
-                [14, Buffer.from("continue")],
-                [15, Buffer.from("Recovered answer")],
-              ]);
-              yield* opened.send({
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "Recovered answer" },
-              });
-            } else {
-              appendSteps([
-                [14, Buffer.from("continue")],
-                [17, notFoundError],
-              ]);
-            }
-            yield* Deferred.succeed(steerDispatchGate.release, undefined);
-            yield* opened.releaseSteer;
             const tailEvents = yield* opened.throughTerminal;
             return {
               prompts: opened.prompts,
@@ -4018,9 +4017,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect(
-    "fails a continuation run when a post-finalize daemon wake ends in an upstream error",
-    () =>
+  it.effect.each(["direct", "after intervening user turn", "after soft interrupt"] as const)(
+    "fails a continuation run when a post-finalize daemon wake ends in an upstream error (%s)",
+    (mode) =>
       Effect.gen(function* () {
         const { profileDirectory, appendSteps } = yield* makeSessionStepAppender(
           "t3-agy-continuation-error-",
@@ -4029,21 +4028,68 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad Gateway, Status: 502 Bad Gateway, Details: []",
         );
 
-        const { command, offers, send, startTurn, throughTerminal } =
-          yield* openSessionWithRunningCommand(
-            { IsDaemon: true, WaitMsBeforeAsync: 500 },
-            undefined,
-            undefined,
-            { profileDirectory },
-          );
+        const {
+          command,
+          offers,
+          providerThread,
+          send,
+          session,
+          startTurn,
+          throughPromptSettled,
+          throughTerminal,
+        } = yield* openSessionWithRunningCommand(
+          mode === "after soft interrupt"
+            ? { WaitMsBeforeAsync: 10000 }
+            : { IsDaemon: true, WaitMsBeforeAsync: 500 },
+          undefined,
+          undefined,
+          {
+            profileDirectory,
+            ...(mode === "after intervening user turn"
+              ? {
+                  onSteerPrompt: () =>
+                    Effect.sync(() => {
+                      appendSteps([
+                        [14, Buffer.from("user follow-up")],
+                        [15, Buffer.from("User reply ok.")],
+                      ]);
+                      return { stopReason: "end_turn" as const };
+                    }),
+                }
+              : {}),
+          },
+        );
         yield* startTurn(1, false);
-        appendSteps([
-          [14, Buffer.from("start daemon")],
-          [15, Buffer.from("Daemon running.")],
-          [8, Buffer.from("daemon")],
-        ]);
-        const firstTerminal = (yield* throughTerminal).at(-1);
-        assert.equal(firstTerminal?.type === "turn.terminal" && firstTerminal.status, "completed");
+        if (mode === "after soft interrupt") {
+          const started = yield* throughPromptSettled;
+          const turn = started.find((event) => event.type === "provider_turn.updated");
+          if (turn?.type !== "provider_turn.updated") return assert.fail("the turn must start");
+          appendSteps([
+            [14, Buffer.from("start command")],
+            [15, Buffer.from("Command running.")],
+            [8, Buffer.from("command")],
+          ]);
+          yield* session.interruptTurn({
+            providerThread,
+            providerTurnId: turn.providerTurn.id,
+          });
+          const firstTerminal = (yield* throughTerminal).at(-1);
+          assert.equal(
+            firstTerminal?.type === "turn.terminal" && firstTerminal.status,
+            "interrupted",
+          );
+        } else {
+          appendSteps([
+            [14, Buffer.from("start daemon")],
+            [15, Buffer.from("Daemon running.")],
+            [8, Buffer.from("daemon")],
+          ]);
+          const firstTerminal = (yield* throughTerminal).at(-1);
+          assert.equal(
+            firstTerminal?.type === "turn.terminal" && firstTerminal.status,
+            "completed",
+          );
+        }
 
         yield* send({
           sessionUpdate: "tool_call_update",
@@ -4058,8 +4104,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "502 Bad Gateway" },
         });
+        if (mode === "after intervening user turn") {
+          yield* startTurn(2, false);
+          const userTerminal = (yield* throughTerminal).at(-1);
+          assert.equal(userTerminal?.type === "turn.terminal" && userTerminal.status, "completed");
+        }
         yield* offers[0]!.dispatchIfCurrent!(Effect.void);
-        yield* startTurn(2, true);
+        yield* startTurn(mode === "after intervening user turn" ? 3 : 2, true);
         yield* TestClock.adjust("2 minutes");
 
         const continuedTerminal = (yield* throughTerminal).at(-1);
