@@ -39,6 +39,8 @@ const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
+const isTerminal = (state: ProviderInstallState) =>
+  state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
 
 export class ProviderInstallation extends Context.Service<
   ProviderInstallation,
@@ -160,10 +162,18 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     });
     return {
       ...managed,
-      start: antigravityInstallation.state.pipe(
-        Effect.flatMap((runtime) => (runtime.canRemove ? managed.start : vendorStart)),
+      // A running vendor install owns the work, even after its fallback made a managed runtime.
+      start: Effect.all([
+        vendorInstallation.state("antigravity"),
+        antigravityInstallation.state,
+      ]).pipe(
+        Effect.flatMap(([vendor, runtime]) =>
+          runtime.canRemove && (vendor.phase === "idle" || isTerminal(vendor))
+            ? managed.start
+            : vendorStart,
+        ),
       ),
-      // The vendor service refuses only ids it does not own (running, queued, or current).
+      // The vendor service refuses only ids it does not own (running or current).
       cancel: (operationId) =>
         vendorInstallation.cancel("antigravity", operationId).pipe(
           Effect.catchTags({

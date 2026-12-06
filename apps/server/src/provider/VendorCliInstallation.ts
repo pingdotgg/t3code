@@ -106,10 +106,11 @@ const sameEnvironment = (left: NodeJS.ProcessEnv, right: NodeJS.ProcessEnv) => {
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 };
 
-/** The script's last lines, without color codes or URL queries, short enough for a status line. */
+/** The script's last lines, without color codes, URL credentials or queries, short enough for a status line. */
 function installerOutputSummary(output: string): string {
   const lines = output
     .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?)/gu, "")
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu, "$1")
     .replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gu, "$1")
     .split(/\r?\n|\r/u)
     .map((line) => line.trim())
@@ -163,12 +164,6 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
   const serviceScope = yield* Effect.scope;
   const scriptCommand = options.scriptCommand ?? defaultScriptCommand;
   const gate = yield* Semaphore.make(1);
-  // Held by the install that runs a script, for its whole run, so at most one script runs per driver.
-  const installers = {
-    claudeAgent: yield* Semaphore.make(1),
-    codex: yield* Semaphore.make(1),
-    antigravity: yield* Semaphore.make(1),
-  } satisfies Record<VendorCliInstallDriver, Semaphore.Semaphore>;
 
   const idle = (driver: VendorCliInstallDriver): ProviderInstallState => ({
     driver: ProviderDriverKind.make(driver),
@@ -186,10 +181,11 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     codex: yield* SubscriptionRef.make(idle("codex")),
     antigravity: yield* SubscriptionRef.make(idle("antigravity")),
   } satisfies Record<VendorCliInstallDriver, SubscriptionRef.SubscriptionRef<ProviderInstallState>>;
-  // An install still running or waiting its turn, by operation id, for cancel.
-  const operations = new Map<string, { fiber: Fiber.Fiber<void>; started: ProviderInstallState }>();
-  // The newest operation per driver, which a request with the same environment joins.
-  const latest = new Map<VendorCliInstallDriver, { operationId: string; env: NodeJS.ProcessEnv }>();
+  // The one install running per driver. While it runs, its operation is the driver's state.
+  const running = new Map<
+    VendorCliInstallDriver,
+    { operationId: string; env: NodeJS.ProcessEnv; fiber: Fiber.Fiber<void> }
+  >();
   // Watches the fallback after an operation that had one, so a later change to it supersedes the result.
   const followers = new Map<VendorCliInstallDriver, Fiber.Fiber<void>>();
 
@@ -315,13 +311,19 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     const verify = input.verify ?? probeBinary(driver, input.env);
     return yield* gate.withPermit(
       Effect.gen(function* () {
-        const previous = latest.get(driver);
-        // The script installs for every environment, but each one verifies on its own PATH.
-        if (previous !== undefined && sameEnvironment(previous.env, input.env)) {
-          const current = yield* SubscriptionRef.get(state);
-          return current.operationId === previous.operationId
-            ? current
-            : (operations.get(previous.operationId)?.started ?? current);
+        const active = running.get(driver);
+        const current = yield* SubscriptionRef.get(state);
+        // A published result frees the driver; the old fiber only has bookkeeping left.
+        if (active !== undefined && !isTerminal(current)) {
+          // Each environment verifies on its own PATH, so another one cannot share this result.
+          if (!sameEnvironment(active.env, input.env)) {
+            return yield* failure(
+              driver,
+              "install",
+              `Another ${name} install is running on this computer. Try again when it finishes.`,
+            );
+          }
+          return current;
         }
         const operationId = yield* random.uuidV4();
         const update = (patch: Partial<ProviderInstallState>) =>
@@ -350,15 +352,10 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           phase: "verifying",
           message: `Checking for ${name}.`,
         };
-        const begin = Effect.gen(function* () {
-          const follower = followers.get(driver);
-          followers.delete(driver);
-          if (follower !== undefined) yield* Fiber.interrupt(follower);
-          yield* SubscriptionRef.set(state, next);
-        });
-        // A request that finds a script running waits for it, then verifies (or installs) itself.
-        const holding = yield* installers[driver].takeIfAvailable(1);
-        if (holding) yield* begin;
+        const stale = followers.get(driver);
+        followers.delete(driver);
+        if (stale !== undefined) yield* Fiber.interrupt(stale);
+        yield* SubscriptionRef.set(state, next);
 
         // Mirrors the fallback's own operation into this one, so clients follow one operation id.
         const runFallback = Effect.fnUntraced(function* (fallback: VendorCliFallback) {
@@ -379,7 +376,8 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           // Once the fallback has an operation, a cancel of this one always cancels it too.
           yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const started = yield* restore(fallback.start).pipe(
+              // Uninterruptible: the fallback forks its work before it returns the id cancel needs.
+              const started = yield* fallback.start.pipe(
                 Effect.mapError((error) => failure(driver, "install", error.detail)),
               );
               const fallbackId = started.operationId;
@@ -412,7 +410,6 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
         });
 
         const run = Effect.gen(function* () {
-          if (!holding) yield* begin;
           const existing = yield* verify.pipe(Effect.option);
           if (Option.isSome(existing)) return yield* succeed(existing.value);
           yield* update({ phase: "downloading", message: `Running the ${name} installer.` });
@@ -453,56 +450,48 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           yield* runFallback(input.fallback);
         });
 
-        const work = Effect.interruptible(run).pipe(
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit)
-              ? settle(
-                  Cause.hasInterruptsOnly(exit.cause)
-                    ? { phase: "cancelled", message: "Installation cancelled." }
-                    : {
-                        phase: "failed",
-                        message: Option.match(Cause.findErrorOption(exit.cause), {
-                          onNone: () => `Could not install ${name}.`,
-                          onSome: (error) => error.detail,
-                        }),
-                      },
-                )
-              : Effect.void,
-          ),
-          Effect.ignoreCause,
-          Effect.ensuring(
-            Effect.gen(function* () {
-              const current = yield* SubscriptionRef.get(state);
-              if (input.fallback && current.operationId === operationId) {
-                const seen = fallbackSeen ?? (yield* input.fallback.state);
-                const follower = yield* Effect.forkIn(
-                  followFallback(input.fallback, seen),
-                  serviceScope,
-                );
-                followers.set(driver, follower);
-              }
-            }),
-          ),
-        );
-        // Uninterruptible outside `work`, so the permit and the bookkeeping are always released;
-        // only waiting for the permit and `run` itself can be interrupted.
+        // Uninterruptible outside `run`, so the bookkeeping always finishes.
         const fiber = yield* Effect.forkIn(
-          Effect.gen(function* () {
-            if (!holding) yield* Effect.interruptible(installers[driver].take(1));
-            yield* work.pipe(Effect.ensuring(installers[driver].release(1)));
-          }).pipe(
+          Effect.interruptible(run).pipe(
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit)
+                ? settle(
+                    Cause.hasInterruptsOnly(exit.cause)
+                      ? { phase: "cancelled", message: "Installation cancelled." }
+                      : {
+                          phase: "failed",
+                          message: Option.match(Cause.findErrorOption(exit.cause), {
+                            onNone: () => `Could not install ${name}.`,
+                            onSome: (error) => error.detail,
+                          }),
+                        },
+                  )
+                : Effect.void,
+            ),
+            Effect.ignoreCause,
+            Effect.ensuring(
+              Effect.gen(function* () {
+                const current = yield* SubscriptionRef.get(state);
+                if (input.fallback && current.operationId === operationId) {
+                  const seen = fallbackSeen ?? (yield* input.fallback.state);
+                  const follower = yield* Effect.forkIn(
+                    followFallback(input.fallback, seen),
+                    serviceScope,
+                  );
+                  followers.set(driver, follower);
+                }
+              }),
+            ),
             Effect.ensuring(
               Effect.sync(() => {
-                operations.delete(operationId);
-                if (latest.get(driver)?.operationId === operationId) latest.delete(driver);
+                if (running.get(driver)?.operationId === operationId) running.delete(driver);
               }),
             ),
           ),
           serviceScope,
           { uninterruptible: true },
         );
-        operations.set(operationId, { fiber, started: next });
-        latest.set(driver, { operationId, env: input.env });
+        running.set(driver, { operationId, env: input.env, fiber });
         return next;
       }).pipe(Effect.uninterruptible),
     );
@@ -513,20 +502,18 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     operationId: string,
   ) {
     const state = states[driver];
-    const active = operations.get(operationId);
-    if (active === undefined && (yield* SubscriptionRef.get(state)).operationId !== operationId) {
+    // Only this driver's operations: another driver's id never cancels its install.
+    const active = running.get(driver);
+    if (active?.operationId === operationId) {
+      yield* Fiber.interrupt(active.fiber);
+    } else if ((yield* SubscriptionRef.get(state)).operationId !== operationId) {
       return yield* failure(
         driver,
         "cancel",
         "This installation is no longer current. Refresh its status before cancelling.",
       );
     }
-    if (active !== undefined) yield* Fiber.interrupt(active.fiber);
-    const current = yield* SubscriptionRef.get(state);
-    // An install still waiting its turn never reached the shared state.
-    return current.operationId === operationId || active === undefined
-      ? current
-      : { ...active.started, phase: "cancelled" as const, message: "Installation cancelled." };
+    return yield* SubscriptionRef.get(state);
   });
 
   return VendorCliInstallation.of({

@@ -34,7 +34,14 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   const service = yield* VendorCliInstallation.make({
     scriptCommand: () => ({ command: "/bin/sh", args: [scriptPath] }),
   }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-  const env = yield* withVendorCliInstallPath({ HOME: home, PATH: "/usr/bin:/bin" }).pipe(
+  // Only the tools the fixtures use, so a real CLI on this machine never answers the verify.
+  const tools = `${home}/tools`;
+  yield* fs.makeDirectory(tools);
+  for (const tool of ["cat", "chmod", "mkdir", "sleep", "touch"]) {
+    const target = (yield* fs.exists(`/bin/${tool}`)) ? `/bin/${tool}` : `/usr/bin/${tool}`;
+    yield* fs.symlink(target, `${tools}/${tool}`);
+  }
+  const env = yield* withVendorCliInstallPath({ HOME: home, PATH: tools }).pipe(
     Effect.provideService(HostProcess.HomeDirectory, home),
   );
   const finished = (driver: VendorCliInstallDriver, operationId: string | null) =>
@@ -94,10 +101,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("fails with the script's last output, without URL queries", () =>
+  it.live("fails with the script's last output, without URL credentials or queries", () =>
     Effect.gen(function* () {
       const { service, env, finished } = yield* makeHarness(
-        `echo "Downloading https://downloads.example/cli?token=hunter2"\necho "Unsupported platform" >&2\nexit 3\n`,
+        `echo "Downloading https://downloads.example/cli?token=hunter2"\necho "Proxy http://alice:hunter3@proxy.example:8080 refused"\necho "Unsupported platform" >&2\nexit 3\n`,
       );
       const started = yield* service.start({ driver: "codex", env });
       const done = yield* finished("codex", started.operationId);
@@ -106,6 +113,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
       assert.include(done.message, "https://downloads.example/cli");
       assert.include(done.message, "Unsupported platform");
       assert.notInclude(done.message, "hunter2");
+      assert.include(done.message, "Proxy http://proxy.example:8080 refused");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -230,38 +238,33 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("shares one script run but verifies each environment on its own PATH", () =>
+  it.live("joins a running install and refuses one with another environment", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      // A later run records whether it started while the first one was still running.
       const { fs, home, service, env, finished } = yield* makeHarness(
-        `if [ -e "$T3_TEST_HOME/ran" ]; then [ -e "$T3_TEST_HOME/done" ] || touch "$T3_TEST_HOME/overlap"; exit 0; fi\ntouch "$T3_TEST_HOME/ran"\necho ready > "$T3_TEST_HOME/ready"\nread _ < "$T3_TEST_HOME/gate"\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\ntouch "$T3_TEST_HOME/done"\n`,
+        `[ -e "$T3_TEST_HOME/ran" ] && exit 0\ntouch "$T3_TEST_HOME/ran"\necho ready > "$T3_TEST_HOME/ready"\nread _ < "$T3_TEST_HOME/gate"\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\n`,
       );
       yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${home}/gate`, `${home}/ready`]));
       const first = yield* service.start({ driver: "claudeAgent", env });
       yield* fs.readFileString(`${home}/ready`);
       const joined = yield* service.start({ driver: "claudeAgent", env });
       assert.strictEqual(joined.operationId, first.operationId);
-      // Cancelling a request that waits its turn must not let the next one skip the running script.
-      const waiting = yield* service.start({
-        driver: "claudeAgent",
-        env: { ...env, WAITING: "1" },
-      });
-      const cancelled = yield* service.cancel("claudeAgent", waiting.operationId!);
-      assert.strictEqual(cancelled.phase, "cancelled");
       // Without the vendor folder on PATH, the CLI the script installs stays out of reach.
-      const other = yield* service.start({
-        driver: "claudeAgent",
-        env: { HOME: home, PATH: `${home}/empty` },
-      });
-      assert.notStrictEqual(other.operationId, first.operationId);
+      const other = { HOME: home, PATH: `${home}/empty` };
+      const refused = yield* Effect.flip(service.start({ driver: "claudeAgent", env: other }));
+      assert.strictEqual(
+        refused.message,
+        "Another Claude Code install is running on this computer. Try again when it finishes.",
+      );
+      yield* Effect.flip(service.cancel("codex", first.operationId!));
       const firstDone = yield* finished("claudeAgent", first.operationId).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
       yield* fs.writeFileString(`${home}/gate`, "go\n");
       assert.strictEqual((yield* Fiber.join(firstDone)).phase, "succeeded");
-      assert.strictEqual((yield* finished("claudeAgent", other.operationId)).phase, "failed");
-      assert.isFalse(yield* fs.exists(`${home}/overlap`));
+      // Afterwards it verifies on its own PATH; the first install's success never covers it.
+      const later = yield* service.start({ driver: "claudeAgent", env: other });
+      assert.strictEqual((yield* finished("claudeAgent", later.operationId)).phase, "failed");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
