@@ -810,11 +810,14 @@ export function Composer(props: {
         return;
       }
       settle(null);
-      navigation.push("Thread", {
-        ...started.ref,
-        title: m(msg("Side chat")),
-        subtitle: "",
-      });
+      // The user may have opened another chat while it started; it stays in the side chats row.
+      if (navigation.isFocused()) {
+        navigation.push("Thread", {
+          ...started.ref,
+          title: m(msg("Side chat")),
+          subtitle: "",
+        });
+      }
       return;
     }
     if (props.onSend) {
