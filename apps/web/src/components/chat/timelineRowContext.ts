@@ -71,6 +71,11 @@ export interface TimelineRowSharedState {
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
+  /**
+   * The command that approves a proposed plan, for a provider whose agent runs the plan itself
+   * once it is approved. Unset, a plan card offers no approval.
+   */
+  planApprovalCommand: string | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
   onRunShellCommand: ((command: string) => void) | undefined;
   findActive: boolean;

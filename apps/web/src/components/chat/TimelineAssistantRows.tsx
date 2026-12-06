@@ -357,10 +357,19 @@ export function ProposedPlanTimelineRow({
   row: Extract<TimelineRow, { kind: "proposed-plan" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const { onSendAppMessage, planApprovalCommand } = ctx;
+  // Only a plan still waiting can be approved; a replaced or finished one is history.
+  const approve =
+    row.proposedPlan.status === "active" &&
+    onSendAppMessage !== undefined &&
+    planApprovalCommand !== undefined
+      ? () => onSendAppMessage(planApprovalCommand)
+      : undefined;
 
   return (
     <div className="min-w-0 px-1 py-0.5">
       <ProposedPlanCard
+        onApprove={approve}
         planMarkdown={row.proposedPlan.planMarkdown}
         environmentId={ctx.activeThreadEnvironmentId}
         threadRef={ctx.threadRef ?? undefined}
