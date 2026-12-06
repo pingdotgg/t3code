@@ -187,6 +187,7 @@ function holdGatedReplayLines(
 }
 
 export function makeAcpReplayRuntime(input: {
+  readonly verifyReadAccessOnPromptDenial?: boolean;
   readonly transcript: AcpReplayTranscript;
   readonly statusPath: string;
   readonly scriptPath: string;
@@ -222,6 +223,7 @@ export function makeAcpReplayRuntime(input: {
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
+          verifyReadAccessOnPromptDenial: input.verifyReadAccessOnPromptDenial ?? false,
           spawn: {
             command: process.execPath,
             args: acpReplayAgentArgs(input.scriptPath),

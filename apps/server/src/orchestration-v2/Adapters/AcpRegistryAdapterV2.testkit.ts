@@ -62,6 +62,7 @@ function layerAcpRegistryProviderAdapterRegistryReplay(
         environment: {},
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: makeAcpReplayRuntime({
+          verifyReadAccessOnPromptDenial: true,
           transcript,
           statusPath,
           scriptPath,

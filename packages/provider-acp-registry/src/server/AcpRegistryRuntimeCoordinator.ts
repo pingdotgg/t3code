@@ -12,7 +12,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
-import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -60,20 +59,6 @@ interface PendingUrlAuthAction {
 export class AcpRegistryRuntimeCoordinator extends Context.Service<
   AcpRegistryRuntimeCoordinator,
   {
-    readonly publishSessionAccessChange: (
-      instanceId: ProviderInstanceId,
-      nativeId: string,
-      isSessionAccessDenied: (nativeId: string) => boolean,
-    ) => Effect.Effect<void>;
-    readonly sessionAccessChanges: Effect.Effect<
-      Stream.Stream<{
-        readonly instanceId: ProviderInstanceId;
-        readonly nativeId: string;
-        readonly isSessionAccessDenied: (nativeId: string) => boolean;
-      }>,
-      never,
-      Scope.Scope
-    >;
     readonly withForegroundStartup: <A, E, R>(
       agentId: string,
       effect: Effect.Effect<A, E, R>,
@@ -139,11 +124,6 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
 
 const make = Effect.gen(function* () {
   const foregroundStarts = yield* PubSub.unbounded<string>();
-  const sessionAccessChanges = yield* PubSub.unbounded<{
-    readonly instanceId: ProviderInstanceId;
-    readonly nativeId: string;
-    readonly isSessionAccessDenied: (nativeId: string) => boolean;
-  }>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
   const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
   const availableCommandsByInstance = yield* Ref.make(
@@ -420,16 +400,6 @@ const make = Effect.gen(function* () {
     );
 
   return AcpRegistryRuntimeCoordinator.of({
-    publishSessionAccessChange: Effect.fn(
-      "AcpRegistryRuntimeCoordinator.publishSessionAccessChange",
-    )((instanceId, nativeId, isSessionAccessDenied) =>
-      PubSub.publish(sessionAccessChanges, { instanceId, nativeId, isSessionAccessDenied }).pipe(
-        Effect.asVoid,
-      ),
-    ),
-    sessionAccessChanges: PubSub.subscribe(sessionAccessChanges).pipe(
-      Effect.map((subscription) => Stream.fromSubscription(subscription)),
-    ),
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,

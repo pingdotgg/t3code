@@ -1,4 +1,7 @@
-import { ExplicitProviderRefresh } from "@t3tools/provider-core/server/managedProvider";
+import {
+  ExplicitProviderRefresh,
+  type ProviderRefreshIntent,
+} from "@t3tools/provider-core/server/managedProvider";
 import {
   defaultInstanceIdForDriver,
   isProviderWorkspaceSnapshotCurrent,
@@ -830,7 +833,7 @@ export const layer = Layer.effect(
       Option.Option<{
         readonly completion: RefreshAllCompletion;
         readonly generation: number;
-        readonly explicit: boolean;
+        readonly explicit: ProviderRefreshIntent;
       }>
     >(Option.none());
 
@@ -855,7 +858,7 @@ export const layer = Layer.effect(
             Option.Option<{
               readonly completion: RefreshAllCompletion;
               readonly generation: number;
-              readonly explicit: boolean;
+              readonly explicit: ProviderRefreshIntent;
             }>,
           ] => {
             if (Option.isSome(inFlight)) {
@@ -863,7 +866,7 @@ export const layer = Layer.effect(
                 {
                   kind:
                     inFlight.value.generation >= targetGeneration &&
-                    (!explicit || inFlight.value.explicit)
+                    (!explicit || inFlight.value.explicit === explicit)
                       ? "join"
                       : "wait-stale",
                   completion: inFlight.value.completion,
@@ -1587,7 +1590,7 @@ export const layer = Layer.effect(
         ),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
         reloadSecretsAndRefresh(instanceId).pipe(
-          Effect.provideService(ExplicitProviderRefresh, true),
+          Effect.provideService(ExplicitProviderRefresh, "credentials"),
           Effect.catchCause(recoverRefreshFailure),
         ),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(

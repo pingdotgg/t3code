@@ -11,7 +11,8 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import * as AcpCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import { ProviderSessionAccessChanges } from "@t3tools/provider-core/server/ProviderHost";
+import * as PubSub from "effect/PubSub";
 import * as DateTime from "effect/DateTime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -169,10 +170,10 @@ const currentDenial = (
 
 export const layerSessionAccessChanges = Layer.effectDiscard(
   Effect.gen(function* () {
-    const coordinator = yield* AcpCoordinator.AcpRegistryRuntimeCoordinator;
+    const changes = yield* PubSub.subscribe(yield* ProviderSessionAccessChanges);
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
-    yield* (yield* coordinator.sessionAccessChanges).pipe(
+    yield* Stream.fromSubscription(changes).pipe(
       Stream.runForEach(({ instanceId, nativeId, isSessionAccessDenied }) =>
         record(
           instanceId,

@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderReplayTranscript,
@@ -28,6 +29,78 @@ import { layerProviderReplay } from "./ProviderReplayHarness.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
 
 describe("ACP registry replay fixtures", () => {
+  it.effect(
+    "keeps a read-only Workbench import connected without replaying history on prompt refusal",
+    () =>
+      Effect.gen(function* () {
+        const name = "workbench_read_only";
+        const driver = ProviderDriverKind.make("acpRegistry");
+        const recorded = yield* readReplayFixtureTranscript(
+          new URL("./fixtures/workbench_read_only/registry_transcript.ndjson", import.meta.url),
+        );
+        const materialized = yield* materializeFixtureInput({
+          scenario: name,
+          driver,
+          modelSelection: { instanceId: ProviderInstanceId.make("acpRegistry"), model: "default" },
+          fixtureInput: { steps: [{ type: "message", text: "Read-only reply" }] },
+        });
+        const scenario = {
+          ...materialized,
+          name,
+          transcript: yield* AcpRegistryOrchestratorReplayHarness.decodeTranscript(recorded),
+          runtimePolicyOverride: { cwd: yield* checkpointWorkspace(name) },
+        };
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+          for (const command of materialized.commands)
+            yield* orchestrator.dispatch(
+              command.type === "thread.create"
+                ? {
+                    ...command,
+                    importedNativeThread: {
+                      ref: {
+                        driver,
+                        nativeId: "10000000-0000-4000-8000-000000000007",
+                        strength: "strong",
+                      },
+                    },
+                  }
+                : command,
+            );
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "failed",
+            ),
+            Stream.runHead,
+          );
+          const id = materialized.projectionThreadIds[0]!;
+          const projection = yield* orchestrator.getThreadProjection(id);
+          assert.deepEqual(
+            projection.runs.map((run) => run.status),
+            ["failed"],
+          );
+          assert.equal(
+            (yield* orchestrator.getThreadShell(id))?.lastErrorCode,
+            PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+          );
+          assert.deepEqual(
+            projection.messages.map((message) => message.text),
+            ["Read-only reply"],
+          );
+        }).pipe(
+          Effect.provide(
+            layerProviderReplay(scenario, AcpRegistryOrchestratorReplayHarness, {
+              runEffectWorker: false,
+            }),
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        provideDeterministicTestRuntime,
+        Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer)),
+      ),
+  );
   it.effect.each([{ name: "open", firstTurn: false, code: -32602 }])(
     "preserves the ACP model-write $name failure through orchestration",
     (testCase) =>

@@ -29,11 +29,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as PubSub from "effect/PubSub";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   ExplicitProviderRefresh,
+  type ProviderRefreshIntent,
   makeManagedServerProvider,
 } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -642,6 +644,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     config,
   }) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
+    const accessChanges = yield* Effect.serviceOption(ProviderHost.ProviderSessionAccessChanges);
     const runtimeCoordinator = yield* Effect.serviceOption(
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     );
@@ -862,7 +865,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       base: ServerProvider,
-      explicitRefresh: boolean,
+      explicitRefresh: ProviderRefreshIntent,
       publishProbed: (
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
@@ -879,17 +882,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         );
         if (
           (confirmedAuthentication.isSessionAccessDenied(session.nativeId) || readable) &&
-          Option.isSome(runtimeCoordinator)
+          Option.isSome(accessChanges)
         ) {
-          yield* runtimeCoordinator.value.publishSessionAccessChange(
+          yield* PubSub.publish(accessChanges.value, {
             instanceId,
-            session.nativeId,
-            confirmedAuthentication.isSessionAccessDenied,
-          );
+            nativeId: session.nativeId,
+            isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
+          });
         }
       }
+      const recoveredSessionId = yield* confirmedAuthentication.recoveredSession;
       if (
         !explicitRefresh ||
+        (explicitRefresh === "credentials" && !viewed.length && !recoveredSessionId) ||
         (!viewed.length && (yield* confirmedAuthentication.usePassiveStatusCheck))
       ) {
         const initialized = yield* makeAcpRegistryManagementRuntime({
@@ -929,8 +934,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         };
       }
       const modelsFromSelectRef = yield* Ref.make(false);
-      const existingSessionId =
-        viewed[0]?.nativeId ?? (yield* confirmedAuthentication.recoveredSession);
+      const existingSessionId = viewed[0]?.nativeId ?? recoveredSessionId;
       const cwd =
         viewed[0]?.cwd ??
         (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
@@ -974,13 +978,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       if (
                         (readable ||
                           confirmedAuthentication.isSessionAccessDenied(existingSessionId)) &&
-                        Option.isSome(runtimeCoordinator)
+                        Option.isSome(accessChanges)
                       )
-                        yield* runtimeCoordinator.value.publishSessionAccessChange(
+                        yield* PubSub.publish(accessChanges.value, {
                           instanceId,
-                          existingSessionId,
-                          confirmedAuthentication.isSessionAccessDenied,
-                        );
+                          nativeId: existingSessionId,
+                          isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
+                        });
                     } else if (
                       error._tag === "AcpRequestError" &&
                       error.code === -32002 &&
@@ -1027,7 +1031,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     }));
     const enrichProviderCached = Effect.fn("AcpRegistryDriver.enrichProviderCached")(function* (
       baseSnapshot: ServerProvider,
-      explicitRefresh: boolean,
+      explicitRefresh: ProviderRefreshIntent,
       publish: (enriched: {
         readonly provider: ServerProvider;
         readonly generation: number;
@@ -1372,7 +1376,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
             Effect.andThen(
-              snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, authenticated)),
+              snapshot.refresh.pipe(
+                Effect.provideService(
+                  ExplicitProviderRefresh,
+                  authenticated ? "credentials" : false,
+                ),
+              ),
             ),
             Effect.asVoid,
           ),

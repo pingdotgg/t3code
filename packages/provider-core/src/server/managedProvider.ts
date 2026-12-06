@@ -75,7 +75,8 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
   defaultValue: () => false,
 });
-export const ExplicitProviderRefresh = Context.Reference<boolean>(
+export type ProviderRefreshIntent = boolean | "credentials";
+export const ExplicitProviderRefresh = Context.Reference<ProviderRefreshIntent>(
   "t3/provider/ExplicitProviderRefresh",
   { defaultValue: () => false },
 );
@@ -112,7 +113,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly recoverUsageOnInterval?: boolean;
   readonly invalidateUsageCache?: Effect.Effect<void>;
   readonly enrichSnapshot?: (input: {
-    readonly explicitRefresh: boolean;
+    readonly explicitRefresh: ProviderRefreshIntent;
     readonly settings: Settings;
     readonly snapshot: ServerProvider;
     readonly getSnapshot: Effect.Effect<ServerProvider>;
@@ -211,7 +212,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     settings: Settings,
     snapshot: ServerProvider,
     generation: number,
-    explicitRefresh = false,
+    explicitRefresh: ProviderRefreshIntent = false,
   ) {
     const barrier =
       input.enrichSnapshot && snapshot.enabled
@@ -286,7 +287,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     nextSettings: Settings,
     options?: {
       readonly forceRefresh?: boolean;
-      readonly explicitRefresh?: boolean;
+      readonly explicitRefresh?: ProviderRefreshIntent;
       readonly deferFailure?: boolean;
       readonly deferPublish?: boolean;
     },
@@ -429,7 +430,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     options?: {
       readonly forceRefresh?: boolean;
       readonly deferPublish?: boolean;
-      readonly explicitRefresh?: boolean;
+      readonly explicitRefresh?: ProviderRefreshIntent;
     },
   ) => refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 

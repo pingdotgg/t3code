@@ -556,7 +556,7 @@ export class AcpRegistryCatalog extends Context.Service<
 const layer = (options: AcpRegistryCatalogOptions) =>
   Layer.effect(AcpRegistryCatalog, makeAcpRegistryCatalog(options));
 
-export const layerFromHost = Layer.merge(
+export const layerFromHost = Layer.mergeAll(
   Layer.unwrap(
     Effect.gen(function* () {
       const { paths } = yield* ProviderHost.ProviderHost;
@@ -570,6 +570,7 @@ export const layerFromHost = Layer.merge(
     }),
   ),
   AcpRegistryRuntimeCoordinator.layer,
+  ProviderHost.ProviderSessionAccessChanges.layer,
 );
 
 export interface AcpRegistryCatalogOptions {
