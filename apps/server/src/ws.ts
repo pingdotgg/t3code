@@ -138,6 +138,7 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ContextAgentBoard from "./contextAgent/ContextAgentBoard.ts";
+import * as ContextAgentGoalWatch from "./contextAgent/ContextAgentGoalWatch.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
@@ -1517,6 +1518,7 @@ export const layerWsRpc = (
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const contextAgentBoard = yield* ContextAgentBoard.ContextAgentBoard;
+      const contextAgentGoalWatch = yield* ContextAgentGoalWatch.ContextAgentGoalWatch;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -2464,6 +2466,7 @@ export const layerWsRpc = (
           contextAgentBoard.subscribeAgent(input),
         [CONTEXT_AGENT_WS_METHODS.command]: (input) => contextAgentBoard.command(input),
         [CONTEXT_AGENT_WS_METHODS.readCard]: (input) => contextAgentBoard.readCard(input),
+        [CONTEXT_AGENT_WS_METHODS.subscribeAttention]: (_input) => contextAgentGoalWatch.attention,
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

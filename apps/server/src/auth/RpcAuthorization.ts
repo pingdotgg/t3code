@@ -71,6 +71,7 @@ export const RPC_REQUIRED_SCOPES = {
   [CONTEXT_AGENT_WS_METHODS.subscribeBoard]: AuthOrchestrationReadScope,
   [CONTEXT_AGENT_WS_METHODS.subscribeCardAgent]: AuthOrchestrationReadScope,
   [CONTEXT_AGENT_WS_METHODS.readCard]: AuthOrchestrationReadScope,
+  [CONTEXT_AGENT_WS_METHODS.subscribeAttention]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
