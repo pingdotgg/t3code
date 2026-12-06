@@ -7358,6 +7358,176 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "tracks per-run notifyUser across run completion, next runs, and early provider wakes without unblocking settle",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("runtime-layer-notify-user");
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Notify user while background work runs",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: `/tmp/${threadId}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:run-1`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:run-1`),
+          text: "Watch downloads and tell me when I need to sign in.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const first = yield* orchestrator.getThreadProjection(threadId);
+        const run1 = first.runs[0];
+        const providerThread = first.providerThreads[0];
+        if (run1 === undefined || providerThread === undefined) {
+          return yield* Effect.die(new Error("Run or provider thread missing."));
+        }
+
+        yield* orchestrator.dispatch({
+          type: "run.notify-user.set",
+          commandId: CommandId.make(`${threadId}:notify-on`),
+          threadId,
+          notifyUser: true,
+        });
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:roster`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...providerThread,
+                updatedAt: now,
+                pendingBackgroundTasks: [{ taskId: "watcher", kind: "command", awaited: true }],
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:run-1-completed`),
+              type: "run.updated",
+              threadId,
+              runId: run1.id,
+              occurredAt: now,
+              payload: { ...run1, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+
+        const afterRun1 = yield* orchestrator.getThreadShell(threadId);
+        assert.strictEqual(afterRun1?.latestRunNotifyUser, true);
+        // Settle still refuses while the awaited watcher is live.
+        const settleError = yield* orchestrator
+          .dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(`${threadId}:settle`),
+            threadId,
+          })
+          .pipe(Effect.flip);
+        assert.equal(settleError._tag, "OrchestratorDispatchError");
+
+        // A subsequent user turn starts clean (notifyUser defaults back to false).
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:run-2`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:run-2`),
+          text: "Downloading now.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run2 = (yield* orchestrator.getThreadProjection(threadId)).runs[1];
+        if (run2 === undefined) return yield* Effect.die(new Error("Second run missing."));
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:run-2-completed`),
+              type: "run.updated",
+              threadId,
+              runId: run2.id,
+              occurredAt: now,
+              payload: { ...run2, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        assert.strictEqual(
+          (yield* orchestrator.getThreadShell(threadId))?.latestRunNotifyUser,
+          undefined,
+        );
+
+        // An early-wake notify call before T3 creates the wake run attaches to the wake run,
+        // and an intervening user run must neither inherit nor consume it.
+        yield* orchestrator.dispatch({
+          type: "run.notify-user.set",
+          commandId: CommandId.make(`${threadId}:early-wake-notify`),
+          threadId,
+          notifyUser: true,
+        });
+        assert.strictEqual(
+          (yield* orchestrator.getThreadShell(threadId))?.latestRunNotifyUser,
+          undefined,
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`${threadId}:skip-used-thread`),
+          threadId,
+          onlyIfUnused: true,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:run-3-user`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:run-3-user`),
+          text: "Any updates?",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run3User = (yield* orchestrator.getThreadProjection(threadId)).runs[2];
+        if (run3User === undefined) return yield* Effect.die(new Error("Third run missing."));
+        assert.strictEqual(
+          (yield* orchestrator.getThreadShell(threadId))?.latestRunNotifyUser,
+          undefined,
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "provider",
+          commandId: CommandId.make(`${threadId}:run-4-wake`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:run-4-wake`),
+          text: "Watcher triggered.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const queuedWake = (yield* orchestrator.getThreadProjection(threadId)).runs[3];
+        assert.strictEqual(queuedWake?.status, "queued");
+        assert.strictEqual(queuedWake?.notifyUser, true);
+      }),
+  );
+
   it.effect("settles past held automatic messages but preserves a held user queue", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

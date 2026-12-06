@@ -13527,5 +13527,81 @@
   "83eb023509d8d7e6": "Vídeos com mais de 50 MB não podem ser compartilhados diretamente. Salve em Fotos ou compartilhe um link temporário (os destinatários precisam conseguir acessar este servidor).",
   "9c628cb3fde9da73": "Vídeos com mais de 50 MB não podem ser compartilhados diretamente. Salve no dispositivo ou compartilhe um link temporário (os destinatários precisam conseguir acessar este servidor).",
   "c8e72948aaef7156": "Salvo",
-  "d7607321ec3bd1a8": "Salvar"
+  "d7607321ec3bd1a8": "Salvar",
+  "8b9188d0410071da": "Notificação do usuário removida",
+  "58cad1fc3bc524d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou remover a notificação do usuário ", ["count"], " vez"],
+        "other": ["Tentou remover a notificação do usuário ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou notificar o usuário ", ["count"], " vez"],
+        "other": ["Tentou notificar o usuário ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "6a63259c90bf3e3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou atualizar a notificação do usuário ", ["count"], " vez"],
+        "other": ["Tentou atualizar a notificação do usuário ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "af920e1b6e30bf63": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removeu a notificação do usuário ", ["count"], " vez"],
+        "other": ["Removeu a notificação do usuário ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notificou o usuário ", ["count"], " vez"],
+        "other": ["Notificou o usuário ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "119717ec7032587a": [
+    [
+      "notified",
+      "plural",
+      {
+        "one": ["Notificou o usuário ", ["notified"], " vez, removeu ", ["cleared"]],
+        "other": ["Notificou o usuário ", ["notified"], " vezes, removeu ", ["cleared"]]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notificou o usuário",
+        "declined": "Recusou-se a notificar o usuário",
+        "failed": "Falha ao notificar o usuário",
+        "inProgress": "Notificando o usuário",
+        "other": "Notificando o usuário",
+        "stopped": "Parou de notificar o usuário"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notificar o usuário"
 }

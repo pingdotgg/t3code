@@ -67,11 +67,12 @@ const handlers = {
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
       const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_background_wait");
-      return yield* threads
+      const result = yield* threads
         .awaitBackgroundTasks({
           threadId: caller.thread.threadId,
           taskIds: input.taskIds,
           awaited: input.waiting ?? true,
+          ...(input.notifyUser === undefined ? {} : { notifyUser: input.notifyUser }),
         })
         .pipe(
           Effect.mapError(
@@ -83,6 +84,33 @@ const handlers = {
                     : cause.reason === "unsupported"
                       ? "invalid_request"
                       : "orchestration_error",
+                message: cause.message,
+              }),
+          ),
+        );
+      if (input.waiting === false || result.unmatched.length > 0) return result;
+      return {
+        ...result,
+        next: result.notifyUser
+          ? "Give the user any required steps in your final reply now. They will be notified. Do not poll. Completion wakes you."
+          : "If the user must act or see this reply now, call `notify_user` first. End your turn now. Do not poll or repeat the wait. Completion wakes you.",
+      };
+    }),
+  ),
+  notify_user: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { scope, threads } = yield* readCaller();
+      const caller = yield* McpInvocationContext.requireThreadScope(scope, "notify_user");
+      return yield* threads
+        .setRunNotifyUser({
+          threadId: caller.thread.threadId,
+          notifyUser: input.notify ?? true,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
                 message: cause.message,
               }),
           ),

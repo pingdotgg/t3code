@@ -371,6 +371,22 @@ Errored samples are left out.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
 
+## Background wait cases
+
+Run the background wait cases from `evals/`.
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/background-wait.ndjson --model claude-opus-5-5 --samples 3 --out runs/background-wait
+```
+
+These cases use fictional data to replay situations from real threads. A shell simulator supplies command output. T3 runs the `t3_background_wait` and `notify_user` handlers against a simulated provider session. A follow-up keeps the earlier wait, resets the notification and includes the same reminder as a real turn.
+
+Check both the reply and the work that remains. A sign-in request, an urgent alert or a requested interim result should reach the user while the task stays active. A routine update should leave the thread in Working. A detached dev server should never hold it there.
+
+- `expect.backgroundHold` checks whether the thread stays in Working when the turn ends. A run that reaches the step limit fails this check.
+- `expect.awaitedBackgroundTasks` checks which tasks the agent kept. Dropping a watcher can also make a thread leave Working.
+- `expect.finalTextMust` checks that the final reply includes the information the user needs, such as the approval code.
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

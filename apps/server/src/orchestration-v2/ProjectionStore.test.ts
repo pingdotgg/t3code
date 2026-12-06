@@ -7026,12 +7026,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const lookups = statements.filter((statement) =>
           statement.includes("FROM orchestration_v2_projection_turn_items"),
         );
-        assert.lengthOf(lookups, 1);
+        assert.lengthOf(lookups, 2);
+        const [items, holds] = lookups;
+        const holdPlan = yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${holds}`,
+          [readThreadId, " ", readThreadId],
+        );
+        assert.isTrue(
+          holdPlan.some(({ detail }) =>
+            detail.includes("orchestration_v2_projection_turn_items_active_run_idx (thread_id=?)"),
+          ),
+        );
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
-          `EXPLAIN QUERY PLAN ${lookups[0]}`,
+          `EXPLAIN QUERY PLAN ${items}`,
           [readThreadId, readRunId],
         )).map((row) => row.detail);
-        return { ids: context.turnItems.map((item) => item.id), plan };
+        return {
+          ids: context.turnItems.map((item) => item.id),
+          plan,
+          hasPendingSubagent: context.hasPendingSubagent,
+        };
       });
 
       const lookupPlans: Array<ReadonlyArray<string>> = [];
@@ -7059,6 +7073,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         "item:turn-start-items:other-thread:b",
       ]);
       assert.deepEqual((yield* readItems(otherThreadId, siblingRunId)).ids, []);
+
+      // An active delegate from another run should only add a flag, never its transcript.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET status = 'running', type = 'subagent'
+        WHERE turn_item_id = 'item:turn-start-items:sibling:1'`;
+      const held = yield* readItems(threadId, selectedRunId);
+      assert.isTrue(held.hasPendingSubagent);
+      assert.deepEqual(held.ids, selectedIds);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'rolled_back'
+        WHERE run_id = ${siblingRunId}`;
+      assert.isFalse((yield* readItems(threadId, selectedRunId)).hasPendingSubagent);
 
       for (const plan of lookupPlans) {
         const lookup = plan.filter((detail) =>
@@ -7715,6 +7739,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         occurredAt: now,
         payload: { runId, output },
       });
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-delegated-completion:notify-user"),
+        type: "run.notify-user-updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerInstanceId,
+        occurredAt: now,
+        payload: { runId, notifyUser: true },
+      });
 
       // Lifecycle writers hold the run as it was when the turn started.
       const { delegatedCompletion: _delegatedCompletion, ...staleRun } = run;
@@ -7731,6 +7765,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ...staleRun,
           // An earlier submission, read before the latest one landed.
           output: { value: { verdict: "fix-first" }, submittedAt: "2026-11-10T00:00:00.000Z" },
+          notifyUser: false,
           status: "interrupted",
           completedAt: later,
         },
@@ -7755,6 +7790,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const projection = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(projection.runs[0]?.delegatedCompletion, run.delegatedCompletion);
       assert.deepEqual(projection.runs[0]?.output, output);
+      assert.strictEqual(projection.runs[0]?.notifyUser, true);
+      assert.strictEqual(
+        (yield* projectionStore.getThreadShell(threadId))?.latestRunNotifyUser,
+        true,
+      );
+      assert.strictEqual(
+        ProjectionStore.threadShellFromProjection(projection).latestRunNotifyUser,
+        true,
+      );
       assert.deepEqual(projection.subagents[0]?.completionDelivery, task.completionDelivery);
       assert.deepEqual(
         (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {

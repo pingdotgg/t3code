@@ -13397,5 +13397,81 @@
   "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "9c628cb3fde9da73": "Videor över 50 MB kan inte delas direkt. Spara den på enheten i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "c8e72948aaef7156": "Sparad",
-  "d7607321ec3bd1a8": "Spara"
+  "d7607321ec3bd1a8": "Spara",
+  "8b9188d0410071da": "Rensade användaravisering",
+  "58cad1fc3bc524d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte rensa användaravisering ", ["count"], " gång"],
+        "other": ["Försökte rensa användaravisering ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte meddela användaren ", ["count"], " gång"],
+        "other": ["Försökte meddela användaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "6a63259c90bf3e3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera användaravisering ", ["count"], " gång"],
+        "other": ["Försökte uppdatera användaravisering ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "af920e1b6e30bf63": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Rensade användaravisering ", ["count"], " gång"],
+        "other": ["Rensade användaravisering ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Meddelade användaren ", ["count"], " gång"],
+        "other": ["Meddelade användaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "119717ec7032587a": [
+    [
+      "notified",
+      "plural",
+      {
+        "one": ["Meddelade användaren ", ["notified"], " gång, rensade ", ["cleared"]],
+        "other": ["Meddelade användaren ", ["notified"], " gånger, rensade ", ["cleared"]]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Meddelade användaren",
+        "declined": "Avböjde att meddela användaren",
+        "failed": "Kunde inte meddela användaren",
+        "inProgress": "Meddelar användaren",
+        "other": "Meddelar användaren",
+        "stopped": "Slutade meddela användaren"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Meddela användaren"
 }

@@ -5,6 +5,7 @@ import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
   nextBackgroundThreadAnnouncement,
+  resolveBackgroundThreadRunStatus,
 } from "./backgroundThreadAnnouncement";
 
 const firstRun = RunId.make("run-1");
@@ -98,5 +99,52 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("resolveBackgroundThreadRunStatus", () => {
+  it("announces Done when latestRunNotifyUser overrides awaited background work or a monitor wake", () => {
+    expect(
+      resolveBackgroundThreadRunStatus({
+        latestRun: { status: "completed" },
+        pendingBackgroundTasks: [
+          { taskId: "cmd-1", kind: "command", awaited: true },
+          { taskId: "sub-1", kind: "subagent" },
+        ],
+        source: {
+          pendingBackgroundTasks: [
+            { taskId: "cmd-1", kind: "command", awaited: true },
+            { taskId: "sub-1", kind: "subagent" },
+          ],
+          latestRunBackgroundWake: false,
+          latestRunNotifyUser: true,
+          latestRunStopRequested: false,
+        },
+      }),
+    ).toBe("completed");
+    expect(
+      resolveBackgroundThreadRunStatus({
+        latestRun: { status: "completed" },
+        pendingBackgroundTasks: [{ taskId: "mon-1", kind: "monitor" }],
+        source: {
+          pendingBackgroundTasks: [{ taskId: "mon-1", kind: "monitor" }],
+          latestRunBackgroundWake: true,
+          latestRunNotifyUser: true,
+          latestRunStopRequested: false,
+        },
+      }),
+    ).toBe("completed");
+    expect(
+      resolveBackgroundThreadRunStatus({
+        latestRun: { status: "completed" },
+        pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command", awaited: true }],
+        source: {
+          pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command", awaited: true }],
+          latestRunBackgroundWake: false,
+          latestRunNotifyUser: false,
+          latestRunStopRequested: false,
+        },
+      }),
+    ).toBeNull();
   });
 });

@@ -69,6 +69,12 @@ import {
   historicalMessage,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { BACKGROUND_HOLD_NOTE } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  backgroundWorkHoldsCompletion,
+  pullRequestWatchTasks,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
@@ -2310,20 +2316,27 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const isNativeResume = manualResume && unsentResumeMessage === undefined;
+      const holdsThread =
+        projection.hasPendingSubagent ||
+        backgroundWorkHoldsCompletion(
+          pullRequestWatchTasks(threadPullRequestsOf(projection.thread)),
+        );
+      const needsWaitReminder = (target: OrchestrationV2ProviderThread) =>
+        !slashCommand &&
+        !isNativeResume &&
+        projection.thread.lineage.relationshipToParent !== "subagent" &&
+        (holdsThread || backgroundWorkHoldsCompletion(target.pendingBackgroundTasks ?? []));
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        needsWaitReminder(loadedProviderThread);
       // Pending context turns the resume into a prompted turn, which needs no native resume.
-      if (
-        manualResume &&
-        unsentResumeMessage === undefined &&
-        session.resumeTurn === undefined &&
-        !carriesPendingContext
-      ) {
+      if (isNativeResume && session.resumeTurn === undefined && !carriesPendingContext) {
         yield* settleStartFailure({
           signal: "resume-unsupported",
           title: "Native resume is unavailable",
@@ -2550,7 +2563,11 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const backgroundHoldNote =
+            !compact && !turnInput.resume && needsWaitReminder(targetThread)
+              ? BACKGROUND_HOLD_NOTE
+              : "";
+          const context = [delivery.context, sideChatContext, restartNote, backgroundHoldNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

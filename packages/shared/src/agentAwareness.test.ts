@@ -25,6 +25,7 @@ describe("projectThreadAwarenessV2", () => {
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
         | "latestRunBackgroundWake"
+        | "latestRunNotifyUser"
         | "latestRunStopRequested"
         | "status"
         | "pendingBackgroundTasks"
@@ -69,6 +70,18 @@ describe("projectThreadAwarenessV2", () => {
         }),
       })?.phase,
     ).toBe(phase);
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          latestRunBackgroundWake,
+          latestRunNotifyUser: true,
+          pendingBackgroundTasks: [{ taskId: "awaited", kind: "command", awaited: true }, ...tasks],
+        }),
+      })?.phase,
+    ).toBe("completed");
   });
 
   it.each([
@@ -158,6 +171,32 @@ describe("projectThreadAwarenessV2", () => {
     },
   );
 
+  it("keeps settled work held open by an awaited monitor unless the run notifies the user", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          settledOverride: "settled",
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
+        }),
+      }),
+    ).toMatchObject({ phase: "running" });
+
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          settledOverride: "settled",
+          latestRunNotifyUser: true,
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
+        }),
+      }),
+    ).toBeNull();
+  });
   it.each([
     ["only a dev server", "completed", [{ taskId: "dev", kind: "command" }]],
     [

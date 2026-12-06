@@ -232,6 +232,7 @@ function startWithMissingWorktree(
                   childThreadId,
                   providerThreadId,
                 })),
+              hasPendingSubagent: false,
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
@@ -564,6 +565,9 @@ function makeLocalCommandHarness(input: {
     /** Puts the running turn on an attempt a steering restart superseded. */
     readonly supersededTurn?: boolean;
   };
+  readonly hasPendingSubagent?: boolean;
+  readonly pullRequests?: OrchestrationV2ThreadProjection["thread"]["pullRequests"];
+  readonly pendingBackgroundTasks?: OrchestrationV2ThreadProjection["providerThreads"][number]["pendingBackgroundTasks"];
   /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
    * the provider, or an earlier run that delivered it. `nativeForkFrom` plans a native fork of the
@@ -629,6 +633,9 @@ function makeLocalCommandHarness(input: {
     lastRunOrdinal: 2,
     handoffIds: [],
     forkedFrom: null,
+    ...(input.pendingBackgroundTasks === undefined
+      ? {}
+      : { pendingBackgroundTasks: input.pendingBackgroundTasks }),
     createdAt: now,
     updatedAt: now,
   };
@@ -652,6 +659,7 @@ function makeLocalCommandHarness(input: {
       id: threadId,
       activeProviderThreadId: providerThreadId,
       projectId: ProjectId.make("project-native-account-command"),
+      pullRequests: input.pullRequests,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: input.worktreePath === undefined ? null : "feature/restore",
@@ -1245,7 +1253,7 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.pendingBackgroundTasks !== undefined
       ? Effect.succeed(sideChatSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
@@ -1281,7 +1289,7 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.pendingBackgroundTasks !== undefined
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -1381,6 +1389,7 @@ function makeLocalCommandHarness(input: {
           childThreadId,
           providerThreadId,
         })),
+      hasPendingSubagent: input.hasPendingSubagent ?? false,
       hasConversation: projection.messages.some(
         (m) =>
           m.role === "user" &&
@@ -2226,6 +2235,80 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("New steering instruction");
     expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
   }),
+);
+
+effectIt.effect.each(["command", "delegate", "watch", "finished checks", "dev server"] as const)(
+  "delivers the follow-up reminder only when work holds the thread in Working (%s)",
+  (source) =>
+    Effect.gen(function* () {
+      const startedAt = "2026-10-02T12:00:00.000Z";
+      const harness = makeLocalCommandHarness({
+        text: "Still watching?",
+        pendingBackgroundTasks:
+          source === "command" || source === "dev server"
+            ? [
+                {
+                  taskId: "shell",
+                  kind: "command",
+                  ...(source === "command" ? { awaited: true } : {}),
+                },
+              ]
+            : [],
+        hasPendingSubagent: source === "delegate",
+        pullRequests:
+          source === "watch" || source === "finished checks"
+            ? [
+                {
+                  host: "github.com",
+                  repository: "o/r",
+                  number: 1,
+                  url: "https://github.com/o/r/pull/1",
+                  source: "agent",
+                  linkedAt: startedAt,
+                  snapshot: null,
+                  stack: null,
+                  watch: {
+                    startedAt,
+                    headSha: null,
+                    failedChecks: [],
+                    passed: false,
+                    passedChecks: [],
+                    remarksThrough: startedAt,
+                    remarkIds: [],
+                    conflicting: false,
+                    wakes: 0,
+                    checksPending: source === "watch",
+                  },
+                },
+              ]
+            : [],
+      });
+      yield* harness.start;
+      const deliveredText = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      if (source === "finished checks" || source === "dev server") {
+        expect(deliveredText).toBe("Still watching?");
+      } else {
+        expect(deliveredText).toContain("`notify_user`");
+        expect(deliveredText).toContain("Still watching?");
+      }
+    }),
+);
+
+effectIt.effect(
+  "does not let awaited background work bypass unsupported native resume checks",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "",
+        manualContinuation: true,
+        nativeResumeUnsupported: true,
+        pendingBackgroundTasks: [{ taskId: "bw1a2b3c4", kind: "command", awaited: true }],
+      });
+      yield* harness.start;
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.settledRuns).toEqual(["failed"]);
+    }),
 );
 
 effectIt.effect("refuses unsupported resume instead of manufacturing a user prompt", () =>

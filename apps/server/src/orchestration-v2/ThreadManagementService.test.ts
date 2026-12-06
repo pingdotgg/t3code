@@ -749,6 +749,7 @@ it.effect.each([
         updatedAt: now,
       };
       const calls: Array<{ providerThreadId: ProviderThreadId; awaited: boolean }> = [];
+      const dispatchedNotifyUsers: Array<boolean> = [];
       const runtime = {
         driver,
         providerSessionId,
@@ -773,6 +774,13 @@ it.effect.each([
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(Orchestrator.OrchestratorV2)({
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  if (command.type === "run.notify-user.set") {
+                    dispatchedNotifyUsers.push(command.notifyUser);
+                  }
+                  return { sequence: 1, storedEvents: [] };
+                }),
               getThreadRecords: () =>
                 Effect.succeed({
                   thread: {
@@ -799,23 +807,27 @@ it.effect.each([
             threadId,
             taskIds: state.startsWith("no-match") ? ["finished"] : ["tests", "finished"],
             awaited: state !== "no-match-clear",
+            ...(state === "live" || state === "no-match" ? { notifyUser: true } : {}),
           })
           .pipe(Effect.result);
       }).pipe(Effect.provide(Layer.merge(layerTest, ThreadCommandExecutor.layer)));
 
       if (state === "live") {
         expect(result).toMatchObject({
-          success: { matched: ["tests"], unmatched: ["finished"] },
+          success: { matched: ["tests"], unmatched: ["finished"], notifyUser: true },
         });
         expect(calls).toEqual([{ providerThreadId, awaited: true }]);
+        expect(dispatchedNotifyUsers).toEqual([true]);
       } else if (state === "no-match") {
         expect(result).toMatchObject({
           failure: { _tag: "ThreadManagementBackgroundWaitError", reason: "unmatched" },
         });
         expect(calls).toEqual([{ providerThreadId, awaited: true }]);
+        expect(dispatchedNotifyUsers).toEqual([]);
       } else if (state === "no-match-clear") {
         expect(result).toMatchObject({ success: { matched: [], unmatched: ["finished"] } });
         expect(calls).toEqual([{ providerThreadId, awaited: false }]);
+        expect(dispatchedNotifyUsers).toEqual([]);
       } else {
         expect(result).toMatchObject({
           failure: {
@@ -824,6 +836,7 @@ it.effect.each([
           },
         });
         expect(calls).toEqual([]);
+        expect(dispatchedNotifyUsers).toEqual([]);
       }
     }),
 );
