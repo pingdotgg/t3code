@@ -21266,6 +21266,7 @@
       }
     ]
   ],
+  "ee254269b88d1d00": "Fäst",
   "db3bef33888a6f23": [["size"], " GB RAM"],
   "e3ae6d7d2574fb50": [["size"], " GB ledigt"],
   "fdcd632441202726": [["percent"], " CPU"],
@@ -21275,6 +21276,7 @@
   "0d98ae0a78d98165": [["count"], " körs · ", ["title"]],
   "0f6f4bd8e69f1375": ["Senaste tråden · ", ["title"]],
   "b82067c8b97e68e9": "Ansluten",
+  "f2b0f60c5e5f9a05": "Visa den här datorn först i alla listor.",
   "a290fb60ed00bb0c": "Visa ”Onåbar” när den här datorn kopplas från.",
   "c49a17fe2c9e1346": "Avfärda meddelandet",
   "4845d80ee1fe19a3": "Tills det släpper",
@@ -22789,8 +22791,6 @@
   "4836930a469c8a9c": "Det gick inte att lossa miljön.",
   "70cf445fcddd0a13": "Lossa",
   "a0264063c718257f": "Fäst",
-  "3f48a92617b7e6ce": "Fästa",
-  "f505b62311ba6476": "Andra miljöer",
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
   "b71568956ab7ff02": ["Fäst ", ["label"]],
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],

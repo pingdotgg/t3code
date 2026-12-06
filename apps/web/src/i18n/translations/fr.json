@@ -21490,6 +21490,7 @@
       }
     ]
   ],
+  "ee254269b88d1d00": "Épinglée",
   "db3bef33888a6f23": [["size"], " GB de RAM"],
   "e3ae6d7d2574fb50": [["size"], " GB libres"],
   "fdcd632441202726": [["percent"], " CPU"],
@@ -21499,6 +21500,7 @@
   "0d98ae0a78d98165": [["count"], " en cours · ", ["title"]],
   "0f6f4bd8e69f1375": ["Dernière conversation · ", ["title"]],
   "b82067c8b97e68e9": "Connecté",
+  "f2b0f60c5e5f9a05": "Affiche cette machine en premier dans toutes les listes.",
   "a290fb60ed00bb0c": "Affiche « Injoignable » quand cette machine se déconnecte.",
   "c49a17fe2c9e1346": "Masquer l’avis",
   "4845d80ee1fe19a3": "Jusqu’à résolution",
@@ -23051,8 +23053,6 @@
   "4836930a469c8a9c": "Échec du désépinglage de l’environnement.",
   "70cf445fcddd0a13": "Désépingler",
   "a0264063c718257f": "Épingler",
-  "3f48a92617b7e6ce": "Épinglés",
-  "f505b62311ba6476": "Autres environnements",
   "36fe056f9e13d36f": ["Désépingler ", ["label"]],
   "b71568956ab7ff02": ["Épingler ", ["label"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],

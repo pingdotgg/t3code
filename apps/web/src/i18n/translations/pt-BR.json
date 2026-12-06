@@ -21398,6 +21398,7 @@
       }
     ]
   ],
+  "ee254269b88d1d00": "Fixada",
   "db3bef33888a6f23": [["size"], " GB de RAM"],
   "e3ae6d7d2574fb50": [["size"], " GB livres"],
   "fdcd632441202726": [["percent"], " CPU"],
@@ -21407,6 +21408,7 @@
   "0d98ae0a78d98165": [["count"], " em execução · ", ["title"]],
   "0f6f4bd8e69f1375": ["Última thread · ", ["title"]],
   "b82067c8b97e68e9": "Conectado",
+  "f2b0f60c5e5f9a05": "Mostra esta máquina primeiro em todas as listas.",
   "a290fb60ed00bb0c": "Mostra “Inacessível” quando esta máquina se desconecta.",
   "c49a17fe2c9e1346": "Dispensar aviso",
   "4845d80ee1fe19a3": "Até resolver",
@@ -22956,8 +22958,6 @@
   "4836930a469c8a9c": "Falha ao desafixar o ambiente.",
   "70cf445fcddd0a13": "Desafixar",
   "a0264063c718257f": "Fixar",
-  "3f48a92617b7e6ce": "Fixados",
-  "f505b62311ba6476": "Outros ambientes",
   "36fe056f9e13d36f": ["Desafixar ", ["label"]],
   "b71568956ab7ff02": ["Fixar ", ["label"]],
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],

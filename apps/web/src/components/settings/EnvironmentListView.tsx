@@ -12,6 +12,7 @@ import {
   LaptopIcon,
   MonitorIcon,
   NetworkIcon,
+  PinIcon,
   ServerIcon,
   TerminalIcon,
   UnplugIcon,
@@ -468,7 +469,16 @@ export function FleetRow({
         <span
           className={cn("min-w-0", wallpaper && "dark:text-shadow-black/70 dark:text-shadow-sm")}
         >
-          <span className="block truncate text-sm font-medium text-foreground">{item.label}</span>
+          <span className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground">
+            <span className="truncate">{item.label}</span>
+            {item.pinned ? (
+              <PinIcon
+                role="img"
+                aria-label={gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}
+                className="size-3 shrink-0 fill-current text-muted-foreground"
+              />
+            ) : null}
+          </span>
           <span
             className={cn(
               "mt-0.5 block truncate text-2xs",
@@ -575,12 +585,14 @@ export function EnvironmentDetail({
   wallpaperControls,
   row,
   onAlways,
+  onPin,
 }: ItemProps & {
   wallpaper: string | null;
   wallpaperControls: ReactNode;
   /** Connection controls of a saved environment. This machine itself has none. */
   row?: ComponentProps<typeof EnvironmentRow> | undefined;
   onAlways: (always: boolean) => void;
+  onPin: (pinned: boolean) => void;
 }) {
   const gt = useGT();
   const live = item.status === "online" ? item.resources : null;
@@ -648,7 +660,23 @@ export function EnvironmentDetail({
             <span>{gt({ context: "label of the switch that connects a machine" })`Connected`}</span>
             <span className="flex shrink-0 items-center gap-1">{row.children}</span>
           </div>
-        ) : null}
+        ) : (
+          // A saved machine has its pin button in the controls above. This machine has no controls.
+          <label className="flex items-center justify-between gap-2">
+            <span>
+              {gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}
+              <span className="mt-0.5 block text-2xs text-muted-foreground">
+                {gt`Show this machine first in every list.`}
+              </span>
+            </span>
+            <Switch
+              size="sm"
+              aria-label={gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}
+              checked={item.pinned}
+              onCheckedChange={onPin}
+            />
+          </label>
+        )}
         <label className="flex items-center justify-between gap-2">
           <span>
             {gt`Always online`}

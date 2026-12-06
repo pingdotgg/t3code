@@ -21370,6 +21370,7 @@
       }
     ]
   ],
+  "ee254269b88d1d00": "Fijado",
   "db3bef33888a6f23": [["size"], " GB de RAM"],
   "e3ae6d7d2574fb50": [["size"], " GB libres"],
   "fdcd632441202726": [["percent"], " CPU"],
@@ -21379,6 +21380,7 @@
   "0d98ae0a78d98165": [["count"], " en ejecución · ", ["title"]],
   "0f6f4bd8e69f1375": ["Último hilo · ", ["title"]],
   "b82067c8b97e68e9": "Conectado",
+  "f2b0f60c5e5f9a05": "Muestra este equipo primero en todas las listas.",
   "a290fb60ed00bb0c": "Muestra «Inaccesible» cuando este equipo se desconecta.",
   "c49a17fe2c9e1346": "Descartar aviso",
   "4845d80ee1fe19a3": "Hasta que se resuelva",
@@ -22940,8 +22942,6 @@
   "4836930a469c8a9c": "Error al desfijar el entorno.",
   "70cf445fcddd0a13": "Desfijar",
   "a0264063c718257f": "Fijar",
-  "3f48a92617b7e6ce": "Fijados",
-  "f505b62311ba6476": "Otros entornos",
   "36fe056f9e13d36f": ["Desfijar ", ["label"]],
   "b71568956ab7ff02": ["Fijar ", ["label"]],
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],

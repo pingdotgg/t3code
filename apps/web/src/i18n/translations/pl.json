@@ -22942,6 +22942,7 @@
       }
     ]
   ],
+  "ee254269b88d1d00": "Przypięta",
   "db3bef33888a6f23": [["size"], " GB RAM"],
   "e3ae6d7d2574fb50": [["size"], " GB wolne"],
   "fdcd632441202726": [["percent"], " CPU"],
@@ -22951,6 +22952,7 @@
   "0d98ae0a78d98165": ["Uruchomione: ", ["count"], " · ", ["title"]],
   "0f6f4bd8e69f1375": ["Ostatni wątek · ", ["title"]],
   "b82067c8b97e68e9": "Połączono",
+  "f2b0f60c5e5f9a05": "Pokazuj tę maszynę jako pierwszą na każdej liście.",
   "a290fb60ed00bb0c": "Pokazuj „Nieosiągalna”, gdy ta maszyna się rozłączy.",
   "c49a17fe2c9e1346": "Odrzuć powiadomienie",
   "4845d80ee1fe19a3": "Do ustąpienia problemu",
@@ -24579,8 +24581,6 @@
   "4836930a469c8a9c": "Odpinanie środowiska nie powiodło się.",
   "70cf445fcddd0a13": "Odepnij",
   "a0264063c718257f": "Przypnij",
-  "3f48a92617b7e6ce": "Przypięte",
-  "f505b62311ba6476": "Pozostałe środowiska",
   "36fe056f9e13d36f": ["Odepnij ", ["label"]],
   "b71568956ab7ff02": ["Przypnij ", ["label"]],
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
