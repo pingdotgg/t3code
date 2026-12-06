@@ -35,6 +35,8 @@ import {
   resolveClaudeSdkExecutablePath,
 } from "../../provider/Drivers/ClaudeExecutable.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { CLAUDE_PROVIDER, ClaudeAgentSdkQueryRunnerError } from "./ClaudeAgentSdkQueryRunner.ts";
+import { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
 import { claudeTaskOutputRoot } from "./ClaudeTaskOutputTail.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -54,7 +56,7 @@ export const claudeBackgroundWakeResultLabel = (wakeNumber: number) =>
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 
 const ClaudeAgentSdkReplayTranscript = Schema.Struct({
-  provider: Schema.Literal(ClaudeAdapterV2.CLAUDE_PROVIDER),
+  provider: Schema.Literal(CLAUDE_PROVIDER),
   protocol: Schema.Literal(CLAUDE_AGENT_SDK_REPLAY_PROTOCOL),
   version: Schema.String,
   scenario: Schema.String,
@@ -916,20 +918,20 @@ function nativeSessionIdFor(transcript: ClaudeAgentSdkReplayTranscript): string 
     : "00000000-0000-4000-8000-000000000000";
 }
 
-const isClaudeAgentSdkQueryRunnerError = Schema.is(ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError);
+const isClaudeAgentSdkQueryRunnerError = Schema.is(ClaudeAgentSdkQueryRunnerError);
 const isClaudeAgentSdkReplayError = Schema.is(ClaudeAgentSdkReplayError);
 
 function replayQueryRunnerError(
   transcript: ClaudeAgentSdkReplayTranscript,
   cause: unknown,
-): ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError {
+): ClaudeAgentSdkQueryRunnerError {
   if (isClaudeAgentSdkQueryRunnerError(cause)) {
     return cause;
   }
   const replayCause = isClaudeAgentSdkReplayError(cause)
     ? cause
     : new ClaudeReplayDriverError({ scenario: transcript.scenario, cause });
-  return new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+  return new ClaudeAgentSdkQueryRunnerError({
     cause: replayCause,
     method: `replay-scenario:${transcript.scenario}`,
   });
@@ -938,13 +940,13 @@ function replayQueryRunnerError(
 function replayQueryRunnerService(
   transcript: ClaudeAgentSdkReplayTranscript,
   queryRunner: ClaudeQueryRunner,
-): ClaudeAdapterV2.ClaudeAgentSdkQueryRunner["Service"] {
+): ClaudeAgentSdkQueryRunner["Service"] {
   const replay = <A>(run: () => A) =>
     Effect.try({
       try: run,
       catch: (cause) => replayQueryRunnerError(transcript, cause),
     });
-  return ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.of({
+  return ClaudeAgentSdkQueryRunner.of({
     allocateSessionId: Effect.succeed(nativeSessionIdFor(transcript)),
     open: (input) => replay(() => queryRunner.open(input)),
     forkSession: (input) => replay(() => queryRunner.forkSession(input)),
@@ -960,16 +962,16 @@ function layerClaudeAgentSdkReplay(
     readonly replayGate?: ProviderReplayGate;
     readonly queryRunner?: ClaudeQueryRunner;
   } = {},
-): Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunner> {
+): Layer.Layer<ClaudeAgentSdkQueryRunner> {
   if (options.queryRunner !== undefined) {
     return Layer.succeed(
-      ClaudeAdapterV2.ClaudeAgentSdkQueryRunner,
+      ClaudeAgentSdkQueryRunner,
       replayQueryRunnerService(transcript, options.queryRunner),
     );
   }
   const queryRunner = makeReplayQueryRunner(transcript, options);
   return Layer.effect(
-    ClaudeAdapterV2.ClaudeAgentSdkQueryRunner,
+    ClaudeAgentSdkQueryRunner,
     Effect.gen(function* () {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -2789,7 +2791,7 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
   }
 
   return {
-    provider: ClaudeAdapterV2.CLAUDE_PROVIDER,
+    provider: CLAUDE_PROVIDER,
     protocol: CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
     version: "0.2.111",
     scenario: input.scenario,
@@ -2831,7 +2833,7 @@ export const ClaudeOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarnes
   ClaudeAgentSdkReplayTranscript,
   ClaudeOrchestratorReplayHarnessError
 > = {
-  driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+  driver: CLAUDE_PROVIDER,
   decodeTranscript: (transcript) =>
     decodeClaudeAgentSdkReplayTranscript(transcript).pipe(
       Effect.mapError(

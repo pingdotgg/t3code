@@ -1,4 +1,3 @@
-export * from "./SpeechServiceContract.ts";
 import {
   MAX_SPEECH_BYTES,
   MAX_SPEECH_DURATION_SECONDS,

@@ -32,12 +32,12 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import type * as NetAddress from "effect/net/NetAddress";
-import * as SpeechService from "./SpeechService.ts";
-import * as CloudSpeech from "./CloudSpeech.ts";
+import * as SpeechServiceContract from "./SpeechServiceContract.ts";
+import * as CloudSpeechContract from "./CloudSpeechContract.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerationDefinition from "../textGeneration/TextGenerationDefinition.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
@@ -60,15 +60,15 @@ const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
 const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(scopes));
 
 const dependencies = Layer.mergeAll(
-  Layer.mock(CloudSpeech.CloudSpeech)({}),
+  Layer.mock(CloudSpeechContract.CloudSpeech)({}),
   Layer.mock(SpeechSynthesisStreams.SpeechSynthesisStreams)({}),
   Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   Layer.mock(ServerSettings.ServerSettingsService)({
     getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
   }),
   Layer.succeed(
-    TextGeneration.TextGeneration,
-    TextGeneration.TextGeneration.of({
+    TextGenerationDefinition.TextGeneration,
+    TextGenerationDefinition.TextGeneration.of({
       generateCommitMessage: () => Effect.die("not used"),
       generatePrContent: () => Effect.die("not used"),
       generateBranchName: () => Effect.die("not used"),
@@ -101,9 +101,9 @@ effectIt.effect.each([false, true])(
           Layer.provide(
             principal(allowed ? AuthOrchestrationOperateScope : AuthSettingsWriteScope),
           ),
-          Layer.provide(Layer.mock(CloudSpeech.CloudSpeech)({ synthesisModels })),
+          Layer.provide(Layer.mock(CloudSpeechContract.CloudSpeech)({ synthesisModels })),
           Layer.provide(Layer.mock(SpeechSynthesisStreams.SpeechSynthesisStreams)({ start })),
-          Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
+          Layer.provide(Layer.mock(SpeechServiceContract.SpeechService)({})),
           Layer.provide(dependencies),
           Layer.provide(HttpServer.layerServices),
           Layer.provide(NodeServices.layer),
@@ -200,7 +200,7 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
       Layer.provide(Layer.mock(LocalSpeechSynthesis.LocalSpeechSynthesis)({})),
       Layer.provide(principal(AuthOrchestrationOperateScope)),
       Layer.provide(
-        Layer.succeed(SpeechService.SpeechService, {
+        Layer.succeed(SpeechServiceContract.SpeechService, {
           status: Effect.succeed({ supported: false as const, reason: "test" }),
           prepareModel: Effect.void,
           unloadModel: () => Effect.die("Settings write scope is required"),
@@ -252,7 +252,9 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
             body: new ReadableStream({
               start(controller) {
                 controller.enqueue(
-                  new Uint8Array(SpeechService.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 4),
+                  new Uint8Array(
+                    SpeechServiceContract.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 4,
+                  ),
                 );
                 controller.enqueue(new Uint8Array(4));
                 controller.close();
@@ -279,7 +281,7 @@ effectIt.effect(
       ]);
       const save = vi.fn();
       const transcribe = vi.fn();
-      const cloud = Layer.mock(CloudSpeech.CloudSpeech)({
+      const cloud = Layer.mock(CloudSpeechContract.CloudSpeech)({
         configured: Effect.sync(() => ({ openai: stored, xai: false })),
         models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
         setKey: (provider, key) =>
@@ -348,7 +350,7 @@ effectIt.effect(
           Layer.provide(local),
           Layer.provide(principalWith(scopes)),
           Layer.provide(
-            Layer.mock(SpeechService.SpeechService)({
+            Layer.mock(SpeechServiceContract.SpeechService)({
               models: () => Effect.succeed({ models: [linkedModel] }),
               downloadModel: () => Effect.succeed({ models: [linkedModel], cancelled: true }),
             }),
@@ -477,11 +479,14 @@ effectIt.effect(
 
 effectIt.effect.each([
   {
-    error: new SpeechService.SpeechInvalidAudioError({ byteLength: 3, message: "invalid PCM" }),
+    error: new SpeechServiceContract.SpeechInvalidAudioError({
+      byteLength: 3,
+      message: "invalid PCM",
+    }),
     reason: "invalid_audio",
   },
   {
-    error: new SpeechService.SpeechBusyError({ operation: "transcription" }),
+    error: new SpeechServiceContract.SpeechBusyError({ operation: "transcription" }),
     reason: "speech_busy",
   },
 ])(
@@ -490,7 +495,7 @@ effectIt.effect.each([
     Effect.gen(function* () {
       // Only authentication and the native service are replaced; exercise the actual HTTP handlers and codecs.
       const transcribe = vi.fn(() => Effect.fail(error));
-      const service = Layer.succeed(SpeechService.SpeechService, {
+      const service = Layer.succeed(SpeechServiceContract.SpeechService, {
         status: Effect.succeed({ supported: false as const, reason: "test" }),
         prepareModel: Effect.void,
         unloadModel: () => Effect.fail(error),
@@ -534,7 +539,7 @@ effectIt.effect.each([
       if ("oversized" in options)
         request.headers.set(
           "content-length",
-          String(SpeechService.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 5),
+          String(SpeechServiceContract.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 5),
         );
       const context = yield* Layer.build(Layer.mergeAll(dependencies, NodeServices.layer));
       const response = yield* Effect.promise(() => handler(request, context));

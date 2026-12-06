@@ -54,6 +54,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
     );
     yield* Effect.gen(function* () {
       assert.equal(yield* Queue.take(queries), 0);
+      // Eleven idle ticks before the recorded wake time, then the wake tick itself.
       yield* TestClock.adjust("60 seconds");
       assert.equal(yield* Queue.take(queries), 60_000);
       yield* Queue.offer(events, {
@@ -62,8 +63,9 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       } as never);
       yield* TestClock.adjust("30 seconds");
       yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
-      // Streaming items leave it asleep, while a relevant event wakes it immediately.
-      assert.equal(yield* Queue.take(queries), 90_000);
+      yield* TestClock.adjust("5 seconds");
+      // A streaming item at 90s does not wake it; the failed run does on the 95s tick.
+      assert.equal(yield* Queue.take(queries), 95_000);
     }).pipe(Effect.provide(layer));
   }),
 );

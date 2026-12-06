@@ -10,7 +10,6 @@ import {
   runAcpMcpStdioBridgeAsync,
 } from "./AcpMcpStdioBridgeRuntime.ts";
 
-export { runAcpMcpCliFastPath } from "./AcpMcpStdioBridgeRuntime.ts";
 export type {
   AcpMcpStdioBridgeOptions,
   McpToolSessionOptions,

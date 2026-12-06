@@ -167,8 +167,6 @@ const unauthorized = (input: {
   );
 };
 
-export { McpClientAuthenticator } from "./McpClientAuthenticator.ts";
-
 type AuthenticatedHttpEffect = Effect.Effect<
   HttpServerResponse.HttpServerResponse,
   Types.unhandled,

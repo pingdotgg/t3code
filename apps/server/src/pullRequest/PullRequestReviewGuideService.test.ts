@@ -25,7 +25,7 @@ import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerationDefinition from "../textGeneration/TextGenerationDefinition.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as PullRequestReviewGuideService from "./PullRequestReviewGuideService.ts";
@@ -155,7 +155,7 @@ const makeLayer = (input: {
   readonly headSha: string;
   readonly lowerSha: string;
   readonly upperSha: string;
-  readonly generate: TextGeneration.TextGeneration["Service"]["generateReviewGuide"];
+  readonly generate: TextGenerationDefinition.TextGeneration["Service"]["generateReviewGuide"];
   readonly stored: Deferred.Deferred<void>;
   readonly enabled?: boolean;
   readonly currentHead?: Ref.Ref<string>;
@@ -209,9 +209,9 @@ const makeLayer = (input: {
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
     ),
     Layer.provide(
-      Layer.succeed(TextGeneration.TextGeneration, {
+      Layer.succeed(TextGenerationDefinition.TextGeneration, {
         generateReviewGuide: input.generate,
-      } as unknown as TextGeneration.TextGeneration["Service"]),
+      } as unknown as TextGenerationDefinition.TextGeneration["Service"]),
     ),
     Layer.provide(ServerSettings.layerTest({ reviewGuidesEnabled: input.enabled ?? true })),
     Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),

@@ -217,7 +217,6 @@ import type {
   AgentSessionThread,
   AgentSessionRecentThread,
 } from "./AgentSessionScannerDefinition.ts";
-export { AgentSessionScanner } from "./AgentSessionScannerDefinition.ts";
 export type { AgentSessionThreadMessage, AgentSessionThread, AgentSessionRecentThread };
 
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];

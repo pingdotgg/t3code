@@ -31,7 +31,6 @@ import {
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { ProviderInstallation } from "./ProviderInstallationDefinition.ts";
-export { ProviderInstallation } from "./ProviderInstallationDefinition.ts";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");

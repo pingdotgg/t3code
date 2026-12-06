@@ -40,6 +40,7 @@ import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
+import * as ServerBrowserContract from "./ServerBrowserContract.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
@@ -569,7 +570,7 @@ const dependencies = Layer.mergeAll(
 );
 const layer = ServerBrowser.layer.pipe(Layer.provideMerge(dependencies));
 const ready = Effect.gen(function* () {
-  const browser = yield* ServerBrowser.ServerBrowser;
+  const browser = yield* ServerBrowserContract.ServerBrowser;
   const broker = yield* Broker.PreviewAutomationBroker;
   yield* Effect.yieldNow;
   const opened = yield* broker.invoke<PreviewAutomationStatus>({
@@ -589,8 +590,9 @@ const viewerInput = (tabId: string, canOperate: boolean) => ({
   quality: 70,
 });
 /** Fills a viewer's output with frames; resolves once every one of them is acknowledged. */
-const stallViewer = (viewer: ServerBrowser.ServerBrowserViewer) => {
-  const output = viewer.output as unknown as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
+const stallViewer = (viewer: ServerBrowserContract.ServerBrowserViewer) => {
+  const output =
+    viewer.output as unknown as Queue.Queue<ServerBrowserContract.ServerBrowserViewerOutput>;
   const acked = Promise.withResolvers<void>();
   let unacked = 0;
   const ack = Effect.sync(() => {
@@ -599,10 +601,10 @@ const stallViewer = (viewer: ServerBrowser.ServerBrowserViewer) => {
   while (Queue.offerUnsafe(output, { _tag: "frame", data: Buffer.alloc(0), ack })) unacked++;
   return Effect.promise(() => acked.promise);
 };
-const viewportSizes = (items: ReadonlyArray<ServerBrowser.ServerBrowserViewerOutput>) =>
+const viewportSizes = (items: ReadonlyArray<ServerBrowserContract.ServerBrowserViewerOutput>) =>
   items.flatMap((item) => (item._tag === "viewport" ? [`${item.width}x${item.height}`] : []));
 const openDesktopViewer = Effect.gen(function* () {
-  const browser = yield* ServerBrowser.ServerBrowser;
+  const browser = yield* ServerBrowserContract.ServerBrowser;
   const manager = yield* Manager.PreviewManager;
   desktopRendersNext = true;
   const { tabId } = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
@@ -1707,7 +1709,8 @@ it.effect.each(["offer-failure", "compaction"] as const)(
         });
         yield* Effect.promise(() => shrinkEntered.promise);
         yield* Queue.clear(viewer.output);
-        const output = viewer.output as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
+        const output =
+          viewer.output as Queue.Queue<ServerBrowserContract.ServerBrowserViewerOutput>;
 
         if (dropMode === "offer-failure") {
           let idx = 0;
@@ -2687,7 +2690,7 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
 it.effect("closing a tab with an unsaved-changes guard still closes it", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const browser = yield* ServerBrowser.ServerBrowser;
+      const browser = yield* ServerBrowserContract.ServerBrowser;
       const broker = yield* Broker.PreviewAutomationBroker;
       yield* Effect.yieldNow;
       // A profile context is shared, so closing the tab cannot fall back to closing its context.
@@ -3328,7 +3331,7 @@ it.effect("a stalled desktop viewer still gets its size, control and reconnect",
     Effect.gen(function* () {
       const { tabId, viewer, context, resize } = yield* openDesktopViewer;
       const output =
-        viewer.output as unknown as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
+        viewer.output as unknown as Queue.Queue<ServerBrowserContract.ServerBrowserViewerOutput>;
       // Ready once the sizes measured on attach and on a first resize both arrived.
       yield* resize(1920, 1080);
       expect(viewportSizes(yield* Queue.takeAll(viewer.output))).toEqual([
@@ -3348,7 +3351,7 @@ it.effect("a stalled desktop viewer still gets its size, control and reconnect",
       // A resize compacts a full backlog but keeps control, the open picker and
       // one-time notifications in order.
       yield* viewer.input({ type: "takeControl" });
-      const notifications: Array<ServerBrowser.ServerBrowserViewerOutput> = [
+      const notifications: Array<ServerBrowserContract.ServerBrowserViewerOutput> = [
         { _tag: "fileChooserClosed", id: "chooser-0" },
         { _tag: "popup", tabId: "popup-1" },
         { _tag: "download", id: "download-1", fileName: "report.csv", sizeBytes: 3 },
@@ -3397,7 +3400,7 @@ it.effect("the tab the desktop shows is visible and picked for agents without a 
     Effect.gen(function* () {
       const broker = yield* Broker.PreviewAutomationBroker;
       const manager = yield* Manager.PreviewManager;
-      yield* ServerBrowser.ServerBrowser;
+      yield* ServerBrowserContract.ServerBrowser;
       yield* Effect.yieldNow;
       const openDesktopTab = Effect.fn("openDesktopTab")(function* (url: string) {
         desktopRendersNext = true;
@@ -3438,7 +3441,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const browser = yield* ServerBrowser.ServerBrowser;
+        const browser = yield* ServerBrowserContract.ServerBrowser;
         const broker = yield* Broker.PreviewAutomationBroker;
         const manager = yield* Manager.PreviewManager;
         yield* Effect.yieldNow;
@@ -3516,7 +3519,7 @@ it.effect(
 it.effect("preview_open reports a tab it shows as visible once the client attaches", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const browser = yield* ServerBrowser.ServerBrowser;
+      const browser = yield* ServerBrowserContract.ServerBrowser;
       const broker = yield* Broker.PreviewAutomationBroker;
       const manager = yield* Manager.PreviewManager;
       const events = yield* manager.subscribeEvents;
@@ -3603,7 +3606,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const browser = yield* ServerBrowser.ServerBrowser;
+        const browser = yield* ServerBrowserContract.ServerBrowser;
         const broker = yield* Broker.PreviewAutomationBroker;
         const manager = yield* Manager.PreviewManager;
         yield* Effect.yieldNow;
@@ -3699,7 +3702,7 @@ it.effect(
         ...Array.from({ length: 12 }, (_, n) => persistent(`B${n}`)),
       ];
       yield* Effect.gen(function* () {
-        const browser = yield* ServerBrowser.ServerBrowser;
+        const browser = yield* ServerBrowserContract.ServerBrowser;
         const clientA = yield* Scope.make();
         const reportFromA = yield* browser.profileReporter.pipe(
           Effect.provideService(Scope.Scope, clientA),
@@ -3739,7 +3742,7 @@ it.effect(
 
       const restarted = yield* Effect.gen(function* () {
         const broker = yield* Broker.PreviewAutomationBroker;
-        yield* ServerBrowser.ServerBrowser;
+        yield* ServerBrowserContract.ServerBrowser;
         yield* Effect.yieldNow;
         return yield* broker.invoke<PreviewAutomationStatus>({
           scope,
@@ -3805,7 +3808,7 @@ it.effect("failed session and browser launches release capacity, as does closing
           })
           .pipe(Effect.flip),
       ).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
-      const browser = yield* ServerBrowser.ServerBrowser;
+      const browser = yield* ServerBrowserContract.ServerBrowser;
       expect(
         yield* browser.attachViewer(viewerInput(failedSession.tabId, false)).pipe(Effect.flip),
       ).toMatchObject({ _tag: "ServerBrowserTabNotFoundError" });
@@ -3826,7 +3829,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
     Effect.gen(function* () {
       const broker = yield* Broker.PreviewAutomationBroker;
       const manager = yield* Manager.PreviewManager;
-      yield* ServerBrowser.ServerBrowser;
+      yield* ServerBrowserContract.ServerBrowser;
       yield* Effect.yieldNow;
       const now = vi.spyOn(Date, "now").mockReturnValue(0);
       yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
@@ -4061,7 +4064,7 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
 it.effect("a popup opens in its opener's appearance", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const browser = yield* ServerBrowser.ServerBrowser;
+      const browser = yield* ServerBrowserContract.ServerBrowser;
       const manager = yield* Manager.PreviewManager;
       yield* Effect.yieldNow;
       const opened = yield* manager.open({

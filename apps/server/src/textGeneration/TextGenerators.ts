@@ -26,7 +26,6 @@ import {
 } from "./textGeneratorDrivers.ts";
 
 import { TextGenerators } from "./TextGenerationDefinition.ts";
-export { TextGenerators } from "./TextGenerationDefinition.ts";
 
 interface CachedModels {
   readonly config: TextGeneratorConfig;

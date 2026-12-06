@@ -16,10 +16,10 @@ import {
   journaled,
   jsonSchemaOf,
   type StepFailed,
-  text,
   waitAs,
   wakeOf,
 } from "./workflow.ts";
+import { text } from "./workflowShared.ts";
 import type { IssueAddress } from "./WorkflowForge.ts";
 import {
   type AgentLaunch,

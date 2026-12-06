@@ -24,6 +24,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as CloudSpeechContract from "./CloudSpeechContract.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
 import {
@@ -104,7 +105,7 @@ export class SpeechSynthesisStreams extends Context.Service<
 >()("t3/speech/synthesisStreams/SpeechSynthesisStreams") {}
 
 const make = Effect.gen(function* () {
-  const cloud = yield* CloudSpeech.CloudSpeech;
+  const cloud = yield* CloudSpeechContract.CloudSpeech;
   const local = yield* LocalSpeechSynthesis.LocalSpeechSynthesis;
   const aligner = yield* SpeechAligner.SpeechAligner;
   const random = yield* SecureRandom.SecureRandom;

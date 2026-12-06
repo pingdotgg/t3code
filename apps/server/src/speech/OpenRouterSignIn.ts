@@ -15,7 +15,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import * as CloudSpeech from "./CloudSpeech.ts";
+import * as CloudSpeechContract from "./CloudSpeechContract.ts";
 
 const AUTHORIZE_URL = "https://openrouter.ai/auth";
 const EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys";
@@ -45,7 +45,7 @@ export class OpenRouterSignIn extends Context.Service<
 >()("t3/speech/OpenRouterSignIn") {}
 
 const make = Effect.gen(function* () {
-  const cloud = yield* CloudSpeech.CloudSpeech;
+  const cloud = yield* CloudSpeechContract.CloudSpeech;
   const http = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;

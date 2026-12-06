@@ -8,14 +8,14 @@ import * as Redacted from "effect/Redacted";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { expect, vi } from "vite-plus/test";
 
-import * as CloudSpeech from "./CloudSpeech.ts";
+import * as CloudSpeechContract from "./CloudSpeechContract.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 
 const setup = (respond: (body: Record<string, string>) => Response) => {
   const exchanges: Array<{ url: string; body: Record<string, string> }> = [];
   const setKey = vi.fn((_provider: string, _key: unknown) => Effect.void);
   const layer = OpenRouterSignIn.layer.pipe(
-    Layer.provide(Layer.mock(CloudSpeech.CloudSpeech)({ setKey })),
+    Layer.provide(Layer.mock(CloudSpeechContract.CloudSpeech)({ setKey })),
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,

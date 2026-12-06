@@ -13,6 +13,7 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
+import * as SpeechServiceContract from "./SpeechServiceContract.ts";
 import { SILERO_VAD } from "./silero.ts";
 
 const native = vi.hoisted(() => ({
@@ -131,14 +132,14 @@ it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   const pool = Buffer.allocUnsafe(64);
   pool.fill(0xff);
   Buffer.from(new Float32Array([0.25]).buffer).copy(pool, 20);
-  expect([...SpeechService.decodeSpeechPcm(pool.subarray(20, 24))]).toEqual([0.25]);
+  expect([...SpeechServiceContract.decodeSpeechPcm(pool.subarray(20, 24))]).toEqual([0.25]);
 });
 
 it.effect.each(["CPU"])(
   "prepares a batch model on %s before audio arrives and reuses it for transcription",
   (backend) =>
     Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
+      const speech = yield* SpeechServiceContract.SpeechService;
       yield* speech.selectModel("fallback-model");
       loadNative.mockImplementationOnce(async () => {
         native.backend = backend;
@@ -172,7 +173,7 @@ it.effect.each(["CPU"])(
 
 it.effect("sends the chosen language in the spelling the loaded model advertises", () =>
   Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
+    const speech = yield* SpeechServiceContract.SpeechService;
     // Nemotron Streaming 3.5 advertises regional tags while the catalog lists bare codes.
     native.languages = ["en-US", "en-GB", "fr-FR"];
     yield* Effect.gen(function* () {
@@ -228,7 +229,7 @@ it.effect.each(["cancellation", "timeout"] as const)(
   "releases a stalled model preparation on %s",
   (reason) =>
     Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
+      const speech = yield* SpeechServiceContract.SpeechService;
       const started = Promise.withResolvers<AbortSignal>();
       const stalled = Promise.withResolvers<typeof native>();
       const disposed = Promise.withResolvers<void>();
@@ -267,7 +268,7 @@ it.effect.each(["cancellation", "timeout"] as const)(
 
 it.effect("keeps a detached download exclusive until the transfer finishes", () =>
   Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
+    const speech = yield* SpeechServiceContract.SpeechService;
     const started = yield* Deferred.make<void>();
     const finish = yield* Deferred.make<void>();
     const helperStarted = yield* Deferred.make<void>();
@@ -327,7 +328,7 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
 
 it.effect("transcribes with an installed model while another model downloads", () =>
   Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
+    const speech = yield* SpeechServiceContract.SpeechService;
     readyModels.delete("fallback-model");
     readyModels.add(SILERO_VAD.id);
     const started = yield* Deferred.make<void>();
@@ -409,7 +410,7 @@ it.effect("keeps the installed speech model usable when optional Silero acquisit
           ),
         ),
       );
-    const speech = yield* SpeechService.SpeechService;
+    const speech = yield* SpeechServiceContract.SpeechService;
     const installed = yield* speech.downloadModel("test-model");
     expect(installed).toHaveProperty("cancelled", false);
     expect(installed.models.find((model) => model.id === "test-model")?.state).toBe("installed");
@@ -429,7 +430,7 @@ it.effect("keeps the installed speech model usable when optional Silero acquisit
 
 it.effect("honors exact aliases and phrase boundaries in batch and streamed text", () =>
   Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
+    const speech = yield* SpeechServiceContract.SpeechService;
     const options = {
       ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
       speechCustomWords: [
@@ -468,7 +469,7 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
 
 it.effect("unloads after the chosen idle period and reloads on the next recording", () =>
   Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
+    const speech = yield* SpeechServiceContract.SpeechService;
     yield* speech.updateModelUnloadTimeout("min_2");
     yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
     yield* TestClock.adjust(2 * 60_000 - 1);
@@ -499,7 +500,7 @@ it.effect.each([
   "preserves only an explicit correction cue during batch and stream filler removal: $cue / $remove",
   ({ cue, remove, text, expected }) =>
     Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
+      const speech = yield* SpeechServiceContract.SpeechService;
       const options = {
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
         speechLanguage: "en",
@@ -517,7 +518,7 @@ it.effect.each([
 
 it.effect("holds model ownership until the stream scope closes and preserves silence", () =>
   Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
+    const speech = yield* SpeechServiceContract.SpeechService;
     yield* Effect.gen(function* () {
       const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
       const busy = yield* Effect.result(speech.selectModel("fallback-model"));
@@ -558,7 +559,7 @@ it.effect(
               { term: "Bob", aliases: ["Robert"] },
             ],
           };
-          const speech = yield* SpeechService.SpeechService;
+          const speech = yield* SpeechServiceContract.SpeechService;
           expect(yield* speech.status).toMatchObject({ benchmarkTier: "accelerated" });
           expect(yield* speech.transcribe(pcm(), options)).toBe(
             cpuSupportsVocabulary ? "git hub Bob" : "GitHub Bob",
@@ -608,7 +609,7 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
           backend: "CPU",
           supportsVocabulary: cpuSupportsVocabulary,
         }));
-        const speech = yield* SpeechService.SpeechService;
+        const speech = yield* SpeechServiceContract.SpeechService;
         const stream = yield* speech.startStream(options);
         expect(yield* stream.feed(pcm())).toEqual({ revision: 3, text: corrected });
         const recovered = {
@@ -659,7 +660,7 @@ it.effect.each([true])(
         }),
       };
       loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
-      const speech = yield* SpeechService.SpeechService;
+      const speech = yield* SpeechServiceContract.SpeechService;
       const chunks = withAudio ? [new Float32Array([0.25, 0]), new Float32Array([-0.5])] : [];
       yield* Effect.gen(function* () {
         const stream = yield* speech.startStream({

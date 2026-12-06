@@ -1,5 +1,4 @@
 import { detailCut } from "./workflowShared.ts";
-export { detailCut } from "./workflowShared.ts";
 import {
   type MilestoneEvent,
   MilestoneId,

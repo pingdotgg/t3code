@@ -34,6 +34,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import * as AgentSessionScannerDefinition from "./AgentSessionScannerDefinition.ts";
 
 const makeProjectShell = (workspaceRoot: string): OrchestrationProjectShell => ({
   id: ProjectId.make("project-1"),
@@ -90,9 +91,10 @@ const layerRuntimeRepository = (imported: ScannerTestInput["importedTranscripts"
 const layerScannerTest = (input: ScannerTestInput) =>
   (input.processRunner === undefined
     ? AgentSessionScanner.layer
-    : Layer.effect(AgentSessionScanner.AgentSessionScanner, AgentSessionScanner.make).pipe(
-        Layer.provide(input.processRunner),
-      )
+    : Layer.effect(
+        AgentSessionScannerDefinition.AgentSessionScanner,
+        AgentSessionScanner.make,
+      ).pipe(Layer.provide(input.processRunner))
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -135,13 +137,13 @@ const layerScannerTest = (input: ScannerTestInput) =>
 
 const runScan = (input: ScannerTestInput) =>
   Effect.gen(function* () {
-    const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+    const scanner = yield* AgentSessionScannerDefinition.AgentSessionScanner;
     return yield* scanner.scan;
   }).pipe(Effect.provide(layerScannerTest(input)));
 
 const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
   Effect.gen(function* () {
-    const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+    const scanner = yield* AgentSessionScannerDefinition.AgentSessionScanner;
     return yield* scanner.recentThreads(input.workspaceRoot).pipe(
       Stream.runCollect,
       Effect.map((outcomes) => Array.from(outcomes)),
@@ -263,7 +265,7 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
         );
       },
     });
-    const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
+    const scanner = yield* AgentSessionScannerDefinition.AgentSessionScanner.pipe(
       Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
       Effect.provideService(FileSystem.FileSystem, simulatedFileSystem),
     );
@@ -1468,7 +1470,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }
 
         yield* Effect.gen(function* () {
-          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          const scanner = yield* AgentSessionScannerDefinition.AgentSessionScanner;
           const scan = yield* scanner.scan;
           expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([4]);
           const outcomes = yield* Stream.runCollect(scanner.recentThreads(workspace));
@@ -1578,7 +1580,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         const completed: Array<AgentSessionImportSource> = [];
         const imported = yield* Effect.gen(function* () {
-          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          const scanner = yield* AgentSessionScannerDefinition.AgentSessionScanner;
           while (true) {
             const outcomes = yield* scanner
               .recentThreads(workspace, completed)

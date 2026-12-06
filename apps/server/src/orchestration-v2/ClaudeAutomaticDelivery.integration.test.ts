@@ -35,6 +35,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
+import { CLAUDE_PROVIDER } from "./Adapters/ClaudeAgentSdkQueryRunner.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -276,7 +277,7 @@ it.effect.each(deliveries)(
                   parentNodeId: parent.rootNodeId,
                   origin: "app_owned",
                   createdBy: "agent",
-                  driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                  driver: CLAUDE_PROVIDER,
                   providerInstanceId: modelSelection.instanceId,
                   providerThreadId: null,
                   childThreadId: null,

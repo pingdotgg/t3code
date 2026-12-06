@@ -1,5 +1,4 @@
 import type { ServerSettingsError } from "@t3tools/contracts";
-export { CloudSpeech } from "./CloudSpeechContract.ts";
 import { CloudSpeech } from "./CloudSpeechContract.ts";
 import {
   SpeechSynthesisError,
@@ -37,7 +36,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
-import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
+import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechServiceContract.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 
 const isSynthesisError = Schema.is(SpeechSynthesisError);

@@ -51,6 +51,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerationDefinition from "../textGeneration/TextGenerationDefinition.ts";
 import {
   fromRunner,
   decodeJsonReply,
@@ -157,7 +158,7 @@ const created = (calls: ReadonlyArray<FakeProviderCall>) =>
       : [],
   );
 
-type FakeGitTextGeneration = TextGeneration.TextGeneration["Service"];
+type FakeGitTextGeneration = TextGenerationDefinition.TextGeneration["Service"];
 
 function runGitSyncForFakeCheckout(cwd: string, args: readonly string[]): void {
   const result = NodeChildProcess.spawnSync("git", args, {
@@ -294,7 +295,7 @@ function configureVisibleRemoteUrlWithLocalRewrite(
 
 function createTextGeneration(
   overrides: Partial<FakeGitTextGeneration> = {},
-): TextGeneration.TextGeneration["Service"] {
+): TextGenerationDefinition.TextGeneration["Service"] {
   const implementation: FakeGitTextGeneration = {
     generateCommitMessage: (input) =>
       Effect.succeed({
@@ -760,7 +761,7 @@ function makeManager(input?: {
   );
 
   const layerManager = Layer.mergeAll(
-    Layer.succeed(TextGeneration.TextGeneration, textGeneration),
+    Layer.succeed(TextGenerationDefinition.TextGeneration, textGeneration),
     Layer.mock(PullRequestService.PullRequestService)(input?.pullRequests ?? {}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(input?.providers ?? []),

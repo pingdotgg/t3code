@@ -39,6 +39,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import * as AgentSessionScannerDefinition from "./AgentSessionScannerDefinition.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const isProjectionStoreThreadNotFoundError = Schema.is(
@@ -138,7 +139,7 @@ function historyTruncatedEvent(input: {
 }
 
 const make = Effect.gen(function* () {
-  const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+  const scanner = yield* AgentSessionScannerDefinition.AgentSessionScanner;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const eventSink = yield* EventSink.EventSinkV2;

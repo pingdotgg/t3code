@@ -100,7 +100,6 @@ import {
   type ServerBrowserViewer,
   type ServerBrowserViewerOutput,
 } from "./ServerBrowserContract.ts";
-export * from "./ServerBrowserContract.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";

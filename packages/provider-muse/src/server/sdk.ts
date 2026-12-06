@@ -10,7 +10,6 @@ import type {
   SpawnedMspConnection,
 } from "@muse-code/sdk";
 import { makeMuseEnvironment } from "./environment.ts";
-export { makeMuseEnvironment } from "./environment.ts";
 import type { RuntimeMode } from "@t3tools/contracts";
 import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";

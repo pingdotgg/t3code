@@ -150,11 +150,11 @@ import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewManager from "../src/preview/Manager.ts";
 import * as PortScanner from "../src/preview/PortScanner.ts";
-import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
+import * as ServerBrowserContract from "../src/preview/ServerBrowserContract.ts";
 import * as ExternalLauncher from "../src/process/externalLauncher.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import * as AgentSessionImporter from "../src/project/AgentSessionImporter.ts";
-import * as AgentSessionScanner from "../src/project/AgentSessionScanner.ts";
+import * as AgentSessionScannerDefinition from "../src/project/AgentSessionScannerDefinition.ts";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../src/project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
@@ -170,7 +170,7 @@ import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as ModelManifest from "../src/provider/ModelManifest.ts";
 import * as ProviderAuthService from "../src/provider/ProviderAuthService.ts";
-import * as ProviderInstallation from "../src/provider/providerInstallation.ts";
+import * as ProviderInstallation from "../src/provider/ProviderInstallationDefinition.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderMaintenanceRunner from "../src/provider/providerMaintenanceRunner.ts";
@@ -198,10 +198,10 @@ import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import { makeWithOptions } from "../src/terminal/ManagerLive.ts";
-import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
+import * as TextGenerationDefinition from "../src/textGeneration/TextGenerationDefinition.ts";
 import * as TriageService from "../src/triage/TriageService.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
-import * as UsageService from "../src/usage/UsageService.ts";
+import * as UsageServiceDefinition from "../src/usage/UsageServiceDefinition.ts";
 import * as VcsAutomaticFetchInterval from "../src/vcs/VcsAutomaticFetchInterval.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
@@ -1319,13 +1319,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
         Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
         Layer.mock(TriageService.TriageService)({}),
-        Layer.mock(TextGenerators.TextGenerators)({}),
+        Layer.mock(TextGenerationDefinition.TextGenerators)({}),
         Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
         Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
         Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
         Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
         Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
-        Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
+        Layer.mock(AgentSessionScannerDefinition.AgentSessionScanner)({}),
         Layer.mock(AnalyticsService.AnalyticsService)({
           record: () => Effect.succeed(false),
           recordOwners: () => Effect.void,
@@ -1400,7 +1400,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(DatabaseStorage.DatabaseStorage)({}),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
         Layer.mock(ThreadSearch.ThreadSearch)({}),
-        Layer.mock(UsageService.UsageService)({}),
+        Layer.mock(UsageServiceDefinition.UsageService)({}),
         Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
         Layer.mock(WorkspaceEntries.WorkspaceEntries)({
           list: () =>
@@ -1445,7 +1445,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(PullRequestService.PullRequestService)({
           diff: () => Effect.succeed(prDiffFixture),
         }),
-        Layer.mock(ServerBrowser.ServerBrowser)({
+        Layer.mock(ServerBrowserContract.ServerBrowser)({
           profileReporter: Effect.succeed(() => Effect.void),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({

@@ -11,6 +11,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as CloudSpeechContract from "./CloudSpeechContract.ts";
 import { localSynthesisLanguage, localSynthesisRuntime } from "./LocalSpeechSynthesis.ts";
 import {
   encodeMp3,
@@ -221,7 +222,7 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
             ),
     );
     yield* Effect.gen(function* () {
-      const service = yield* CloudSpeech.CloudSpeech;
+      const service = yield* CloudSpeechContract.CloudSpeech;
       const synthesize = (request: Parameters<typeof service.stream>[1]) =>
         service.stream("elevenlabs", request).pipe(
           Stream.runCollect,
@@ -315,7 +316,7 @@ it.effect("places ElevenLabs word timings of later pieces after the earlier piec
     });
     const text = Array.from({ length: 250 }, (_, index) => `w${index}.`).join(" ");
     const words = yield* Effect.gen(function* () {
-      const service = yield* CloudSpeech.CloudSpeech;
+      const service = yield* CloudSpeechContract.CloudSpeech;
       yield* service.setKey("elevenlabs", Redacted.make("speech-key"));
       return yield* service
         .stream("elevenlabs", { text, model: "", voice: "", speed: 1, language: "en" })
@@ -378,7 +379,7 @@ it.effect.each(["xai", "openrouter"] as const)(
       );
       const settingsLayer = ServerSettings.ServerSettingsService.layerTest();
       const program = Effect.gen(function* () {
-        const service = yield* CloudSpeech.CloudSpeech;
+        const service = yield* CloudSpeechContract.CloudSpeech;
         const synthesize = (...args: Parameters<typeof service.stream>) =>
           service.stream(...args).pipe(
             Stream.runCollect,

@@ -1,5 +1,4 @@
 import { SKILL_MENTION_SOURCE } from "./inlineSkills.ts";
-export { SKILL_MENTION_PATTERN } from "./inlineSkills.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { fileBasename } from "./path.ts";

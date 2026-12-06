@@ -9,12 +9,12 @@ import { afterEach, describe, expect, onTestFinished, vi } from "vite-plus/test"
 import {
   createMuseSdkHost,
   createMuseSdkHostEffect,
-  makeMuseEnvironment,
   museApprovalMode,
   museLaunch,
   museWorkspaceRoot,
   type MuseSdkHost,
 } from "./sdk.ts";
+import { makeMuseEnvironment } from "./environment.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 

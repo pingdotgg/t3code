@@ -1,7 +1,5 @@
 import { CodexAppServerClientFactory } from "./CodexAppServerClientFactory.ts";
-export { CodexAppServerClientFactory } from "./CodexAppServerClientFactory.ts";
 import { CodexProviderCapabilitiesV2 } from "./CodexProviderCapabilities.ts";
-export { CodexProviderCapabilitiesV2 } from "./CodexProviderCapabilities.ts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";

@@ -111,14 +111,14 @@ import { vi } from "vite-plus/test";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
-import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as ServerBrowserContract from "./preview/ServerBrowserContract.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
-import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+import * as AgentSessionScannerDefinition from "./project/AgentSessionScannerDefinition.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
-import * as ProviderInstallation from "./provider/providerInstallation.ts";
+import * as ProviderInstallation from "./provider/ProviderInstallationDefinition.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
@@ -197,7 +197,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
-import * as UsageService from "./usage/UsageService.ts";
+import * as UsageServiceDefinition from "./usage/UsageServiceDefinition.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
@@ -210,7 +210,7 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
-import * as TextGenerators from "./textGeneration/TextGenerators.ts";
+import * as TextGenerationDefinition from "./textGeneration/TextGenerationDefinition.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
@@ -1615,14 +1615,14 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),
   Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
   Layer.mock(TriageService.TriageService)({}),
-  Layer.mock(TextGenerators.TextGenerators)({}),
+  Layer.mock(TextGenerationDefinition.TextGenerators)({}),
   Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
   Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({}),
   Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
   Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
   Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
-  Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
+  Layer.mock(AgentSessionScannerDefinition.AgentSessionScanner)({}),
   Layer.mock(AnalyticsService.AnalyticsService)({}),
   Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: "/unused",
@@ -1696,7 +1696,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadManagement.ThreadManagementService)({}),
   Layer.mock(ThreadSearch.ThreadSearch)({}),
-  Layer.mock(UsageService.UsageService)({}),
+  Layer.mock(UsageServiceDefinition.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
   Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
@@ -1735,7 +1735,7 @@ it.live.each([
     Effect.gen(function* () {
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
-        Layer.mock(ServerBrowser.ServerBrowser)({
+        Layer.mock(ServerBrowserContract.ServerBrowser)({
           profileReporter: Effect.succeed(() => Effect.void),
         }),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({
@@ -1997,7 +1997,7 @@ it.effect.each([
               scopes: [],
             },
             {},
-            yield* ServerBrowser.ServerBrowser,
+            yield* ServerBrowserContract.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
           ).pipe(Layer.provide(configRpcServices)),
@@ -2131,7 +2131,7 @@ it.effect.each([
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(ServerBrowserContract.ServerBrowser)({}),
         ),
       ),
     ),
@@ -2219,7 +2219,7 @@ it.effect(
               scopes: [],
             },
             {},
-            yield* ServerBrowser.ServerBrowser,
+            yield* ServerBrowserContract.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
           ).pipe(Layer.provide(configRpcServices)),
@@ -2280,7 +2280,7 @@ it.effect(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(ServerBrowserContract.ServerBrowser)({}),
         ),
       ),
     ),
@@ -2322,7 +2322,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
             scopes: [],
           },
           {},
-          yield* ServerBrowser.ServerBrowser,
+          yield* ServerBrowserContract.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
         ).pipe(
@@ -2404,7 +2404,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
+        Layer.mock(ServerBrowserContract.ServerBrowser)({}),
       ),
     ),
   ),
@@ -2541,7 +2541,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
             scopes: [],
           },
           {},
-          yield* ServerBrowser.ServerBrowser,
+          yield* ServerBrowserContract.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
         ).pipe(Layer.provide(configRpcServices)),
@@ -2832,7 +2832,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
+        Layer.mock(ServerBrowserContract.ServerBrowser)({}),
       ),
     ),
   ),
@@ -3006,7 +3006,7 @@ it.effect(
               scopes: [],
             },
             {},
-            yield* ServerBrowser.ServerBrowser,
+            yield* ServerBrowserContract.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
           ).pipe(Layer.provide(configRpcServices)),
@@ -3155,7 +3155,7 @@ it.effect(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(ServerBrowserContract.ServerBrowser)({}),
         ),
       ),
     ),
@@ -3165,7 +3165,7 @@ it.effect(
   "worktree requests run a project's layout commands only for a session that may run commands",
   () =>
     Effect.gen(function* () {
-      const browser = yield* ServerBrowser.ServerBrowser;
+      const browser = yield* ServerBrowserContract.ServerBrowser;
       const requested = Effect.fnUntraced(function* (scopes: ReadonlyArray<AuthEnvironmentScope>) {
         const seen: TaskFolders.ProjectCommandsNow[] = [];
         const exits = yield* Queue.unbounded<string>();
@@ -3248,7 +3248,7 @@ it.effect(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(ServerBrowserContract.ServerBrowser)({}),
         ),
       ),
     ),
@@ -3258,7 +3258,7 @@ it.effect(
   "a project's layout command is approved only from a session that may use the terminal",
   () =>
     Effect.gen(function* () {
-      const browser = yield* ServerBrowser.ServerBrowser;
+      const browser = yield* ServerBrowserContract.ServerBrowser;
       const projectId = ProjectId.make("project:layout");
       const approval = { kind: "create", command: "make worktree" } as const;
       const requested = Effect.fnUntraced(function* (scopes: ReadonlyArray<AuthEnvironmentScope>) {
@@ -3333,7 +3333,7 @@ it.effect(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(ServerBrowserContract.ServerBrowser)({}),
         ),
       ),
     ),
@@ -3382,7 +3382,7 @@ it.effect("a git action that fails partway still refreshes the repository status
             scopes: [AuthSourceControlWriteScope],
           },
           {},
-          yield* ServerBrowser.ServerBrowser,
+          yield* ServerBrowserContract.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
         ).pipe(
@@ -3406,7 +3406,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
+        Layer.mock(ServerBrowserContract.ServerBrowser)({}),
       ),
     ),
   ),
@@ -4616,7 +4616,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
             scopes: [],
           },
           {},
-          yield* ServerBrowser.ServerBrowser,
+          yield* ServerBrowserContract.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
         ).pipe(
@@ -4697,7 +4697,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mergeAll(
         EventSink.layer.pipe(Layer.provideMerge(acpStores)),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
+        Layer.mock(ServerBrowserContract.ServerBrowser)({}),
       ),
     ),
   ),
@@ -4799,7 +4799,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
           scopes: [...scopes],
         },
         {},
-        yield* ServerBrowser.ServerBrowser,
+        yield* ServerBrowserContract.ServerBrowser,
         () => Effect.void,
         { secretReferences: true },
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
@@ -4809,7 +4809,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
 const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-  Layer.mock(ServerBrowser.ServerBrowser)({}),
+  Layer.mock(ServerBrowserContract.ServerBrowser)({}),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
@@ -4867,7 +4867,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
           scopes,
         },
         {},
-        yield* ServerBrowser.ServerBrowser,
+        yield* ServerBrowserContract.ServerBrowser,
         () => Effect.void,
         { secretReferences: true },
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
@@ -5093,7 +5093,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
           scopes,
         },
         {},
-        yield* ServerBrowser.ServerBrowser,
+        yield* ServerBrowserContract.ServerBrowser,
         () => Effect.void,
         { secretReferences: true },
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
@@ -5124,7 +5124,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
 const layerOmittableShellTest = Layer.mergeAll(
   EventSink.layer.pipe(Layer.provideMerge(Layer.fresh(omittableShellStores))),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-  Layer.mock(ServerBrowser.ServerBrowser)({}),
+  Layer.mock(ServerBrowserContract.ServerBrowser)({}),
 );
 
 it.effect(
@@ -5532,7 +5532,7 @@ it.effect(
               scopes,
             },
             {},
-            yield* ServerBrowser.ServerBrowser,
+            yield* ServerBrowserContract.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
           ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
@@ -5771,7 +5771,7 @@ it.effect(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(ServerBrowserContract.ServerBrowser)({}),
         ),
       ),
       Effect.scoped,
@@ -5903,7 +5903,7 @@ it.effect(
               scopes,
             },
             {},
-            yield* ServerBrowser.ServerBrowser,
+            yield* ServerBrowserContract.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
           ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
@@ -6049,7 +6049,7 @@ it.effect(
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
+          Layer.mock(ServerBrowserContract.ServerBrowser)({}),
         ),
       ),
       Effect.scoped,
@@ -6411,7 +6411,7 @@ it.effect(
               scopes: [AuthOrchestrationReadScope],
             },
             {},
-            yield* ServerBrowser.ServerBrowser,
+            yield* ServerBrowserContract.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
           ).pipe(
@@ -6742,7 +6742,7 @@ it.effect(
               scopes: [AuthOrchestrationReadScope],
             },
             {},
-            yield* ServerBrowser.ServerBrowser,
+            yield* ServerBrowserContract.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
           ).pipe(
@@ -6862,7 +6862,7 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
             scopes,
           },
           {},
-          yield* ServerBrowser.ServerBrowser,
+          yield* ServerBrowserContract.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
         ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),

@@ -58,9 +58,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as TextGenerationDefinition from "../textGeneration/TextGenerationDefinition.ts";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeProviderCapabilities.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexProviderCapabilities.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -146,8 +146,8 @@ interface HarnessOptions {
   readonly hasCommit?: GitWorkflow.GitWorkflowService["Service"]["hasCommit"];
   readonly renameBranch?: GitWorkflow.GitWorkflowService["Service"]["renameBranch"];
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
-  readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
-  readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
+  readonly generateTitle?: TextGenerationDefinition.TextGeneration["Service"]["generateThreadTitle"];
+  readonly generateBranchName?: TextGenerationDefinition.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly getLaunchSettings?: ServerSettings.ServerSettingsService["Service"]["getSettings"];
   readonly providers?: ReadonlyArray<ServerProvider>;
@@ -253,7 +253,7 @@ function makeHarness(options: HarnessOptions = {}) {
     Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
       runForThread: runSetup,
     }),
-    Layer.mock(TextGeneration.TextGeneration)({
+    Layer.mock(TextGenerationDefinition.TextGeneration)({
       generateThreadTitle,
       generateBranchName,
     }),

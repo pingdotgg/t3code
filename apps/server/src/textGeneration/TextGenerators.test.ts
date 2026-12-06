@@ -15,11 +15,12 @@ import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import * as TextGenerationDefinition from "./TextGenerationDefinition.ts";
 
 const ID = ProviderInstanceId.make("router");
 
 const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
-  Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
+  Layer.effect(TextGenerationDefinition.TextGenerators, TextGenerators.make).pipe(
     Layer.provideMerge(
       ServerSettings.layerTest(
         {
@@ -66,7 +67,7 @@ it.effect.each([
       expect(body.messages).toEqual([{ role: "user", content: "Name this thread." }]);
       return Response.json(api.reply);
     });
-    const generators = yield* TextGenerators.TextGenerators.pipe(
+    const generators = yield* TextGenerationDefinition.TextGenerators.pipe(
       Effect.provide(layer({ kind: api.kind, apiKey: "secret" })),
     );
     const run = yield* generators.runner(ID);
@@ -90,7 +91,7 @@ it.effect.each([
 it.effect("a turned-off text generator fails instead of calling its API", () =>
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>();
-    const generators = yield* TextGenerators.TextGenerators.pipe(
+    const generators = yield* TextGenerationDefinition.TextGenerators.pipe(
       Effect.provide(layer({ enabled: false, label: "OpenRouter" })),
     );
     const run = yield* generators.runner(ID);
@@ -114,7 +115,7 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
           })
         : Response.json({ data: [{ id: "model-a" }] });
     });
-    const generators = yield* TextGenerators.TextGenerators.pipe(
+    const generators = yield* TextGenerationDefinition.TextGenerators.pipe(
       Effect.provide(layer({ apiKey: "saved-key" })),
     );
     const list = (id: string, config: Partial<TextGeneratorConfig>) =>
@@ -154,7 +155,7 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
     });
 
     // An allow-list names agent drivers only, so no unsaved config may reach an API either.
-    const managed = yield* TextGenerators.TextGenerators.pipe(
+    const managed = yield* TextGenerationDefinition.TextGenerators.pipe(
       Effect.provide(
         layer(
           { apiKey: "saved-key" },

@@ -14,15 +14,8 @@ import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./ClaudeAgentSdkQueryRunner.ts";
-export {
-  ClaudeAgentSdkQueryRunnerError,
-  CLAUDE_PROVIDER,
-  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-} from "./ClaudeAgentSdkQueryRunner.ts";
 import { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
-export { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./ClaudeProviderCapabilities.ts";
-export { ClaudeProviderCapabilitiesV2 } from "./ClaudeProviderCapabilities.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,

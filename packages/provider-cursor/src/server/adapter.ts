@@ -11,7 +11,6 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { CursorProviderCapabilitiesV2 } from "./capabilities.ts";
-export { CursorProviderCapabilitiesV2 } from "./capabilities.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";

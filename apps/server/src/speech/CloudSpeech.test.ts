@@ -10,6 +10,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as CloudSpeechContract from "./CloudSpeechContract.ts";
 
 // ElevenLabs takes its key in its own header; the others take a bearer token.
 const sentKey = (init: RequestInit | undefined) => {
@@ -29,7 +30,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       let cached: string | undefined;
       const read = vi.fn(() => Effect.sync(() => [(cached ??= resolved)]));
       const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
-      const service = yield* CloudSpeech.CloudSpeech.pipe(
+      const service = yield* CloudSpeechContract.CloudSpeech.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
             Layer.provide(NodeServices.layer),
@@ -157,7 +158,7 @@ it.effect.each([
           ? Response.json({ data: [{ id: "acme/voice", supported_voices: ["reader"] }] })
           : new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } });
       });
-      const service = yield* CloudSpeech.CloudSpeech.pipe(
+      const service = yield* CloudSpeechContract.CloudSpeech.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
             Layer.provide(NodeServices.layer),
@@ -190,7 +191,7 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
       async () =>
         new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } }),
     );
-    const service = yield* CloudSpeech.CloudSpeech.pipe(
+    const service = yield* CloudSpeechContract.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
           Layer.provide(NodeServices.layer),
@@ -225,7 +226,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
         ? Response.json({ data: [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-2" }] })
         : Response.json({ text: "hello" }),
     );
-    const service = yield* CloudSpeech.CloudSpeech.pipe(
+    const service = yield* CloudSpeechContract.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
           Layer.provide(NodeServices.layer),

@@ -44,6 +44,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import * as AgentSessionScannerDefinition from "./AgentSessionScannerDefinition.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
@@ -192,7 +193,7 @@ const makeImporter = Effect.fn(function* (
   > = ServerSettings.layerTest(),
   realScan?: {
     readonly workspaceRoot: string;
-    readonly scanner: AgentSessionScanner.AgentSessionScanner["Service"];
+    readonly scanner: AgentSessionScannerDefinition.AgentSessionScanner["Service"];
   },
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -240,10 +241,10 @@ const makeImporter = Effect.fn(function* (
             yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
           ),
           realScan === undefined
-            ? Layer.mock(AgentSessionScanner.AgentSessionScanner)({
+            ? Layer.mock(AgentSessionScannerDefinition.AgentSessionScanner)({
                 recentThreads: () => Stream.fromIterable(candidates),
               })
-            : Layer.succeed(AgentSessionScanner.AgentSessionScanner, realScan.scanner),
+            : Layer.succeed(AgentSessionScannerDefinition.AgentSessionScanner, realScan.scanner),
           Layer.mock(ProjectService.ProjectService)({
             getById: () =>
               Effect.succeedSome({

@@ -1,4 +1,3 @@
-export { SpeechPostProcessing } from "./SpeechPostProcessingContract.ts";
 import { SpeechPostProcessing } from "./SpeechPostProcessingContract.ts";
 import { DEFAULT_SPEECH_POST_PROCESSING_PROMPT } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

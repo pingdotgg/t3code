@@ -10,8 +10,6 @@ import { HttpRouter } from "effect/http";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import type * as Runtime from "./McpHttpServerRuntime.ts";
 
-export { McpClientAuthenticator } from "./McpClientAuthenticator.ts";
-
 export const MAX_SNAPSHOT_TEXT_BYTES = 20_000;
 
 export class PreviewScreenshotSaveError extends Schema.TaggedError<PreviewScreenshotSaveError>()(

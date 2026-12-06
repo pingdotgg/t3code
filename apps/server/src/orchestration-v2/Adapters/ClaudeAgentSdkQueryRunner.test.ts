@@ -26,12 +26,12 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import {
-  ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkQueryOpenInput,
   layerQueryRunner,
   makeClaudeDescendantPoll,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapterV2.ts";
+import { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 

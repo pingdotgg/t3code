@@ -107,6 +107,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { CLAUDE_PROVIDER, ClaudeAgentSdkQueryRunnerError } from "./ClaudeAgentSdkQueryRunner.ts";
+import { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
@@ -132,7 +134,7 @@ const ALIAS_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   customModels: ["haiku", "sonnet"],
 });
 const CLAUDE_TEST_MODEL_SELECTION = {
-  instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+  instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
   model: "claude-sonnet-4-6",
   options: [{ id: "effort", value: "ultrathink" }],
 } satisfies ModelSelection;
@@ -159,7 +161,7 @@ function makeClaudeTestAppThread(input: {
     id: input.threadId,
     projectId: ProjectId.make(`project-${input.threadId}`),
     title: input.title ?? "Claude attachment test",
-    providerInstanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+    providerInstanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
     modelSelection: CLAUDE_TEST_MODEL_SELECTION,
     runtimeMode: "full-access",
     interactionMode: "default",
@@ -1607,7 +1609,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
         prefix: "t3-claude-binary-path-",
       }),
     ),
-    Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
+    Effect.provideService(ClaudeAgentSdkQueryRunner, {
       allocateSessionId: Effect.succeed("native-thread-claude-binary-path"),
       open: (input) =>
         Effect.sync(() => {
@@ -1754,7 +1756,7 @@ describe("ClaudeAdapterV2 resumeThread", () => {
           providerThread: {
             ...providerThread,
             nativeThreadRef: {
-              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              driver: CLAUDE_PROVIDER,
               nativeId: "native-thread-saved",
               strength: "strong",
             },
@@ -1766,7 +1768,7 @@ describe("ClaudeAdapterV2 resumeThread", () => {
           providerThread: {
             ...providerThread,
             nativeThreadRef: {
-              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              driver: CLAUDE_PROVIDER,
               nativeId: "native-thread-missing",
               strength: "strong",
             },
@@ -2158,7 +2160,7 @@ describe("ClaudeAdapterV2 attachments", () => {
               Effect.gen(function* () {
                 if (failOpen) {
                   failOpen = false;
-                  return yield* new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  return yield* new ClaudeAgentSdkQueryRunnerError({
                     method: "open",
                     cause: "rejected open",
                   });
@@ -2171,7 +2173,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                       if (failOffer) {
                         failOffer = false;
                         return Effect.fail(
-                          new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                          new ClaudeAgentSdkQueryRunnerError({
                             method: "offer",
                             cause: "rejected offer",
                           }),
@@ -2293,7 +2295,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                   runId: turnInput.runId,
                   providerThread,
                   providerTurnId: idAllocator.derive.providerTurn({
-                    driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                    driver: CLAUDE_PROVIDER,
                     nativeTurnId: `turn:${attemptId}`,
                   }),
                   message,
@@ -2309,7 +2311,7 @@ describe("ClaudeAdapterV2 attachments", () => {
             yield* runtime.interruptTurn({
               providerThread,
               providerTurnId: idAllocator.derive.providerTurn({
-                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                driver: CLAUDE_PROVIDER,
                 nativeTurnId: `turn:${attemptId}`,
               }),
             });
@@ -2323,7 +2325,7 @@ describe("ClaudeAdapterV2 attachments", () => {
         }
         if (budget !== "none") {
           const providerTurnId = idAllocator.derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            driver: CLAUDE_PROVIDER,
             nativeTurnId: `turn:${attemptId}`,
           });
           const imagePath = path.join(attachmentsDir, attachmentRelativePath(attachment)!);
@@ -2372,7 +2374,7 @@ describe("ClaudeAdapterV2 attachments", () => {
               runId: RunId.make("run-claude-attachments"),
               providerThread,
               providerTurnId: idAllocator.derive.providerTurn({
-                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                driver: CLAUDE_PROVIDER,
                 nativeTurnId: `turn:${laterAttemptId}`,
               }),
               message,
@@ -2496,7 +2498,7 @@ describe("ClaudeAdapterV2 attachments", () => {
         assert.deepEqual(offeredMessages[0]?.message.content, expectedContent);
 
         const providerTurnId = idAllocator.derive.providerTurn({
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          driver: CLAUDE_PROVIDER,
           nativeTurnId: `turn:${attemptId}`,
         });
         const steering = runtime.steerTurn({
@@ -2708,7 +2710,7 @@ describe("ClaudeAdapterV2 native fork", () => {
           .map((line) => JSON.stringify(line))
           .join("\n"),
       );
-      const realRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.pipe(
+      const realRunner = yield* ClaudeAgentSdkQueryRunner.pipe(
         Effect.provide(
           ClaudeAdapterV2.layerQueryRunner.pipe(
             Layer.provide(PortScanner.layerTest),
@@ -2774,7 +2776,7 @@ describe("ClaudeAdapterV2 native fork", () => {
         threadId: sourceThreadId,
         providerSessionId,
         modelSelection: {
-          instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+          instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
           model: "claude-sonnet-4-6",
         },
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -2786,7 +2788,7 @@ describe("ClaudeAdapterV2 native fork", () => {
       const sourceProviderThread = yield* runtime.ensureThread({
         threadId: sourceThreadId,
         modelSelection: {
-          instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+          instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
           model: "claude-sonnet-4-6",
         },
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -2806,7 +2808,7 @@ describe("ClaudeAdapterV2 native fork", () => {
             nodeId: NodeId.make("node-claude-source"),
             runAttemptId: RunAttemptId.make("run-attempt-claude-source"),
             nativeTurnRef: {
-              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              driver: CLAUDE_PROVIDER,
               nativeId: sourceCursor,
               strength: "weak",
             },
@@ -2848,9 +2850,9 @@ describe("ClaudeAdapterV2 native fork", () => {
           id: targetThreadId,
           projectId: ProjectId.make("project-claude-fork-target"),
           title: "Claude fork target",
-          providerInstanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+          providerInstanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
           modelSelection: {
-            instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+            instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
             model: "claude-sonnet-4-6",
           },
           runtimeMode: "full-access",
@@ -2887,7 +2889,7 @@ describe("ClaudeAdapterV2 native fork", () => {
           attachments: [],
         },
         modelSelection: {
-          instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+          instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
           model: "claude-sonnet-4-6",
         },
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -2972,7 +2974,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
     native?: ProviderEventLoggers.EventNdjsonLogger,
   ) =>
     Effect.gen(function* () {
-      const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
+      const runner = yield* ClaudeAgentSdkQueryRunner;
       return yield* runner.open({
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
@@ -3113,17 +3115,17 @@ describe("ClaudeAdapterV2 native session identity", () => {
                 runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
                 providerThread: {
                   id: idAllocator.derive.providerThread({
-                    driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                    driver: CLAUDE_PROVIDER,
                     providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
                     nativeThreadId: importedNativeThreadId,
                   }),
-                  driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                  driver: CLAUDE_PROVIDER,
                   providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
                   providerSessionId: null,
                   appThreadId: threadId,
                   ownerNodeId: null,
                   nativeThreadRef: {
-                    driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                    driver: CLAUDE_PROVIDER,
                     nativeId: importedNativeThreadId,
                     strength: "strong",
                   },
@@ -3403,7 +3405,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   const makeWakeHarnessWithOptions = (options?: {
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
-    readonly interrupt?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+    readonly interrupt?: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
     readonly setPermissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setPermissionMode"];
     readonly setModel?: (
       model: string,
@@ -3411,12 +3413,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ) => Effect.Effect<void>;
     readonly renameSession?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["renameSession"];
     readonly applyFlagSettings?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["applyFlagSettings"];
-    readonly stopTask?: (
-      taskId: string,
-    ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+    readonly stopTask?: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
     readonly backgroundTasks?: (
       toolUseId: string,
-    ) => Effect.Effect<boolean, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+    ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
     readonly mcp?: Pick<
       ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
       "mcpServerStatus" | "readMcpResource" | "callMcpTool"
@@ -4352,7 +4352,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           setPermissionMode: (mode) =>
             mode === "bypassPermissions"
               ? Effect.fail(
-                  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  new ClaudeAgentSdkQueryRunnerError({
                     method: "setPermissionMode",
                     cause: new Error(
                       "Cannot set permission mode to bypassPermissions because it is disabled by settings or configuration",
@@ -5135,7 +5135,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           runId: input.runId,
           providerThread: harness.providerThread,
           providerTurnId: idAllocator.derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            driver: CLAUDE_PROVIDER,
             nativeTurnId: `turn:${input.attemptId}`,
           }),
           message: {
@@ -5202,7 +5202,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       });
       yield* harness.runtime.startTurn(firstInput);
       const providerTurnId = idAllocator.derive.providerTurn({
-        driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+        driver: CLAUDE_PROVIDER,
         nativeTurnId: `turn:${firstInput.attemptId}`,
       });
       yield* harness.offerAndWait(
@@ -5338,7 +5338,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           runId: input.runId,
           providerThread: harness.providerThread,
           providerTurnId: idAllocator.derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            driver: CLAUDE_PROVIDER,
             nativeTurnId: `turn:${attemptId}`,
           }),
           message: {
@@ -5834,7 +5834,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       overrides: {
         readMcpResource: () =>
           Effect.fail(
-            new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+            new ClaudeAgentSdkQueryRunnerError({
               method: "readMcpResource",
               cause: new Error("resource unavailable"),
             }),
@@ -6032,7 +6032,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         listPermissionRules:
           testCase.rules === "unreadable"
             ? Effect.fail(
-                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                new ClaudeAgentSdkQueryRunnerError({
                   method: "listPermissionRules",
                   cause: new Error("Unsupported control request subtype"),
                 }),
@@ -6365,7 +6365,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           runId: RunId.make(`run-${attemptId}`),
           providerThread: harness.providerThread,
           providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            driver: CLAUDE_PROVIDER,
             nativeTurnId: `turn:${attemptId}`,
           }),
           message: {
@@ -6391,7 +6391,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.runtime.interruptTurn({
         providerThread: harness.providerThread,
         providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          driver: CLAUDE_PROVIDER,
           nativeTurnId: "turn:mcp-app-context-0",
         }),
       });
@@ -6980,7 +6980,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         runId: input.runId,
         providerThread: harness.providerThread,
         providerTurnId: idAllocator.derive.providerTurn({
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          driver: CLAUDE_PROVIDER,
           nativeTurnId: `turn:${input.attemptId}`,
         }),
         modelSelection: { ...opus, model: "claude-sonnet-4-6" },
@@ -7566,7 +7566,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           runId: input.runId,
           providerThread: harness.providerThread,
           providerTurnId: idAllocator.derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            driver: CLAUDE_PROVIDER,
             nativeTurnId: `turn:${attemptId}`,
           }),
           message: {
@@ -8017,7 +8017,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             sourceProviderThread: {
               ...harness.providerThread,
               nativeThreadRef: {
-                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                driver: CLAUDE_PROVIDER,
                 nativeId: "source-native-session",
                 strength: "strong",
               },
@@ -8173,7 +8173,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const pinnedThread = {
         ...harness.providerThread,
         nativeConversationHeadRef: {
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          driver: CLAUDE_PROVIDER,
           nativeId: pinnedHead,
           strength: "weak" as const,
         },
@@ -8199,7 +8199,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.runtime.interruptTurn({
         providerThread: pinnedThread,
         providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          driver: CLAUDE_PROVIDER,
           nativeTurnId: `turn:${interruptedInput.attemptId}`,
         }),
       });
@@ -8247,7 +8247,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const pinnedThread = {
         ...harness.providerThread,
         nativeConversationHeadRef: {
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          driver: CLAUDE_PROVIDER,
           nativeId: pinnedHead,
           strength: "weak" as const,
         },
@@ -8267,7 +8267,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.runtime.interruptTurn({
         providerThread: pinnedThread,
         providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          driver: CLAUDE_PROVIDER,
           nativeTurnId: `turn:${interruptedInput.attemptId}`,
         }),
       });
@@ -8376,7 +8376,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           id: ProviderTurnId.make("provider-turn-claude-cursor-earlier"),
           ordinal: providerTurn.ordinal - 1,
           nativeTurnRef: {
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            driver: CLAUDE_PROVIDER,
             nativeId: earlierCursor,
             strength: "weak",
           },
@@ -8424,7 +8424,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             id: ProviderTurnId.make("provider-turn-claude-cursor-earlier"),
             ordinal: 1,
             nativeTurnRef: {
-              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              driver: CLAUDE_PROVIDER,
               nativeId: earlierCursor,
               strength: "weak",
             },
@@ -9090,7 +9090,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         const modelSelection = {
-          instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+          instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
           model,
         } satisfies ModelSelection;
         assert.strictEqual(harness.runtime.getModelContextWindow?.(modelSelection), undefined);
@@ -9223,7 +9223,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           [
             {
               type: "prompt_suggestion.updated",
-              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              driver: CLAUDE_PROVIDER,
               threadId: harness.threadId,
               runId: input.runId,
               text: "add tests for subtract",
@@ -9593,7 +9593,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : {
               ...harness.providerThread,
               nativeConversationHeadRef: {
-                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                driver: CLAUDE_PROVIDER,
                 nativeId: input.pinnedHead,
                 strength: "weak" as const,
               },
@@ -9799,7 +9799,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             now,
             attemptId: RunAttemptId.make("claude-native-compact-attempt"),
             modelSelection: {
-              instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+              instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
               model: "gateway-model",
             },
             text: " /COMPACT ",
@@ -10169,7 +10169,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             .interruptTurn({
               providerThread: harness.providerThread,
               providerTurnId: idAllocator.derive.providerTurn({
-                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                driver: CLAUDE_PROVIDER,
                 nativeTurnId: `turn:${attemptId}`,
               }),
             })
@@ -13240,10 +13240,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   const openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame = Effect.fnUntraced(function* (
     name: string,
-    firstQueryExit: Stream.Stream<
-      SDKMessage,
-      ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError
-    > = Stream.empty,
+    firstQueryExit: Stream.Stream<SDKMessage, ClaudeAgentSdkQueryRunnerError> = Stream.empty,
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -13351,7 +13348,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
         "claude-query-conversation-missing",
         Stream.fail(
-          new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+          new ClaudeAgentSdkQueryRunnerError({
             method: "fromAsyncIterable",
             cause: new ClaudeAdapterV2.ClaudeConversationNotFoundError({
               cause: new Error("Claude Code process exited with code 1"),
@@ -13438,9 +13435,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       prefix: `t3-claude-v2-${name}-`,
     });
     const openedResumes: Array<boolean> = [];
-    const queryQueues: Array<
-      Queue.Queue<SDKMessage, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>
-    > = [];
+    const queryQueues: Array<Queue.Queue<SDKMessage, ClaudeAgentSdkQueryRunnerError>> = [];
     const sessionInits = yield* Queue.unbounded<string>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -13458,10 +13453,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         open: (openInput) =>
           Effect.gen(function* () {
             openedResumes.push(openInput.options.resume !== undefined);
-            const queue = yield* Queue.unbounded<
-              SDKMessage,
-              ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError
-            >();
+            const queue = yield* Queue.unbounded<SDKMessage, ClaudeAgentSdkQueryRunnerError>();
             queryQueues.push(queue);
             return {
               messages: Stream.fromQueue(queue),
@@ -13548,7 +13540,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       Effect.gen(function* () {
         const harness = yield* openAttachedPreInitHarness("attached-exit-before-init");
         const startupExitError = () =>
-          new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+          new ClaudeAgentSdkQueryRunnerError({
             method: "fromAsyncIterable",
             cause: new ClaudeAdapterV2.ClaudeCodeStartupExitError({
               status: "Claude Code process exited with code 1",
@@ -14376,7 +14368,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.awaitContinuation(1);
       assert.equal(harness.continuationRequests[0]?.threadId, harness.threadId);
       assert.equal(harness.continuationRequests[0]?.providerThreadId, harness.providerThread.id);
-      assert.equal(harness.continuationRequests[0]?.driver, ClaudeAdapterV2.CLAUDE_PROVIDER);
+      assert.equal(harness.continuationRequests[0]?.driver, CLAUDE_PROVIDER);
       assert.equal(harness.continuationRequests[0]?.detail, WAKE_SUMMARY);
 
       yield* harness.offerAndWait(wakeResult);

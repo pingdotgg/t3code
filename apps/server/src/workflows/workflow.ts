@@ -1,5 +1,4 @@
 import { engineTag, text } from "./workflowShared.ts";
-export { engineTag, text } from "./workflowShared.ts";
 // The author-facing primitives. A workflow body is replayed after a restart, so anything that
 // touches the world goes through `step`; these are all a body may use.
 import * as Cause from "effect/Cause";
@@ -41,6 +40,7 @@ import {
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { detailCut } from "./workflowShared.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
@@ -625,7 +625,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         name: `wait/${name}/again/${again}`,
         execute: Effect.gen(function* () {
           yield* run.store.waitReopened(run.runId, name, token);
-          yield* run.store.stepDetail(run.runId, name, WorkflowStore.detailCut(problem));
+          yield* run.store.stepDetail(run.runId, name, detailCut(problem));
           yield* deliverEarly(next, token);
         }),
       });

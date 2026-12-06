@@ -6,7 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { vi } from "vite-plus/test";
 
-import { mcpToolSession, runAcpMcpCliFastPath, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
+import { mcpToolSession, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
+import { runAcpMcpCliFastPath } from "./AcpMcpStdioBridgeRuntime.ts";
 
 function makeHarness(
   responder: (request: Request) => Promise<Response> | Response,

@@ -20,8 +20,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { TextGeneration } from "./TextGenerationDefinition.ts";
-export { TextGeneration } from "./TextGenerationDefinition.ts";
+import { TextGeneration, TextGenerators as TextGeneratorsTag } from "./TextGenerationDefinition.ts";
 
 export type {
   BranchNameGenerationInput,
@@ -73,7 +72,7 @@ export const make = Effect.gen(function* () {
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
-  const textGenerators = yield* TextGenerators.TextGenerators;
+  const textGenerators = yield* TextGeneratorsTag;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,

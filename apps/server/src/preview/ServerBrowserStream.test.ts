@@ -24,7 +24,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
-import * as ServerBrowser from "./ServerBrowser.ts";
+import * as ServerBrowserContract from "./ServerBrowserContract.ts";
 import { routeLayer } from "./ServerBrowserStream.ts";
 
 const platformLayer = NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer));
@@ -90,16 +90,18 @@ it.effect.each([
       : [AuthOrchestrationReadScope];
     const auth = makeAuth(scopes);
     const inputs: unknown[] = [];
-    const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
+    const attachments: Parameters<
+      ServerBrowserContract.ServerBrowser["Service"]["attachViewer"]
+    >[0][] = [];
     const delivered = Promise.withResolvers<void>();
     const frame = new Uint8Array([255, 216, 255, 217]);
-    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    const output = yield* Queue.make<ServerBrowserContract.ServerBrowserViewerOutput>();
     yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
     yield* Queue.offerAll(output, [
       { _tag: "frame", data: frame, ack: Effect.void },
       { _tag: "frame", data: frame, ack: Effect.void },
     ]);
-    const browser = ServerBrowser.ServerBrowser.of({
+    const browser = ServerBrowserContract.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -120,7 +122,7 @@ it.effect.each([
     const services = yield* Layer.build(
       HttpRouter.serve(
         routeLayer.pipe(
-          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(Layer.succeed(ServerBrowserContract.ServerBrowser, browser)),
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },
@@ -175,10 +177,10 @@ it.effect.each([
 
 it.effect("sends replies ahead of stale frames and only the newest frame after an ack", () =>
   Effect.gen(function* () {
-    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    const output = yield* Queue.make<ServerBrowserContract.ServerBrowserViewerOutput>();
     const released: number[] = [];
     const invalidated = yield* Deferred.make<void>();
-    const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+    const frame = (id: number): ServerBrowserContract.ServerBrowserViewerOutput => ({
       _tag: "frame",
       data: new Uint8Array([id]),
       ack: Effect.sync(() => {
@@ -198,7 +200,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
             onRelease();
           }),
       );
-    const browser = ServerBrowser.ServerBrowser.of({
+    const browser = ServerBrowserContract.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -209,7 +211,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     const services = yield* Layer.build(
       HttpRouter.serve(
         routeLayer.pipe(
-          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(Layer.succeed(ServerBrowserContract.ServerBrowser, browser)),
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },
@@ -311,7 +313,7 @@ it.effect.each([
   Effect.gen(function* () {
     const auth = makeAuth(testCase.scopes, testCase.error);
     let attachments = 0;
-    const browser = ServerBrowser.ServerBrowser.of({
+    const browser = ServerBrowserContract.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -325,7 +327,7 @@ it.effect.each([
       Effect.sync(() =>
         HttpRouter.toWebHandler(
           routeLayer.pipe(
-            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+            Layer.provide(Layer.succeed(ServerBrowserContract.ServerBrowser, browser)),
             Layer.provide(platformLayer),
             Layer.provideMerge(auth.layer),
           ),
@@ -352,7 +354,7 @@ it.effect("serves a tab's download only to an authorized session", () =>
     const path = `${yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-" })}/file`;
     yield* fs.writeFileString(path, "report contents");
     const requests: Array<unknown> = [];
-    const browser = ServerBrowser.ServerBrowser.of({
+    const browser = ServerBrowserContract.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: (input) =>
@@ -371,7 +373,7 @@ it.effect("serves a tab's download only to an authorized session", () =>
           Effect.sync(() =>
             HttpRouter.toWebHandler(
               routeLayer.pipe(
-                Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+                Layer.provide(Layer.succeed(ServerBrowserContract.ServerBrowser, browser)),
                 Layer.provide(platformLayer),
                 Layer.provideMerge(makeAuth(scopes, undefined).layer),
               ),
@@ -403,7 +405,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
       chooserId: string;
       files: Array<{ name: string; mimeType: string; text: string }>;
     }> = [];
-    const browser = ServerBrowser.ServerBrowser.of({
+    const browser = ServerBrowserContract.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -431,7 +433,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
           Effect.sync(() =>
             HttpRouter.toWebHandler(
               routeLayer.pipe(
-                Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+                Layer.provide(Layer.succeed(ServerBrowserContract.ServerBrowser, browser)),
                 Layer.provide(platformLayer),
                 Layer.provideMerge(makeAuth(scopes, undefined).layer),
               ),
@@ -501,17 +503,18 @@ it.effect.each([
   },
 ])("tells viewers the command that sets up the host ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {
-    const browser = ServerBrowser.ServerBrowser.of({
+    const browser = ServerBrowserContract.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
       answerFileChooser: () => Effect.succeed(false),
-      attachViewer: () => Effect.fail(new ServerBrowser.ServerBrowserLaunchError({ cause: error })),
+      attachViewer: () =>
+        Effect.fail(new ServerBrowserContract.ServerBrowserLaunchError({ cause: error })),
     });
     const services = yield* Layer.build(
       HttpRouter.serve(
         routeLayer.pipe(
-          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(Layer.succeed(ServerBrowserContract.ServerBrowser, browser)),
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },
@@ -551,17 +554,19 @@ it.effect.each([
 
 it.effect("pauses and resumes frame streaming over the wire for read-only viewers", () =>
   Effect.gen(function* () {
-    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
-    const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
+    const output = yield* Queue.make<ServerBrowserContract.ServerBrowserViewerOutput>();
+    const attachments: Parameters<
+      ServerBrowserContract.ServerBrowser["Service"]["attachViewer"]
+    >[0][] = [];
     const pausedCalls: boolean[] = [];
     const pauseEvents = yield* Queue.unbounded<boolean>();
     const ackedFrames = yield* Queue.unbounded<number>();
-    const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+    const frame = (id: number): ServerBrowserContract.ServerBrowserViewerOutput => ({
       _tag: "frame",
       data: new Uint8Array([id]),
       ack: Queue.offer(ackedFrames, id).pipe(Effect.asVoid),
     });
-    const browser = ServerBrowser.ServerBrowser.of({
+    const browser = ServerBrowserContract.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -582,7 +587,7 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
     const services = yield* Layer.build(
       HttpRouter.serve(
         routeLayer.pipe(
-          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(Layer.succeed(ServerBrowserContract.ServerBrowser, browser)),
           Layer.provide(platformLayer),
         ),
         { disableListenLog: true },

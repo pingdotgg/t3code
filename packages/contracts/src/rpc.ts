@@ -520,8 +520,6 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 import { WS_METHODS } from "./wsMethods.ts";
-export { WS_METHODS } from "./wsMethods.ts";
-export { RpcScopeAuthorization } from "./auth.ts";
 import { RpcScopeAuthorization } from "./auth.ts";
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {

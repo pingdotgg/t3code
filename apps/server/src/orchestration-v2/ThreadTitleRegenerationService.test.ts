@@ -24,8 +24,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as TextGenerationDefinition from "../textGeneration/TextGenerationDefinition.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexProviderCapabilities.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -52,7 +52,7 @@ const adapter = {
 
 function makeHarness(
   options: {
-    readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly generateTitle?: TextGenerationDefinition.TextGeneration["Service"]["generateThreadTitle"];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -102,7 +102,7 @@ function makeHarness(
       Layer.mergeAll(
         layerThreadManagement,
         layerProjectedProjects,
-        Layer.mock(TextGeneration.TextGeneration)({ generateThreadTitle }),
+        Layer.mock(TextGenerationDefinition.TextGeneration)({ generateThreadTitle }),
         layerServerSettings,
         NodeServices.layer,
       ),

@@ -41,16 +41,14 @@ import * as Schema from "effect/Schema";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import {
-  ClaudeAgentSdkQueryRunnerError,
   ClaudeAppendSystemPromptFileError,
   ClaudeBackgroundWorkBlocksQueryReplacementError,
-  ClaudeProviderCapabilitiesV2,
 } from "../Adapters/ClaudeAdapterV2.ts";
-import {
-  CodexProviderCapabilitiesV2,
-  canReuseCodexContextUsage,
-} from "../Adapters/CodexAdapterV2.ts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { ClaudeAgentSdkQueryRunnerError } from "../Adapters/ClaudeAgentSdkQueryRunner.ts";
+import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeProviderCapabilities.ts";
+import { canReuseCodexContextUsage } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexProviderCapabilities.ts";
+import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/capabilities";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import { projectThreadProjectionForWire } from "../WireProjection.ts";

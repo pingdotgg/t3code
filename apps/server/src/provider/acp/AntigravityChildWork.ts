@@ -1,5 +1,4 @@
 import { protoFields } from "./AntigravityProto.ts";
-export { protoFields } from "./AntigravityProto.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- node:sqlite reads the native session database read-only.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
