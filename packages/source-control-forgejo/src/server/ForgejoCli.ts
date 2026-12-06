@@ -685,8 +685,7 @@ export const make = Effect.gen(function* () {
       (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
     const needsRemote = !remote && (!input.repository || input.host);
     // A caller-supplied URL names the repository. The configured fetch remote supplies the scheme.
-    const schemeHost =
-      !input.context && /^http:\/\//i.test(remoteUrl ?? "") ? remote?.host : undefined;
+    const schemeHost = !input.context && /^http:\/\//i.test(remoteUrl ?? "") ? remote?.host : undefined;
     let fetchUrl: string | undefined;
     if (needsRemote || schemeHost) {
       const host = schemeHost ?? input.host?.toLowerCase();
