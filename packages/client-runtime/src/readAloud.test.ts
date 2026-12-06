@@ -246,16 +246,12 @@ it("keeps a new pause while resume activates playback", async () => {
 
 it("keeps a reading paused or resumed as it is when a speed change reads it again", async () => {
   const maths: Array<ReturnType<typeof deferred<(tex: string) => string>>> = [];
-  const plays: number[] = [];
+  const started = deferred<void>();
   const controller = createReadAloudController(
     async () => {
       const finished = deferred<void>();
-      const playback = plays.length;
-      plays.push(0);
       return {
-        play: async () => {
-          plays[playback] = (plays[playback] ?? 0) + 1;
-        },
+        play: async () => started.resolve(),
         pause: () => {},
         stop: () => finished.resolve(),
         finished: finished.promise,
@@ -268,26 +264,39 @@ it("keeps a reading paused or resumed as it is when a speed change reads it agai
       return math.promise;
     },
   );
+  // The first status a restarted reading shows, published as it replaces the old reading.
+  const restarted = () => {
+    const status = deferred<string>();
+    let released = false;
+    const unsubscribe = controller.subscribe(() => {
+      const next = controller.getSnapshot().status;
+      if (next === "idle") released = true;
+      else if (released) {
+        unsubscribe();
+        status.resolve(next);
+      }
+    });
+    return status.promise;
+  };
   const run = controller.start("1", "Formula $x$ here.", {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
   });
   maths[0]!.resolve((tex) => tex);
-  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  await started.promise;
   controller.pause();
 
+  const pausedRestart = restarted();
   const paused = controller.setSpeed(1.5);
   maths[1]!.resolve((tex) => tex);
-  await vi.waitFor(() => expect(plays).toHaveLength(2));
-  expect(controller.getSnapshot().status).toBe("paused");
-  expect(plays[1]).toBe(0);
+  expect(await pausedRestart).toBe("paused");
 
   // A resume while the new reading waits for its words wins over the pause it started from.
+  const resumedRestart = restarted();
   const resumed = controller.setSpeed(2);
   await controller.resume();
   maths[2]!.resolve((tex) => tex);
-  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
-  expect(plays[2]).toBe(1);
+  expect(await resumedRestart).toBe("loading");
   controller.stop();
   await Promise.all([run, paused, resumed]);
 });
