@@ -13,4 +13,17 @@ describe("savedCommandOutputScreen", () => {
     expect(screen?.startsWith("BEGIN\na       b\n")).toBe(true);
     expect(screen?.split("\n").length).toBe(20_002);
   });
+
+  it("keeps the end of output too long to replay whole, under a mark, when it has no line to start on", () => {
+    expect(savedCommandOutputScreen(`${"a".repeat(262_145)}\n`)).toBe(
+      `…\n${"a".repeat(262_143)}\n`,
+    );
+    const frames = Array.from(
+      { length: 20_000 },
+      (_, n) => `\rprogress ${n}% [=====>     ] eta 3s`,
+    );
+    expect(savedCommandOutputScreen(`Downloading\n${frames.join("")}\rdone 100%\n`)).toMatch(
+      /^…\ndone 100%.*\n$/u,
+    );
+  });
 });
