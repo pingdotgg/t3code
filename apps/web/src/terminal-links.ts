@@ -51,7 +51,7 @@ const NOT_QUOTE = String.raw`(?!\k<quote>)`;
 // One left-to-right scan over balanced spans of every quote kind, so a closing quote, an escaped
 // quote, a contraction, or a quote inside another kind's span cannot open a path span.
 const QUOTED_SPAN_PATTERN = new RegExp(
-  String.raw`\\["'\x60\\]|(?<quote>["\x60]|${SINGLE_QUOTE_OPEN}')(?:(?<path>(?:(?:[A-Za-z]:|~|[\p{L}\p{M}\p{N}._-]+)\\(?!\\)|\\\\(?:${NOT_QUOTE}[^\\\s])+\\(?!\k<quote>|[\\\s]))(?:${NOT_QUOTE}[^\r\n])*(?<!\s\\)|(?:\\${NOT_QUOTE}[^\r\n]|${NOT_QUOTE}[^\\\r\n])*)(?=\k<quote>(?![\p{Script=Latin}\p{N}]))|(?:\\.|${NOT_QUOTE}[^\\\r\n])*)\k<quote>(?<position>(?::\d+){0,2})`,
+  String.raw`\\["'\x60\\]|(?<quote>["\x60]|${SINGLE_QUOTE_OPEN}')(?:(?<path>(?:(?:[A-Za-z]:|~|[\p{L}\p{M}\p{N}._-](?:[\p{L}\p{M}\p{N}._ -]*[\p{L}\p{M}\p{N}._-])?)\\(?!\\)|\\\\(?:${NOT_QUOTE}[^\\\s])+\\(?!\k<quote>|[\\\s]))(?:${NOT_QUOTE}[^\r\n])*(?<!\s\\)|(?:\\${NOT_QUOTE}[^\r\n]|${NOT_QUOTE}[^\\\r\n])*)(?=\k<quote>(?![\p{Script=Latin}\p{N}]))|(?:\\.|${NOT_QUOTE}[^\\\r\n])*)\k<quote>(?<position>(?::\d+){0,2})`,
   "gu",
 );
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.

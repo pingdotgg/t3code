@@ -155,8 +155,8 @@ describe("extractTerminalLinks", () => {
     ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
     [String.raw`{"msg":"Failed to load \"src/app.ts:12:4\" from disk"}`, ["src/app.ts:12:4"]],
     [
-      String.raw`copy "..\my dir\" "\\server\my share\" "src\My Folder\"`,
-      ["..\\my dir\\", "\\\\server\\my share\\", "src\\My Folder\\"],
+      String.raw`copy "..\my dir\" "\\server\my share\" "My Folder\child\"`,
+      ["..\\my dir\\", "\\\\server\\my share\\", "My Folder\\child\\"],
     ],
     [`echo '"' "/my folder/app.ts"`, ["/my folder/app.ts"]],
   ])("pairs only balanced quotes around paths in %s", (line, texts) => {
