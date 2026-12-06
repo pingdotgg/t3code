@@ -1242,6 +1242,13 @@ function CheckoutGitActionsControl({
     panelQuickAction
   );
 
+  const [commitDialogMounted, setCommitDialogMounted] = useState(false);
+  if (isCommitDialogOpen && !commitDialogMounted) setCommitDialogMounted(true);
+  const [defaultBranchDialogMounted, setDefaultBranchDialogMounted] = useState(false);
+  if (pendingDefaultBranchAction !== null && !defaultBranchDialogMounted) {
+    setDefaultBranchDialogMounted(true);
+  }
+
   if (!gitCwd) return null;
 
   return (
@@ -1492,24 +1499,26 @@ function CheckoutGitActionsControl({
         </div>
       ) : null}
 
-      <GitCommitDialog
-        open={isCommitDialogOpen}
-        onOpenChange={(open) => {
-          setIsCommitDialogOpen(open);
-          if (!open) setExcludedFiles(new Set());
-        }}
-        gitStatus={gitStatusForActions}
-        isDefaultRef={isDefaultRef}
-        canWriteSourceControl={canWriteSourceControl}
-        canChangeThreadBranch={canCreateFeatureBranch}
-        folderName={target?.name ?? null}
-        canOpenFiles={canOperateThread && workingTreeRoot !== null}
-        onOpenFile={openChangedFileInEditor}
-        onSubmit={runCommitDialog}
-        retainedMessage={failedCommitMessage}
-        excludedFiles={excludedFiles}
-        onExcludedFilesChange={setExcludedFiles}
-      />
+      {commitDialogMounted ? (
+        <GitCommitDialog
+          open={isCommitDialogOpen}
+          onOpenChange={(open) => {
+            setIsCommitDialogOpen(open);
+            if (!open) setExcludedFiles(new Set());
+          }}
+          gitStatus={gitStatusForActions}
+          isDefaultRef={isDefaultRef}
+          canWriteSourceControl={canWriteSourceControl}
+          canChangeThreadBranch={canCreateFeatureBranch}
+          folderName={target?.name ?? null}
+          canOpenFiles={canOperateThread && workingTreeRoot !== null}
+          onOpenFile={openChangedFileInEditor}
+          onSubmit={runCommitDialog}
+          retainedMessage={failedCommitMessage}
+          excludedFiles={excludedFiles}
+          onExcludedFilesChange={setExcludedFiles}
+        />
+      ) : null}
 
       {showActions ? (
         <PublishRepositoryDialog
@@ -1522,51 +1531,55 @@ function CheckoutGitActionsControl({
         />
       ) : null}
 
-      <Dialog
-        open={pendingDefaultBranchAction !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDefaultBranchAction(null);
-        }}
-      >
-        <DialogPopup className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>
-              {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
-            </DialogTitle>
-            <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
-            {featureBranchUnavailableReason && (
-              <p className="text-caption text-muted-foreground">{featureBranchUnavailableReason}</p>
-            )}
-          </DialogHeader>
-          <DialogFooter variant="bare" className="sm:items-center">
-            <Button
-              className="w-full sm:mr-auto sm:w-auto"
-              variant="secondary"
-              size="sm"
-              onClick={() => setPendingDefaultBranchAction(null)}
-            >
-              <T>Abort</T>
-            </Button>
-            <Button
-              className="w-full max-w-full sm:w-auto"
-              variant="secondary"
-              size="sm-multiline"
-              onClick={() => continuePendingDefaultBranchAction(false)}
-              disabled={!canWriteSourceControl}
-            >
-              {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
-            </Button>
-            <Button
-              className="w-full max-w-full sm:w-auto"
-              size="sm-multiline"
-              onClick={() => continuePendingDefaultBranchAction(true)}
-              disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
-            >
-              <T>Check out feature branch & continue</T>
-            </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
+      {defaultBranchDialogMounted ? (
+        <Dialog
+          open={pendingDefaultBranchAction !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingDefaultBranchAction(null);
+          }}
+        >
+          <DialogPopup className="max-w-xl">
+            <DialogHeader>
+              <DialogTitle>
+                {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
+              </DialogTitle>
+              <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
+              {featureBranchUnavailableReason && (
+                <p className="text-caption text-muted-foreground">
+                  {featureBranchUnavailableReason}
+                </p>
+              )}
+            </DialogHeader>
+            <DialogFooter variant="bare" className="sm:items-center">
+              <Button
+                className="w-full sm:mr-auto sm:w-auto"
+                variant="secondary"
+                size="sm"
+                onClick={() => setPendingDefaultBranchAction(null)}
+              >
+                <T>Abort</T>
+              </Button>
+              <Button
+                className="w-full max-w-full sm:w-auto"
+                variant="secondary"
+                size="sm-multiline"
+                onClick={() => continuePendingDefaultBranchAction(false)}
+                disabled={!canWriteSourceControl}
+              >
+                {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
+              </Button>
+              <Button
+                className="w-full max-w-full sm:w-auto"
+                size="sm-multiline"
+                onClick={() => continuePendingDefaultBranchAction(true)}
+                disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
+              >
+                <T>Check out feature branch & continue</T>
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+      ) : null}
     </>
   );
 }

@@ -21,6 +21,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { useGT, useMessages } from "gt-react-native";
@@ -34,6 +35,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type RunId,
+  type ScopedThreadRef,
   ThreadId,
   type ProjectScript,
 } from "@t3tools/contracts";
@@ -104,11 +106,14 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
+import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   projectThreadContentPresentation,
   THREAD_CONTENT_READY,
@@ -131,7 +136,8 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
-import { resumeThread } from "./resume-thread";
+import { useThreadActivityAction } from "./ThreadAgentsSheet";
+import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -580,6 +586,38 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   );
 }
 
+function ThreadRouteHeader(
+  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
+    readonly activityTarget: ScopedThreadRef;
+    readonly project: EnvironmentProject | null;
+    readonly statusLabel: string | null;
+    readonly environmentLabel: string | null;
+    readonly originLabel: string | null;
+  },
+) {
+  const projects = useProjects();
+  const projectGroupingSettings = useMobileProjectGroupingSettings();
+  const { activityTarget, project, statusLabel, environmentLabel, originLabel, ...headerProps } =
+    props;
+  const activityAction = useThreadActivityAction(activityTarget);
+  const projectTitle = project
+    ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
+    : null;
+  const subtitle =
+    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+  return <ThreadHeader {...headerProps} subtitle={subtitle} activityAction={activityAction} />;
+}
+
+function ThreadRouteInspectorHeader(
+  props: ComponentProps<typeof ThreadInspectorHeader> & {
+    readonly activityTarget: ScopedThreadRef;
+  },
+) {
+  const { activityTarget, ...headerProps } = props;
+  const activityAction = useThreadActivityAction(activityTarget);
+  return <ThreadInspectorHeader {...headerProps} activityAction={activityAction} />;
+}
+
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
     readonly selectedThreadDetailState: ReturnType<typeof useSelectedThreadDetailState>;
@@ -779,18 +817,13 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
-  const headerSubtitle = [
-    selectedThreadProject?.title ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
-    // A linked environment's delegated task names its parent; other linked work its origin.
+  // A linked environment's delegated task names its parent; other linked work its origin.
+  const headerOriginLabel =
     delegatedFrom !== null
       ? gt`Subagent of ${{ title: delegatedFromThread?.title ?? delegatedFrom.title }}`
       : selectedThread?.linkOrigin
         ? gt`From ${{ origin: selectedThread.linkOrigin.label }}`
-        : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+        : null;
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({
@@ -1293,11 +1326,19 @@ function ThreadRouteContent(
     connectionStatusLabel !== null ? connectionStatusLabel : threadSyncLabel,
   );
   const inspectorHeader = props.inspectorPresentation ? (
-    <ThreadInspectorHeader
-      title={selectedThread?.title ?? gt`Thread`}
-      subtitle={threadStatusLabel ?? undefined}
-      {...props.inspectorPresentation}
-    />
+    selectedThread ? (
+      <ThreadRouteInspectorHeader
+        activityTarget={{
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThread.id,
+        }}
+        title={selectedThread.title}
+        subtitle={threadStatusLabel ?? undefined}
+        {...props.inspectorPresentation}
+      />
+    ) : (
+      <ThreadInspectorHeader title={gt`Thread`} {...props.inspectorPresentation} />
+    )
   ) : null;
   if (!environmentId || !threadId || !selectedThread) {
     return (
@@ -1336,9 +1377,16 @@ function ThreadRouteContent(
       <ThreadScreenBinding
         header={
           props.inspectorPresentation ? null : (
-            <ThreadHeader
+            <ThreadRouteHeader
+              activityTarget={{
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+              }}
               title={selectedThread.title}
-              subtitle={threadStatusLabel ?? headerSubtitle}
+              project={selectedThreadProject}
+              statusLabel={threadStatusLabel}
+              environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
+              originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
@@ -1421,6 +1469,7 @@ function ThreadRouteContent(
         onPickDraftMedia={composer.onPickDraftMedia}
         onPickDraftFiles={composer.onPickDraftFiles}
         onNativePasteImages={composer.onNativePasteImages}
+        onAttachPreviewFile={composer.onAttachPreviewFile}
         onNativePasteText={composer.onNativePasteText}
         onRemoveDraftImage={composer.onRemoveDraftImage}
         serverConfig={serverConfig}

@@ -14,7 +14,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind, ThreadId } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
@@ -64,18 +64,43 @@ const EMPTY_COMPOSER_PARTS = {
   reviewComments: [],
 } as const;
 
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
+const EMPTY_WANTED_THREAD_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_PROJECTS: ReadonlyArray<EnvironmentProject> = [];
+
 /** Terminal labels for draft threads; an unsent draft stays listed while it has a terminal. */
 export function useDraftTerminalLabels(): ReadonlyMap<string, string> {
-  const environmentIds = useComposerDraftStore((store) => {
-    const ids = new Set<string>();
+  const draftRefsKey = useComposerDraftStore((store) => {
+    const refs: Array<[EnvironmentId, ThreadId]> = [];
     for (const session of Object.values(store.draftThreadsByThreadKey)) {
-      if (session.promotedTo == null) ids.add(session.environmentId);
+      if (session.promotedTo == null) refs.push([session.environmentId, session.threadId]);
     }
-    return [...ids].toSorted().join("\n");
+    if (refs.length === 0) return "";
+    refs.sort((left, right) =>
+      left[0] === right[0] ? left[1].localeCompare(right[1]) : left[0].localeCompare(right[0]),
+    );
+    return JSON.stringify(refs);
   });
-  return useTerminalLabelsByThreadKey(
-    environmentIds === "" ? [] : (environmentIds.split("\n") as EnvironmentId[]),
-  );
+  const { environmentIds, wantedThreadKeys } = (() => {
+    if (draftRefsKey === "") {
+      return {
+        environmentIds: EMPTY_ENVIRONMENT_IDS,
+        wantedThreadKeys: EMPTY_WANTED_THREAD_KEYS,
+      };
+    }
+    const refs = JSON.parse(draftRefsKey) as Array<[EnvironmentId, ThreadId]>;
+    const envIds = new Set<EnvironmentId>();
+    const threadKeys = new Set<string>();
+    for (const [environmentId, threadId] of refs) {
+      envIds.add(environmentId);
+      threadKeys.add(`${environmentId}:${threadId}`);
+    }
+    return {
+      environmentIds: [...envIds],
+      wantedThreadKeys: threadKeys,
+    };
+  })();
+  return useTerminalLabelsByThreadKey(environmentIds, wantedThreadKeys);
 }
 
 function draftTerminalLabel(
@@ -122,6 +147,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   composer: ComposerThreadDraftState | null;
   terminalLabel: string | null;
   project: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -213,7 +239,11 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   );
   const sharedItems = {
     projectFavicon: props.project ? (
-      <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+      <ProjectFavicon
+        project={props.project}
+        fallbackProjects={props.projectIconFallbacks}
+        className="size-4 shrink-0"
+      />
     ) : null,
     projectDisplayName: props.projectDisplayName,
     environmentLabel: props.environmentLabel,
@@ -396,6 +426,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   terminalLabels: ReadonlyMap<string, string>;
   jumpLabelByDraftId: ReadonlyMap<DraftId, string> | null;
   projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  projectIconFallbacksByKey?: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
   environmentMachineById?: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
@@ -440,6 +471,9 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             composer={composer}
             terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
             project={props.projectByKey.get(projectKey) ?? null}
+            projectIconFallbacks={
+              props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
+            }
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
             environmentLabel={props.environmentLabelById?.get(session.environmentId) ?? null}
             environmentMachine={

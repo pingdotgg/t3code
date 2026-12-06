@@ -11,6 +11,7 @@ import { beginLayoutContentDrag } from "~/layout/layoutDrag";
 import { fileSurface, useRightPanelStore } from "~/rightPanelStore";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { use, type ReactNode } from "react";
 import { FileDiff } from "@pierre/diffs/react";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
@@ -294,6 +295,7 @@ interface UserMessageContextRenderContext {
   onExpandVideo: (file: ChatFileAttachment) => void;
   onOpenFile: (file: ChatFileAttachment) => void;
   m: MessageResolver;
+  locale: string | undefined;
 }
 
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
@@ -387,7 +389,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           <ImageChipButton
             name={record.name}
             previewUrl={attachment.previewUrl}
-            size={formatAttachmentSize(record.sizeBytes, context.m)}
+            size={formatAttachmentSize(record.sizeBytes, context.m, context.locale)}
             data-markdown-copy={context.copyMarkdown}
             onClick={() => context.onExpandImage(attachment)}
           />
@@ -414,7 +416,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         const size =
           attachment.downloadable === false
             ? context.m(msg("Sending…"))
-            : formatAttachmentSize(record.sizeBytes, context.m);
+            : formatAttachmentSize(record.sizeBytes, context.m, context.locale);
         return (
           <FileChip
             name={label}
@@ -567,6 +569,7 @@ export function UserMessageContextReferenceChip(props: {
 }) {
   const { resolvedTheme, activeThreadEnvironmentId } = use(TimelineRowCtx);
   const m = useMessages();
+  const locale = useFormattingLocale();
   const copyMarkdown = formatComposerContextReference({
     kind: props.reference.kind,
     contextId: props.reference.contextId as ComposerContextId,
@@ -583,6 +586,7 @@ export function UserMessageContextReferenceChip(props: {
     onExpandVideo: props.onExpandVideo,
     onOpenFile: props.onOpenFile,
     m,
+    locale,
   });
 }
 

@@ -15,6 +15,8 @@ const FOCUS_BOUNDARY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([role="tooltip"])';
 const FOCUSABLE_SELECTOR =
   'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [contenteditable="true"], [tabindex]';
+// A pane's tabs sit in its page's header, inside the page's area.
+const PANE_TABS_SELECTOR = "[data-layout-tab-strip-slot], [data-layout-new-tab]";
 
 /** Props that make an element one stop in the F6 cycle; `order` sets its place in the cycle. */
 export function workspaceAreaProps(name: string, order: number, label?: string) {
@@ -277,11 +279,13 @@ export function createWorkspaceFocusController(doc: Document) {
     const previous = remembered?.element.deref();
     const shape = previous ? describeControl(previous) : remembered;
     // Recovering from a removed row lands on a control already in view instead of
-    // scrolling the list back to its first one.
+    // scrolling the list back to its first one, and in the page, not on its pane's tabs.
     const usable = (element: HTMLElement) =>
       isWorkspaceElementVisible(element) &&
       !element.matches(":disabled") &&
-      (!keepScroll || element === area || isInScrollView(element));
+      (!keepScroll ||
+        element === area ||
+        (isInScrollView(element) && !element.closest(PANE_TABS_SELECTOR)));
     const belongs = (element: HTMLElement) => workspaceArea(element) === area && usable(element);
     // A side chat's message input sits in its own area inside the panel. Opening the
     // panel focuses it, but F6 visits that area on its own, so it moves past it here.
@@ -293,8 +297,10 @@ export function createWorkspaceFocusController(doc: Document) {
     ).find((element) =>
       nested && !standsInFor(element, area) ? usable(element) : belongs(element),
     );
+    // A page's first control, never its pane's tabs: main's pages had no tabs in their area.
     const fallback = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-      (element) => element.tabIndex >= 0 && belongs(element),
+      (element) =>
+        element.tabIndex >= 0 && belongs(element) && !element.closest(PANE_TABS_SELECTOR),
     );
     // Panel surfaces may unmount when hidden. Recover the same named control when
     // it mounts again, without sharing focus history between different surface tabs.
@@ -546,6 +552,16 @@ export function createWorkspaceFocusController(doc: Document) {
                 workspaceAreaKey(candidate) === lostAreaKey && isWorkspaceElementVisible(candidate),
             )
           : undefined;
+        // A page that hides its focus default, as a narrow list behind the detail it shows,
+        // focuses it again itself and reads its keys on the body until then.
+        const defaults = area
+          ? Array.from(area.querySelectorAll<HTMLElement>("[data-workspace-focus-default]"))
+          : [];
+        if (
+          defaults.length > 0 &&
+          defaults.every((element) => element.closest("[hidden]") !== null)
+        )
+          return;
         if (!area || !focusArea(area, true, true, true)) {
           if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
           // A dialog without a tabindex cannot take focus.

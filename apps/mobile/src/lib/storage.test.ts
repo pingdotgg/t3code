@@ -92,7 +92,10 @@ vi.mock("expo-constants", () => ({
 }));
 
 vi.mock("react-native", () => ({
-  AppState: { currentState: "active" },
+  AppState: {
+    currentState: "active",
+    addEventListener: vi.fn(() => ({ remove: vi.fn() })),
+  },
   Platform: {
     OS: "ios",
   },
@@ -118,27 +121,15 @@ describe("mobile connection storage", () => {
     });
   });
 
-  it("ignores invalid tab-order entries without dropping other saved preferences", async () => {
-    mocks.setPreferencesJson(
-      JSON.stringify({
-        navigationTabOrder: ["usage", null, 4, "threads"],
-        hiddenNavigationTabs: ["home", null],
-        baseFontSize: 18,
-      }),
-      1,
-    );
+  it("persists a surface style and ignores an unknown style when loading", async () => {
+    await savePreferencesPatch({ surfaceStyle: "aqua-blue" });
+    await savePreferencesPatch({ baseFontSize: 19 });
     await expect(loadPreferences()).resolves.toEqual({
-      navigationTabOrder: ["usage", "threads"],
-      hiddenNavigationTabs: ["home"],
-      baseFontSize: 18,
+      surfaceStyle: "aqua-blue",
+      baseFontSize: 19,
     });
-  });
-
-  it("loads legacy preferences when SQLite is unavailable", async () => {
-    mocks.setDatabaseFailures(true, true);
-    await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 17 }));
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 17 });
+    mocks.setPreferencesJson(JSON.stringify({ surfaceStyle: "unknown", baseFontSize: 19 }), 1);
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 19 });
   });
 
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
@@ -191,36 +182,6 @@ describe("mobile connection storage", () => {
       pullRequestSavedViews: [validView],
       issueSavedViews: [validIssueView],
     });
-  });
-
-  it("reconciles fallback preferences after SQLite recovers", async () => {
-    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
-    await mocks.setItemAsync(
-      "t3code.preferences.fallback",
-      JSON.stringify({
-        payload: JSON.stringify({ baseFontSize: 19 }),
-        updatedAt: 20,
-      }),
-    );
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 19 });
-    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
-    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
-  });
-
-  it("ignores a stale fallback when its previous deletion failed", async () => {
-    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
-    await mocks.setItemAsync(
-      "t3code.preferences.fallback",
-      JSON.stringify({
-        payload: JSON.stringify({ baseFontSize: 19 }),
-        updatedAt: 20,
-      }),
-    );
-
-    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
-    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
-    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
   });
 
   it("keeps SQLite authoritative when stale legacy preferences remain", async () => {

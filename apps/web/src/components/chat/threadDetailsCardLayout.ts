@@ -4,15 +4,6 @@ import { DETAILS_CARD_CLEARANCE } from "./chatCanvasLayout";
 export const THREAD_DETAILS_CARD_GAP = 12;
 const THREAD_DETAILS_BOTTOM_GAP = 18;
 
-export function resolveThreadDetailsCardDensity(
-  height: number,
-  content: { full: number; compact: number },
-) {
-  if (content.full === 0 || content.full <= height) return "full";
-  if (content.compact === 0 || content.compact <= height) return "compact";
-  return "essential";
-}
-
 /** Workspace sections a squeezed inline card drops whole after its cards, the first to go first. */
 const THREAD_DETAILS_CUT_ORDER = ["usage", "scripts", "repositories", "pullRequests"] as const;
 export type ThreadDetailsCutUnit = (typeof THREAD_DETAILS_CUT_ORDER)[number];

@@ -25,7 +25,8 @@ import {
   resolveHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
-  resolveModelSwitchChange,
+  switchNoteDetails,
+  type SwitchNote as SwitchNotePresentation,
 } from "@t3tools/client-runtime/handoff";
 import {
   formatSubagentDisplayTitle,
@@ -33,8 +34,6 @@ import {
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   ProviderDriverKind,
-  type ModelSelection,
-  type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
   type OrchestrationV2TurnItem,
   type OrchestrationV2RemoteTaskChild,
@@ -110,7 +109,6 @@ export function V2LifecycleRow(props: {
           detail={runStopReasonLabel(item.message, m)}
           icon={CircleStopIcon}
           wrapDetail
-          placement="turn"
         />
         {props.onRetryWorkspacePreparation ? (
           <div className="flex justify-center pb-2">
@@ -783,94 +781,84 @@ export function FreshSessionRow() {
   return <TimelineSystemDivider label={gt`New session`} icon={EraserIcon} />;
 }
 
-/** A same-harness model or effort change. Shows only what changed. */
-export function ModelSwitchNote(props: {
+export function SwitchNote({
+  environmentId,
+  note,
+}: {
   readonly environmentId: EnvironmentId;
-  readonly modelSwitch: OrchestrationV2ModelSwitch;
+  readonly note: SwitchNotePresentation;
 }) {
+  const m = useMessages();
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
-    EMPTY_SERVER_PROVIDERS;
-  const change = resolveModelSwitchChange(props.modelSwitch, providers);
-  if (change === null) return null;
-  const describe = (selection: ModelSelection, effort: string | undefined) => {
-    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName = model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
-    return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
-  };
-  const { from, to } = props.modelSwitch;
-  const label = `${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`;
-  return <SwitchNote label={label} />;
-}
-
-export function HandoffNote(props: {
-  readonly environmentId: EnvironmentId;
-  readonly item: Extract<OrchestrationV2TurnItem, { type: "handoff" }>;
-  readonly runs: ReadonlyArray<HandoffTimelineRun>;
-}) {
-  const gt = useGT();
-  const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
-    EMPTY_SERVER_PROVIDERS;
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const derived = deriveProviderInstanceEntries(providers);
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
-  const { from, to } = resolveHandoffEndpoints(props.item, props.runs);
-  const describe = (selection: HandoffEndpoints["from"][number]) => {
-    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const entry = entries.find((candidate) => candidate.instanceId === selection.instanceId);
-    return model
-      ? getTriggerDisplayModelName(model, provider?.driver)
-      : (selection.model ?? entry?.displayName ?? selection.instanceId);
+  const detail = switchNoteDetails(note, m);
+  const failed = note.handoffStatus === "failed";
+  const endpoint = (side: SwitchNotePresentation["to"]) => {
+    const entry = entries.find((candidate) => candidate.instanceId === side.instanceId);
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1">
+        {note.providerChanged ? (
+          <span aria-hidden="true" className="inline-flex shrink-0">
+            <ProviderInstanceIcon
+              driverKind={
+                entry?.driverKind ??
+                side.provider?.driver ??
+                ProviderDriverKind.make(side.instanceId)
+              }
+              displayName={entry?.displayName ?? side.providerName}
+              accentColor={entry?.accentColor}
+              acpRegistryAgentId={entry?.acpRegistryAgentId}
+              acpRegistryIconUrl={entry?.acpRegistryIconUrl}
+              showBadge={
+                note.showAccountNames ||
+                (entry !== undefined && shouldShowInstanceBadge(entry, entries))
+              }
+              size="compact"
+              iconClassName="opacity-75"
+              indicatorBackground="var(--background)"
+            />
+          </span>
+        ) : null}
+        {side.label ? <span className="truncate">{side.label}</span> : null}
+      </span>
+    );
   };
-  const label = [...(from.length ? [from.map(describe).join(", ")] : []), describe(to)].join(" → ");
-  const providerName = (selection: HandoffEndpoints["from"][number]) =>
-    entries.find((candidate) => candidate.instanceId === selection.instanceId)?.displayName ??
-    selection.instanceId;
-  const detail = `${from.map(providerName).join(", ")} → ${providerName(to)}`;
-  return (
-    <SwitchNote
-      label={label}
-      handoff
-      failed={props.item.status === "failed"}
-      detail={
-        props.item.status === "failed"
-          ? gt`Context handoff failed: ${{ providers: detail }}`
-          : gt`Context handoff: ${{ providers: detail }}`
-      }
-    />
-  );
-}
-
-function SwitchNote(props: {
-  readonly label: string;
-  readonly handoff?: boolean;
-  readonly detail?: string;
-  readonly failed?: boolean;
-}) {
   return (
     <SharedTooltipTrigger
       render={
         <span
           data-model-switch-note
           tabIndex={0}
+          aria-label={detail.transition}
           className={cn(
-            "min-w-0 truncate text-muted-foreground",
-            props.handoff ? "text-label" : "text-meta",
-            props.failed && "text-error-foreground",
+            "inline-flex min-w-0 max-w-full items-center gap-1 text-meta text-muted-foreground",
+            failed && "text-error-foreground",
           )}
         />
       }
       label={
         <>
-          {props.detail ? <span className="block">{props.detail}</span> : null}
-          {props.label}
+          <span className="block">{detail.title}</span>
+          {detail.transition}
         </>
       }
     >
-      {props.label}
+      {note.providerChanged || note.modelChanged || note.effortChanged ? (
+        <>
+          {note.from ? (
+            <>
+              {endpoint(note.from)}
+              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+            </>
+          ) : null}
+          {endpoint(note.to)}
+        </>
+      ) : (
+        detail.title
+      )}
     </SharedTooltipTrigger>
   );
 }
@@ -892,7 +880,7 @@ function HandoffRow(props: {
       icon={ArrowRightLeftIcon}
       tone={props.failed ? "danger" : "neutral"}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
           {fromEndpoints.map((endpoint, index) => (
             <span
               key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
@@ -1005,7 +993,7 @@ export function ThreadMoveRow(props: {
       // A read-only view has no environment of its own to name as the destination.
       label={from !== null && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5 text-muted-foreground">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground">
           {from === null ? gt`from another machine` : endpoint(from)}
           {arrives !== null ? (
             <>

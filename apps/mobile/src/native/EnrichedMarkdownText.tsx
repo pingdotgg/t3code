@@ -1,4 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { MOBILE_TABLE_LAYOUT } from "@t3tools/shared/mobileSurfaceStyle";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
@@ -46,11 +47,11 @@ function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
   dark: boolean,
   fontScale: number,
+  table: ReturnType<typeof useAppearancePreferences>["surfaceTokens"]["table"],
 ): MarkdownStyle {
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
   const boldFontWeight = "bold";
-  // Keep the radius modest: iOS clips square table-cell borders without stroking the corner arcs.
   const block = {
     marginTop: 4,
     marginBottom: 12,
@@ -161,13 +162,13 @@ function enrichedStyle(
     table: {
       ...body,
       ...block,
+      ...MOBILE_TABLE_LAYOUT,
+      borderColor: table.hairline,
       headerFontFamily: style.boldFontFamily,
       headerTextColor: style.strongColor,
-      headerBackgroundColor: style.codeBlockBackgroundColor,
-      rowEvenBackgroundColor: "transparent",
-      rowOddBackgroundColor: "transparent",
-      cellPaddingHorizontal: 10,
-      cellPaddingVertical: 7,
+      headerBackgroundColor: table.headerFill,
+      rowEvenBackgroundColor: table.fill,
+      rowOddBackgroundColor: table.fill,
     },
     taskList: {
       checkedColor: style.linkColor,
@@ -233,7 +234,11 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const {
+    themeAppearance,
+    mathRenderingEnabled,
+    surfaceTokens: { table },
+  } = useAppearancePreferences();
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
@@ -383,14 +388,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     : undefined;
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
-    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
+    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale, table);
     return {
       ...style,
       paragraph: props.textAlign
         ? { ...style.paragraph, textAlign: props.textAlign }
         : style.paragraph,
     };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
+  }, [props.textStyle, props.textAlign, themeAppearance, fontScale, table]);
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(

@@ -74,15 +74,19 @@ const EMPTY_FIT: Fit = {
 const boxHeight = (element: Element) => element.getBoundingClientRect().height;
 const round = (value: number) => Math.round(value * 100) / 100;
 
-const stackGap = (element: HTMLElement) => {
+const stackGap = (element: HTMLElement, cache?: Map<HTMLElement, number>) => {
   let stack = element.parentElement;
+  if (stack && cache?.has(stack)) return cache.get(stack)!;
+  const start = stack;
   while (stack && getComputedStyle(stack).display === "contents") stack = stack.parentElement;
-  return stack ? parseFloat(getComputedStyle(stack).rowGap) || 0 : 0;
+  const gap = stack ? parseFloat(getComputedStyle(stack).rowGap) || 0 : 0;
+  if (start && cache) cache.set(start, gap);
+  return gap;
 };
 
 // A cut section takes its stack gap with it, so its slot is its boxes plus the gap before each.
-const unitHeight = (unit: HTMLElement) => {
-  const gap = stackGap(unit);
+const unitHeight = (unit: HTMLElement, gapCache?: Map<HTMLElement, number>) => {
+  const gap = stackGap(unit, gapCache);
   if (getComputedStyle(unit).display !== "contents")
     return boxHeight(unit) > 0 ? boxHeight(unit) + gap : 0;
   let height = 0;
@@ -228,10 +232,30 @@ export function ThreadDetailsCard({
     if (!element) return;
     // A clipped list's rows can change size without changing the card's, so each list is watched too.
     const watched = new Map<Element, () => void>();
+    const measuredBorderBox = new Map<Element, readonly [width: number, height: number]>();
+    const onObservedResize = (entries: readonly ResizeObserverEntry[]) => {
+      if (
+        entries.length > 0 &&
+        entries.every((entry) => {
+          const box = entry.borderBoxSize?.[0];
+          const prev = measuredBorderBox.get(entry.target);
+          return (
+            box !== undefined &&
+            prev !== undefined &&
+            Math.abs(box.inlineSize - prev[0]) < 0.5 &&
+            Math.abs(box.blockSize - prev[1]) < 0.5
+          );
+        })
+      ) {
+        return;
+      }
+      measure();
+    };
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-frame]");
       const cached = unitCache.current.key === fitKey ? unitCache.current.units : {};
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const gapCache = new Map<HTMLElement, number>();
       // What squeezing takes off the full card, by section: clipped rows less their Show more
       // rows, and folded card bodies.
       const shortenedBy = new Map<string | null, number>();
@@ -251,9 +275,12 @@ export function ThreadDetailsCard({
         if (listContents.has(content)) continue;
         unwatch();
         watched.delete(content);
+        measuredBorderBox.delete(content);
       }
       for (const content of listContents) {
-        if (!watched.has(content)) watched.set(content, observeResize(content, measure));
+        const rect = content.getBoundingClientRect();
+        measuredBorderBox.set(content, [rect.width, rect.height]);
+        if (!watched.has(content)) watched.set(content, observeResize(content, onObservedResize));
       }
       const moreRows = [...element.querySelectorAll("[data-thread-details-squeeze-more]")].filter(
         (more) => !more.closest("[hidden]"),
@@ -304,13 +331,13 @@ export function ThreadDetailsCard({
           hidden: false,
           active: false,
           group: wrapper?.dataset.threadDetailsBlockId ?? null,
-          gap: wrapper ? stackGap(wrapper) : 0,
+          gap: wrapper ? stackGap(wrapper, gapCache) : 0,
         };
         units.set(name, {
           ...unit,
           hidden: unit.hidden || Boolean(node.hidden),
           active: unit.active || node.dataset.threadDetailsSqueezeActive !== undefined,
-          slot: node.hidden ? unit.slot : unit.slot + unitHeight(node),
+          slot: node.hidden ? unit.slot : unit.slot + unitHeight(node, gapCache),
         });
       }
       let hiddenHeight = 0;
@@ -343,8 +370,10 @@ export function ThreadDetailsCard({
       const more = moreHeight.current || rem * 1.75;
       // The full height counts cut sections, shortened rows and folded cards, so the canvas and
       // the cut never chase each other.
+      const elementRect = element.getBoundingClientRect();
+      measuredBorderBox.set(element, [elementRect.width, elementRect.height]);
       const full = round(
-        boxHeight(element) -
+        elementRect.height -
           (revealElement ? boxHeight(revealElement) : 0) +
           hiddenHeight +
           [...shortenedBy.values()].reduce((sum, value) => sum + value, 0) +
@@ -379,7 +408,7 @@ export function ThreadDetailsCard({
     };
     measure();
     remeasure.current = measure;
-    const stop = observeResize(element, measure);
+    const stop = observeResize(element, onObservedResize);
     return () => {
       remeasure.current = () => {};
       stop();

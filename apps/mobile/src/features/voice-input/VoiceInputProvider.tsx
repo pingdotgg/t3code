@@ -130,29 +130,29 @@ export const voiceInputAtom = Atom.make((get) => {
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
       audioToken = token;
-      try {
-        const current = registry.get(mobilePreferencesAtom);
-        const preferences = AsyncResult.isSuccess(current)
-          ? current.value
-          : await Effect.runPromise(
-              AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
-                Effect.orElseSucceed(() => null),
-              ),
-            );
-        recordingMicrophoneOrder = preferences
-          ? deviceMicrophoneOrder(preferences.microphones)
-          : null;
-        const builtInMicFirst =
-          Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
-        await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
-      } catch (error) {
-        await releaseAudioSession(token).catch(() => {});
-        throw error;
-      }
+      const current = registry.get(mobilePreferencesAtom);
+      const preferences = AsyncResult.isSuccess(current)
+        ? current.value
+        : await Effect.runPromise(
+            AtomRegistry.getResult(registry, mobilePreferencesAtom).pipe(
+              Effect.orElseSucceed(() => null),
+            ),
+          );
+      recordingMicrophoneOrder = preferences
+        ? deviceMicrophoneOrder(preferences.microphones)
+        : null;
+      const builtInMicFirst =
+        Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+      await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
     },
     releaseRecording: async () => {
-      if (audioToken) await releaseAudioSession(audioToken);
-      audioToken = null;
+      try {
+        if (audioToken) await releaseAudioSession(audioToken);
+      } finally {
+        audioToken = null;
+        recordingMicrophoneOrder = null;
+        recorder.release();
+      }
     },
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
