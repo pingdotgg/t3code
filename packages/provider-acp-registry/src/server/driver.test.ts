@@ -549,7 +549,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const offersLogin = process.argv[3] && (params.clientInfo?.name !== "t3-code-session-manager" || params.clientCapabilities?.auth?.terminal);
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{list:{}} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{list:{},delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
     send(readFileSync(process.argv[3], "utf8") === "valid" && params.sessionId !== "excluded"
@@ -948,9 +948,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const reads = yield* changes.pipe(Stream.take(2), Stream.runCollect);
         expect(reads.map((read) => read.nativeId).sort()).toEqual(["excluded", "secondary"]);
         expect(reads[0]?.isSessionAccessDenied("excluded")).toBe(true);
-        expect(Option.getOrThrow(yield* Fiber.join(denied)).auth.status).not.toBe(
-          "unauthenticated",
-        );
+        const restricted = Option.getOrThrow(yield* Fiber.join(denied));
+        expect(restricted.auth.status).not.toBe("unauthenticated");
+        expect(restricted).toMatchObject({
+          auth: { canLogout: true },
+          nativeSessions: { canDelete: true },
+          configurableProviders: true,
+        });
         expect(yield* fs.exists(credential + ".created")).toBe(false);
       }),
   );

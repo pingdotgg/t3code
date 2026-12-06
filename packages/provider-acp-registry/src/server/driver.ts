@@ -311,7 +311,10 @@ function baseSnapshot(
     installed: input.installed,
     version: input.version,
     status: input.settings.enabled ? input.status : "disabled",
-    auth: { ...input.auth, canLogout: input.auth.canLogout ?? false },
+    auth: {
+      ...input.auth,
+      canLogout: input.auth.canLogout ?? input.probeError?.canLogout ?? false,
+    },
     checkedAt: input.checkedAt,
     setup: {
       canInstall: false,
@@ -329,7 +332,12 @@ function baseSnapshot(
     ...(input.probe === undefined
       ? input.probeError?.nativeSessions === undefined
         ? {}
-        : { nativeSessions: input.probeError.nativeSessions }
+        : {
+            nativeSessions: input.probeError.nativeSessions,
+            ...(input.probeError.configurableProviders === undefined
+              ? {}
+              : { configurableProviders: input.probeError.configurableProviders }),
+          }
       : {
           nativeSessions: {
             canList: input.probe.probe.sessionManagement.canList,

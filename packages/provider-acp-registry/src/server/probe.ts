@@ -416,7 +416,16 @@ export function acpRegistryProbeFailure(
     ...(authAction === undefined ? {} : { authAction }),
     ...(initialized === undefined
       ? {}
-      : { nativeSessions: nativeSessionCapabilities(initialized) }),
+      : {
+          nativeSessions: {
+            ...nativeSessionCapabilities(initialized),
+            ...(initialized.agentCapabilities?.sessionCapabilities?.delete != null
+              ? { canDelete: true }
+              : {}),
+          },
+          canLogout: initialized.agentCapabilities?.auth?.logout != null,
+          configurableProviders: initialized.agentCapabilities?.providers != null,
+        }),
   });
 }
 
