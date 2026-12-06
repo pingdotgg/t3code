@@ -51,6 +51,11 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
+  if (process.platform === "linux" && !NodeSea.isSea()) {
+    process.title = "t3";
+  }
+
   // Logs go to stdout and stderr, which may be a closed desktop launcher pipe or a log file on
   // a full disk. Node emits a failed write as an unhandled stream error that crashes the process
   // and skips shutdown, so drop the line instead.
