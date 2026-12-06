@@ -18,7 +18,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
   EditorState,
   NodeSelection,
@@ -182,6 +182,8 @@ export interface ComposerPromptEditorHandle {
 
 export interface ComposerPromptEditorProps {
   draftKey?: string;
+  /** The value is a question answer that temporarily replaces the draft. */
+  answeringQuestion?: boolean;
   value: string;
   cursor: number;
   richTextEnabled?: boolean;
@@ -195,6 +197,7 @@ export interface ComposerPromptEditorProps {
     | undefined;
   skills: ReadonlyArray<ServerProviderSkill>;
   disabled: boolean;
+  workspaceUnavailable?: boolean;
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
@@ -222,8 +225,8 @@ export interface ComposerPromptEditorProps {
   onPageScrollKeyUp?: (key: string) => void;
   onPageScrollRelease?: () => void;
   onCitationSubmitAndSend?: () => boolean;
-  /** Saves unsaved citation text into replacedValue when a controlled rewrite replaces the document. */
-  onCitationDraftSave?: (replacedValue: string, savedValue: string) => void;
+  /** Saves unsaved citation text into draftKey's replacedValue when a rewrite or draft switch replaces the document. */
+  onCitationDraftSave?: (replacedValue: string, savedValue: string, draftKey: string) => void;
   onPaste: (
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
@@ -319,7 +322,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
       dir="ltr"
       render={<button type="button" />}
       onClick={() => actions.openMention(path)}
-      aria-label={gt("Preview {path}", { path })}
+      aria-label={gt`Preview ${{ path }}`}
       contentEditable={false}
       spellCheck={false}
       data-composer-mention-chip="true"
@@ -863,6 +866,8 @@ type TiptapEditor = NonNullable<ReturnType<typeof useEditor>>;
 
 const SILENT_SELECTION_META = "composerSilentSelection";
 
+const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
+
 function replaceSkillChips(
   editor: TiptapEditor,
   replacements: ReturnType<typeof skillChipReplacements>,
@@ -874,11 +879,12 @@ function replaceSkillChips(
 
 export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   const restoreFocusRef = useRef(false);
-  const { onChange: onPromptChange } = props;
+  const { onChange: onPromptChange, literalText = false } = props;
   const [selection, setSelection] = useState<{
     value: string;
     cursor: number;
     expandedCursor: number;
+    literalText: boolean;
   } | null>(null);
   const onChange: ComposerPromptEditorProps["onChange"] = (
     value,
@@ -886,21 +892,32 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
     expandedCursor,
     ...rest
   ) => {
-    setSelection({ value, cursor, expandedCursor });
+    setSelection({ value, cursor, expandedCursor, literalText });
     onPromptChange(value, cursor, expandedCursor, ...rest);
   };
+  const echoedSelection =
+    selection?.value === props.value &&
+    selection.cursor === props.cursor &&
+    selection.literalText === literalText
+      ? selection
+      : null;
   // Changing text mode remounts the editor; switching drafts reuses it (see the controlled-value
   // effect). Its collapsed cursor cannot represent a caret inside unknown `$name` text, so retain
   // the exact Markdown offset here.
   return (
     <ComposerPromptEditorTiptapInner
-      key={props.literalText ? "literal" : props.richTextEnabled ? "rich" : "plain"}
+      key={literalText ? "literal" : props.richTextEnabled ? "rich" : "plain"}
       {...props}
       restoreFocusRef={restoreFocusRef}
+      cursor={
+        echoedSelection
+          ? echoedSelection.cursor
+          : clampCollapsedComposerCursor(props.value, props.cursor, literalText)
+      }
       initialExpandedCursor={
-        selection?.value === props.value && selection.cursor === props.cursor
-          ? selection.expandedCursor
-          : expandCollapsedComposerCursor(props.value, props.cursor, props.literalText)
+        echoedSelection
+          ? echoedSelection.expandedCursor
+          : expandCollapsedComposerCursor(props.value, props.cursor, literalText)
       }
       onChange={onChange}
     />
@@ -1051,6 +1068,7 @@ function ComposerPromptEditorTiptapInner(
     importContextFragment,
     skills,
     disabled,
+    workspaceUnavailable = false,
     placeholder,
     ariaLabel,
     suggestionListId,
@@ -1073,18 +1091,12 @@ function ComposerPromptEditorTiptapInner(
     restoreFocusRef,
   } = props;
   const richText = !literalText && (richTextEnabled ?? false);
-  const clampEditorCursor = (text: string, position: number) =>
-    literalText
-      ? Math.max(
-          0,
-          Math.min(text.length, Number.isFinite(position) ? Math.floor(position) : text.length),
-        )
-      : clampCollapsedComposerCursor(text, position);
   const expandEditorCursor = (text: string, position: number) =>
     literalText ? position : expandCollapsedComposerCursor(text, position);
 
   const latestValueRef = useRef(value);
   // The editor config is built once, so its handlers reach the current callbacks through here.
+  const lastKeydownCodeRef = useRef("");
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
@@ -1101,11 +1113,10 @@ function ComposerPromptEditorTiptapInner(
     modelKeys.has(modelMentionKey(instanceId, model)),
   );
 
-  const initialCursor = clampEditorCursor(value, cursor);
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
   const snapshotRef = useRef({
     value,
-    cursor: initialCursor,
+    cursor,
     expandedCursor: initialExpandedCursor,
     contextIds: literalText ? [] : collectInlineContextIds(value),
   });
@@ -1116,7 +1127,9 @@ function ComposerPromptEditorTiptapInner(
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
   const [isEmpty, setIsEmpty] = useState(value.length === 0);
-  const draftKey = props.draftKey ?? "";
+  const draftKey = props.answeringQuestion
+    ? questionAnswerKey(props.draftKey ?? "")
+    : (props.draftKey ?? "");
   const [renderedDraftKey, setRenderedDraftKey] = useState(draftKey);
   if (renderedDraftKey !== draftKey) {
     setRenderedDraftKey(draftKey);
@@ -1124,6 +1137,7 @@ function ComposerPromptEditorTiptapInner(
     setIsEmpty(value.length === 0);
   }
   const appliedDraftKeyRef = useRef(draftKey);
+  const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
 
   const citationCommentActions = {
     openComment: openCitation,
@@ -1154,7 +1168,6 @@ function ComposerPromptEditorTiptapInner(
       0,
       Math.min(map.value.length, flatToMarkdown(map, fromFlat)),
     );
-    const nextCursor = collapseExpandedComposerCursor(map.value, nextExpandedCursor, literalText);
     const nextSelectionRange = {
       start: Math.min(nextExpandedCursor, flatToMarkdown(map, toFlat)),
       end: Math.max(nextExpandedCursor, flatToMarkdown(map, toFlat)),
@@ -1165,7 +1178,6 @@ function ComposerPromptEditorTiptapInner(
     const previousSnapshot = snapshotRef.current;
     const snapshotChanged = !(
       previousSnapshot.value === nextValue &&
-      previousSnapshot.cursor === nextCursor &&
       previousSnapshot.expandedCursor === nextExpandedCursor &&
       previousSnapshot.contextIds.length === contextIds.length &&
       previousSnapshot.contextIds.every((id, index) => id === contextIds[index])
@@ -1182,6 +1194,8 @@ function ComposerPromptEditorTiptapInner(
     if (previousSnapshot.value === nextValue && nextValue !== latestValueRef.current) {
       return;
     }
+    // Tiptap fires both onUpdate and onSelectionUpdate for one edit; collapse after deduping.
+    const nextCursor = collapseExpandedComposerCursor(nextValue, nextExpandedCursor, literalText);
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -1216,6 +1230,7 @@ function ComposerPromptEditorTiptapInner(
     "aria-multiline": "true",
     ...(ariaLabel ? { "aria-label": ariaLabel } : {}),
     ...(disabled ? { "aria-readonly": "true" } : {}),
+    ...(workspaceUnavailable ? { "data-workspace-unavailable": "true" } : {}),
     ...(!disabled && suggestionListId
       ? {
           "aria-autocomplete": "list",
@@ -1354,11 +1369,6 @@ function ComposerPromptEditorTiptapInner(
   const editor = useEditor(
     {
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
-      content: buildDocJson(value, (name) => composerSkillMeta(skills, name), {
-        styling: richText,
-        literalText,
-        isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
-      }),
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
@@ -1368,6 +1378,7 @@ function ComposerPromptEditorTiptapInner(
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (_view, event) => {
+            lastKeydownCodeRef.current = event.code;
             if (!isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
@@ -1491,9 +1502,13 @@ function ComposerPromptEditorTiptapInner(
             view.state.selection.empty
           ) {
             const { $from } = view.state.selection;
-            const citation = $from.nodeBefore;
+            const $citationEnd =
+              $from.pos === $from.end() && $from.nodeBefore?.text === " "
+                ? view.state.doc.resolve($from.pos - 1)
+                : $from;
+            const citation = $citationEnd.nodeBefore;
             if (citation?.type.name === "composer-citation") {
-              const chip = view.nodeDOM($from.pos - citation.nodeSize);
+              const chip = view.nodeDOM($citationEnd.pos - citation.nodeSize);
               const commentButton =
                 chip instanceof HTMLElement
                   ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
@@ -1552,6 +1567,11 @@ function ComposerPromptEditorTiptapInner(
           }
           const handler = readCallbacks().onCommandKeyDown;
           if (event.key === "Enter") {
+            // On Android and iOS ProseMirror replays Enter as a made-up event whose `code` is
+            // always "Enter". Restore the real keydown's code: empty for a software keyboard.
+            if (!(event instanceof KeyboardEvent)) {
+              Object.assign(event, { code: lastKeydownCodeRef.current });
+            }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
             const isTaskItem = richText && (instance?.isActive("taskItem") ?? false);
             const isListItem = richText && (instance?.isActive("listItem") ?? false);
@@ -1782,35 +1802,38 @@ function ComposerPromptEditorTiptapInner(
   };
 
   // Save citation drafts before controlled rewrites unmount their node views.
-  const saveCitationDraft = useEffectEvent((current: TiptapEditor, replacedValue: string) => {
-    const draft = citationDraftRef.current;
-    citationDraftRef.current = null;
-    if (!draft || !onCitationDraftSave) return;
-    const [target] = findChildren(
-      current.state.doc,
-      (node) => node.type.name === "composer-citation" && node.attrs.citeKey === draft.key,
-    );
-    if (!target) return;
-    const { node, pos } = target;
-    const citation = node.attrs.citation as AssistantCitation;
-    const dismissal = resolveAssistantCitationCommentDismissal({
-      reason: "none",
-      draft: draft.comment,
-      savedComment: citation.comment,
-    });
-    if (dismissal.kind !== "commit") return;
-    const next = withAssistantCitationComment(citation, dismissal.comment);
-    current.view.dispatch(
-      current.state.tr
+  const saveCitationDraft = useEffectEvent(
+    (current: TiptapEditor, replaced: string, key: string, keepsState = false) => {
+      const draft = citationDraftRef.current;
+      citationDraftRef.current = null;
+      if (!draft || !onCitationDraftSave) return;
+      const [target] = findChildren(
+        current.state.doc,
+        (node) => node.type.name === "composer-citation" && node.attrs.citeKey === draft.key,
+      );
+      if (!target) return;
+      const { node, pos } = target;
+      const citation = node.attrs.citation as AssistantCitation;
+      const dismissal = resolveAssistantCitationCommentDismissal({
+        reason: "none",
+        draft: draft.comment,
+        savedComment: citation.comment,
+      });
+      if (dismissal.kind !== "commit") return;
+      const next = withAssistantCitationComment(citation, dismissal.comment);
+      const tr = current.state.tr
         .setNodeMarkup(pos, undefined, {
           ...node.attrs,
           citation: next,
           source: serializeAssistantCitation(next),
         })
-        .setMeta("addToHistory", false),
-    );
-    onCitationDraftSave(replacedValue, serializeEditorDoc(current.state.doc).value);
-  });
+        .setMeta("addToHistory", false);
+      // Only a state set aside for later needs the comment applied. Otherwise the document is
+      // replaced next, and dispatching would run the update handlers against the outgoing one.
+      if (keepsState) current.view.dispatch(tr);
+      onCitationDraftSave(replaced, serializeEditorDoc(tr.doc).value, key);
+    },
+  );
 
   // The one place the controlled value reaches the editor. Imperative handlers compare against
   // the committed value, so it is recorded here even before the editor exists.
@@ -1820,25 +1843,25 @@ function ComposerPromptEditorTiptapInner(
     if (!editor) return;
     // Switching threads swaps the draft in this same editor, which is far cheaper than rebuilding
     // it. A fresh state keeps undo from reaching back into the previous thread's draft.
-    const draftChanged = appliedDraftKeyRef.current !== draftKey;
+    const previousDraftKey = appliedDraftKeyRef.current;
+    const draftChanged = previousDraftKey !== draftKey;
     appliedDraftKeyRef.current = draftKey;
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
-    const normalizedCursor = clampEditorCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
     if (
       !initialSelection &&
       previousSnapshot.value === value &&
-      previousSnapshot.cursor === normalizedCursor
+      previousSnapshot.cursor === cursor
     ) {
       return;
     }
     const normalizedExpandedCursor = initialSelection
       ? initialExpandedCursor
-      : expandEditorCursor(value, normalizedCursor);
+      : expandEditorCursor(value, cursor);
     snapshotRef.current = {
       value,
-      cursor: normalizedCursor,
+      cursor,
       expandedCursor: normalizedExpandedCursor,
       contextIds: collectInlineContextIds(value),
     };
@@ -1857,18 +1880,54 @@ function ComposerPromptEditorTiptapInner(
         ? citationRequestRef.current
         : null;
     if (draftChanged) {
+      // A question answer borrows the editor, so the draft's state, with its undo history, returns
+      // after it.
+      const setAside = draftSetAsideRef.current;
+      draftSetAsideRef.current = null;
+      if (draftKey === questionAnswerKey(previousDraftKey)) {
+        saveCitationDraft(editor, previousSnapshot.value, previousDraftKey, true);
+        draftSetAsideRef.current = { key: previousDraftKey, state: editor.state };
+      }
       citationRequestRef.current = null;
-      citationDraftRef.current = null;
+      saveCitationDraft(editor, previousSnapshot.value, previousDraftKey);
+      const restoresDraft =
+        setAside?.key === draftKey && serializeEditorDoc(setAside.state.doc).value === value;
+      editor.view.updateState(
+        restoresDraft
+          ? setAside.state.reconfigure({ plugins: editor.state.plugins })
+          : EditorState.create({
+              doc: editor.schema.nodeFromJSON(
+                buildDocJson(value, skillLabelFor, {
+                  styling: richText,
+                  literalText,
+                  isKnownModel,
+                }),
+              ),
+              plugins: editor.state.plugins,
+            }),
+      );
+      if (restoresDraft) {
+        // Answer edits were the last ones grouped, so the draft's next edit must start its own step.
+        editor.view.dispatch(closeHistory(editor.state.tr));
+        const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
+        if (replacements.length > 0) replaceSkillChips(editor, replacements);
+      }
+    } else if (initialSelection && value.length > 0) {
+      // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
       editor.view.updateState(
         EditorState.create({
           doc: editor.schema.nodeFromJSON(
-            buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+            buildDocJson(value, skillLabelFor, {
+              styling: richText,
+              literalText,
+              isKnownModel,
+            }),
           ),
           plugins: editor.state.plugins,
         }),
       );
     } else if (previousSnapshot.value !== value) {
-      saveCitationDraft(editor, previousSnapshot.value);
+      saveCitationDraft(editor, previousSnapshot.value, draftKey);
       editor.commands.setContent(
         buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
         {
@@ -1909,7 +1968,6 @@ function ComposerPromptEditorTiptapInner(
       isApplyingControlledUpdateRef.current = false;
     });
   }, [
-    clampEditorCursor,
     cursor,
     draftKey,
     editor,
@@ -1921,6 +1979,18 @@ function ComposerPromptEditorTiptapInner(
     isKnownModel,
     value,
   ]);
+
+  // Moving between a new-thread draft and a thread remounts the composer, so an open comment is
+  // saved into the draft it leaves before this editor goes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves an open citation comment into the outgoing draft when the editor unmounts
+  useLayoutEffect(
+    () => () => {
+      if (editor && !editor.isDestroyed) {
+        saveCitationDraft(editor, snapshotRef.current.value, appliedDraftKeyRef.current);
+      }
+    },
+    [editor],
+  );
 
   // Reconcile loaded or switched provider skills and models without rebuilding citation node views.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces skill and model chip nodes in the Tiptap document when the provider skill or model list loads or changes
@@ -1958,7 +2028,11 @@ function ComposerPromptEditorTiptapInner(
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
     if (snapshotRef.current.value !== latestValueRef.current) return;
-    const boundedCursor = clampEditorCursor(snapshotRef.current.value, nextCursor);
+    const boundedCursor = clampCollapsedComposerCursor(
+      snapshotRef.current.value,
+      nextCursor,
+      literalText,
+    );
     const expandedCursor =
       exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
     selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor);
@@ -2024,7 +2098,9 @@ function ComposerPromptEditorTiptapInner(
         return selectionRangeRef.current;
       },
       captureAttachmentInsertion: () =>
-        editor ? captureComposerAttachmentInsertion(editor) : undefined,
+        editor
+          ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
+          : undefined,
       requestCitationComment: (request) => {
         citationRequestRef.current = request;
         if (!editor) return;

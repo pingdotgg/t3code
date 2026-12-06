@@ -133,17 +133,13 @@ export function PullRequestFilterSearchScreen({
       },
     });
   };
-  const placeholder = kind === "labels" ? gt("Search labels") : gt("Search authors");
+  const placeholder = kind === "labels" ? gt`Search labels` : gt`Search authors`;
   return (
     <PullRequestSearchSheet
-      title={kind === "labels" ? gt("Filter by label") : gt("Filter by author")}
+      title={kind === "labels" ? gt`Filter by label` : gt`Filter by author`}
       placeholder={placeholder}
-      closeAccessibilityLabel={
-        kind === "labels" ? gt("Close label filter") : gt("Close author filter")
-      }
-      clearAccessibilityLabel={
-        kind === "labels" ? gt("Clear label search") : gt("Clear author search")
-      }
+      closeAccessibilityLabel={kind === "labels" ? gt`Close label filter` : gt`Close author filter`}
+      clearAccessibilityLabel={kind === "labels" ? gt`Clear label search` : gt`Clear author search`}
       query={query}
       onQueryChange={setQuery}
     >
@@ -190,17 +186,17 @@ export function PullRequestFilterSearchScreen({
               <EmptyState
                 title={
                   hosted.failed
-                    ? gt("Couldn't search the host")
+                    ? gt`Couldn't search the host`
                     : kind === "labels"
-                      ? gt("No matching labels")
-                      : gt("No matching authors")
+                      ? gt`No matching labels`
+                      : gt`No matching authors`
                 }
                 detail={
                   hosted.failed
-                    ? gt("The host didn't answer. Try again in a moment.")
+                    ? gt`The host didn't answer. Try again in a moment.`
                     : kind === "labels"
-                      ? gt("Search the labels of the repositories this list covers.")
-                      : gt("Search people by name or handle on the repositories' hosts.")
+                      ? gt`Search the labels of the repositories this list covers.`
+                      : gt`Search people by name or handle on the repositories' hosts.`
                 }
                 variant="plain"
               />

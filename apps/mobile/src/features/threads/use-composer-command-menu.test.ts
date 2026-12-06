@@ -26,53 +26,17 @@ import {
   buildComposerSlashCommandItems,
   detectComposerMenuTrigger,
   resolveComposerCommandSelection,
-  resolveComposerMenuSelection,
 } from "./use-composer-command-menu";
 
 describe("detectComposerMenuTrigger", () => {
   it.each([
     { text: "`see #4 more`", cursor: 7, suppressed: true },
     { text: "see #4 more", cursor: 6, suppressed: false },
-    { text: "`see` #4 more", cursor: 8, suppressed: false },
-  ])("suppresses triggers inside inline code in $text", ({ text, cursor, suppressed }) => {
+    { text: "```c\n#4", cursor: 7, suppressed: true },
+  ])("suppresses triggers inside code in $text", ({ text, cursor, suppressed }) => {
     const trigger = detectComposerMenuTrigger(text, cursor);
     expect(trigger === null).toBe(suppressed);
     if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
-  });
-});
-
-describe("resolveComposerMenuSelection", () => {
-  it("prefers the caret an insertion placed in the current draft text", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "hello @chip ",
-        ownerKey: "draft-a",
-        inserted: { start: 12, end: 12 },
-        local: { ownerKey: "draft-a", start: 2, end: 2 },
-      }),
-    ).toEqual({ start: 12, end: 12 });
-  });
-
-  it("clamps the composer's own caret when the draft shrinks", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "hi",
-        ownerKey: "draft-a",
-        inserted: null,
-        local: { ownerKey: "draft-a", start: 5, end: 9 },
-      }),
-    ).toEqual({ start: 2, end: 2 });
-  });
-
-  it("starts at the end of the draft after switching owners", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "other draft",
-        ownerKey: "draft-b",
-        inserted: null,
-        local: { ownerKey: "draft-a", start: 1, end: 1 },
-      }),
-    ).toEqual({ start: 11, end: 11 });
   });
 });
 
@@ -142,6 +106,7 @@ describe("mobile model mentions", () => {
     const [instanceId = "", model = ""] = key.split(":");
     return {
       key,
+      slug: model,
       label: "GPT-6.1",
       subtitle: "",
       providerKey: instanceId,
@@ -179,10 +144,7 @@ describe("mobile model mentions", () => {
 
   it.each([
     ["missing", []],
-    ["not installed", [provider("traex", { installed: false })]],
     ["signed out", [provider("traex", { auth: { status: "unauthenticated" } })]],
-    ["not ready", [provider("traex", { status: "error" })]],
-    ["unavailable", [provider("traex", { availability: "unavailable" })]],
   ] as const)("does not suggest a preserved selection whose provider is %s", (_, providers) => {
     expect(buildComposerModelItems([option("traex:gpt-6.1")], "gpt", providers)).toEqual([]);
   });

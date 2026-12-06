@@ -16,8 +16,8 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
-import { T, useGT } from "gt-react";
-import { type ReactNode, useRef, useState } from "react";
+import { T, useGT, plural, part } from "gt-react";
+import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -42,6 +42,28 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+interface UnsentReply {
+  readonly text: string;
+  readonly open: boolean;
+}
+const NO_REPLY: UnsentReply = { text: "", open: false };
+// The diff viewer remounts a file's conversations when a push re-keys it, so replies live outside.
+// A send that finishes after such a remount clears the reply the new card shows.
+const unsentReplies = new Map<string, UnsentReply>();
+const unsentReplyListeners = new Set<() => void>();
+const subscribeUnsentReplies = (listener: () => void) => {
+  unsentReplyListeners.add(listener);
+  return () => {
+    unsentReplyListeners.delete(listener);
+  };
+};
+const keepUnsentReply = (key: string, change: Partial<UnsentReply>) => {
+  const next = { ...(unsentReplies.get(key) ?? NO_REPLY), ...change };
+  if (next.text === "" && !next.open) unsentReplies.delete(key);
+  else unsentReplies.set(key, next);
+  for (const listener of unsentReplyListeners) listener();
+};
 
 const CARD_CLASS =
   "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
@@ -115,7 +137,7 @@ export function PendingReviewCommentCard({
           size="icon-xs"
           variant="ghost"
           className="ml-auto"
-          aria-label={gt("Discard this comment")}
+          aria-label={gt`Discard this comment`}
           onClick={onRemove}
         >
           <Trash2Icon className="size-3.5" />
@@ -148,10 +170,13 @@ export function InlineReviewThreads({
     authors.set(comment.author?.login ?? "ghost", comment.author);
   }
   if (authors.size === 0) authors.set("ghost", null);
-  const label = gt(
-    "{count, plural, =1 {Resolved conversation} other {{count} resolved conversations}}",
+  const label = gt`${plural(
     { count: resolved.length },
-  );
+    {
+      "=1": "Resolved conversation",
+      other: part`${{ count: resolved.length }} resolved conversations`,
+    },
+  )}`;
   return (
     <>
       {resolved.length > 0 ? (
@@ -234,8 +259,20 @@ export function ReviewThreadCard({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(hidden !== undefined || !thread.isResolved);
-  const [replying, setReplying] = useState(false);
-  const [reply, setReply] = useState("");
+  const replyKey = JSON.stringify([
+    environmentId,
+    reference.projectId,
+    reference.host ?? null,
+    reference.repository,
+    reference.number,
+    thread.id,
+  ]);
+  const { text: reply, open: replying } = useSyncExternalStore(
+    subscribeUnsentReplies,
+    () => unsentReplies.get(replyKey) ?? NO_REPLY,
+  );
+  const setReply = (text: string) => keepUnsentReply(replyKey, { text });
+  const setReplying = (open: boolean) => keepUnsentReply(replyKey, { open });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
@@ -327,12 +364,16 @@ export function ReviewThreadCard({
           onClick={() => setExpanded((current) => !current)}
         >
           {thread.isResolved
-            ? gt("Resolved", { $context: "review thread state" })
-            : gt("Open", { $context: "review thread state" })}{" "}
+            ? gt({ context: "review thread state" })`Resolved`
+            : gt({ context: "review thread state" })`Open`}{" "}
           ·{" "}
-          {gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-            count: commentCount,
-          })}
+          {gt`${plural(
+            { count: commentCount },
+            {
+              one: part`${{ count: commentCount }} comment`,
+              other: part`${{ count: commentCount }} comments`,
+            },
+          )}`}
         </button>
         {thread.isOutdated ? (
           <span>
@@ -348,7 +389,7 @@ export function ReviewThreadCard({
             onClick={onFix}
           >
             <HammerIcon className="size-3" />
-            {fixPending ? gt("Preparing...") : (fixLabel ?? gt("Fix in a thread"))}
+            {fixPending ? gt`Preparing...` : (fixLabel ?? gt`Fix in a thread`)}
           </Button>
         ) : null}
         {onAddToChat && comments.some((comment) => visibleBody(comment.body) !== null) ? (
@@ -370,7 +411,7 @@ export function ReviewThreadCard({
             disabled={pending}
             onClick={onToggleResolved}
           >
-            {thread.isResolved ? gt("Unresolve") : gt("Resolve")}
+            {thread.isResolved ? gt`Unresolve` : gt`Resolve`}
           </Button>
         ) : null}
       </div>
@@ -402,7 +443,7 @@ export function ReviewThreadCard({
                     cwd={workspaceRoot}
                     environmentId={environmentId}
                     completionScope={completionScope}
-                    label={gt("Edit comment")}
+                    label={gt`Edit comment`}
                     saving={savingEdit}
                     onSave={(body) => void saveEdit(comment.id, body)}
                     onCancel={() => setEditingId(null)}
@@ -417,7 +458,7 @@ export function ReviewThreadCard({
                     />
                     {canEditComment(comment) ? (
                       <PullRequestEditButton
-                        aria-label={gt("Edit comment")}
+                        aria-label={gt`Edit comment`}
                         onClick={() => setEditingId(comment.id)}
                       />
                     ) : null}
@@ -434,7 +475,7 @@ export function ReviewThreadCard({
                 disabled={loadingMore}
                 onClick={() => void loadMore()}
               >
-                {loadingMore ? gt("Loading...") : gt("Load more comments")}
+                {loadingMore ? gt`Loading...` : gt`Load more comments`}
               </Button>
             </div>
           ) : null}
@@ -459,8 +500,8 @@ export function ReviewThreadCard({
                       size="sm"
                       completionScope={completionScope}
                       value={reply}
-                      placeholder={gt("Reply", { $context: "noun, placeholder" })}
-                      aria-label={gt("Reply to this conversation")}
+                      placeholder={gt({ context: "noun, placeholder" })`Reply`}
+                      aria-label={gt`Reply to this conversation`}
                       onValueChange={setReply}
                       onKeyDown={submitKeys({
                         value: reply,
