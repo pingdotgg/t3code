@@ -741,9 +741,11 @@ it("unwraps Antigravity carousel code blocks into Markdown images and slides", (
     chatMarkdownImageSources("````carousel\n![shot][]\n````\n\n[shot]: /abs/shot.png"),
   ).toEqual(["/abs/shot.png"]);
 
-  // A long line of unclosed image openers must not backtrack catastrophically (seconds, not ms).
+  // Long lines of unclosed image openers must stay linear (ms, not seconds).
   const adversarial = `\`\`\`\`carousel\n${"![](".repeat(3000)}\n<!-- slide -->\n\`\`\`\``;
   expect(chatMarkdownImageSources(adversarial)).toEqual([]);
+  const unclosedBrackets = `\`\`\`\`carousel\n${"![".repeat(40_000)}\n\`\`\`\``;
+  expect(unwrapMarkdownCarouselBlocks(unclosedBrackets)).toBe(unclosedBrackets);
 
   // Carousel syntax inside an outer code block (e.g. docs) stays literal.
   const documented = "`````markdown\n````carousel\n![Doc](/abs/doc.png)\n````\n`````";

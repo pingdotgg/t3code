@@ -4,8 +4,23 @@ const LINE_ENDING = /[\r\n]+$/u;
 const FENCE_OPEN = /^( {0,3})(`{3,}(?![^`]*`)|~{3,})([\s\S]*)$/;
 const CAROUSEL_FENCE_HINT = /^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*carousel[ \t]*$/im;
 const SLIDE_SEPARATOR = /^[ \t]*<!--\s*slide\s*-->[ \t]*$/i;
-// Only detects that an image is present; the real parse comes later. Bounded so long lines stay linear.
-const MARKDOWN_IMAGE = /!\[[^\]\r\n]*\][([]|<img\b/i;
+const HTML_IMAGE_TAG = /<img\b/i;
+
+// Linear check for Markdown/HTML image syntax; the real Markdown parser runs after unwrapping.
+function hasImageSyntax(content: string): boolean {
+  if (HTML_IMAGE_TAG.test(content)) return true;
+  const open = content.indexOf("![");
+  if (open < 0) return false;
+  for (
+    let index = content.indexOf("]", open + 2);
+    index >= 0;
+    index = content.indexOf("]", index + 1)
+  ) {
+    const next = content[index + 1];
+    if (next === "(" || next === "[") return true;
+  }
+  return false;
+}
 
 interface OpenFence {
   readonly char: string;
@@ -101,7 +116,7 @@ export function unwrapCarouselSlideBody(body: string): string | null {
       continue;
     }
 
-    if (!hasMarkdownImage && MARKDOWN_IMAGE.test(content)) {
+    if (!hasMarkdownImage && hasImageSyntax(content)) {
       hasMarkdownImage = true;
     }
     output.push(line);
