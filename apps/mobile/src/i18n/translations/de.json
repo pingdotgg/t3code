@@ -13615,5 +13615,14 @@
   "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
   "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
   "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
-  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab."
+  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
+  "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
+  "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
+  "d8869422c5aa73ba": "schlichte Seitenleiste",
+  "389e6062b31e2e28": "nach Projekt gruppieren",
+  "d9de4536f5f3e2f0": "Projektordner",
+  "84efc629c189806a": [["project"], ", braucht dich"],
+  "0b27c2ea7684e0ce": [["project"], ", fehlgeschlagen"],
+  "14f5d6a341385b4b": [["project"], ", fertig"],
+  "330909a8f9f827e3": [["project"], ", arbeitet"]
 }
