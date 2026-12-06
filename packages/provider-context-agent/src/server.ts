@@ -6,4 +6,10 @@ export {
   type ContextAgentBoardTarget,
   type ContextAgentCardAgentTarget,
 } from "./server/board/boardFeed.ts";
-export { readCardDetails, sendAgentMessage } from "./server/board/engineBoard.ts";
+export {
+  answerDecision,
+  answerToolApproval,
+  changeKanban,
+  readCardDetails,
+  sendAgentMessage,
+} from "./server/board/engineBoard.ts";

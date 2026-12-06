@@ -9,7 +9,9 @@ import type {
   ContextAgentBoardSnapshot,
   ContextAgentBoardUpdate,
   ContextAgentCardAgentUpdate,
+  ContextAgentDecision,
   ContextAgentGoalBoard,
+  ContextAgentToolApproval,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -39,8 +41,10 @@ import {
   readBoard,
   readBoardAgents,
   readCardTitles,
+  readDecisions,
   readGoal,
   readKanban,
+  readToolApprovals,
 } from "./engineBoard.ts";
 
 /** The app sends a heartbeat every 15 seconds, so a stream silent this long is gone. */
@@ -74,19 +78,28 @@ const ALL_TOPICS = "all";
 
 /**
  * The reads a board is built from: its agents, the kanban loop's view, the Plan's cards and
- * outcomes, and the conversation's Goal.
+ * outcomes, the conversation's Goal, the cards' decisions, and the agents' tool calls that wait
+ * for a person.
  */
-type BoardPart = "agents" | "kanban" | "board" | "goal";
-const ALL_PARTS: ReadonlyArray<BoardPart> = ["agents", "kanban", "board", "goal"];
+type BoardPart = "agents" | "kanban" | "board" | "goal" | "decisions" | "approvals";
+const ALL_PARTS: ReadonlyArray<BoardPart> = [
+  "agents",
+  "kanban",
+  "board",
+  "goal",
+  "decisions",
+  "approvals",
+];
 
 /**
- * The reads a session topic can change. The board announces its cards, its loop and the Goal as
- * run state; topics nothing here reads, such as relayed approvals, refetch nothing.
+ * The reads a session topic can change. The board announces its cards, its loop, its decisions
+ * and the Goal as run state; tool calls waiting for a person as relayed approvals.
  */
 const TOPIC_PARTS: Readonly<Record<string, ReadonlyArray<BoardPart>>> = {
   [ALL_TOPICS]: ALL_PARTS,
   subagents: ["agents"],
-  "run-state": ["kanban", "board", "goal"],
+  "run-state": ["kanban", "board", "goal", "decisions"],
+  "relayed-approvals": ["approvals"],
 };
 
 /** The reads one agent's view is built from. */
@@ -156,9 +169,18 @@ interface BoardReads {
   readonly kanban: EngineRead<EngineKanban>;
   readonly board: EngineRead<EngineBoard>;
   readonly goal: EngineRead<EngineGoal | null>;
+  readonly decisions: EngineRead<ReadonlyArray<ContextAgentDecision>>;
+  readonly approvals: EngineRead<ReadonlyArray<ContextAgentToolApproval>>;
 }
 
-const UNREAD_BOARD: BoardReads = { agents: UNREAD, kanban: UNREAD, board: UNREAD, goal: UNREAD };
+const UNREAD_BOARD: BoardReads = {
+  agents: UNREAD,
+  kanban: UNREAD,
+  board: UNREAD,
+  goal: UNREAD,
+  decisions: UNREAD,
+  approvals: UNREAD,
+};
 
 interface AgentReads {
   readonly transcript: EngineRead<EngineAgentTranscript | null>;
@@ -230,11 +252,7 @@ function boardSnapshot(
   sessionId: string,
   reads: BoardReads,
 ): Option.Option<ContextAgentBoardUpdate> {
-  if (
-    [reads.agents, reads.kanban, reads.board, reads.goal].some(
-      (read) => read._tag === "unknownSession",
-    )
-  ) {
+  if (Object.values(reads).some((read) => read._tag === "unknownSession")) {
     return Option.some(null);
   }
   if (reads.agents._tag !== "read") return Option.none();
@@ -248,13 +266,20 @@ function boardSnapshot(
   const goalInstanceId = kanban?.goalInstanceId ?? latestGoal;
   const board = readValue(reads.board);
   const titles = new Map(board?.cards.map((card) => [card.id, card.title]));
+  const goalAgents = agents.filter((agent) => agent.goalInstanceId === goalInstanceId);
+  const decisions = readValue(reads.decisions);
+  const approvals = readValue(reads.approvals);
+  // Only the Goal's own agents' calls: a chat's helpers ask inside the prompt that runs them.
+  const agentIds = new Set(goalAgents.map((agent) => agent.id));
   return Option.some({
     sessionId,
     goalInstanceId: goalInstanceId ?? null,
-    agents: agents
-      .filter((agent) => agent.goalInstanceId === goalInstanceId)
-      .map((agent) => toBoardAgent(agent, titles)),
+    agents: goalAgents.map((agent) => toBoardAgent(agent, titles)),
     ...(board === null ? {} : { board: goalBoard(board, kanban, readValue(reads.goal)) }),
+    ...(decisions === null ? {} : { decisions }),
+    ...(approvals === null
+      ? {}
+      : { approvals: approvals.filter((approval) => agentIds.has(approval.subagentId)) }),
   } satisfies ContextAgentBoardSnapshot);
 }
 
@@ -343,6 +368,12 @@ const followSession = Effect.fn("ContextAgentBoardFeeds.followSession")(function
   return { topics, connected };
 });
 
+/** A view's latest snapshot, and a way to read some of its parts again outside any change. */
+interface FollowedView<P, U> {
+  readonly latest: SubscriptionRef.SubscriptionRef<Option.Option<U>>;
+  readonly markStale: (parts: ReadonlyArray<P>) => Effect.Effect<void>;
+}
+
 /**
  * Keeps `latest` current while its scope is open: each change of `changes` marks the parts its
  * topics touch stale, and a refresh after a short wait reads every stale part once and stores the
@@ -357,7 +388,7 @@ const followParts = <P, R, U>(view: {
   Effect.fn("ContextAgentBoardFeeds.followParts")(function* (
     changes: SessionChanges,
     options: ContextAgentBoardFeedOptions,
-  ): Effect.fn.Return<SubscriptionRef.SubscriptionRef<Option.Option<U>>, never, Scope.Scope> {
+  ): Effect.fn.Return<FollowedView<P, U>, never, Scope.Scope> {
     const latest = yield* SubscriptionRef.make(Option.none<U>());
     const reads = yield* Ref.make(view.empty);
     const stale = yield* Ref.make<ReadonlySet<P>>(new Set());
@@ -378,7 +409,7 @@ const followParts = <P, R, U>(view: {
     });
     yield* Effect.forever(Effect.andThen(Queue.take(wake), refresh)).pipe(Effect.forkScoped);
 
-    const markStale = (parts: ReadonlyArray<P>) =>
+    const markStale = (parts: ReadonlyArray<P>): Effect.Effect<void> =>
       parts.length === 0
         ? Effect.void
         : Ref.update(stale, (current) => new Set([...current, ...parts])).pipe(
@@ -392,7 +423,7 @@ const followParts = <P, R, U>(view: {
     );
     // The stream opened before this view did: its `ready` went by.
     yield* Effect.when(markStale(view.parts(ALL_TOPICS)), Ref.get(changes.connected));
-    return latest;
+    return { latest, markStale };
   });
 
 const read = <P, A>(part: P, parts: ReadonlySet<P>, fetch: Effect.Effect<EngineRead<A>>) =>
@@ -402,6 +433,11 @@ export interface ContextAgentBoardFeeds {
   /** The conversation's board, now and after each change; null when the app does not know it. */
   readonly subscribe: (target: ContextAgentBoardTarget) => Stream.Stream<ContextAgentBoardUpdate>;
   /**
+   * Reads the board's decisions again for its viewers, as after a change: an answer refused for
+   * older facts means the board shows old ones. Nothing happens while nobody views the board.
+   */
+  readonly refreshDecisions: (target: ContextAgentBoardTarget) => Effect.Effect<void>;
+  /**
    * One board agent's newest messages, now and as it works; null when the app does not know the
    * conversation or the agent.
    */
@@ -410,7 +446,7 @@ export interface ContextAgentBoardFeeds {
   ) => Stream.Stream<ContextAgentCardAgentUpdate>;
 }
 
-const latestValues = <U>(latest: SubscriptionRef.SubscriptionRef<Option.Option<U>>) =>
+const latestValues = <P, U>({ latest }: FollowedView<P, U>) =>
   SubscriptionRef.changes(latest).pipe(
     Stream.filter(Option.isSome),
     Stream.map((update) => update.value),
@@ -455,6 +491,16 @@ export const makeContextAgentBoardFeeds = Effect.fn("makeContextAgentBoardFeeds"
                     readBoard(httpClient, target.appUrl, target.sessionId),
                   ),
                   goal: read("goal", parts, readGoal(httpClient, target.appUrl, target.sessionId)),
+                  decisions: read(
+                    "decisions",
+                    parts,
+                    readDecisions(httpClient, target.appUrl, target.sessionId),
+                  ),
+                  approvals: read(
+                    "approvals",
+                    parts,
+                    readToolApprovals(httpClient, target.appUrl, target.sessionId),
+                  ),
                 },
                 { concurrency: "unbounded" },
               ),
@@ -464,6 +510,8 @@ export const makeContextAgentBoardFeeds = Effect.fn("makeContextAgentBoardFeeds"
                   kanban: latestRead(previous.kanban, fetched.kanban),
                   board: latestRead(previous.board, fetched.board),
                   goal: latestRead(previous.goal, fetched.goal),
+                  decisions: latestRead(previous.decisions, fetched.decisions),
+                  approvals: latestRead(previous.approvals, fetched.approvals),
                 }),
             ),
           build: (reads) => boardSnapshot(target.sessionId, reads),
@@ -507,15 +555,21 @@ export const makeContextAgentBoardFeeds = Effect.fn("makeContextAgentBoardFeeds"
       ),
     idleTimeToLive,
   });
+  const boardKey = (target: ContextAgentBoardTarget): ContextAgentBoardTarget => ({
+    appUrl: normalizeAppUrl(target.appUrl),
+    sessionId: target.sessionId,
+  });
   return {
     subscribe: (target) =>
-      Stream.unwrap(
-        Effect.map(
-          RcMap.get(boards, {
-            appUrl: normalizeAppUrl(target.appUrl),
-            sessionId: target.sessionId,
+      Stream.unwrap(Effect.map(RcMap.get(boards, boardKey(target)), latestValues)),
+    refreshDecisions: (target) =>
+      Effect.scoped(
+        Effect.flatMap(
+          RcMap.getOption(boards, boardKey(target)),
+          Option.match({
+            onNone: () => Effect.void,
+            onSome: (view) => view.markStale(["decisions"]),
           }),
-          latestValues,
         ),
       ),
     subscribeAgent: (target) =>
