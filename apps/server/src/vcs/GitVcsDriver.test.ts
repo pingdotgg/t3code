@@ -1559,7 +1559,6 @@ it.effect.each(["committed", "unborn"] as const)(
         ...(head === "committed" ? ["log"] : []),
         "config",
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
-        "ls-files",
         "add",
         "write-tree",
         "commit-tree",
@@ -2195,7 +2194,7 @@ const countGitObjects = Effect.fn("test.countGitObjects")(function* (cwd: string
 });
 
 it.effect(
-  "checkpoint capture skips oversized untracked files without writing objects or refs",
+  "checkpoint capture skips one capture that adds oversized untracked files, then records them",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -2204,20 +2203,16 @@ it.effect(
         checkpointUntrackedMaxBytes: 1024,
       });
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-budget-" });
-      yield* runGit(cwd, ["init", "-b", "main"]);
-      yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
-      yield* runGit(cwd, ["config", "user.name", "Test"]);
-      yield* fs.writeFileString(path.join(cwd, "README.md"), "hello\n");
-      yield* runGit(cwd, ["add", "."]);
-      yield* runGit(cwd, ["commit", "-m", "init"]);
-      const beforeObjects = yield* countGitObjects(cwd);
+      const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      const objectsAfterFirst = yield* countGitObjects(cwd);
+
       yield* fs.makeDirectory(path.join(cwd, ".next-cache"), { recursive: true });
       yield* fs.writeFileString(path.join(cwd, ".next-cache", "0.pack.gz"), "x".repeat(2048));
-
-      const checkpointRef = CheckpointRef.make(
-        "refs/t3/orchestration-v2/checkpoints/budget-bytes/ordinal/1",
+      const skippedRef = CheckpointRef.make(`${checkpointRef.slice(0, -1)}2`);
+      const exit = yield* Effect.exit(
+        driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: skippedRef }),
       );
-      const exit = yield* Effect.exit(driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }));
       assert.isTrue(Exit.isFailure(exit));
       if (Exit.isFailure(exit)) {
         const error = Cause.findErrorOption(exit.cause);
@@ -2227,14 +2222,15 @@ it.effect(
             error.value.limitKind === "untracked-bytes",
         );
       }
-      assert.strictEqual(yield* countGitObjects(cwd), beforeObjects);
-      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
-      assert.deepEqual(
-        (yield* fs.readDirectory(path.join(cwd, ".git", "objects"))).filter((name) =>
-          name.startsWith("tmp_objdir-t3-checkpoint-"),
-        ),
-        [],
+      assert.strictEqual(yield* countGitObjects(cwd), objectsAfterFirst);
+      assert.isFalse(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: skippedRef }),
       );
+
+      // A stable file must not disable checkpoints: the next capture records it.
+      const nextRef = CheckpointRef.make(`${checkpointRef.slice(0, -1)}3`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: nextRef });
+      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: nextRef }));
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

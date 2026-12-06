@@ -1370,7 +1370,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
   });
 
-  // Guard against unignored build caches or huge untracked directories before `git add -A` hashes them.
+  // Guard against unignored build caches that churn between turns before `git add -A` hashes them.
   const checkUntrackedBudget = Effect.fn("GitVcsDriver.checkpoints.checkUntrackedBudget")(
     function* (input: {
       readonly cwd: string;
@@ -1458,7 +1458,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     },
   );
 
-  // Also bound objects written into the private store (e.g. an already-indexed untracked file that grew).
+  // Also bound objects written into the private store (e.g. an already-captured untracked file that grew).
   const checkPrivateObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkPrivateObjectsBudget")(
     function* (input: { readonly cwd: string; readonly privateObjects: string }) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
@@ -1904,17 +1904,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
 
-        if (!workspaceIgnored) {
+        // Budget only what changed since the last capture. Claiming consumed the kept index, so
+        // the capture after a skip starts fresh and records a large but stable file once.
+        if (previousTree !== undefined) {
           yield* checkUntrackedBudget({
             cwd: input.cwd,
             env: commitEnv,
             exclusionPathspecs,
           }).pipe(
             Effect.catchTags({
-              VcsProcessExitError: (error) =>
-                previousTree !== undefined
-                  ? Effect.fail(new CheckpointCaptureIndex.StaleCaptureIndex())
-                  : Effect.fail(error),
+              VcsProcessExitError: () =>
+                Effect.fail(new CheckpointCaptureIndex.StaleCaptureIndex()),
             }),
           );
         }
@@ -2232,7 +2232,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
-        yield* checkPrivateObjectsBudget({ cwd: input.cwd, privateObjects });
+        if (previousTree !== undefined) {
+          yield* checkPrivateObjectsBudget({ cwd: input.cwd, privateObjects });
+        }
         yield* publishLfsObjects;
         // Git writers have exited; bound publication by fanout directory.
         yield* fileSystem.readDirectory(privateObjects).pipe(

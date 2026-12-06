@@ -1,7 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -692,15 +691,12 @@ const runCleanupTest = <A, E>(
 const legacyCheckpointRef = (threadId: string, turn: number) =>
   `refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turn}`;
 
-const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* (
-  storageCleanup: StorageCleanupSettings = DEFAULT_SERVER_SETTINGS.storageCleanup,
-) {
+const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(storageCleanup, sql);
-  const { repo, worktree } = fixture;
-  const now = yield* Clock.currentTimeMillis;
-  const timestamp = DateTime.formatIso(DateTime.makeUnsafe(now));
+  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+  const { repo, worktree, command } = fixture;
+  const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
     project_id: "project-1",
     title: "Checkpoint cleanup",
@@ -712,22 +708,9 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
   })}`;
   const addThread = Effect.fn("test.addCheckpointThread")(function* (
     id: string,
-    options: {
-      deleted?: boolean;
-      archived?: boolean;
-      settled?: boolean;
-      pinned?: boolean;
-      ageDays?: number;
-      source?: string;
-      sourceRunId?: string;
-      legacyOnly?: boolean;
-      ordinals?: ReadonlyArray<number>;
-    } = {},
+    options: { deleted?: boolean; archived?: boolean; source?: string; legacyOnly?: boolean } = {},
   ) {
     const scopeId = CheckpointScopeId.make(`scope:${id}`);
-    const threadTimestamp = DateTime.formatIso(
-      DateTime.makeUnsafe(now - (options.ageDays ?? 0) * DAY_MS),
-    );
     yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
       thread_id: id,
       project_id: "project-1",
@@ -735,25 +718,16 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
       default_provider: "codex",
       runtime_mode: "full-access",
       interaction_mode: "default",
-      created_at: threadTimestamp,
+      created_at: timestamp,
       updated_at: timestamp,
-      archived_at: options.archived ? threadTimestamp : null,
-      deleted_at: options.deleted ? threadTimestamp : null,
+      archived_at: options.archived ? timestamp : null,
+      deleted_at: options.deleted ? timestamp : null,
       payload_json: JSON.stringify({
         worktreePath: worktree,
-        settledAt: options.settled ? threadTimestamp : null,
-        pinnedAt: options.pinned ? threadTimestamp : null,
-        forkedFrom: options.source
-          ? {
-              type: "run",
-              threadId: options.source,
-              ...(options.sourceRunId === undefined ? {} : { runId: options.sourceRunId }),
-            }
-          : null,
+        forkedFrom: options.source ? { type: "run", threadId: options.source } : null,
       }),
     })}`;
-    const ordinals = options.ordinals ?? [0, 1];
-    if (!options.legacyOnly) {
+    if (!options.legacyOnly)
       yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
         scope_id: scopeId,
         thread_id: id,
@@ -761,50 +735,17 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
         kind: "root_run",
         ordinal_within_parent: 0,
         advances_app_run_count: 1,
-        created_at: threadTimestamp,
+        created_at: timestamp,
         payload_json: JSON.stringify({ cwd: worktree }),
       })}`;
-      for (const ordinal of ordinals) {
-        if (ordinal > 0) {
-          yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
-            run_id: `run:${id}:${ordinal}`,
-            thread_id: id,
-            ordinal,
-            provider: "codex",
-            status: "completed",
-            requested_at: threadTimestamp,
-            completed_at: threadTimestamp,
-            payload_json: "{}",
-          })}`;
-        }
-        yield* sql`INSERT INTO orchestration_v2_projection_checkpoints ${sql.insert({
-          checkpoint_id: `cp:${id}:${ordinal}`,
-          thread_id: id,
-          scope_id: scopeId,
-          run_id: ordinal > 0 ? `run:${id}:${ordinal}` : null,
-          node_id: `node:${id}`,
-          ordinal_within_scope: ordinal,
-          app_run_ordinal: ordinal > 0 ? ordinal : null,
-          status: "ready",
-          captured_at: threadTimestamp,
-          payload_json: "{}",
-        })}`;
-      }
-    }
     const refs: string[] = options.legacyOnly
       ? [legacyCheckpointRef(id, 0)]
       : [
-          ...(yield* Effect.forEach(ordinals, (ordinalWithinScope) =>
-            checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope }),
-          )),
+          yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 }),
+          yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 1 }),
           legacyCheckpointRef(id, 0),
         ];
-    yield* git.execute({
-      operation: "cleanup-test.seed-checkpoints",
-      cwd: repo,
-      args: ["update-ref", "-z", "--stdin"],
-      stdin: refs.map((ref) => `update ${ref}\0HEAD\0\0`).join(""),
-    });
+    for (const ref of refs) yield* command(repo, ["update-ref", ref, "HEAD"]);
     return refs;
   });
   const listRefs = () =>
@@ -879,99 +820,6 @@ describe("checkpoint ref cleanup", () => {
         }
         yield* service.runNow;
         expect(yield* listRefs()).toEqual(retained.toSorted());
-      }).pipe(Effect.provide(Sqlite.layerMemory)),
-    ),
-  );
-
-  it.live(
-    "prunes expired archived and settled thread refs while keeping active, recent, pinned, and fork ancestors",
-    () =>
-      runCleanupTest(
-        Effect.gen(function* () {
-          const { service, repo, addThread, listRefs } = yield* checkpointCleanupFixture();
-          const expiredArchived = yield* addThread("expired-archived", {
-            archived: true,
-            ageDays: 15,
-          });
-          yield* addThread("expired-settled", { settled: true, ageDays: 20 });
-          const retained = [
-            ...(yield* addThread("recent-archived", { archived: true, ageDays: 5 })),
-            ...(yield* addThread("recent-settled", { settled: true, ageDays: 5 })),
-            ...(yield* addThread("pinned-archived", { archived: true, pinned: true, ageDays: 30 })),
-            ...(yield* addThread("old-active", { ageDays: 30 })),
-            ...(yield* addThread("fork-source", { archived: true, ageDays: 30 })),
-            ...(yield* addThread("fork-child", {
-              archived: true,
-              ageDays: 2,
-              source: "fork-source",
-            })),
-          ];
-          const fs = yield* FileSystem.FileSystem;
-          const indexRoot = CheckpointCaptureIndex.storeRoot(yield* Path.Path, `${repo}/.git`);
-          const expiredIndex = `${indexRoot}/${CheckpointCaptureIndex.scopeDirectoryPrefix(
-            expiredArchived[0]!.slice(0, expiredArchived[0]!.lastIndexOf("/") + 1),
-          )}cwd`;
-          yield* fs.makeDirectory(expiredIndex, { recursive: true });
-
-          yield* service.runNow;
-          expect(yield* listRefs()).toEqual(retained.toSorted());
-          expect(yield* fs.exists(expiredIndex)).toBe(false);
-        }).pipe(Effect.provide(Sqlite.layerMemory)),
-      ),
-  );
-
-  it.live(
-    "caps active scope checkpoint refs while preserving baseline, fork points, and newest turns",
-    () =>
-      runCleanupTest(
-        Effect.gen(function* () {
-          const { service, repo, addThread, listRefs } = yield* checkpointCleanupFixture();
-          const ordinals = Array.from({ length: 61 }, (_, index) => index);
-          const longRefs = yield* addThread("long-active", { ordinals });
-          // Fork from run 5 so ordinals 4 and 5 stay protected alongside ordinal 0 and 10..60.
-          const forkRefs = yield* addThread("fork-from-5", {
-            source: "long-active",
-            sourceRunId: "run:long-active:5",
-          });
-          const fs = yield* FileSystem.FileSystem;
-          const indexRoot = CheckpointCaptureIndex.storeRoot(yield* Path.Path, `${repo}/.git`);
-          const liveIndex = `${indexRoot}/${CheckpointCaptureIndex.scopeDirectoryPrefix(
-            longRefs[0]!.slice(0, longRefs[0]!.lastIndexOf("/") + 1),
-          )}cwd`;
-          yield* fs.makeDirectory(liveIndex, { recursive: true });
-
-          yield* service.runNow;
-          const expected = [
-            longRefs[0]!, // ordinal 0 baseline
-            longRefs[4]!, // fork-point predecessor
-            longRefs[5]!, // fork-point run
-            ...longRefs.slice(10, 61), // newest 50 turns (11..60) and the diff base of turn 11
-            longRefs.at(-1)!, // legacy ref (ordinal 0)
-            ...forkRefs,
-          ];
-          expect(yield* listRefs()).toEqual(expected.toSorted());
-          expect(yield* fs.exists(liveIndex)).toBe(true);
-        }).pipe(Effect.provide(Sqlite.layerMemory)),
-      ),
-  );
-
-  it.live("prunes a thread's checkpoint refs when storage cleanup removes its worktree", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const { service, worktree, setThreads, addThread, listRefs } =
-          yield* checkpointCleanupFixture({
-            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-            worktreeAfterDays: 8,
-          });
-        yield* addThread("thread-1", { ageDays: 10 });
-        const kept = yield* addThread("other-active");
-        setThreads([shell({ branch: "feature", worktreePath: worktree })]);
-
-        const report = yield* service.runNow;
-        expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
-          outcome: "removed",
-        });
-        expect(yield* listRefs()).toEqual(kept.toSorted());
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
