@@ -98,7 +98,8 @@ export function composerSubmissionIntentForKey(input: {
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
   if (command === "composer.sendAndNextThread" && !input.isDraftThread) return "next";
-  // `useChatShortcuts` runs first in capture phase; reaching here means nothing was queued to send.
+  // `useChatShortcuts` consumes `thread.steerQueuedMessage` whenever a queued message exists,
+  // so reaching here means the queue is empty.
   if (
     (command !== null && command !== "thread.steerQueuedMessage") ||
     event.key !== "Enter" ||
