@@ -27,11 +27,6 @@ const CURSOR_LOCAL_PARTIAL_ERROR = "Some local Cursor usage history could not be
 const DISCOVER_CONCURRENCY = 8;
 const WINDOWS_MAX_PATH_WITH_SIDEKICK = 259 - 8;
 
-export interface CursorRemoteWatermark {
-  readonly byModel: ReadonlyMap<string, number>;
-  readonly overallMs: number | undefined;
-}
-
 interface LocalCursorRunEntry {
   readonly startedAtMs: number;
   readonly record: UsageRecord;
@@ -227,24 +222,6 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     return (yield* isSymbolicLink(target)) ? ("SymbolicLink" as const) : info;
   });
 
-  const mergeWatermarks = (
-    left: CursorRemoteWatermark | undefined,
-    right: CursorRemoteWatermark,
-  ): CursorRemoteWatermark => {
-    if (left === undefined) return right;
-    const byModel = new Map(left.byModel);
-    for (const [model, ms] of right.byModel) {
-      byModel.set(model, Math.max(byModel.get(model) ?? ms, ms));
-    }
-    const overallMs =
-      left.overallMs === undefined
-        ? right.overallMs
-        : right.overallMs === undefined
-          ? left.overallMs
-          : Math.max(left.overallMs, right.overallMs);
-    return { byModel, overallMs };
-  };
-
   const openPath = (dbPath: string): string =>
     platform === "win32" && dbPath.length > WINDOWS_MAX_PATH_WITH_SIDEKICK
       ? path.toNamespacedPath(path.resolve(dbPath))
@@ -381,7 +358,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
   const scan = Effect.fn("CursorLocalSdkUsage.scan")(function* (input: {
     readonly targets: ReadonlyArray<{
       readonly projectsDir: string;
-      readonly watermark: CursorRemoteWatermark;
+      readonly remoteRecords: ReadonlyArray<UsageRecord>;
     }>;
     readonly windowStartMs: number;
     readonly retentionCutoffMs: number;
@@ -392,34 +369,80 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     const readSinceMs = Math.min(windowStartMs, retentionCutoffMs);
     const nowMs = yield* Clock.currentTimeMillis;
     const scans: ProviderUsageScan[] = [];
-    // Aliased projects dirs share one store, so their remote watermarks must merge, not shadow.
-    const watermarksByRoot = new Map<string, CursorRemoteWatermark>();
-    for (const { projectsDir, watermark } of targets) {
+    // Aliased projects dirs share one store, so their remote records merge (same objects dedupe).
+    const remoteByRoot = new Map<string, Set<UsageRecord>>();
+    for (const { projectsDir, remoteRecords } of targets) {
       const dir = yield* fileSystem
         .realPath(projectsDir)
         .pipe(Effect.orElseSucceed(() => projectsDir));
-      watermarksByRoot.set(dir, mergeWatermarks(watermarksByRoot.get(dir), watermark));
+      const merged = remoteByRoot.get(dir) ?? new Set<UsageRecord>();
+      for (const record of remoteRecords) merged.add(record);
+      remoteByRoot.set(dir, merged);
     }
+
+    // Auto placeholder runs ("default"/"auto") are compared against every remote model.
+    const remoteKey = (record: UsageRecord) =>
+      isAutoPlaceholderModel(record.model)
+        ? null
+        : (record.rateModel ?? cursorRateModel(record.model));
 
     const filterRuns = (
       runs: readonly LocalCursorRunEntry[],
-      watermark: CursorRemoteWatermark,
+      remote: ReadonlySet<UsageRecord>,
     ): UsageRecord[] => {
+      const cutoffByKey = new Map<string | null, number>();
+      for (const record of remote) {
+        for (const key of [record.rateModel ?? cursorRateModel(record.model), null]) {
+          cutoffByKey.set(
+            key,
+            Math.max(cutoffByKey.get(key) ?? record.timestampMs, record.timestampMs),
+          );
+        }
+      }
       const kept: UsageRecord[] = [];
       for (const entry of runs) {
         const { record } = entry;
         if (record.timestampMs < windowStartMs) continue;
-        // Remote account usage covers requests through its newest event; Auto placeholders check overall remote.
-        const remoteCutoffMs = isAutoPlaceholderModel(record.model)
-          ? watermark.overallMs
-          : watermark.byModel.get(record.rateModel ?? cursorRateModel(record.model));
-        if (
-          remoteCutoffMs !== undefined &&
-          Math.min(entry.startedAtMs, record.timestampMs) <= remoteCutoffMs
-        ) {
+        const key = remoteKey(record);
+        const cutoffMs = cutoffByKey.get(key);
+        const startedAtMs = Math.min(entry.startedAtMs, record.timestampMs);
+        if (cutoffMs === undefined || startedAtMs > cutoffMs) {
+          kept.push(record);
           continue;
         }
-        kept.push(record);
+        // Remote account history covers requests through its newest event.
+        if (record.timestampMs <= cutoffMs) continue;
+        // The run spans the cutoff: keep only what remote history has not reported yet.
+        let totals = record.totals;
+        for (const remoteRecord of remote) {
+          if (
+            remoteRecord.timestampMs < startedAtMs ||
+            (key !== null &&
+              (remoteRecord.rateModel ?? cursorRateModel(remoteRecord.model)) !== key)
+          ) {
+            continue;
+          }
+          totals = {
+            uncachedInputTokens: Math.max(
+              0,
+              totals.uncachedInputTokens - remoteRecord.totals.uncachedInputTokens,
+            ),
+            cachedInputTokens: Math.max(
+              0,
+              totals.cachedInputTokens - remoteRecord.totals.cachedInputTokens,
+            ),
+            cacheCreationTokens: Math.max(
+              0,
+              totals.cacheCreationTokens - remoteRecord.totals.cacheCreationTokens,
+            ),
+            outputTokens: Math.max(0, totals.outputTokens - remoteRecord.totals.outputTokens),
+            reasoningTokens: Math.max(
+              0,
+              totals.reasoningTokens - remoteRecord.totals.reasoningTokens,
+            ),
+          };
+        }
+        if (totalTokens(totals) > 0) kept.push({ ...record, totals });
       }
       return kept;
     };
@@ -427,7 +450,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
     const cachedScanFor = (
       dir: string,
       cachedRoot: CachedRootScan,
-      watermark: CursorRemoteWatermark,
+      remote: ReadonlySet<UsageRecord>,
       refreshing: boolean,
     ): ProviderUsageScan | null => {
       if (cachedRoot.dbPaths.length === 0) return null;
@@ -435,7 +458,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
       for (const dbPath of cachedRoot.dbPaths) {
         const snapshot = dbCache.get(dbPath);
         if (snapshot === undefined) continue;
-        files.push({ path: dbPath, records: filterRuns(snapshot.runs, watermark) });
+        files.push({ path: dbPath, records: filterRuns(snapshot.runs, remote) });
       }
       return {
         dir,
@@ -445,7 +468,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
       };
     };
 
-    for (const [dir, watermark] of watermarksByRoot) {
+    for (const [dir, remote] of remoteByRoot) {
       const cachedRoot = rootCache.get(dir);
       if (
         !fromMemory &&
@@ -455,13 +478,13 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
         cachedRoot.coveredSinceMs <= windowStartMs &&
         nowMs - cachedRoot.scannedAtMs <= maxStaleMs
       ) {
-        const scanResult = cachedScanFor(dir, cachedRoot, watermark, false);
+        const scanResult = cachedScanFor(dir, cachedRoot, remote, false);
         if (scanResult !== null) scans.push(scanResult);
         continue;
       }
 
       if (fromMemory && cachedRoot !== undefined && cachedRoot.coveredSinceMs <= windowStartMs) {
-        const scanResult = cachedScanFor(dir, cachedRoot, watermark, true);
+        const scanResult = cachedScanFor(dir, cachedRoot, remote, true);
         if (
           scanResult !== null &&
           scanResult.files !== null &&
@@ -487,7 +510,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
       for (const dbPath of discovered.dbPaths) {
         const result = yield* readDatabase(dbPath, readSinceMs);
         if (result.failed) failed = true;
-        files.push({ path: dbPath, records: filterRuns(result.runs, watermark) });
+        files.push({ path: dbPath, records: filterRuns(result.runs, remote) });
       }
       if (failed) {
         rootCache.delete(dir);

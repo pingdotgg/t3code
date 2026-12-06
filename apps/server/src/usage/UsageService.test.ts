@@ -1488,6 +1488,8 @@ describe("UsageService", () => {
             const recentEnd = isoAt(CURSOR_NOW - 2 * HOUR_MS + 60_000);
             const cancelStart = isoAt(CURSOR_NOW - HOUR_MS);
             const cancelEnd = isoAt(CURSOR_NOW - HOUR_MS + 30_000);
+            const spanStart = isoAt(CURSOR_NOW - 3 * HOUR_MS - 60_000);
+            const spanEnd = isoAt(CURSOR_NOW - 3 * HOUR_MS + 60_000);
             insert.run(
               "run-older-covered",
               "agent-old",
@@ -1580,6 +1582,24 @@ describe("UsageService", () => {
               cancelEnd,
               cancelStart,
             );
+            insert.run(
+              "run-spans-remote",
+              "agent-1",
+              "grok-4.7",
+              null,
+              encodeUnknownJsonString({
+                inputTokens: 600,
+                outputTokens: 70,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                totalTokens: 670,
+              }),
+              spanStart,
+              spanEnd,
+              null,
+              spanEnd,
+              spanStart,
+            );
           } finally {
             db.close();
           }
@@ -1607,17 +1627,18 @@ describe("UsageService", () => {
           (bucket) => bucket.provider === "cursor" && bucket.model === "grok-4.7",
         );
         assert.isDefined(grokBucket);
-        // Uncached input = (1000-800) + (400-300) + (2000-1500-100) + (500-400) = 800
-        assert.strictEqual(grokBucket.totals.uncachedInputTokens, 800);
+        // Uncached input = (1000-800) + (400-300) + (2000-1500-100) + (500-400) + 600 = 1400
+        assert.strictEqual(grokBucket.totals.uncachedInputTokens, 1_400);
         assert.strictEqual(grokBucket.totals.cachedInputTokens, 3_000);
         assert.strictEqual(grokBucket.totals.cacheCreationTokens, 100);
-        assert.strictEqual(grokBucket.totals.outputTokens, 490);
+        assert.strictEqual(grokBucket.totals.outputTokens, 560);
         assert.strictEqual(grokBucket.totals.reasoningTokens, 140);
         assert.strictEqual(grokBucket.sessions, 3);
 
         // 2. Remote reports grok-4.7 through CURSOR_NOW - 3h and claude-fable-5 through CURSOR_NOW.
         // The older grok-4.7 local run is suppressed; runs started after it remain, including one
-        // 30s later, even though claude-fable-5 has a newer remote timestamp.
+        // 30s later, even though claude-fable-5 has a newer remote timestamp. The run spanning the
+        // remote event keeps only its 53 output tokens remote history has not reported.
         const laggingRemote = makeFakeCursor();
         laggingRemote.state.events = [
           { timestampMs: CURSOR_NOW - 3 * HOUR_MS, outputTokens: 17, model: "grok-4.7" },
@@ -1643,7 +1664,7 @@ describe("UsageService", () => {
         assert.strictEqual(mergedGrokBuckets.length, 2);
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.uncachedInputTokens, 0),
-          600,
+          1_200,
         );
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.cachedInputTokens, 0),
@@ -1651,7 +1672,7 @@ describe("UsageService", () => {
         );
         assert.strictEqual(
           mergedGrokBuckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
-          407,
+          460,
         );
         // Auto ("default") local run before overall remote cutoff is also suppressed.
         assert.isFalse(

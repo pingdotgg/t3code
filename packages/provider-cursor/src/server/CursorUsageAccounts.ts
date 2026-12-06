@@ -28,13 +28,11 @@ import {
   type CursorAccountCache,
   type CursorCredentialSource,
 } from "./accountCache.ts";
-import { cursorRateModel } from "./accountUsage.ts";
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
 import {
   makeCursorLocalSdkUsageReader,
   resolveCursorLocalSdkProjectsDir,
-  type CursorRemoteWatermark,
 } from "./localSdkUsage.ts";
 
 const CURSOR_ACCOUNT_READ_ERROR = "Cursor account usage could not be read.";
@@ -360,7 +358,7 @@ const make = Effect.gen(function* () {
         });
       }
 
-      // Scope per-model and overall remote watermarks to the instances sharing each projects dir.
+      // Scope remote records to the instances sharing each projects dir.
       const keysByProjectsDir = new Map<string, Set<string>>();
       for (const { projectsDir, apiKey } of resolvedInstances) {
         let keys = keysByProjectsDir.get(projectsDir);
@@ -373,27 +371,12 @@ const make = Effect.gen(function* () {
           if (credentialKey !== undefined) keys.add(credentialKey);
         }
       }
-      const targets: Array<{
-        readonly projectsDir: string;
-        readonly watermark: CursorRemoteWatermark;
-      }> = [];
-      for (const [projectsDir, keys] of keysByProjectsDir) {
-        const byModel = new Map<string, number>();
-        let overallMs: number | undefined;
-        for (const credentialKey of keys) {
-          for (const record of remoteRecordsByCredential.get(credentialKey) ?? []) {
-            if (overallMs === undefined || record.timestampMs > overallMs) {
-              overallMs = record.timestampMs;
-            }
-            const key = record.rateModel ?? cursorRateModel(record.model);
-            const current = byModel.get(key);
-            if (current === undefined || record.timestampMs > current) {
-              byModel.set(key, record.timestampMs);
-            }
-          }
-        }
-        targets.push({ projectsDir, watermark: { byModel, overallMs } });
-      }
+      const targets = [...keysByProjectsDir].map(([projectsDir, keys]) => ({
+        projectsDir,
+        remoteRecords: [...keys].flatMap(
+          (credentialKey) => remoteRecordsByCredential.get(credentialKey) ?? [],
+        ),
+      }));
       const localSources = yield* localSdkUsage.scan({
         targets,
         windowStartMs,
