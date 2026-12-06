@@ -426,13 +426,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
         const complete = update.complete && update.windows.length > 0;
-        const usageLimits = complete
-          ? makeUsageLimits(update)
-          : applyUsageLimitsUpdate({
-              previous: state.snapshot.usageLimits,
-              update,
-              checkedAt: update.checkedAt,
-            });
+        const previous = state.snapshot.usageLimits;
+        const usageLimits = update.needsUsageAccess
+          ? previous?.needsUsageAccess
+            ? previous
+            : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
+          : complete
+            ? makeUsageLimits(update)
+            : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
         const { auth } = state.snapshot;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
