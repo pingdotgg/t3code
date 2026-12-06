@@ -2,10 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type { BotId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import {
+  BOT_MAX_ACTIVE_TRACKED_WORKERS,
+  BOT_MIN_TRIGGER_INTERVAL_MINUTES,
   computeNextTriggerRunAt,
   layer as botLoopLayer,
   BotLoopService,
@@ -160,7 +163,7 @@ describe("BotLoopService", () => {
         name: "standup",
         kind: "interval",
         prompt: "run standup",
-        everyMinutes: 1,
+        everyMinutes: 5,
         cooldownSeconds: 3600,
       });
       const firstDueAt = trigger.nextRunAt;
@@ -175,7 +178,7 @@ describe("BotLoopService", () => {
       assert.strictEqual(firstClaim[0]?.run.triggerId, trigger.id);
       assert.strictEqual(firstClaim[0]?.trigger.lastTriggeredAt, firstDueAt);
 
-      // Due again one minute later, but the one-hour cooldown blocks it.
+      // Due again at the next interval, but the one-hour cooldown blocks it.
       const cooldownDueAt = firstClaim[0]?.trigger.nextRunAt;
       assert.isNotNull(cooldownDueAt);
       const cooldownClaim = yield* loops.claimDueTriggers({
@@ -198,7 +201,7 @@ describe("BotLoopService", () => {
         name: "budgeted",
         kind: "interval",
         prompt: "spend carefully",
-        everyMinutes: 1,
+        everyMinutes: 5,
       });
       const budgetFirstDue = budgetTrigger.nextRunAt ?? monday;
       const budgetFirst = yield* loops.claimDueTriggers({
@@ -378,7 +381,7 @@ describe("BotLoopService", () => {
         name: "standup",
         kind: "interval",
         prompt: "run standup",
-        everyMinutes: 1,
+        everyMinutes: 5,
       });
       const claimed = yield* loops.claimDueTriggers({
         nowIso: trigger.nextRunAt ?? monday,
@@ -413,6 +416,282 @@ describe("BotLoopService", () => {
         }),
       );
       assert.strictEqual(missing._tag, "BotLoopNotFoundError");
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("enforces a minimum interval cadence on create and update", () =>
+    Effect.gen(function* () {
+      const loops = yield* BotLoopService;
+
+      const tooFast = yield* Effect.flip(
+        loops.createTrigger({
+          botId: botA,
+          name: "spam",
+          kind: "interval",
+          prompt: "spin",
+          everyMinutes: 1,
+        }),
+      );
+      assert.strictEqual(tooFast._tag, "BotLoopValidationError");
+
+      const trigger = yield* loops.createTrigger({
+        botId: botA,
+        name: "steady",
+        kind: "interval",
+        prompt: "work",
+        everyMinutes: BOT_MIN_TRIGGER_INTERVAL_MINUTES,
+      });
+      assert.strictEqual(trigger.everyMinutes, BOT_MIN_TRIGGER_INTERVAL_MINUTES);
+
+      const updateTooFast = yield* Effect.flip(
+        loops.updateTrigger({ triggerId: trigger.id, everyMinutes: 2 }),
+      );
+      assert.strictEqual(updateTooFast._tag, "BotLoopValidationError");
+
+      const updated = yield* loops.updateTrigger({ triggerId: trigger.id, everyMinutes: 10 });
+      assert.strictEqual(updated.everyMinutes, 10);
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("rejects bot self-referential and synthetic-bridge worker tracking", () =>
+    Effect.gen(function* () {
+      const loops = yield* BotLoopService;
+
+      const botProject = yield* Effect.flip(
+        loops.trackWorkerThread({
+          botId: botA,
+          workerThreadId: threadA,
+          projectId: "project:bot:bot-a" as ProjectId,
+          purpose: "self project",
+        }),
+      );
+      assert.strictEqual(botProject._tag, "BotLoopValidationError");
+
+      const bridgeThread = yield* Effect.flip(
+        loops.trackWorkerThread({
+          botId: botA,
+          workerThreadId: "thread:bot-bridge:bot-a" as ThreadId,
+          purpose: "bridge thread",
+        }),
+      );
+      assert.strictEqual(bridgeThread._tag, "BotLoopValidationError");
+
+      const selfTrack = yield* Effect.flip(
+        loops.trackWorkerThread({
+          botId: botA,
+          workerThreadId: threadA,
+          purpose: "self track",
+          callerThreadId: threadA,
+        }),
+      );
+      assert.strictEqual(selfTrack._tag, "BotLoopValidationError");
+
+      const tracked = yield* loops.trackWorkerThread({
+        botId: botA,
+        workerThreadId: threadA,
+        projectId: projectA,
+        purpose: "real work",
+        callerThreadId: "thread-main" as ThreadId,
+      });
+      assert.strictEqual(tracked.state, "running");
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("caps active tracked workers per bot while allowing re-tracks and completions", () =>
+    Effect.gen(function* () {
+      const loops = yield* BotLoopService;
+      const workerId = (index: number) => `thread-worker-${index}` as ThreadId;
+
+      for (let index = 0; index < BOT_MAX_ACTIVE_TRACKED_WORKERS; index += 1) {
+        yield* loops.trackWorkerThread({
+          botId: botA,
+          workerThreadId: workerId(index),
+          purpose: `job ${index}`,
+        });
+      }
+
+      const overCap = yield* Effect.flip(
+        loops.trackWorkerThread({
+          botId: botA,
+          workerThreadId: workerId(BOT_MAX_ACTIVE_TRACKED_WORKERS),
+          purpose: "one too many",
+        }),
+      );
+      assert.strictEqual(overCap._tag, "BotLoopValidationError");
+
+      // The cap is per bot: another bot is unaffected.
+      const otherBot = yield* loops.trackWorkerThread({
+        botId: botB,
+        workerThreadId: workerId(0),
+        purpose: "other bot job",
+      });
+      assert.strictEqual(otherBot.state, "running");
+
+      // Re-tracking an existing worker updates the row instead of inserting a new one.
+      const retracked = yield* loops.trackWorkerThread({
+        botId: botA,
+        workerThreadId: workerId(0),
+        purpose: "retracked job",
+      });
+      assert.strictEqual(retracked.purpose, "retracked job");
+
+      // Completing a worker frees a slot for a fresh thread.
+      yield* loops.recordWorkerMilestone({
+        workerThreadId: workerId(1),
+        state: "completed",
+        summary: "done",
+        nowIso: monday,
+      });
+      const afterCompletion = yield* loops.trackWorkerThread({
+        botId: botA,
+        workerThreadId: workerId(BOT_MAX_ACTIVE_TRACKED_WORKERS + 1),
+        purpose: "freed slot",
+      });
+      assert.strictEqual(afterCompletion.state, "running");
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("skips due triggers while a loop run is in flight until the lease expires", () =>
+    Effect.gen(function* () {
+      const loops = yield* BotLoopService;
+      const trigger = yield* loops.createTrigger({
+        botId: botA,
+        name: "standup",
+        kind: "interval",
+        prompt: "run standup",
+        everyMinutes: 5,
+      });
+      const firstDueAt = trigger.nextRunAt ?? monday;
+
+      const firstClaim = yield* loops.claimDueTriggers({
+        nowIso: firstDueAt,
+        maxRunsPerDayByBot: () => 10,
+      });
+      assert.strictEqual(firstClaim.length, 1);
+      assert.strictEqual(firstClaim[0]?.run.status, "started");
+
+      // The run never finished, so the next due tick is skipped as a single-flight guard.
+      const nextDueAt = firstClaim[0]?.trigger.nextRunAt ?? monday;
+      const blockedClaim = yield* loops.claimDueTriggers({
+        nowIso: nextDueAt,
+        maxRunsPerDayByBot: () => 10,
+      });
+      assert.strictEqual(blockedClaim.length, 0);
+      const runsAfterBlock = yield* loops.listLoopRuns({ botId: botA });
+      assert.deepEqual(runsAfterBlock.runs.map((run) => run.status).sort(), [
+        "skipped_cooldown",
+        "started",
+      ]);
+
+      // The skipped tick still advances next_run_at strictly past the claim time.
+      const blockedTrigger = (yield* loops.listTriggers({ botId: botA })).triggers[0];
+      assert.isNotNull(blockedTrigger?.nextRunAt);
+      assert.isAbove(
+        DateTime.toEpochMillis(DateTime.makeUnsafe(blockedTrigger?.nextRunAt ?? monday)),
+        DateTime.toEpochMillis(DateTime.makeUnsafe(nextDueAt)),
+      );
+
+      // Once the in-flight run is older than the 30-minute lease, claiming resumes.
+      const afterLeaseIso = DateTime.formatIso(
+        DateTime.add(DateTime.makeUnsafe(firstDueAt), { minutes: 31 }),
+      );
+      const leaseClaim = yield* loops.claimDueTriggers({
+        nowIso: afterLeaseIso,
+        maxRunsPerDayByBot: () => 10,
+      });
+      assert.strictEqual(leaseClaim.length, 1);
+      assert.strictEqual(leaseClaim[0]?.run.status, "started");
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("never plays catch-up after a long sleep, scheduling strictly from now", () =>
+    Effect.gen(function* () {
+      const loops = yield* BotLoopService;
+      const trigger = yield* loops.createTrigger({
+        botId: botA,
+        name: "heartbeat",
+        kind: "interval",
+        prompt: "check in",
+        everyMinutes: 15,
+      });
+      const firstDueAt = trigger.nextRunAt ?? monday;
+
+      const firstClaim = yield* loops.claimDueTriggers({
+        nowIso: firstDueAt,
+        maxRunsPerDayByBot: () => 10,
+      });
+      assert.strictEqual(firstClaim.length, 1);
+      const firstRun = firstClaim[0]?.run;
+      assert.isNotNull(firstRun);
+      if (firstRun === undefined) return;
+      yield* loops.finishLoopRun({
+        runId: firstRun.id,
+        status: "completed",
+        summary: "done",
+        notifiedUser: false,
+        finishedAt: firstDueAt,
+      });
+
+      // The laptop slept for two hours: eight 15-minute intervals elapsed, one run is claimed.
+      const wakeIso = DateTime.formatIso(
+        DateTime.add(DateTime.makeUnsafe(firstDueAt), { hours: 2 }),
+      );
+      const wakeClaim = yield* loops.claimDueTriggers({
+        nowIso: wakeIso,
+        maxRunsPerDayByBot: () => 10,
+      });
+      assert.strictEqual(wakeClaim.length, 1);
+      assert.strictEqual(wakeClaim[0]?.run.startedAt, wakeIso);
+      assert.strictEqual(
+        wakeClaim[0]?.trigger.nextRunAt,
+        DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(wakeIso), { minutes: 15 })),
+      );
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("skips webhook fires while a loop run is in flight", () =>
+    Effect.gen(function* () {
+      const loops = yield* BotLoopService;
+      yield* loops.createTrigger({
+        botId: botA,
+        name: "hook",
+        kind: "webhook",
+        prompt: "react",
+        webhookKey: "hook-single-flight",
+      });
+
+      const started = yield* loops.triggerWebhook({
+        webhookKey: "hook-single-flight",
+        nowIso: monday,
+        maxRunsPerDay: 10,
+      });
+      assert.strictEqual(started.status, "started");
+      const runId = started.run?.id;
+      assert.isNotNull(runId);
+
+      // No cooldown is configured; the in-flight started run is what blocks this fire.
+      const blocked = yield* loops.triggerWebhook({
+        webhookKey: "hook-single-flight",
+        nowIso: "2026-01-05T09:05:00.000Z",
+        maxRunsPerDay: 10,
+      });
+      assert.strictEqual(blocked.status, "skipped_cooldown");
+      assert.strictEqual(blocked.run?.status, "skipped_cooldown");
+
+      if (runId === undefined || runId === null) return;
+      yield* loops.finishLoopRun({
+        runId,
+        status: "completed",
+        summary: "reacted",
+        notifiedUser: false,
+        finishedAt: "2026-01-05T09:06:00.000Z",
+      });
+      const afterFinish = yield* loops.triggerWebhook({
+        webhookKey: "hook-single-flight",
+        nowIso: "2026-01-05T09:10:00.000Z",
+        maxRunsPerDay: 10,
+      });
+      assert.strictEqual(afterFinish.status, "started");
     }).pipe(Effect.provide(testLayer())),
   );
 });

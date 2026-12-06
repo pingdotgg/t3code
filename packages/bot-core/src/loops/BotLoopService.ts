@@ -102,6 +102,7 @@ export interface BotLoopTrackWorkerInput {
   readonly workerThreadId: ThreadId;
   readonly projectId?: ProjectId | undefined;
   readonly purpose: string;
+  readonly callerThreadId?: ThreadId | undefined;
 }
 
 export interface BotLoopListTrackedWorkersInput {
@@ -156,6 +157,18 @@ export class BotLoopService extends Context.Service<
 const TIME_OF_DAY_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 const MS_PER_DAY = 86_400_000;
+
+/** Maximum simultaneously active (running or waiting_approval) tracked workers per bot. */
+export const BOT_MAX_ACTIVE_TRACKED_WORKERS = 8;
+
+/** How long a `started` loop run counts as in flight before a new run may be claimed. */
+export const BOT_LOOP_RUN_LEASE_MS = 30 * 60_000;
+
+/** Minimum cadence for interval triggers so accidental sub-5-minute spam loops cannot exist. */
+export const BOT_MIN_TRIGGER_INTERVAL_MINUTES = 5;
+
+const BOT_PROJECT_PREFIX = "project:bot:";
+const BOT_BRIDGE_THREAD_PREFIX = "thread:bot-bridge:";
 
 // Epoch day 0 (1970-01-01) was a Thursday, which is index 4 in the Sunday-first weekday order.
 const utcWeekdayOfEpochMs = (ms: number) => ((((Math.floor(ms / MS_PER_DAY) % 7) + 4) % 7) + 7) % 7;
@@ -333,9 +346,12 @@ const validateTriggerFields = (
   timeOfDay: string | null,
   webhookKey: string | null,
 ): BotLoopValidationError | null => {
-  if (kind === "interval" && (everyMinutes === null || everyMinutes <= 0)) {
+  if (
+    kind === "interval" &&
+    (everyMinutes === null || everyMinutes < BOT_MIN_TRIGGER_INTERVAL_MINUTES)
+  ) {
     return new BotLoopValidationError({
-      detail: "Interval triggers require a positive everyMinutes value.",
+      detail: `Interval triggers require everyMinutes of at least ${BOT_MIN_TRIGGER_INTERVAL_MINUTES} minutes.`,
     });
   }
   if (
@@ -421,6 +437,21 @@ const make = Effect.gen(function* () {
         AND status NOT IN ('skipped_cooldown', 'skipped_budget')
     `;
     return rows[0]?.count ?? 0;
+  });
+
+  const hasInFlightRun = Effect.fnUntraced(function* (botId: BotId, nowIsoValue: string) {
+    const leaseCutoffIso = DateTime.formatIso(
+      DateTime.makeUnsafe(
+        DateTime.toEpochMillis(DateTime.makeUnsafe(nowIsoValue)) - BOT_LOOP_RUN_LEASE_MS,
+      ),
+    );
+    const rows = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM bot_loop_runs
+      WHERE bot_id = ${botId}
+        AND status = 'started'
+        AND started_at > ${leaseCutoffIso}
+    `;
+    return (rows[0]?.count ?? 0) > 0;
   });
 
   const advanceTriggerSchedule = Effect.fnUntraced(function* (
@@ -651,6 +682,20 @@ const make = Effect.gen(function* () {
           });
           continue;
         }
+        if (yield* hasInFlightRun(botId, now)) {
+          const trigger = yield* advanceTriggerSchedule(row, now, row.last_triggered_at);
+          yield* insertLoopRun({
+            botId,
+            triggerId: trigger.id,
+            workerThreadId: null,
+            status: "skipped_cooldown",
+            summary: null,
+            notifiedUser: false,
+            startedAt: now,
+            finishedAt: now,
+          });
+          continue;
+        }
         const trigger = yield* advanceTriggerSchedule(row, now, now);
         const run = yield* insertLoopRun({
           botId,
@@ -723,6 +768,19 @@ const make = Effect.gen(function* () {
           finishedAt: now,
         });
         return { status: "skipped_budget" as const, trigger: yield* decodeTriggerRow(row), run };
+      }
+      if (yield* hasInFlightRun(botId, now)) {
+        const run = yield* insertLoopRun({
+          botId,
+          triggerId: row.id as BotTriggerId,
+          workerThreadId: null,
+          status: "skipped_cooldown",
+          summary: null,
+          notifiedUser: false,
+          startedAt: now,
+          finishedAt: now,
+        });
+        return { status: "skipped_cooldown" as const, trigger: yield* decodeTriggerRow(row), run };
       }
       yield* sql`
         UPDATE bot_triggers
@@ -798,6 +856,37 @@ const make = Effect.gen(function* () {
     "BotLoopService.trackWorkerThread",
   )(
     function* (input: BotLoopTrackWorkerInput) {
+      if (input.projectId !== undefined && input.projectId.startsWith(BOT_PROJECT_PREFIX)) {
+        return yield* new BotLoopValidationError({
+          detail: "Bot-owned projects cannot be tracked as worker threads.",
+        });
+      }
+      if (input.workerThreadId.startsWith(BOT_BRIDGE_THREAD_PREFIX)) {
+        return yield* new BotLoopValidationError({
+          detail: "Synthetic bot-bridge threads cannot be tracked as worker threads.",
+        });
+      }
+      if (input.callerThreadId !== undefined && input.callerThreadId === input.workerThreadId) {
+        return yield* new BotLoopValidationError({
+          detail: "A thread cannot track itself as a worker.",
+        });
+      }
+      const existing = yield* sql<{ readonly state: string }>`
+        SELECT state FROM bot_tracked_workers
+        WHERE bot_id = ${input.botId} AND worker_thread_id = ${input.workerThreadId}
+        LIMIT 1
+      `;
+      if (existing[0] === undefined) {
+        const activeRows = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM bot_tracked_workers
+          WHERE bot_id = ${input.botId} AND state IN ('running', 'waiting_approval')
+        `;
+        if ((activeRows[0]?.count ?? 0) >= BOT_MAX_ACTIVE_TRACKED_WORKERS) {
+          return yield* new BotLoopValidationError({
+            detail: `A bot cannot track more than ${BOT_MAX_ACTIVE_TRACKED_WORKERS} active worker threads.`,
+          });
+        }
+      }
       const now = yield* nowIso();
       yield* sql`
         INSERT INTO bot_tracked_workers (

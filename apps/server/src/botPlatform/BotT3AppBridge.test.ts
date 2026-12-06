@@ -208,12 +208,14 @@ const withMockMcpServer = <A>(
 
 const makeMcpSessions = () => {
   const issued: Array<string> = [];
+  const issuedThreadIds: Array<ThreadId> = [];
   const revoked: Array<string> = [];
   const service: BotT3AppBridgeMcpSessions = {
     issue: (request) =>
       Effect.sync(() => {
         const providerSessionId = `session-${issued.length + 1}`;
         issued.push(providerSessionId);
+        issuedThreadIds.push(request.threadId);
         return {
           config: {
             providerSessionId,
@@ -226,7 +228,7 @@ const makeMcpSessions = () => {
         revoked.push(providerSessionId);
       }),
   };
-  return { service, issued, revoked };
+  return { service, issued, issuedThreadIds, revoked };
 };
 
 describe("isBotT3ToolAllowed", () => {
@@ -594,7 +596,35 @@ describe("searchToolsForBot", () => {
           server.requests.map((request) => request.method),
           ["initialize", "tools/list"],
         );
-        assert.equal(server.authorizations[0], `Bearer thread:bot:${botId}`);
+        assert.equal(server.authorizations[0], `Bearer thread:bot-bridge:${botId}`);
+      }),
+    ),
+  );
+
+  itEffect("scopes tokens to a synthetic bridge thread, never the live conversation thread", () =>
+    withMockMcpServer(directHandler, (server) =>
+      Effect.gen(function* () {
+        const sessions = makeMcpSessions();
+        const liveThreadId = ThreadId.make("thread:live-conversation");
+        const bridge = makeBotT3AppBridge({
+          registry: registryFor(access("read")),
+          port: server.port,
+          mcpSessions: sessions.service,
+          sessions: {
+            getMainConversation: () =>
+              Effect.succeed({
+                activeSessionId: "session-live",
+                sessions: [{ id: "session-live", threadId: liveThreadId }],
+              }),
+          },
+        });
+        const tools = yield* bridge.searchToolsForBot({ botId });
+        assert.isAbove(tools.length, 0);
+        const bridgeThreadId = ThreadId.make(`thread:bot-bridge:${botId}`);
+        assert.deepEqual(sessions.issuedThreadIds, [bridgeThreadId]);
+        assert.notStrictEqual(sessions.issuedThreadIds[0], liveThreadId);
+        assert.equal(server.authorizations[0], `Bearer thread:bot-bridge:${botId}`);
+        assert.deepEqual(sessions.revoked, sessions.issued);
       }),
     ),
   );

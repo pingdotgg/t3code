@@ -218,7 +218,12 @@ export interface BotT3AppBridgeThreads {
   readonly countPendingRequests?: ((threadId: ThreadId) => Effect.Effect<number>) | undefined;
 }
 
-/** The slice of `BotSessionService` the bridge reads to bind its token to the bot's session. */
+/**
+ * Retained for wiring compatibility with `BotPlatformServer`; the bridge no longer reads it.
+ * Tokens are scoped to a synthetic per-bot bridge thread instead of the live conversation
+ * thread so `McpSessionRegistry.revokeThread` on the conversation can never kill an in-flight
+ * bridge call.
+ */
 export interface BotT3AppBridgeSessions {
   readonly getMainConversation: (input: { readonly botId: BotId }) => Effect.Effect<
     {
@@ -375,13 +380,11 @@ const classifyThread = (thread: BotT3AppBridgeThreadShell): WorkClass => {
 const isSettled = (thread: BotT3AppBridgeThreadShell): boolean =>
   thread.settledOverride === "settled";
 
-const botFallbackThreadId = (botId: BotId): ThreadId => ThreadId.make(`thread:bot:${botId}`);
-
 const describeCause = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
 export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBridge => {
-  const { registry, projects, threads, sessions, mcpSessions, port } = options;
+  const { registry, projects, threads, mcpSessions, port } = options;
 
   const sendMcpRequest = Effect.fn("BotT3AppBridge.mcpRequest")(function* (input: {
     readonly authorization: string;
@@ -476,21 +479,10 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
       params: { name, arguments: args ?? {} },
     });
 
-  const resolveCallerThreadId = (botId: BotId): Effect.Effect<ThreadId> =>
-    sessions === undefined
-      ? Effect.succeed(botFallbackThreadId(botId))
-      : sessions.getMainConversation({ botId }).pipe(
-          Effect.map((conversation) => {
-            const active = conversation.sessions.find(
-              (session) => session.id === conversation.activeSessionId,
-            );
-            return active === undefined ? botFallbackThreadId(botId) : active.threadId;
-          }),
-          Effect.orElseSucceed(() => botFallbackThreadId(botId)),
-        );
-
   /**
    * Runs `use` with a short-lived `/mcp` token scoped to the bot's access, always revoked after.
+   * The token is bound to a dedicated synthetic bridge thread, never the bot's live conversation
+   * thread, so a concurrent `revokeThread` from session prepare/rotation cannot kill the call.
    * `undefined` means this environment cannot mint one, so the caller reports nothing to the bot.
    */
   const withScopedSession = Effect.fn("BotT3AppBridge.withScopedSession")(
@@ -500,7 +492,7 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
       use: (authorization: string) => Effect.Effect<A>,
     ) {
       if (mcpSessions === undefined) return undefined;
-      const threadId = yield* resolveCallerThreadId(botId);
+      const threadId = ThreadId.make(`thread:bot-bridge:${botId}`);
       const credential = yield* mcpSessions.issue({
         threadId,
         providerInstanceId: ProviderInstanceId.make(BOT_BRIDGE_PROVIDER_INSTANCE_ID),
