@@ -6,14 +6,18 @@ import { ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   OrchestrationV2ArchivedShellSnapshot,
-  OrchestrationV2GetArchivedShellSnapshotInput,
   OrchestrationV2OlderSettledThreadsPage,
+  OrchestrationV2ThreadFamily,
+} from "./orchestrationV2Operations.ts";
+import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellStreamItem,
-  OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadShell,
+} from "./orchestrationV2Domain.ts";
+import {
+  OrchestrationV2GetArchivedShellSnapshotInput,
   OrchestrationV2ThreadShellPatch,
-} from "./orchestrationV2.ts";
+} from "./orchestrationV2Domain.ts";
 import { PROJECT_SHELL_WIRE_POLICY, THREAD_SHELL_WIRE_POLICY } from "./orchestrationV2ShellWire.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 

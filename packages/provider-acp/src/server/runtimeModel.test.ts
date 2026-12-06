@@ -9,7 +9,6 @@ import {
   extractMcpToolCallIdentity,
   mergeToolCallState,
   parsePermissionRequest,
-  parseSessionModeState,
   parseSessionUpdateEvent,
   sessionUpdateCountsAsLoadReplayActivity,
   syntheticLoadSessionResponseFromInitialize,
@@ -19,6 +18,7 @@ import {
   withUnknownChangedPaths,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
+import { parseSessionModeState } from "./sessionConfig.ts";
 import { acpChangedPathsOfToolCall } from "./clientPolicy.ts";
 
 describe("AcpRuntimeModel", () => {

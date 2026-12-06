@@ -32,7 +32,7 @@ import {
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { CursorDriver } from "./driver.ts";
-import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { CursorAgentSdkRunner } from "./CursorAgentSdkRunner.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -47,7 +47,7 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(CursorSdk.layer.pipe(Layer.provide(NodeServices.layer))),
   Layer.provideMerge(
-    Layer.mock(CursorAgentSdk.CursorAgentSdkRunner)({
+    Layer.mock(CursorAgentSdkRunner)({
       open: () => Effect.die("Maintenance resolution must not open a Cursor session"),
     }),
   ),
@@ -116,7 +116,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
         let closed = 0;
         const instance = yield* CursorDriver.create(input).pipe(
           Effect.provideService(HttpClient.HttpClient, client),
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          Effect.provideService(CursorAgentSdkRunner, {
             assertComplete: Effect.void,
             open: (request) =>
               Effect.sync(() => {
@@ -221,7 +221,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
         config: CursorDriver.defaultConfig(),
       }).pipe(
         Effect.provideService(HttpClient.HttpClient, client),
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: (request) =>
             Effect.sync(() => {

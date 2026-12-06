@@ -57,7 +57,7 @@ import {
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
-import { hostedThreadLink } from "@t3tools/shared/threadLinks";
+import { hostedThreadLink } from "@t3tools/shared/threadLinkHref";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";

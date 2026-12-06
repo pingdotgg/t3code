@@ -1,10 +1,5 @@
 import { posixProcessIsZombie } from "./processTree.ts";
 import { type AcpPosixProcessIdentity, type AcpPosixProcessTreeController } from "./processTree.ts";
-export {
-  posixProcessIsZombie,
-  type AcpPosixProcessIdentity,
-  type AcpPosixProcessTreeController,
-} from "./processTree.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -43,14 +38,11 @@ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
-  collectSessionConfigOptionValues,
   decideToolCallUpdateEmission,
   extractModelConfigId,
-  findModelConfigOption,
   findSessionConfigOption,
   mergeToolCallState,
   toolCallProgressLength,
-  parseSessionModeState,
   parseSessionUpdateEvent,
   sessionUpdateCountsAsLoadReplayActivity,
   sessionUpdateIsReplay,
@@ -60,6 +52,11 @@ import {
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
+import {
+  collectSessionConfigOptionValues,
+  findModelConfigOption,
+  parseSessionModeState,
+} from "./sessionConfig.ts";
 
 const MAX_SHOWN_TOOL_CALL_IDS = 256;
 

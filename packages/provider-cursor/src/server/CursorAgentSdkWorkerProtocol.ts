@@ -9,12 +9,12 @@ import type {
 } from "@cursor/sdk";
 import type { OrchestrationV2ProviderSession, ThreadId } from "@t3tools/contracts";
 
+import type { CursorAgentSdkProtocolLogEvent } from "./CursorAgentSdk.ts";
 import type {
   CursorAgentSdkOpenInput,
-  CursorAgentSdkProtocolLogEvent,
   CursorAgentSdkTextGenerateInput,
   CursorContextUsage,
-} from "./CursorAgentSdk.ts";
+} from "./CursorAgentSdkRunner.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
 
 export type SerializedBackgroundShellEvent =

@@ -17,14 +17,14 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import {
   guessThreadLinkRef,
   hasThreadLinks,
   parseThreadLinkHref,
   threadLinkCandidates,
-  threadLinkRefs,
   type ThreadLink,
-} from "@t3tools/shared/threadLinks";
+} from "@t3tools/shared/threadLinkHref";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";

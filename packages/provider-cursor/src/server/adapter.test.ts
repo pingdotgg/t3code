@@ -46,6 +46,13 @@ import {
   makeCursorAdapterV2,
 } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import {
+  CURSOR_PROVIDER,
+  type CursorAgentSdkOpenInput,
+  CursorAgentSdkRunner,
+  CursorAgentSdkRunnerError,
+  type CursorBackgroundShellEvent,
+} from "./CursorAgentSdkRunner.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -97,7 +104,7 @@ describe("CursorAdapterV2", () => {
           instanceId,
           environment: { HOME: workspace },
         }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          Effect.provideService(CursorAgentSdkRunner, {
             assertComplete: Effect.void,
             open: () =>
               Effect.succeed({
@@ -350,7 +357,7 @@ describe("CursorAdapterV2", () => {
     {
       reason: "the SDK rate limit that broke the run",
       wait: Effect.fail(
-        new CursorAgentSdk.CursorAgentSdkRunnerError({
+        new CursorAgentSdkRunnerError({
           method: "run.wait",
           cause: Object.assign(new Error("Too many requests"), {
             code: "resource_exhausted",
@@ -488,7 +495,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
             Effect.succeed({
@@ -618,7 +625,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
             Effect.succeed({
@@ -769,7 +776,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
             Effect.succeed({
@@ -935,7 +942,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: (openInput) => {
             const agentId = openInput.agentId ?? `native-cursor-device-${++createdAgents}`;
@@ -946,7 +953,7 @@ describe("CursorAdapterV2", () => {
               rewindAfterRun: (runId) =>
                 rewindFails
                   ? Effect.fail(
-                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                      new CursorAgentSdkRunnerError({
                         method: "agent.rewind",
                         cause: "store unavailable",
                       }),
@@ -967,7 +974,7 @@ describe("CursorAdapterV2", () => {
                       servers: [{ name: "t3-code", reason: "teamPolicy" }],
                     });
                     return Effect.fail(
-                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                      new CursorAgentSdkRunnerError({
                         method: "run.start",
                         cause: Object.assign(new Error(blocked.message, { cause: blocked }), {
                           name: "UnknownAgentError",
@@ -978,7 +985,7 @@ describe("CursorAdapterV2", () => {
                   if (outage) {
                     outage = false;
                     return Effect.fail(
-                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                      new CursorAgentSdkRunnerError({
                         method: "run.start",
                         cause: new Error("network unreachable"),
                       }),
@@ -1287,7 +1294,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
             Effect.succeed({
@@ -1807,7 +1814,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
             Effect.succeed({
@@ -2217,7 +2224,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: () =>
             Effect.succeed({
@@ -2365,15 +2372,13 @@ describe("CursorAdapterV2", () => {
         });
         const wakes: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
         const stopped: Array<string> = [];
-        let report: (
-          event: CursorAgentSdk.CursorBackgroundShellEvent,
-        ) => Effect.Effect<void> = () => Effect.void;
+        let report: (event: CursorBackgroundShellEvent) => Effect.Effect<void> = () => Effect.void;
         const shell = (id: string) => ({ id, pid: Number(id) * 10, command: `sleep ${id}` });
         const adapter = yield* makeCursorAdapterV2({
           instanceId,
           environment: { HOME: workspace },
         }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          Effect.provideService(CursorAgentSdkRunner, {
             assertComplete: Effect.void,
             open: () =>
               Effect.succeed({
@@ -3050,7 +3055,7 @@ describe("CursorAdapterV2", () => {
           interactionMode: "default",
           cwd,
         });
-        let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
+        let openedWith: CursorAgentSdkOpenInput["options"] | undefined;
         const sentWith: Array<Record<string, unknown> | undefined> = [];
         const adapter = yield* makeCursorAdapterV2({
           instanceId,
@@ -3061,7 +3066,7 @@ describe("CursorAdapterV2", () => {
             MCP_TYPE: "stdio",
           },
         }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          Effect.provideService(CursorAgentSdkRunner, {
             assertComplete: Effect.void,
             open: (input) =>
               Effect.sync(() => {
@@ -3244,7 +3249,7 @@ describe("CursorAdapterV2", () => {
           instanceId,
           environment: { HOME: workspace },
         }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          Effect.provideService(CursorAgentSdkRunner, {
             assertComplete: Effect.void,
             open: () =>
               Effect.succeed({
@@ -3337,7 +3342,7 @@ describe("CursorAdapterV2", () => {
           },
         };
         const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: CursorAgentSdk.CURSOR_PROVIDER,
+          driver: CURSOR_PROVIDER,
           nativeTurnId: "native-cursor-steer-run",
         });
         yield* runtime.startTurn(turn);
@@ -3432,7 +3437,7 @@ describe("CursorAdapterV2", () => {
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+        Effect.provideService(CursorAgentSdkRunner, {
           assertComplete: Effect.void,
           open: (input) => {
             const sessionNumber = opens.length + 1;
@@ -3593,7 +3598,7 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
     instanceId,
     environment: { HOME: workspace },
   }).pipe(
-    Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+    Effect.provideService(CursorAgentSdkRunner, {
       assertComplete: Effect.void,
       open: () =>
         Effect.succeed({

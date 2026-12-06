@@ -6,15 +6,14 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { M } from "gt-i18n";
 
+import { replaceThreadLinks, threadLinkRefs } from "./threadLinks.ts";
 import {
   formatThreadLink,
   guessThreadLinkRef,
   hostedThreadLink,
   parseThreadLinkHref,
-  replaceThreadLinks,
   threadLinkCandidates,
-  threadLinkRefs,
-} from "./threadLinks.ts";
+} from "./threadLinkHref.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
 const ref = (environmentId: string, threadId = "chat-1") => ({

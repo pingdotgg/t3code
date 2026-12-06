@@ -13,7 +13,7 @@ import {
 } from "./baseSchemas.ts";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import type { OrchestrationV2StoredEvent } from "./orchestrationV2.ts";
+import type { OrchestrationV2StoredEvent } from "./orchestrationV2Domain.ts";
 import { ProjectScript, ProjectTrackedFolders, StoredProjectIcon } from "./project.ts";
 
 export const OrchestrationClientOrigin = Schema.Struct({

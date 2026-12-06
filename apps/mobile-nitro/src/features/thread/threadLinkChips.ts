@@ -27,7 +27,7 @@ import {
   type ThreadLinkTitle,
 } from "./threadLinkChips.logic.ts";
 
-export { hasThreadLinks } from "@t3tools/shared/threadLinks";
+export { hasThreadLinks } from "@t3tools/shared/threadLinkHref";
 
 const chipColors = new WeakMap<Theme, Map<string, string>>();
 

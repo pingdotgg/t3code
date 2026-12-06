@@ -18,9 +18,6 @@ import {
   type DeviceSimlockIdentity,
   DeviceSimlockIdentityError,
   type DeviceSimlockIdentityInput,
-  type DeviceHostConfig,
-  type EasDeviceHostConfig,
-  type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
   type ThreadId,
@@ -280,9 +277,6 @@ export const stateStream = (service: DeviceService["Service"]): Stream.Stream<De
       return Stream.concat(Stream.make(initial), Stream.fromSubscription(subscription));
     }),
   ).pipe(Stream.scoped);
-
-export { DeviceEasAccountError, DeviceSimlockIdentityError };
-export type { DeviceHostConfig, EasDeviceHostConfig, SimlockDeviceHostConfig, SshDeviceHostConfig };
 
 export class DeviceListFailedError extends Schema.TaggedError<DeviceListFailedError>()(
   "DeviceListFailedError",

@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { posixProcessIsZombie } from "@t3tools/provider-acp/server/processTree";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -52,7 +53,7 @@ const ownedProcess = Effect.gen(function* () {
     pgid: 0,
     running: () => {
       const observed = controller.identity(pid);
-      return observed !== undefined && !AcpSessionRuntime.posixProcessIsZombie(observed);
+      return observed !== undefined && !posixProcessIsZombie(observed);
     },
     stop: Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
   };

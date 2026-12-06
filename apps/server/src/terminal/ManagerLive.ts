@@ -28,7 +28,6 @@ import {
   TERMINAL_SEQUENCE_GROUND,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
-  TerminalCwdError,
   TerminalCwdNotDirectoryError,
   TerminalCwdNotFoundError,
   TerminalCwdStatError,
@@ -95,21 +94,6 @@ import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClie
 import * as ServerSettings from "../serverSettings.ts";
 
 import { terminalOutputStream } from "./OutputProtocol.ts";
-
-export {
-  TerminalCwdError,
-  TerminalCwdNotDirectoryError,
-  TerminalCwdNotFoundError,
-  TerminalCwdStatError,
-  TerminalError,
-  TerminalHistoryError,
-  TerminalNotRunningError,
-  TerminalProviderEnvironmentError,
-  TerminalProviderInstanceNotFoundError,
-  TerminalResizeError,
-  TerminalSessionLookupError,
-  TerminalWriteError,
-};
 
 const DEFAULT_HISTORY_LINE_LIMIT = 5_000;
 // eCryptfs permits 143-byte names.

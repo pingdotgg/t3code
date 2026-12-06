@@ -1,6 +1,6 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinkHref";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import { msg } from "gt-i18n";
 

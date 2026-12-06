@@ -53,7 +53,6 @@ const NAMING =
 
 import { WorkflowDefinitions, WorkflowDefinitionsLoadError } from "./WorkflowDefinitions.ts";
 import * as WorkflowDefinitionsModule from "./WorkflowDefinitions.ts";
-export { WorkflowDefinitions, WorkflowDefinitionsLoadError };
 
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&

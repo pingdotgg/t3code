@@ -4,17 +4,6 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
-export {
-  THREAD_LINK_PROTOCOL,
-  hostedThreadLink,
-  parseThreadLinkHref,
-  threadLinkCandidates,
-  guessThreadLinkRef,
-  formatThreadLink,
-  formatHostedThreadLink,
-  hasThreadLinks,
-  type ThreadLink,
-} from "./threadLinkHref.ts";
 import {
   HOSTED_PREFIX,
   HOSTED_SEGMENT,

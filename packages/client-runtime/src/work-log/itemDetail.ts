@@ -19,7 +19,8 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import { replaceThreadLinks } from "@t3tools/shared/threadLinks";
+import { threadLinkCandidates } from "@t3tools/shared/threadLinkHref";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;

@@ -22,6 +22,16 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
 import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
 import {
+  CURSOR_AGENT_SDK_PROTOCOL,
+  CURSOR_PROVIDER,
+  CursorAgentSdkOpenInput,
+  CursorAgentSdkRun,
+  CursorAgentSdkRunner,
+  CursorAgentSdkRunnerError,
+  CursorAgentSdkSendInput,
+  CursorAgentSdkSession,
+} from "@t3tools/provider-cursor/server/CursorAgentSdkRunner";
+import {
   CURSOR_DEFAULT_INSTANCE_ID,
   cursorSdkModelSelection,
   makeCursorAgentOptions,
@@ -31,8 +41,8 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import type { RuntimePolicyV2Override } from "../RuntimePolicy.ts";
 
 const CursorAgentSdkReplayTranscript = Schema.Struct({
-  provider: Schema.Literal(CursorAgentSdk.CURSOR_PROVIDER),
-  protocol: Schema.Literal(CursorAgentSdk.CURSOR_AGENT_SDK_PROTOCOL),
+  provider: Schema.Literal(CURSOR_PROVIDER),
+  protocol: Schema.Literal(CURSOR_AGENT_SDK_PROTOCOL),
   version: Schema.String,
   scenario: Schema.String,
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
@@ -119,7 +129,7 @@ export const CursorAgentSdkReplayError = Schema.Union([
 ]);
 export type CursorAgentSdkReplayError = typeof CursorAgentSdkReplayError.Type;
 const isCursorAgentSdkReplayError = Schema.is(CursorAgentSdkReplayError);
-const isCursorAgentSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
+const isCursorAgentSdkRunnerError = Schema.is(CursorAgentSdkRunnerError);
 
 export const CursorOrchestratorReplayHarnessError = Schema.Union([
   CursorAgentSdkReplayError,
@@ -194,11 +204,11 @@ function replayRunnerError(
   transcript: CursorAgentSdkReplayTranscript,
   cause: unknown,
   method: string,
-): CursorAgentSdk.CursorAgentSdkRunnerError {
+): CursorAgentSdkRunnerError {
   if (isCursorAgentSdkRunnerError(cause)) {
     return cause;
   }
-  return new CursorAgentSdk.CursorAgentSdkRunnerError({
+  return new CursorAgentSdkRunnerError({
     method,
     cause: isCursorAgentSdkReplayError(cause)
       ? cause
@@ -212,7 +222,7 @@ function replayRunnerError(
 
 export function makeCursorAgentSdkReplayRunner(
   transcript: CursorAgentSdkReplayTranscript,
-): CursorAgentSdk.CursorAgentSdkRunner["Service"] {
+): CursorAgentSdkRunner["Service"] {
   const steerAcks = new Map<string, Deferred.Deferred<SteerAckOutcome>>();
   let cursor = 0;
   let failure: CursorAgentSdkReplayError | null = null;
@@ -289,7 +299,7 @@ export function makeCursorAgentSdkReplayRunner(
 
   const waitForRun = <Error>(
     runId: string,
-    sendInput: CursorAgentSdk.CursorAgentSdkSendInput<Error>,
+    sendInput: CursorAgentSdkSendInput<Error>,
   ): Effect.Effect<RunResult, CursorAgentSdkReplayError> =>
     Effect.gen(function* () {
       while (true) {
@@ -425,7 +435,7 @@ export function makeCursorAgentSdkReplayRunner(
     });
 
   return {
-    open: (input: CursorAgentSdk.CursorAgentSdkOpenInput) =>
+    open: (input: CursorAgentSdkOpenInput) =>
       Effect.try({
         try: () => {
           assertOutbound({
@@ -435,7 +445,7 @@ export function makeCursorAgentSdkReplayRunner(
             options: CursorAgentSdk.loggedCursorAgentOptions(input.options),
           });
           const opened = consumeInbound("agent.opened");
-          const session: CursorAgentSdk.CursorAgentSdkSession = {
+          const session: CursorAgentSdkSession = {
             agentId: opened.agentId,
             send: (sendInput) =>
               Effect.try({
@@ -446,7 +456,7 @@ export function makeCursorAgentSdkReplayRunner(
                     options: CursorAgentSdk.loggedCursorSendOptions(sendInput.options),
                   });
                   const started = consumeInbound("run.started");
-                  const run: CursorAgentSdk.CursorAgentSdkRun = {
+                  const run: CursorAgentSdkRun = {
                     runId: started.runId,
                     agentId: started.agentId,
                     wait: waitForRun(started.runId, sendInput).pipe(
@@ -521,20 +531,20 @@ export function makeCursorAgentSdkReplayRunner(
 function layerCursorAgentSdkReplay(
   transcript: CursorAgentSdkReplayTranscript,
   options?: {
-    readonly runner?: CursorAgentSdk.CursorAgentSdkRunner["Service"];
+    readonly runner?: CursorAgentSdkRunner["Service"];
     readonly assertCompleteOnFinalize?: boolean;
   },
-): Layer.Layer<CursorAgentSdk.CursorAgentSdkRunner> {
+): Layer.Layer<CursorAgentSdkRunner> {
   const runner = options?.runner ?? makeCursorAgentSdkReplayRunner(transcript);
   return Layer.effect(
-    CursorAgentSdk.CursorAgentSdkRunner,
+    CursorAgentSdkRunner,
     Effect.gen(function* () {
       yield* Effect.addFinalizer(() =>
         options?.assertCompleteOnFinalize === false
           ? Effect.void
           : runner.assertComplete.pipe(Effect.orDie),
       );
-      return CursorAgentSdk.CursorAgentSdkRunner.of(runner);
+      return CursorAgentSdkRunner.of(runner);
     }),
   );
 }
@@ -542,7 +552,7 @@ function layerCursorAgentSdkReplay(
 export function layer(
   transcript: CursorAgentSdkReplayTranscript,
   options?: {
-    readonly runner?: CursorAgentSdk.CursorAgentSdkRunner["Service"];
+    readonly runner?: CursorAgentSdkRunner["Service"];
     readonly assertCompleteOnFinalize?: boolean;
   },
 ) {
@@ -592,7 +602,7 @@ export const CursorOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarnes
   CursorAgentSdkReplayTranscript,
   CursorOrchestratorReplayHarnessError
 > = {
-  driver: CursorAgentSdk.CURSOR_PROVIDER,
+  driver: CURSOR_PROVIDER,
   decodeTranscript: (transcript) =>
     decodeCursorAgentSdkReplayTranscript(transcript).pipe(
       Effect.mapError(
@@ -836,7 +846,7 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
     );
 
   const runPrompt = Effect.fnUntraced(function* (
-    session: CursorAgentSdk.CursorAgentSdkSession,
+    session: CursorAgentSdkSession,
     prompt: string,
     index: number,
   ) {
@@ -905,7 +915,7 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
     );
   });
 
-  const runPrompts = (session: CursorAgentSdk.CursorAgentSdkSession, from: number, to: number) =>
+  const runPrompts = (session: CursorAgentSdkSession, from: number, to: number) =>
     Effect.forEach(
       input.prompts.slice(from, to),
       (prompt, offset) => runPrompt(session, prompt, from + offset),
@@ -916,7 +926,7 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
     open:
       | { readonly operation: "create" }
       | { readonly operation: "resume"; readonly agentId: string },
-    use: (session: CursorAgentSdk.CursorAgentSdkSession) => Effect.Effect<A, E>,
+    use: (session: CursorAgentSdkSession) => Effect.Effect<A, E>,
   ) =>
     Effect.acquireUseRelease(
       runner.open({
@@ -940,8 +950,8 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
   }
 
   return {
-    provider: CursorAgentSdk.CURSOR_PROVIDER,
-    protocol: CursorAgentSdk.CURSOR_AGENT_SDK_PROTOCOL,
+    provider: CURSOR_PROVIDER,
+    protocol: CURSOR_AGENT_SDK_PROTOCOL,
     version: "1",
     scenario: input.scenario,
     metadata: {

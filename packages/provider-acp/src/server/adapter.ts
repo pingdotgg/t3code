@@ -99,7 +99,6 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
-  findModelConfigOption,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
   parsePermissionRequest,
@@ -115,6 +114,7 @@ import {
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
+import { findModelConfigOption } from "./sessionConfig.ts";
 import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,

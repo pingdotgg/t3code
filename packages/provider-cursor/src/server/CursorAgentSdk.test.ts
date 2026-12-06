@@ -11,6 +11,7 @@ import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import * as CursorAgentSdkRunnerModule from "./CursorAgentSdkRunner.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 
 const cursorSdkMock = vi.hoisted(() => {
@@ -286,7 +287,7 @@ describe("CursorAgentSdkRunner", () => {
         { id: "run-stale", status: "running" },
       ]);
 
-      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const runner = yield* CursorAgentSdkRunnerModule.CursorAgentSdkRunner;
       const session = yield* runner.open({
         operation: "resume",
         agentId: "agent-cursor-agent-sdk-test",
@@ -354,7 +355,7 @@ describe("CursorAgentSdkRunner", () => {
       const events: Array<object> = [];
       const stops: Array<() => void> = [];
       const reported = yield* Deferred.make<void>();
-      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const runner = yield* CursorAgentSdkRunnerModule.CursorAgentSdkRunner;
       const session = yield* runner.open({
         operation: "create",
         options: {},
@@ -412,7 +413,7 @@ describe("CursorAgentSdkRunner", () => {
   it.effect("forwards Run.steer and reports a missing method as a follow-up", () =>
     Effect.gen(function* () {
       cursorSdkMock.runSteer.mockClear();
-      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const runner = yield* CursorAgentSdkRunnerModule.CursorAgentSdkRunner;
       const session = yield* runner.open({
         operation: "create",
         options: {},
@@ -459,7 +460,7 @@ describe("CursorAgentSdkRunner", () => {
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
         cursorSdkMock.create.mockClear();
 
-        const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+        const runner = yield* CursorAgentSdkRunnerModule.CursorAgentSdkRunner;
         const session = yield* runner.open({
           operation: "create",
           options: { local: { cwd: "/workspace/cursor-store-test" } },

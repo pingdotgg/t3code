@@ -3,7 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2Domain.ts";
 import { WsRpcGroup } from "./rpc.ts";
 import { WS_METHODS } from "./wsMethods.ts";
 

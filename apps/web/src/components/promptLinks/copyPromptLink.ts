@@ -2,10 +2,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { promptLinkSourceControl } from "@t3tools/client-runtime/prompt-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/attachmentOnlyPrompt";
 import {
   type ModelSelection,
   repositoryGroupingKeyOf,

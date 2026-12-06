@@ -43,7 +43,7 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
-import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import { AgentSessionRecentThread } from "./AgentSessionScannerDefinition.ts";
 import * as AgentSessionScannerDefinition from "./AgentSessionScannerDefinition.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -96,7 +96,7 @@ function candidate(
       ],
     },
     worktree: null as { path: string; branch: string | null } | null,
-  } satisfies AgentSessionScanner.AgentSessionRecentThread;
+  } satisfies AgentSessionRecentThread;
 }
 
 const PI_MODEL_SELECTION = { instanceId: ProviderInstanceId.make("pi"), model: "default" };
@@ -183,7 +183,7 @@ const seedOwner = Effect.fn(function* (
 });
 
 const makeImporter = Effect.fn(function* (
-  candidates: ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>,
+  candidates: ReadonlyArray<AgentSessionRecentThread>,
   beforeTransaction: Effect.Effect<void> = Effect.void,
   getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape["get"],
   threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"],

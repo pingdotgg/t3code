@@ -23,10 +23,8 @@ import {
 } from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  parseComposerContextHref,
-} from "./composerContextReferences.ts";
+import { parseComposerContextHref } from "./composerContextReferences.ts";
+import { isAttachmentOnlyBootstrapPrompt } from "./attachmentOnlyPrompt.ts";
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";

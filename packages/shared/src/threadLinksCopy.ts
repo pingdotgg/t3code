@@ -2,12 +2,8 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import {
-  formatThreadLink,
-  replaceThreadLinks,
-  threadLinkCandidates,
-  type ThreadLink,
-} from "./threadLinks.ts";
+import { replaceThreadLinks } from "./threadLinks.ts";
+import { formatThreadLink, threadLinkCandidates, type ThreadLink } from "./threadLinkHref.ts";
 
 /** @public */
 export function unknownThreadLinkLabel(

@@ -15,12 +15,11 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
-  antigravityServesT3Code,
   antigravitySessionMeta,
-  antigravitySessionMode,
   buildAntigravityPrompt,
   waitForAntigravityProfileMcpServers,
 } from "./AntigravityAcpSupport.ts";
+import { antigravityServesT3Code, antigravitySessionMode } from "./AntigravityAcpConfig.ts";
 
 const modelConfig = {
   id: "model",

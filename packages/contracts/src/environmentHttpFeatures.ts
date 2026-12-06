@@ -48,13 +48,15 @@ import {
 import { SecretReference } from "./secretReference.ts";
 
 import {
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadHistoryPage,
+} from "./orchestrationV2Transport.ts";
+import { OrchestrationV2ThreadDetailSnapshot } from "./orchestrationV2Operations.ts";
+import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
-  OrchestrationV2ThreadBoundedSnapshot,
-  OrchestrationV2ThreadDetailSnapshot,
-  OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadTranscript,
-} from "./orchestrationV2.ts";
+} from "./orchestrationV2Domain.ts";
 
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 

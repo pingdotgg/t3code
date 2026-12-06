@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { cursorSdkFailureMessage, isCursorUsageLimitError } from "./CursorAgentSdkRunner.ts";
 import * as CursorAgentSdkProcessRunner from "./CursorAgentSdkProcessRunner.ts";
 import {
   deserializeRunResult,
@@ -230,7 +231,7 @@ describe("CursorAgentSdkWorkerProtocol", () => {
         error: rateErr,
       } as never),
     );
-    assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(restoredResult.error));
+    assert.isTrue(isCursorUsageLimitError(restoredResult.error));
     assert.equal(restoredResult.error?.message, "Quota exceeded");
 
     const abortInner = Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -384,7 +385,7 @@ describe("CursorAgentSdkProcessRunner", () => {
         const session = yield* runner.open(openInput);
         const run = yield* session.send({ message: "hi" });
         const error = yield* Effect.flip(run.wait);
-        const msg = CursorAgentSdk.cursorSdkFailureMessage(error);
+        const msg = cursorSdkFailureMessage(error);
         assert.include(msg, "code 17");
         assert.notInclude(msg, "fatal worker boom");
         const diagnostic = error.cause instanceof Error ? error.cause.cause : undefined;
@@ -474,7 +475,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           stateRoot: "/tmp",
         });
         assert.equal(textResult.status, "error");
-        assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(textResult.error));
+        assert.isTrue(isCursorUsageLimitError(textResult.error));
         assert.isTrue(textGenUnregistered);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
@@ -515,7 +516,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           const waitA = yield* Effect.forkChild(Effect.flip(runA.wait));
           yield* sessionA.close;
           const errorA = yield* Fiber.join(waitA);
-          assert.include(CursorAgentSdk.cursorSdkFailureMessage(errorA), "closed");
+          assert.include(cursorSdkFailureMessage(errorA), "closed");
           assert.isFalse(sessionA.isAlive?.());
           assert.isTrue(sessionB.isAlive?.());
           assert.lengthOf(yield* sessionB.listMessages, 1);

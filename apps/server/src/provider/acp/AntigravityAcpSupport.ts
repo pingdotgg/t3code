@@ -4,13 +4,6 @@ import {
   parseAntigravityVersion,
   compareAntigravityVersions,
 } from "./AntigravityAcpConfig.ts";
-export {
-  antigravityModelOptions,
-  antigravityThinkingConfig,
-  antigravityServesT3Code,
-  antigravitySessionMode,
-  OPEN_MODEL_ACCESS_RELEASE,
-} from "./AntigravityAcpConfig.ts";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type AntigravityAuthMethod,

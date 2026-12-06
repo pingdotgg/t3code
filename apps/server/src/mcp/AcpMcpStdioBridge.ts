@@ -10,11 +10,6 @@ import {
   runAcpMcpStdioBridgeAsync,
 } from "./AcpMcpStdioBridgeRuntime.ts";
 
-export type {
-  AcpMcpStdioBridgeOptions,
-  McpToolSessionOptions,
-} from "./AcpMcpStdioBridgeRuntime.ts";
-
 const JsonRpcError = Schema.Struct({ code: Schema.Number, message: Schema.String });
 
 export class AcpMcpBridgeError extends Schema.TaggedError<AcpMcpBridgeError>()(

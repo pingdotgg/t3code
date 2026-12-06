@@ -5,10 +5,10 @@ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-mes
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
-  isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/attachmentOnlyPrompt";
 import {
   collectComposerInlineTokens,
   composerFileLinksToPlainText,

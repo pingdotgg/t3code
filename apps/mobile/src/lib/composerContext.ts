@@ -24,11 +24,11 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   isImageReferencesOnly,
   sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/attachmentOnlyPrompt";
 import {
   collectComposerInlineTokens,
   composerMathRanges,

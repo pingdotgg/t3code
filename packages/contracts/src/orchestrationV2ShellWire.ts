@@ -5,7 +5,7 @@ import type { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import type {
   OrchestrationV2AppThreadLineage,
   OrchestrationV2ThreadShell,
-} from "./orchestrationV2.ts";
+} from "./orchestrationV2Domain.ts";
 
 /**
  * Opt-in v1 shell wire compaction: omits documented default/derived fields and interns repeated

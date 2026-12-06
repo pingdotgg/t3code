@@ -9,6 +9,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import {
+  AcpPosixProcessIdentity,
+  AcpPosixProcessTreeController,
+  posixProcessIsZombie,
+} from "@t3tools/provider-acp/server/processTree";
 
 const identity = (
   pid: number,
@@ -17,7 +22,7 @@ const identity = (
   sid: number,
   startTime = String(pid),
   state = "S",
-): AcpSessionRuntime.AcpPosixProcessIdentity => ({
+): AcpPosixProcessIdentity => ({
   executable: `/proc/${pid}/exe`,
   pgid,
   pid,
@@ -28,16 +33,16 @@ const identity = (
 });
 
 function makeController(input: {
-  readonly processes: ReadonlyArray<AcpSessionRuntime.AcpPosixProcessIdentity>;
+  readonly processes: ReadonlyArray<AcpPosixProcessIdentity>;
   readonly onProcess?: (
-    processes: Map<number, AcpSessionRuntime.AcpPosixProcessIdentity>,
+    processes: Map<number, AcpPosixProcessIdentity>,
     pid: number,
     signal: NodeJS.Signals,
   ) => void;
 }) {
   const processes = new Map(input.processes.map((process) => [process.pid, process]));
   const signals: Array<string> = [];
-  const controller: AcpSessionRuntime.AcpPosixProcessTreeController = {
+  const controller: AcpPosixProcessTreeController = {
     childPidsOf: (pid) =>
       [...processes.values()]
         .filter((process) => process.ppid === pid)
@@ -260,13 +265,9 @@ describe("terminatePosixOwnedProcessTree", () => {
 
   it.live("does not treat zombie residual entries as teardown survivors", () =>
     Effect.gen(function* () {
-      expect(AcpSessionRuntime.posixProcessIsZombie({ ...identity(1, 0, 1, 1), state: "Z" })).toBe(
-        true,
-      );
-      expect(AcpSessionRuntime.posixProcessIsZombie({ ...identity(1, 0, 1, 1), state: "S" })).toBe(
-        false,
-      );
-      const withoutState: AcpSessionRuntime.AcpPosixProcessIdentity = {
+      expect(posixProcessIsZombie({ ...identity(1, 0, 1, 1), state: "Z" })).toBe(true);
+      expect(posixProcessIsZombie({ ...identity(1, 0, 1, 1), state: "S" })).toBe(false);
+      const withoutState: AcpPosixProcessIdentity = {
         executable: "/proc/1/exe",
         pgid: 1,
         pid: 1,
@@ -274,7 +275,7 @@ describe("terminatePosixOwnedProcessTree", () => {
         sid: 1,
         startTime: "1",
       };
-      expect(AcpSessionRuntime.posixProcessIsZombie(withoutState)).toBe(false);
+      expect(posixProcessIsZombie(withoutState)).toBe(false);
 
       const root = identity(100, process.pid, 100, 100);
       const zombieChild = identity(110, 100, 110, 110, "110", "Z");

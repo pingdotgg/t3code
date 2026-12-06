@@ -15,7 +15,8 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
-import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
+import { replaceThreadLinks } from "./threadLinks.ts";
+import { threadLinkCandidates } from "./threadLinkHref.ts";
 
 const CONTEXT_PROTOCOL = "t3-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
@@ -249,10 +250,6 @@ export function collectComposerContextReferences(
   return occurrences;
 }
 
-export {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  isAttachmentOnlyBootstrapPrompt,
-} from "./attachmentOnlyPrompt.ts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   isAttachmentOnlyBootstrapPrompt,

@@ -15,6 +15,13 @@ import * as Stream from "effect/Stream";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import {
+  type CursorAgentSdkRun,
+  CursorAgentSdkRunnerError,
+  type CursorAgentSdkSession,
+  type CursorBackgroundShellEvent,
+  isCursorAgentSdkRunnerError,
+} from "./CursorAgentSdkRunner.ts";
+import {
   type CursorWorkerMessage,
   type CursorWorkerRequest,
   type SerializedRunnerFailure,
@@ -29,7 +36,7 @@ import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
 const CLOSE_GRACE = Duration.seconds(3);
 
 function toRunnerFailure(method: string, cause: unknown): SerializedRunnerFailure {
-  if (CursorAgentSdk.isCursorAgentSdkRunnerError(cause)) {
+  if (isCursorAgentSdkRunnerError(cause)) {
     return {
       method: cause.method,
       cause: serializeWorkerError(cause.cause),
@@ -71,14 +78,14 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
 
   let activeSendStarts = 0;
   // One worker hosts every Cursor session; each session is keyed by its open request id.
-  const sessions = new Map<number, CursorAgentSdk.CursorAgentSdkSession>();
+  const sessions = new Map<number, CursorAgentSdkSession>();
   const openingSessionIds = new Set<number>();
   const pendingClosedSessionIds = new Set<number>();
   // Other sessions keep the worker alive, so an abandoned generation must be interrupted here.
   const textGenerations = new Map<number, Fiber.Fiber<unknown, unknown>>();
   const activeRuns = new Map<
     number,
-    { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
+    { readonly sessionId: number; readonly run: CursorAgentSdkRun }
   >();
   const backgroundShellStops = new Map<string, () => void>();
   const startingSendIds = new Set<number>();
@@ -104,7 +111,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   // Untraced: called from closeSession/close/shutdown handlers that already carry spans.
   const closeSession = Effect.fnUntraced(function* (
     sessionId: number,
-  ): Effect.fn.Return<Exit.Exit<void, CursorAgentSdk.CursorAgentSdkRunnerError>> {
+  ): Effect.fn.Return<Exit.Exit<void, CursorAgentSdkRunnerError>> {
     const shellPrefix = `${sessionId}:`;
     for (const key of backgroundShellStops.keys()) {
       if (key.startsWith(shellPrefix)) backgroundShellStops.delete(key);
@@ -234,7 +241,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
               }),
             ...(req.listenBackgroundShells === true
               ? {
-                  onBackgroundShell: (event: CursorAgentSdk.CursorBackgroundShellEvent) =>
+                  onBackgroundShell: (event: CursorBackgroundShellEvent) =>
                     Effect.sync(() => {
                       const key = `${req.sessionId}:${event.id}`;
                       if (event.type === "started") {

@@ -78,11 +78,22 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
-import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import {
+  CURSOR_PROVIDER,
+  type CursorAgentSdkRun,
+  CursorAgentSdkRunner,
+  CursorAgentSdkRunnerError,
+  type CursorAgentSdkSession,
+  type CursorBackgroundShellEvent,
+  blockedInlineMcpServers,
+  cursorSdkFailureMessage,
+  isCursorAgentSdkRunnerError,
+  isCursorUsageLimitError,
+} from "./CursorAgentSdkRunner.ts";
 import { isCursorSdkError } from "./sdk.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
 
-const CURSOR_DRIVER_KIND = CursorAgentSdk.CURSOR_PROVIDER;
+const CURSOR_DRIVER_KIND = CURSOR_PROVIDER;
 export const CURSOR_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CURSOR_DRIVER_KIND);
 
 export interface CursorRuntimeAgentPolicy {
@@ -162,7 +173,7 @@ function providerSession(input: {
 }): OrchestrationV2ProviderSession {
   return {
     id: input.providerSessionId,
-    driver: CursorAgentSdk.CURSOR_PROVIDER,
+    driver: CURSOR_PROVIDER,
     providerInstanceId: input.providerInstanceId,
     status: "ready",
     cwd: input.cwd ?? process.cwd(),
@@ -187,16 +198,16 @@ function makeProviderThread(input: {
 }): OrchestrationV2ProviderThread {
   return {
     id: input.idAllocator.derive.providerThread({
-      driver: CursorAgentSdk.CURSOR_PROVIDER,
+      driver: CURSOR_PROVIDER,
       nativeThreadId: input.nativeThreadId,
     }),
-    driver: CursorAgentSdk.CURSOR_PROVIDER,
+    driver: CURSOR_PROVIDER,
     providerInstanceId: input.providerInstanceId,
     providerSessionId: input.providerSessionId,
     appThreadId: input.appThreadId,
     ownerNodeId: input.ownerNodeId ?? null,
     nativeThreadRef: {
-      driver: CursorAgentSdk.CURSOR_PROVIDER,
+      driver: CURSOR_PROVIDER,
       nativeId: input.nativeThreadId,
       strength: "strong",
     },
@@ -216,7 +227,7 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
   const id = providerThread.nativeThreadRef?.nativeId;
   if (id === null || id === undefined) {
     throw new ProviderAdapter.ProviderAdapterProtocolError({
-      driver: CursorAgentSdk.CURSOR_PROVIDER,
+      driver: CURSOR_PROVIDER,
       detail: `Provider thread ${providerThread.id} is missing its Grok Build agent id.`,
     });
   }
@@ -305,7 +316,7 @@ function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
 
 // Uncoded SDK model rejections are identifiable only by message prefix.
 const classifyCursorModelRejection =
-  (modelSelection: ModelSelection) => (error: CursorAgentSdk.CursorAgentSdkRunnerError) =>
+  (modelSelection: ModelSelection) => (error: CursorAgentSdkRunnerError) =>
     isCursorSdkError(error.cause, "ConfigurationError") &&
     error.cause.message.startsWith("Cannot use this model:")
       ? new CursorModelUnavailableError({ model: modelSelection.model, cause: error.cause })
@@ -924,7 +935,7 @@ interface ActiveCursorTextStream {
 
 interface ActiveCursorTurn {
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
-  readonly run: CursorAgentSdk.CursorAgentSdkRun;
+  readonly run: CursorAgentSdkRun;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly startedAt: DateTime.Utc;
   readonly completed: Deferred.Deferred<void, never>;
@@ -943,7 +954,7 @@ interface ActiveCursorTurn {
   finalized: boolean;
   /** The agent's latest turn ended and no new work has started since. */
   turnEnded: boolean;
-  readonly session: CursorAgentSdk.CursorAgentSdkSession;
+  readonly session: CursorAgentSdkSession;
   /** What Cursor billed for this run, summed over its turn-ended updates. */
   usage: CursorTurnUsage | undefined;
 }
@@ -991,7 +1002,7 @@ const addCursorTurnUsage = (
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
-  readonly session: CursorAgentSdk.CursorAgentSdkSession;
+  readonly session: CursorAgentSdkSession;
 }
 
 export interface CursorAdapterV2Options {
@@ -1008,7 +1019,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
-  const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+  const runner = yield* CursorAgentSdkRunner;
   const platform = yield* HostProcess.Platform;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -1018,7 +1029,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
-    driver: CursorAgentSdk.CURSOR_PROVIDER,
+    driver: CURSOR_PROVIDER,
     getCapabilities: Effect.fn("CursorAdapter.getCapabilities")(function () {
       return Effect.succeed(CursorProviderCapabilitiesV2);
     }),
@@ -1121,7 +1132,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           startupPhase = phase;
           yield* emitProviderEvent({
             type: "provider_session.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             providerSession: {
               ...session,
               ...(phase === undefined ? {} : { startupPhase: phase }),
@@ -1141,7 +1152,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           yield* Ref.set(publishedProviderThread, listed);
           yield* emitProviderEvent({
             type: "provider_thread.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             providerThread: listed,
             ...(sessionScoped ? { sessionScoped: true } : {}),
           });
@@ -1162,7 +1173,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
 
         const onBackgroundShell = Effect.fn("CursorAdapterV2.onBackgroundShell")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-          shell: CursorAgentSdk.CursorBackgroundShellEvent,
+          shell: CursorBackgroundShellEvent,
         ) {
           const providerThreadId = turnInput.providerThread.id;
           if (shell.type === "started") {
@@ -1197,7 +1208,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           yield* continuationRequests.offer({
             threadId: turnInput.threadId,
             providerThreadId,
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             dispatchIfCurrent: (dispatch) =>
               generation === wakeGeneration ? Effect.asSome(dispatch) : Effect.succeedNone,
             // Cursor starts a new run from this text, so nothing is buffered.
@@ -1248,10 +1259,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "turn_item.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             turnItem: {
               id: idAllocator.derive.turnItemFromProviderItem({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 nativeItemId,
               }),
               threadId: context.input.threadId,
@@ -1260,7 +1271,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               providerThreadId: context.input.providerThread.id,
               providerTurnId: context.providerTurnId,
               nativeItemRef: {
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 nativeId: nativeItemId,
                 strength: "weak",
               },
@@ -1289,7 +1300,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const planId = yield* idAllocator.allocate.plan({
             threadId: context.input.threadId,
             runId: context.input.runId,
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
           });
           yield* Ref.update(planIds, (current) => {
             const updated = new Map(current);
@@ -1327,25 +1338,25 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           }
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId: segment.nativeItemId,
           });
           const messageId = idAllocator.derive.messageFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId: segment.nativeItemId,
           });
           const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId: segment.nativeItemId,
           });
           const nativeItemRef = {
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeId: segment.nativeItemId,
             strength: "weak" as const,
           };
           yield* emitProviderEvent({
             type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             node: {
               id: nodeId,
               threadId: target.threadId,
@@ -1366,7 +1377,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "message.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             message: {
               createdBy: "agent",
               creationSource: "provider",
@@ -1384,7 +1395,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             turnItem: {
               id: turnItemId,
               threadId: target.threadId,
@@ -1418,21 +1429,21 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           }
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId: segment.nativeItemId,
           });
           const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId: segment.nativeItemId,
           });
           const nativeItemRef = {
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeId: segment.nativeItemId,
             strength: "weak" as const,
           };
           yield* emitProviderEvent({
             type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             node: {
               id: nodeId,
               threadId: target.threadId,
@@ -1453,7 +1464,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             turnItem: {
               id: turnItemId,
               threadId: target.threadId,
@@ -1524,15 +1535,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             ? "running"
             : (input.unfinishedStatus ?? (failed ? "failed" : "completed"));
           const nodeId = idAllocator.derive.nodeFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId: active.callId,
           });
           const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId: active.callId,
           });
           const nativeItemRef = {
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeId: active.callId,
             strength: "strong" as const,
           };
@@ -1690,12 +1701,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           }
           yield* emitProviderEvent({
             type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             node,
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             turnItem,
           });
         });
@@ -1736,16 +1747,16 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const planId = yield* resolvePlanId(input.context, nativeItemId);
           const ordinal = yield* resolveItemOrdinal(input.context, nativeItemId);
           const nodeId = idAllocator.derive.nodeFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId,
           });
           const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId,
           });
           const status = input.failed ? "failed" : input.completed ? "completed" : "running";
           const nativeItemRef = {
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeId: input.callId,
             strength: "strong" as const,
           };
@@ -1760,7 +1771,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           };
           yield* emitProviderEvent({
             type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             node: {
               id: nodeId,
               threadId: input.context.input.threadId,
@@ -1781,12 +1792,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "plan.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             plan,
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             turnItem: {
               id: turnItemId,
               threadId: input.context.input.threadId,
@@ -1822,23 +1833,23 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const planId = yield* resolvePlanId(input.context, nativeItemId);
           const ordinal = yield* resolveItemOrdinal(input.context, nativeItemId);
           const nodeId = idAllocator.derive.nodeFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId,
           });
           const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeItemId,
           });
           const status = input.failed ? "failed" : input.completed ? "completed" : "running";
           const steps = cursorTodoSteps(input.toolCall);
           const nativeItemRef = {
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeId: input.callId,
             strength: "strong" as const,
           };
           yield* emitProviderEvent({
             type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             node: {
               id: nodeId,
               threadId: input.context.input.threadId,
@@ -1859,7 +1870,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "plan.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             plan: {
               id: planId,
               threadId: input.context.input.threadId,
@@ -1872,7 +1883,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             turnItem: {
               id: turnItemId,
               threadId: input.context.input.threadId,
@@ -1929,19 +1940,19 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const nodeId =
             existing?.task.id ??
             idAllocator.derive.nodeFromProviderItem({
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               nativeItemId,
             });
           const childRootNodeId =
             existing?.childRootNodeId ??
             idAllocator.derive.nodeFromProviderItem({
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               nativeItemId: `${nativeItemId}:child-root`,
             });
           const childThreadId =
             existing?.childThreadId ??
             idAllocator.derive.subagentThread({
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               nativeThreadId: `${input.context.run.runId}:task:${input.callId}`,
             });
           const task: OrchestrationV2Subagent = {
@@ -1952,12 +1963,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               parentNodeId: input.context.input.rootNodeId,
               origin: "provider_native" as const,
               createdBy: "agent" as const,
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               providerInstanceId: input.context.input.modelSelection.instanceId,
               providerThreadId: null,
               childThreadId,
               nativeTaskRef: {
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 nativeId: input.callId,
                 strength: "strong" as const,
               },
@@ -1968,7 +1979,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             }),
             model: args.model?.trim() || existing?.task.model || null,
             nativeTaskRef: {
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               nativeId: input.callId,
               strength: "strong" as const,
             },
@@ -1986,7 +1997,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             turnItemId:
               existing?.turnItemId ??
               idAllocator.derive.turnItemFromProviderItem({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 nativeItemId,
               }),
             turnItemOrdinal:
@@ -2004,7 +2015,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (existing === undefined) {
             yield* emitProviderEvent({
               type: "app_thread.created",
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               appThread: makeSubagentChildThread({
                 parentThread: input.context.input.appThread,
                 childThreadId,
@@ -2027,11 +2038,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const promptArtifacts = makeSubagentConversationArtifacts({
               senderThreadId: input.context.input.threadId,
               messageId: idAllocator.derive.messageFromProviderItem({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 nativeItemId: promptNativeId,
               }),
               turnItemId: idAllocator.derive.turnItemFromProviderItem({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 nativeItemId: promptNativeId,
               }),
               threadId: childThreadId,
@@ -2039,7 +2050,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               providerThreadId: null,
               providerTurnId: null,
               nativeItemRef: {
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 nativeId: promptNativeId,
                 strength: "weak",
               },
@@ -2050,19 +2061,19 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             });
             yield* emitProviderEvent({
               type: "message.updated",
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               message: promptArtifacts.message,
             });
             yield* emitProviderEvent({
               type: "turn_item.updated",
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               turnItem: promptArtifacts.turnItem,
             });
           }
 
           yield* emitProviderEvent({
             type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             node: {
               id: nodeId,
               threadId: input.context.input.threadId,
@@ -2083,7 +2094,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             node: {
               id: childRootNodeId,
               threadId: childThreadId,
@@ -2104,12 +2115,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           yield* emitProviderEvent({
             type: "subagent.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             subagent: task,
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             turnItem: {
               id: subagent.turnItemId,
               threadId: input.context.input.threadId,
@@ -2182,11 +2193,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const resultNativeId = `${nativeItemId}:result`;
               const resultArtifacts = makeSubagentConversationArtifacts({
                 messageId: idAllocator.derive.messageFromProviderItem({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   nativeItemId: resultNativeId,
                 }),
                 turnItemId: idAllocator.derive.turnItemFromProviderItem({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   nativeItemId: resultNativeId,
                 }),
                 threadId: childThreadId,
@@ -2194,7 +2205,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 providerThreadId: null,
                 providerTurnId: null,
                 nativeItemRef: {
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   nativeId: resultNativeId,
                   strength: "weak",
                 },
@@ -2205,12 +2216,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               });
               yield* emitProviderEvent({
                 type: "message.updated",
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 message: resultArtifacts.message,
               });
               yield* emitProviderEvent({
                 type: "turn_item.updated",
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 turnItem: resultArtifacts.turnItem,
               });
             }
@@ -2509,10 +2520,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               }
               yield* emitProviderEvent({
                 type: "command_output.delta",
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 threadId: shell.target.threadId,
                 itemId: idAllocator.derive.turnItemFromProviderItem({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   nativeItemId: shell.callId,
                 }),
                 chunk,
@@ -2536,7 +2547,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           nodeId: input.context.input.rootNodeId,
           runAttemptId: input.context.input.attemptId,
           nativeTurnRef: {
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             nativeId: input.context.run.runId,
             strength: "strong",
           },
@@ -2622,7 +2633,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             ).pipe(Effect.orElseSucceed(() => false)));
           yield* emitProviderEvent({
             type: "provider_turn.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            driver: CURSOR_PROVIDER,
             providerTurn: providerTurnPayload({
               context: input.context,
               status: input.status,
@@ -2653,7 +2664,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             input.status === "failed"
               ? {
                   type: "turn.terminal",
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   providerThreadId: input.context.input.providerThread.id,
                   providerTurnId: input.context.providerTurnId,
                   runOrdinal: input.context.input.runOrdinal,
@@ -2668,7 +2679,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 }
               : {
                   type: "turn.terminal",
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   providerThreadId: input.context.input.providerThread.id,
                   providerTurnId: input.context.providerTurnId,
                   runOrdinal: input.context.input.runOrdinal,
@@ -2912,7 +2923,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 const path = host.resolveAttachmentPath(attachment);
                 if (path === null) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CursorAgentSdk.CURSOR_PROVIDER,
+                    driver: CURSOR_PROVIDER,
                     detail: `Invalid attachment id '${attachment.id}'.`,
                   });
                 }
@@ -2920,7 +2931,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Effect.mapError(
                     (cause) =>
                       new ProviderAdapter.ProviderAdapterProtocolError({
-                        driver: CursorAgentSdk.CURSOR_PROVIDER,
+                        driver: CURSOR_PROVIDER,
                         detail: `Failed to read attachment '${attachment.id}'.`,
                         reason: "attachment_unreadable",
                         payload: cause,
@@ -2936,7 +2947,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           );
           if (userText.length === 0 && images.length === 0) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               detail: "Grok Build turn requires non-empty text or attachments.",
             });
           }
@@ -2965,7 +2976,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const current = yield* Ref.get(activeTurn);
             if (current !== null) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 detail: `Grok Build provider turn ${current.providerTurnId} is still active.`,
                 reason: "previous_turn_active",
               });
@@ -3014,7 +3025,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     : undefined;
             if (turnInput.resume === true && resume === undefined) {
               return yield* new ProviderAdapter.ProviderResumeUnsupportedError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 providerThreadId: turnInput.providerThread.id,
               });
             }
@@ -3111,7 +3122,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               compacted,
             } = yield* sendWithout(skipped).pipe(
               Effect.catch((error) => {
-                const servers = CursorAgentSdk.blockedInlineMcpServers(error);
+                const servers = blockedInlineMcpServers(error);
                 if (servers.length === 0) return Effect.fail(error);
                 const blocked = new Set([...skipped, ...servers]);
                 return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
@@ -3158,7 +3169,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const startedAt = yield* DateTime.now;
             const completed = yield* Deferred.make<void, never>();
             const providerTurnId = idAllocator.derive.providerTurn({
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               nativeTurnId: sdkRun.runId,
             });
             context = {
@@ -3193,7 +3204,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             latestRunId = turnInput.runId;
             yield* emitProviderEvent({
               type: "provider_turn.updated",
-              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              driver: CURSOR_PROVIDER,
               providerTurn: providerTurnPayload({
                 context,
                 status: "running",
@@ -3259,7 +3270,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                                     cause: result.error,
                                     // makeProviderFailure never reads a cause's own text.
                                     message: result.error?.message,
-                                    class: CursorAgentSdk.isCursorUsageLimitError(result.error)
+                                    class: isCursorUsageLimitError(result.error)
                                       ? "usage_limit"
                                       : "provider_error",
                                   })
@@ -3284,10 +3295,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         : {
                             failure: makeProviderFailure({
                               cause,
-                              message: CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
-                                ? CursorAgentSdk.cursorSdkFailureMessage(cause)
+                              message: isCursorAgentSdkRunnerError(cause)
+                                ? cursorSdkFailureMessage(cause)
                                 : undefined,
-                              class: CursorAgentSdk.isCursorUsageLimitError(cause)
+                              class: isCursorUsageLimitError(cause)
                                 ? "usage_limit"
                                 : "transport_error",
                             }),
@@ -3311,7 +3322,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: CursorAgentSdk.CURSOR_PROVIDER,
+                    driver: CURSOR_PROVIDER,
                     threadId: turnInput.threadId,
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
@@ -3341,7 +3352,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
 
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: adapterOptions.instanceId,
-          driver: CursorAgentSdk.CURSOR_PROVIDER,
+          driver: CURSOR_PROVIDER,
           providerSessionId: input.providerSessionId,
           get providerSession() {
             const phase = startupPhase ?? (nextTurnLaunches() ? "launch" : undefined);
@@ -3386,7 +3397,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      driver: CURSOR_PROVIDER,
                       threadId: threadInput.threadId,
                       cause,
                     }),
@@ -3422,7 +3433,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterResumeThreadError({
-                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      driver: CURSOR_PROVIDER,
                       providerSessionId: input.providerSessionId,
                       providerThreadId: threadInput.providerThread.id,
                       cause,
@@ -3458,7 +3469,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
-                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      driver: CURSOR_PROVIDER,
                       providerThreadId: keptInput.providerThread.id,
                       cause,
                     }),
@@ -3481,7 +3492,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   detail: `Grok Build provider turn ${turnInput.providerTurnId} is not active.`,
                 });
               }
@@ -3497,7 +3508,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               });
               if (text.trim().length === 0) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   detail: "Grok Build steer requires non-empty text.",
                 });
               }
@@ -3510,12 +3521,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               }
               if (context.interrupted) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   detail: "Grok Build steer was interrupted before the run could take it.",
                 });
               }
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 providerThreadId: turnInput.providerThread.id,
                 providerTurnId: turnInput.providerTurnId,
               });
@@ -3526,7 +3537,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
-                        driver: CursorAgentSdk.CURSOR_PROVIDER,
+                        driver: CURSOR_PROVIDER,
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
                         cause,
@@ -3569,7 +3580,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               if (context === null && turnInput.requestRuntimeRestart === true) return;
               if (context?.providerTurnId !== turnInput.providerTurnId) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   detail: `Grok Build provider turn ${turnInput.providerTurnId} is not active.`,
                 });
               }
@@ -3593,7 +3604,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterInterruptError({
-                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      driver: CURSOR_PROVIDER,
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
                       cause,
@@ -3604,10 +3615,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           respondToRuntimeRequest: (requestInput) =>
             Effect.fail(
               new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 requestId: requestInput.requestId,
                 cause: new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   detail: "Cursor Agent SDK does not expose interactive approval requests.",
                 }),
               }),
@@ -3637,7 +3648,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       createdBy: message.type === "user" ? "user" : "agent",
                       creationSource: "provider",
                       id: idAllocator.derive.messageFromProviderItem({
-                        driver: CursorAgentSdk.CURSOR_PROVIDER,
+                        driver: CURSOR_PROVIDER,
                         nativeItemId: message.uuid,
                       }),
                       threadId,
@@ -3673,7 +3684,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
-                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      driver: CURSOR_PROVIDER,
                       providerThreadId: snapshotInput.providerThread.id,
                       cause,
                     }),
@@ -3685,7 +3696,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const current = yield* Ref.get(activeTurn);
               if (current !== null) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  driver: CURSOR_PROVIDER,
                   detail: `Cannot roll back Grok Build provider thread ${rollbackInput.providerThread.id} while turn ${current.providerTurnId} is active.`,
                 });
               }
@@ -3711,7 +3722,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 const keptRunId = target.providerTurn.nativeTurnRef?.nativeId;
                 if (keptRunId == null) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CursorAgentSdk.CURSOR_PROVIDER,
+                    driver: CURSOR_PROVIDER,
                     detail: `Provider turn ${target.providerTurn.id} has no Grok Build run id.`,
                   });
                 }
@@ -3725,7 +3736,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 });
                 if (agent.session.rewindAfterRun === undefined) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CursorAgentSdk.CURSOR_PROVIDER,
+                    driver: CURSOR_PROVIDER,
                     detail: "This Cursor SDK session cannot rewind its conversation.",
                   });
                 }
@@ -3757,7 +3768,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   ...rollbackInput.providerThread,
                   providerSessionId: input.providerSessionId,
                   nativeThreadRef: {
-                    driver: CursorAgentSdk.CURSOR_PROVIDER,
+                    driver: CURSOR_PROVIDER,
                     nativeId: opened.nativeThreadId,
                     strength: "strong" as const,
                   },
@@ -3778,7 +3789,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterRollbackThreadError({
-                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      driver: CURSOR_PROVIDER,
                       providerThreadId: rollbackInput.providerThread.id,
                       checkpointId: rollbackInput.target.checkpointId,
                       cause,
@@ -3789,7 +3800,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           forkThread: (forkInput) =>
             Effect.fail(
               new ProviderAdapter.ProviderAdapterForkThreadError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 providerThreadId: forkInput.sourceProviderThread.id,
                 cause: "Cursor Agent SDK does not expose native agent forks.",
               }),
@@ -3802,7 +3813,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           Effect.mapError(
             (cause) =>
               new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                driver: CURSOR_PROVIDER,
                 providerSessionId: input.providerSessionId,
                 cause,
               }),
@@ -3813,7 +3824,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
 });
 
 export type CursorAdapterV2DriverEnv =
-  | CursorAgentSdk.CursorAgentSdkRunner
+  | CursorAgentSdkRunner
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | Path.Path

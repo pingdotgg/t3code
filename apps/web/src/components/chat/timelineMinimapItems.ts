@@ -2,11 +2,9 @@ import {
   assistantCitationsToPlainText,
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinkHref";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/attachmentOnlyPrompt";
 import type { Nodes } from "hast";
 
 import { markdownTree } from "~/markdown/wordsHast";

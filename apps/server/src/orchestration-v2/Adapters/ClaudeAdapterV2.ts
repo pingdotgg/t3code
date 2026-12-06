@@ -4,11 +4,6 @@ import {
   resolveClaudeModeAvailability,
   type ClaudeBypassAvailability,
 } from "../../provider/ClaudeSettings.ts";
-export {
-  readClaudeLaunchArgSettings,
-  ClaudeSettingsLaunchArgError,
-  resolveClaudeModeAvailability,
-} from "../../provider/ClaudeSettings.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   CLAUDE_PROVIDER,

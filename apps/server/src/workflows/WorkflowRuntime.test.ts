@@ -28,6 +28,7 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_Wo
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
+import { WorkflowDefinitions } from "./WorkflowDefinitions.ts";
 import { type WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -113,7 +114,7 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        const definitions = yield* WorkflowDefinitions;
         const held = yield* workflows.start("hold", {}, { idempotencyKey: "h" });
         yield* workflows.waitFor(held.runId, (run) => run.status === "waiting");
 
@@ -379,7 +380,7 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
     }));
     yield* Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
-      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const definitions = yield* WorkflowDefinitions;
       const held = yield* workflows.start("hold", {}, { idempotencyKey: "h" });
       yield* workflows.waitFor(held.runId, (run) => run.status === "waiting");
       const problem = (wanted: boolean) =>
@@ -538,7 +539,7 @@ it.effect(
         Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
       yield* Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        const definitions = yield* WorkflowDefinitions;
         const helped = yield* ticking(
           Effect.gen(function* () {
             const run = yield* workflows.start("helper", {}, { idempotencyKey: "a" });
@@ -659,7 +660,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
         const workflows = Context.get(context, Workflows.Workflows);
-        const definitions = Context.get(context, WorkflowRuntime.WorkflowDefinitions);
+        const definitions = Context.get(context, WorkflowDefinitions);
         const start = workflows.start("hold", {}, { idempotencyKey: "h" });
 
         assert.equal((yield* Effect.flip(start)).message, Workflows.OFF);

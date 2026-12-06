@@ -9,7 +9,7 @@ import {
   projectComposerContextForProvider,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { formatThreadLink } from "@t3tools/shared/threadLinkHref";
 import {
   buildPendingUserInputAnswers,
   normalizeSelectedOptionValues,

@@ -8,7 +8,7 @@ import {
   parseThreadLinkHref,
   type ThreadLink,
   threadLinkCandidates,
-} from "@t3tools/shared/threadLinks";
+} from "@t3tools/shared/threadLinkHref";
 
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 

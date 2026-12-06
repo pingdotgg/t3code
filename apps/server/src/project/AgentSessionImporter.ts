@@ -94,7 +94,6 @@ const NATIVE_HISTORY_READ_TIMEOUT = "2 minutes";
  * its history can no longer be imported as run-less items.
  */
 import { isNativeHistoryPending } from "./AgentSessionImporterDefinition.ts";
-export { isNativeHistoryPending };
 
 function dateTime(value: string): DateTime.Utc {
   return DateTime.makeUnsafe(value);

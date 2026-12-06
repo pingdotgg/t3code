@@ -107,6 +107,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { ClaudeSettingsLaunchArgError } from "../../provider/ClaudeSettings.ts";
 import { CLAUDE_PROVIDER, ClaudeAgentSdkQueryRunnerError } from "./ClaudeAgentSdkQueryRunner.ts";
 import { ClaudeAgentSdkQueryRunner } from "./ClaudeAgentSdkQueryRunner.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1280,7 +1281,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
     // Without a closing brace this must not become a file path that echoes the secret.
     [
       `--settings '{"env":{"ANTHROPIC_API_KEY":"secret-settings-key"},'`,
-      () => new ClaudeAdapterV2.ClaudeSettingsLaunchArgError({}).message,
+      () => new ClaudeSettingsLaunchArgError({}).message,
     ],
   ] as const)("fails the turn before opening Claude for %s", ([launchArgs, expectedMessage]) =>
     Effect.gen(function* () {
