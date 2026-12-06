@@ -66,6 +66,7 @@ import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadLis
 import { warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
@@ -190,6 +191,22 @@ const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
+const SELECTION_WRAP_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+  gap: 12,
+};
+const SELECTION_CHECKBOX_WRAP_LAYOUT = {
+  height: TITLE_LINE_HEIGHT,
+  justifyContent: "center" as const,
+};
+const SELECTION_CHECKBOX_LAYOUT = {
+  width: 22,
+  height: 22,
+  borderWidth: 2,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 const FADE_OPACITY = 0.55;
@@ -285,6 +302,10 @@ export interface ThreadRowContext {
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
   readonly selected: boolean;
+  readonly selectionMode: boolean;
+  readonly multiSelected: boolean;
+  readonly onStartMultiSelect: (thread: EnvironmentThreadShell) => void;
+  readonly onToggleMultiSelect: (thread: EnvironmentThreadShell) => void;
   /** The list is the sidebar of an expanded split view, on the drawer surface. */
   readonly sidebarPane: boolean;
 }
@@ -317,7 +338,7 @@ export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string>
   "mac-studio": "macstudio",
 };
 
-const TRIAGE_ACTION_IDS = new Set(["settle", "snooze", "unsettle", "unsnooze"]);
+const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const defaultSnoozePresets: ReadonlyArray<SnoozePresetSetting> = [];
 const snoozePresetsBySettings = new WeakMap<
@@ -1084,6 +1105,9 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const handleAction = (id: string): void | Promise<boolean> => {
     switch (id) {
+      case "select":
+        context.onStartMultiSelect(thread);
+        return;
       case "new-thread-on-branch":
         beginNewChat();
         updateNewChat({
@@ -1269,6 +1293,21 @@ function ThreadListRowView(props: ThreadRowData) {
     ];
   };
 
+  const selectionMode = context.selectionMode;
+  const multiSelected = selectionMode && context.multiSelected;
+  const selectionCheckbox = selectionMode ? (
+    <View
+      layout={SELECTION_CHECKBOX_LAYOUT}
+      style={{
+        cornerRadius: 11,
+        background: multiSelected ? theme.primary : undefined,
+        borderColor: multiSelected ? theme.primary : theme.muted,
+      }}
+    >
+      {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
+    </View>
+  ) : null;
+
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
@@ -1303,6 +1342,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const live: ThreadCardLive = {
     hostPressure,
     onOpenPullRequest: (pr) => {
+      if (selectionMode) return;
       if (pr.opensList) {
         navigation.push("ThreadPullRequests", {
           environmentId: thread.environmentId,
@@ -1319,13 +1359,16 @@ function ThreadListRowView(props: ThreadRowData) {
         });
       }
     },
-    onOpenIssues: openIssues,
-    onAcknowledgeWoke: () => Actions.acknowledgeWoke(thread, item.item.wokeAt ?? ""),
+    onOpenIssues: selectionMode ? undefined : openIssues,
+    onAcknowledgeWoke: () => {
+      if (!selectionMode) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
+    },
   };
   const sidebarPane = context.sidebarPane;
+  const rowSelected = context.selected || multiSelected;
   const tone = !sidebarPane
     ? rowStyles.screenTone
-    : context.selected
+    : rowSelected
       ? rowStyles.sidebarSelectedTone
       : rowStyles.sidebarTone;
   const inFolder = variant === "folder";
@@ -1339,7 +1382,7 @@ function ThreadListRowView(props: ThreadRowData) {
     !context.rowLayout.hidden.some((token) => token.id === "issues");
   const body =
     variant === "card" ? (
-      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
+      <>
         {(usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
             thread,
@@ -1354,7 +1397,7 @@ function ThreadListRowView(props: ThreadRowData) {
           theme,
           m,
         )}
-      </View>
+      </>
     ) : (
       <View
         layout={
@@ -1367,6 +1410,7 @@ function ThreadListRowView(props: ThreadRowData) {
               : SLIM_CONTAINER_LAYOUT
         }
       >
+        {selectionCheckbox}
         {inFolder || project === null ? null : (
           <ProjectFavicon
             environmentId={thread.environmentId}
@@ -1447,23 +1491,57 @@ function ThreadListRowView(props: ThreadRowData) {
       </View>
     );
 
-  const row = (
-    <Pressable
-      onPress={openThread}
-      style={
-        sidebarPane
-          ? context.selected
-            ? rowStyles.sidebarSelectedBg
-            : rowStyles.sidebarBg
-          : context.selected
-            ? rowStyles.selectedBg
-            : rowStyles.screenBg
-      }
-    >
-      {body}
+  const bodyWithSelection =
+    selectionMode && variant === "card" ? (
+      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
+        <View layout={SELECTION_WRAP_LAYOUT}>
+          <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
+          <View layout={FLEX_ONE_LAYOUT}>{body}</View>
+        </View>
+      </View>
+    ) : variant === "card" ? (
+      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
+        {body}
+      </View>
+    ) : (
+      body
+    );
+
+  const background = sidebarPane
+    ? rowSelected
+      ? rowStyles.sidebarSelectedBg
+      : rowStyles.sidebarBg
+    : rowSelected
+      ? rowStyles.selectedBg
+      : rowStyles.screenBg;
+  const rowContent = (
+    <>
+      {bodyWithSelection}
       {variant === "card" && item.showTrailingDivider && !sidebarPane ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
+    </>
+  );
+  if (selectionMode) {
+    return (
+      <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
+        <View isUserInteractionEnabled={false}>{rowContent}</View>
+        <MenuOverlay
+          items={[]}
+          onSelect={() => {}}
+          onPress={() => context.onToggleMultiSelect(thread)}
+          accessibilityTitle={
+            multiSelected
+              ? m(msg`${{ title: thread.title }} (selected)`)
+              : m(msg`${{ title: thread.title }} (not selected)`)
+          }
+        />
+      </View>
+    );
+  }
+  const row = (
+    <Pressable onPress={openThread} style={background}>
+      {rowContent}
     </Pressable>
   );
 
@@ -1554,6 +1632,11 @@ function threadRowMenu(input: {
     image: "archivebox",
   };
   const direct: RowMenuAction[] = [
+    {
+      id: "select",
+      title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
+      image: "checkmark.circle",
+    },
     ...(thread.branch
       ? [
           {

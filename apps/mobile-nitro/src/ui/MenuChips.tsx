@@ -116,13 +116,15 @@ function MenuChip(props: { readonly group: FilterGroup }) {
   );
 }
 
-/** A chip that opens a screen of its own (a searchable picker) instead of a menu. */
+/** A chip that opens a screen of its own (a searchable picker) or toggles an action. */
 export interface ChipButton {
   readonly id: string;
   readonly label: string;
   readonly onPress: () => void;
   /** Filled like an active FilterMenuChip. */
   readonly active?: boolean;
+  /** Optional leading SF Symbol; replaces the trailing chevron. */
+  readonly icon?: string;
   /** Pressing removes what the chip shows, so it carries a cross where a picker has a chevron. */
   readonly dismisses?: boolean;
 }
@@ -130,8 +132,16 @@ export interface ChipButton {
 export function ButtonChip(props: { readonly chip: ChipButton }) {
   const theme = useTheme();
   const active = props.chip.active === true;
+  const hasLeadingIcon = props.chip.icon !== undefined;
   return (
     <Pressable onPress={props.chip.onPress} layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
+      {props.chip.icon ? (
+        <Icon
+          name={props.chip.icon}
+          size={14}
+          color={active ? theme.primaryForeground : theme.iconMuted}
+        />
+      ) : null}
       <Text
         fontSize={13}
         fontWeight="medium"
@@ -140,11 +150,13 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
       >
         {props.chip.label}
       </Text>
-      <Icon
-        name={props.chip.dismisses === true ? "xmark" : "chevron.down"}
-        size={11}
-        color={active ? theme.primaryForeground : theme.iconMuted}
-      />
+      {hasLeadingIcon && !props.chip.dismisses ? null : (
+        <Icon
+          name={props.chip.dismisses === true ? "xmark" : "chevron.down"}
+          size={11}
+          color={active ? theme.primaryForeground : theme.iconMuted}
+        />
+      )}
     </Pressable>
   );
 }
