@@ -13522,5 +13522,9 @@
   "9b2749e7dbd6ccaa": "Go ahead now",
   "b097a4bbb59034a4": "I resolved it; check again",
   "5ffc39d3d3547713": "I resolved it; merge again",
-  "01a2384d5c2a1189": "Stop merging by itself"
+  "01a2384d5c2a1189": "Stop merging by itself",
+  "41146b9712704bd3": "Decision needed",
+  "98e7d1b5764adf4b": "Goal completed",
+  "e55c503ce7d6bd57": "Goal failed",
+  "d42038a10c0263cb": "Open board"
 }

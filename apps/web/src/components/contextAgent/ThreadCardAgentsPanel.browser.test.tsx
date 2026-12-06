@@ -61,6 +61,7 @@ vi.mock(import("../../state/contextAgentBoard"), () => ({
       return target;
     }) as never,
     card: ((target: unknown) => target) as never,
+    attention: ((target: unknown) => target) as never,
     command: {} as never,
   },
 }));
