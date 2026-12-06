@@ -130,6 +130,19 @@ export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundErro
   }
 }
 
+export class ProjectAmbiguousError extends Schema.TaggedError<ProjectAmbiguousError>()(
+  "ProjectAmbiguousError",
+  {
+    operation: Schema.Literal("resolveProjectTarget"),
+    identifier: Schema.String,
+    workspaceRoots: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `'${this.identifier}' matches several projects (${this.workspaceRoots.join(", ")}). Use a project id or one of those paths.`;
+  }
+}
+
 export class ProjectAlreadyExistsError extends Schema.TaggedError<ProjectAlreadyExistsError>()(
   "ProjectAlreadyExistsError",
   {
@@ -181,6 +194,7 @@ export const ProjectCommandError = Schema.Union([
   ProjectTitleEmptyError,
   ProjectIdentifierEmptyError,
   ProjectNotFoundError,
+  ProjectAmbiguousError,
   ProjectAlreadyExistsError,
   ProjectTooManyTrackedFoldersError,
   ProjectTrackedFolderEmptyError,
@@ -320,7 +334,27 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
 
   const exactWorkspaceMatch = findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot);
 
-  const resolved = exactWorkspaceMatch;
+  // Stored roots keep the path the project was added with, which may pass through a
+  // symlink (macOS /tmp), while a shell inside it reports the real folder for `.`.
+  const fileSystem = yield* FileSystem.FileSystem;
+  const realPath = (value: string) =>
+    fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
+  const resolved =
+    exactWorkspaceMatch ??
+    (yield* Effect.gen(function* () {
+      const target = yield* realPath(normalizedWorkspaceRoot);
+      const matches = yield* Effect.filter(activeProjects, (project) =>
+        realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
+      );
+      if (matches.length > 1) {
+        return yield* new ProjectAmbiguousError({
+          operation: "resolveProjectTarget",
+          identifier: trimmedIdentifier,
+          workspaceRoots: matches.map((project) => project.workspaceRoot),
+        });
+      }
+      return matches[0];
+    }));
   if (!resolved) {
     return yield* new ProjectNotFoundError({
       operation: "resolveProjectTarget",
