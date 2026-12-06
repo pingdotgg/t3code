@@ -347,11 +347,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // time, so neither can overwrite what the other wrote in between.
   const snapshotWriteLock = yield* Semaphore.make(1);
   const isCurrentSession = Effect.fnUntraced(function* (session: RpcSession) {
-    if (Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session) return true;
-    return (
+    // Promotion writes `session` before clearing `openingSession`, so reading `openingSession`
+    // first ensures promotion between the two reads cannot make both miss the socket.
+    if (
       supervisor.openingSession !== undefined &&
       Option.getOrNull(yield* SubscriptionRef.get(supervisor.openingSession)) === session
-    );
+    ) {
+      return true;
+    }
+    return Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session;
   });
 
   const stateScope = yield* Effect.scope;
@@ -452,6 +456,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             active.attemptId !== attemptId ||
             Option.getOrNull(readySession) !== session
           ) {
+            if (syncWatchdog?.token === token) syncWatchdog = undefined;
             return false;
           }
           yield* replaceActiveSubscription(null);

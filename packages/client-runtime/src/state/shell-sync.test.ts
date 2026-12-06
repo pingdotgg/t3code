@@ -2136,10 +2136,20 @@ describe("environment shell cold start", () => {
         const wrongConfig = yield* Deferred.make<never>();
         const wrong = yield* makeOpeningShell({
           initialConfig: Deferred.await(wrongConfig) as never,
+          firstStream: (buffered) => bufferedSyncStream(10_900, buffered),
         });
         const wrongSub = yield* Queue.take(wrong.subs);
         expect(wrongSub.input).toMatchObject({ afterSequence: 10_000 });
-        yield* Queue.offer(wrongSub.events, { kind: "synchronized", throughSequence: 10_900 });
+        yield* Deferred.await(wrong.buffered);
+        const wrongStates = yield* SubscriptionRef.changes(wrong.shell).pipe(
+          Stream.map((state) => ({
+            status: state.status,
+            sequence: Option.getOrUndefined(state.snapshot)?.snapshotSequence,
+          })),
+          Stream.takeUntil((entry) => entry.status === "live" && entry.sequence === 10_300),
+          Stream.runCollect,
+          Effect.forkScoped({ startImmediately: true }),
+        );
         yield* Deferred.succeed(wrongConfig, {
           ...FAMILY_CONFIG,
           environment: {
@@ -2147,10 +2157,20 @@ describe("environment shell cold start", () => {
             environmentId: EnvironmentId.make("environment-other"),
           },
         } as never);
-        yield* TestClock.adjust("500 millis");
+        const validReplacementSession: RpcSession.RpcSession = {
+          ...session(wrong.client),
+          initialConfig: Effect.succeed(matchedFamilyConfig as never),
+        };
+        yield* SubscriptionRef.set(wrong.readyRef, Option.some(validReplacementSession));
+        yield* SubscriptionRef.set(wrong.openingRef, Option.none());
+        const validSub = yield* Queue.take(wrong.subs);
+        expect(validSub.input).toMatchObject({ afterSequence: 10_000 });
+        yield* Queue.offer(validSub.events, { kind: "synchronized", throughSequence: 10_300 });
+        const recordedWrongStates = Array.from(yield* Fiber.join(wrongStates));
+        expect(recordedWrongStates.some((entry) => entry.sequence === 10_900)).toBe(false);
         expect(
           Option.getOrThrow((yield* SubscriptionRef.get(wrong.shell)).snapshot).snapshotSequence,
-        ).toBe(10_000);
+        ).toBe(10_300);
       }),
   );
 });
