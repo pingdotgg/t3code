@@ -16,6 +16,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import type {
   ChatAttachment as ContractChatAttachment,
   EnvironmentId,
+  KeybindingShortcut,
   MessageId,
   RunId,
   ThreadId,
@@ -44,7 +45,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
+import { trimMessageText } from "@t3tools/shared/model";
+import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
+import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
 import { m } from "../../i18n/messages";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -88,7 +92,7 @@ export function QueuedRunsControl({
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
-  readonly steerShortcutLabel?: string | null;
+  readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -107,6 +111,10 @@ export function QueuedRunsControl({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const steerShortcutLabel = props.steerShortcut ? formatShortcutLabel(props.steerShortcut) : null;
+  const steerShortcutKeyParts = props.steerShortcut
+    ? formatShortcutKeyParts(props.steerShortcut)
+    : null;
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
@@ -234,12 +242,9 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next) return false;
-      if (!canSendRun(next.run.freshContext === true, false, next.promotionAction)) {
-        // Keep the chord while Stop settles, or the composer takes it as a line break.
-        return next.stopBlocksPromotion;
-      }
-      // Keep the chord while Stop settles or the message is being edited, or the composer takes it as a line break.
+      if (!next) return optimisticQueued.length > 0;
+      // Keep the chord whenever a queued head exists, even if blocked or being edited,
+      // so it cannot fall through to submit the composer draft or insert a line break.
       if (
         next.run.id === props.editingRunId ||
         !canSendRun(next.run.freshContext === true, next.stopBlocksPromotion, next.promotionAction)
@@ -314,9 +319,11 @@ export function QueuedRunsControl({
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
-            : composerFileLinksToPlainText(
-                replaceComposerContextReferences(item.text, (reference) => reference.label),
-              ).trim();
+            : trimMessageText(
+                composerFileLinksToPlainText(
+                  replaceComposerContextReferences(item.text, (reference) => reference.label),
+                ),
+              );
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           return (
             <li
@@ -343,16 +350,16 @@ export function QueuedRunsControl({
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
                       label={
-                        item.serverIndex === 0 && props.steerShortcutLabel
+                        item.serverIndex === 0 && steerShortcutLabel
                           ? workflow?.canSendNow
-                            ? gt`Start a turn with this message (${{ shortcut: props.steerShortcutLabel }})`
+                            ? gt`Start a turn with this message (${{ shortcut: steerShortcutLabel }})`
                             : workflow?.promoteSkipsCompaction
-                              ? gt`Skip compaction and send this message (${{ shortcut: props.steerShortcutLabel }})`
+                              ? gt`Skip compaction and send this message (${{ shortcut: steerShortcutLabel }})`
                               : item.promotionAction === "move_first"
-                                ? gt`Move this command to the front of the queue (${{ shortcut: props.steerShortcutLabel }})`
+                                ? gt`Move this command to the front of the queue (${{ shortcut: steerShortcutLabel }})`
                                 : item.promotionAction === "interrupt_and_run"
-                                  ? gt`Stop the current turn and send this command (${{ shortcut: props.steerShortcutLabel }})`
-                                  : gt`Send into the current turn (${{ shortcut: props.steerShortcutLabel }})`
+                                  ? gt`Stop the current turn and send this command (${{ shortcut: steerShortcutLabel }})`
+                                  : gt`Send into the current turn (${{ shortcut: steerShortcutLabel }})`
                           : workflow?.canSendNow
                             ? gt`Start a turn with this message`
                             : workflow?.promoteSkipsCompaction
@@ -376,6 +383,19 @@ export function QueuedRunsControl({
                       >
                         <ArrowUpIcon />
                         <T>Send now</T>
+                        {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                          <span aria-hidden className="inline-flex pointer-coarse:hidden">
+                            <KbdGroup>
+                              {steerShortcutKeyParts.map((part, index) => (
+                                <Kbd
+                                  key={index === steerShortcutKeyParts.length - 1 ? "key" : part}
+                                >
+                                  {part === "Enter" ? "\u21b5" : part}
+                                </Kbd>
+                              ))}
+                            </KbdGroup>
+                          </span>
+                        ) : null}
                       </Button>
                     </SharedTooltipTrigger>
                   </>

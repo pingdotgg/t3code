@@ -78,6 +78,7 @@ import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
 import { act, render as renderUi } from "../../../test/render";
+import { formatShortcutLabel } from "../../keybindings";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
@@ -203,19 +204,27 @@ it("keeps the send shortcut without sending while editing the first queued messa
 
 it("describes whether Send now stops the current turn or moves a command first", async () => {
   setup();
+  const steerShortcut = {
+    key: "enter",
+    metaKey: false,
+    ctrlKey: true,
+    shiftKey: false,
+    altKey: false,
+    modKey: false,
+  } as const;
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
     queuedRuns: [
       {
-        run: { id: "run:cmd-stop", userMessageId: "message:cmd-stop" },
+        run: { id: RunId.make("run:cmd-stop"), userMessageId: "message:cmd-stop" },
         text: "/ce-plan fix it",
         attachments: [],
         stopBlocksPromotion: false,
         promotionAction: "interrupt_and_run",
       },
       {
-        run: { id: "run:cmd-move", userMessageId: "message:cmd-move" },
+        run: { id: RunId.make("run:cmd-move"), userMessageId: "message:cmd-move" },
         text: "/context",
         attachments: [],
         stopBlocksPromotion: false,
@@ -225,7 +234,7 @@ it("describes whether Send now stops the current turn or moves a command first",
   };
   await using screen = await renderUi(
     <SharedTooltipProvider>
-      <QueuedRunsControl {...baseProps} steerShortcutLabel="⌘↩" />
+      <QueuedRunsControl {...baseProps} steerShortcut={steerShortcut} />
     </SharedTooltipProvider>,
   );
   const sendButtons = screen.getByRole("button", { name: "Send now", exact: true }).all();
@@ -233,7 +242,12 @@ it("describes whether Send now stops the current turn or moves a command first",
 
   await userEvent.hover(sendButtons[0]!);
   await expect
-    .element(page.getByText("Stop the current turn and send this command (⌘↩)", { exact: true }))
+    .element(
+      page.getByText(
+        `Stop the current turn and send this command (${formatShortcutLabel(steerShortcut)})`,
+        { exact: true },
+      ),
+    )
     .toBeVisible();
 
   await userEvent.hover(sendButtons[1]!);
@@ -252,7 +266,7 @@ it("hides Send now and swallows the shortcut when a queued command row is blocke
     canPromoteToSteer: true,
     queuedRuns: [
       {
-        run: { id: "run:cmd-blocked", userMessageId: "message:cmd-blocked" },
+        run: { id: RunId.make("run:cmd-blocked"), userMessageId: "message:cmd-blocked" },
         text: "/review",
         attachments: [],
         stopBlocksPromotion: true,
@@ -275,14 +289,14 @@ it("offers Send now for queued commands even when canPromoteToSteer is false on 
     canPromoteToSteer: false,
     queuedRuns: [
       {
-        run: { id: "run:cmd", userMessageId: "message:cmd" },
+        run: { id: RunId.make("run:cmd"), userMessageId: "message:cmd" },
         text: "/ce-plan fix it",
         attachments: [],
         stopBlocksPromotion: false,
         promotionAction: "interrupt_and_run",
       },
       {
-        run: { id: "run:plain", userMessageId: "message:plain" },
+        run: { id: RunId.make("run:plain"), userMessageId: "message:plain" },
         text: "Ordinary follow up",
         attachments: [],
         stopBlocksPromotion: false,
@@ -296,4 +310,26 @@ it("offers Send now for queued commands even when canPromoteToSteer is false on 
   expect(sendButtons).toHaveLength(1);
   await sendButtons[0]!.click();
   expect(state.commandCalls).toBe(1);
+});
+
+it("shows a queued code fragment with its first line's indentation", async () => {
+  setup();
+  const fragment = "  retries: 3\n  timeout: 30";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:indented"), userMessageId: "message:indented" },
+        text: fragment,
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  const bubble = page.getByText("retries: 3", { exact: false });
+  await expect.element(bubble).toBeVisible();
+  expect(bubble.element().textContent).toBe(fragment);
 });
