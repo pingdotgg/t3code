@@ -22710,5 +22710,17 @@
   "3f48a92617b7e6ce": "Fästa",
   "f505b62311ba6476": "Andra miljöer",
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
-  "b71568956ab7ff02": ["Fäst ", ["label"]]
+  "b71568956ab7ff02": ["Fäst ", ["label"]],
+  "34bb5bc6948a02bf": [
+    "Kunde inte läsa in aktivitet för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ]
+  ]
 }

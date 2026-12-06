@@ -60,6 +60,8 @@ import {
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
   type ServerProvider,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -223,11 +225,94 @@ import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import {
   layerWsRpc,
+  sameProvidersIgnoringCheckedAt,
   subscribeOrchestrationV2Shell,
   subscribeOrchestrationV2Thread,
   WS_RPC_SERVER_OPTIONS,
 } from "./ws.ts";
 
+it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches real and legacy snapshot changes", () => {
+  const base: ServerProvider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-10-25T00:00:00.000Z",
+    models: [{ slug: "gpt", name: "GPT", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+    },
+    versionAdvisory: {
+      status: "current",
+      currentVersion: "1.0.0",
+      latestVersion: "1.0.0",
+      updateCommand: null,
+      canUpdate: false,
+      checkedAt: null,
+      message: null,
+    },
+    workspaceSnapshots: [
+      { cwd: "/repo", checkedAt: "2026-10-25T00:00:00.000Z", slashCommands: [], skills: [] },
+    ],
+  };
+
+  assert.isTrue(
+    sameProvidersIgnoringCheckedAt(
+      [base],
+      [
+        {
+          ...base,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          usageLimits: { ...base.usageLimits!, checkedAt: "2026-10-25T00:05:00.000Z" },
+          versionAdvisory: {
+            ...base.versionAdvisory!,
+            checkedAt: "2026-10-25T00:05:00.000Z",
+          },
+        },
+      ],
+    ),
+  );
+  assert.isFalse(sameProvidersIgnoringCheckedAt([base], [{ ...base, status: "warning" }]));
+  assert.isFalse(
+    sameProvidersIgnoringCheckedAt(
+      [base],
+      [
+        {
+          ...base,
+          usageLimits: {
+            ...base.usageLimits!,
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 30 }],
+          },
+        },
+      ],
+    ),
+  );
+  assert.isFalse(
+    sameProvidersIgnoringCheckedAt(
+      [base],
+      [{ ...base, versionAdvisory: { ...base.versionAdvisory!, latestVersion: "1.1.0" } }],
+    ),
+  );
+  assert.isFalse(
+    sameProvidersIgnoringCheckedAt(
+      [base],
+      [
+        {
+          ...base,
+          workspaceSnapshots: [
+            { cwd: "/repo", checkedAt: "2026-10-25T00:05:00.000Z", slashCommands: [], skills: [] },
+          ],
+        },
+      ],
+    ),
+  );
+});
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -1726,6 +1811,8 @@ it.effect.each([
   "expired-targets",
   "direct-pending",
   "direct-cached",
+  "direct-settled",
+  "direct-reversed-completion",
   "direct-failed",
   "direct-interrupted",
 ] as const)(
@@ -1751,13 +1838,19 @@ it.effect.each([
       const omitKeybindings = discovery === "omit-keybindings";
       const direct = discovery.startsWith("direct-");
       const bound = [{ kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" }];
-      const endpoints = [
+      const fresherBound = [
         ...bound,
-        { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
+        { kind: "lan" as const, httpBaseUrl: "http://192.168.1.20:3773/" },
       ];
+      const tailnet = { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" };
+      const endpoints = [...bound, tailnet];
+      const mergedEndpoints = [...fresherBound, tailnet];
       const directStarted = yield* Deferred.make<void>();
       const finishDirect = yield* Deferred.make<void>();
       const directStopped = yield* Deferred.make<void>();
+      const availableStarted = yield* Deferred.make<void>();
+      const finishAvailable = yield* Deferred.make<void>();
+      let resolveAvailableCalls = 0;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
@@ -1797,17 +1890,37 @@ it.effect.each([
             ).pipe(Effect.as(targets)),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
-          resolveAvailable: () => Effect.succeed(discovery === "direct-cached" ? endpoints : bound),
+          resolveAvailable: () =>
+            Effect.suspend(() => {
+              resolveAvailableCalls += 1;
+              return discovery === "direct-reversed-completion"
+                ? Deferred.succeed(availableStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(finishAvailable)),
+                    Effect.as(bound),
+                  )
+                : Effect.succeed(discovery === "direct-cached" ? endpoints : bound);
+            }),
           resolve: () =>
             direct
               ? Deferred.succeed(directStarted, undefined).pipe(
                   Effect.andThen(
-                    discovery === "direct-cached" ? Effect.void : Deferred.await(finishDirect),
+                    discovery === "direct-cached" || discovery === "direct-settled"
+                      ? Effect.void
+                      : discovery === "direct-reversed-completion"
+                        ? Deferred.await(availableStarted)
+                        : Deferred.await(finishDirect),
                   ),
                   Effect.andThen(
                     discovery === "direct-failed"
                       ? Effect.die("probe failed")
-                      : Effect.succeed(endpoints),
+                      : Effect.succeed(
+                          discovery === "direct-reversed-completion" ? mergedEndpoints : endpoints,
+                        ),
+                  ),
+                  Effect.tap(() =>
+                    discovery === "direct-reversed-completion"
+                      ? Deferred.succeed(finishAvailable, undefined)
+                      : Effect.void,
                   ),
                   Effect.onExit(() => Deferred.succeed(directStopped, undefined)),
                 )
@@ -1898,8 +2011,15 @@ it.effect.each([
       );
       assert.deepEqual(
         snapshot.config.directEndpoints,
-        discovery === "direct-cached" ? endpoints : bound,
+        discovery === "direct-reversed-completion"
+          ? mergedEndpoints
+          : discovery === "direct-cached" || discovery === "direct-settled"
+            ? endpoints
+            : bound,
       );
+      if (discovery === "direct-settled") {
+        assert.equal(resolveAvailableCalls, 0);
+      }
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
       assert.deepEqual(snapshot.config.keybindings, omitKeybindings ? [] : initialKeybindings);
       const duringDiscovery = yield* settings.updateSettings({ defaultAutoPull: true });
@@ -1992,6 +2112,155 @@ it.effect.each([
       yield* acknowledge;
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
       if (direct) yield* Deferred.await(directStopped);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "subscribeServerConfig with discoveryDeltas emits compact discoveryUpdated events instead of full snapshots",
+  () =>
+    Effect.gen(function* () {
+      const finishEditors = yield* Deferred.make<void>();
+      const finishRemote = yield* Deferred.make<void>();
+      const finishDirect = yield* Deferred.make<void>();
+      const targets = [{ kind: "mdns" as const, host: "test.local" }];
+      const bound = [{ kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" }];
+      const endpoints = [
+        ...bound,
+        { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
+      ];
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const configRpcServices = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () =>
+            Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
+          resolveSettledAvailableEditors: () =>
+            Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
+          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Deferred.await(finishRemote).pipe(Effect.as(targets)),
+          resolveSettledTargets: () => Deferred.await(finishRemote).pipe(Effect.as(targets)),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () => Effect.succeed(bound),
+          resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("config-delta-test"),
+            label: "Config delta test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "config-delta-test-session",
+            }),
+        }),
+      );
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("config-delta-test"),
+              subject: "config-delta-test",
+              method: "browser-session-cookie",
+              scopes: [],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+      const requestId = RpcMessage.RequestId("config-delta");
+      const acknowledge = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { discoveryDeltas: true },
+        headers: Headers.empty,
+      });
+
+      const snapshot = yield* Queue.take(responses);
+      assert.equal(snapshot.type, "snapshot");
+      const snapshotBytes = JSON.stringify(snapshot).length;
+      yield* acknowledge;
+
+      yield* Deferred.succeed(finishRemote, undefined);
+      const remoteEvent = yield* Queue.take(responses);
+      assert.deepEqual(remoteEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { remoteOpenTargets: targets },
+      });
+      yield* acknowledge;
+
+      yield* Deferred.succeed(finishDirect, undefined);
+      const directEvent = yield* Queue.take(responses);
+      assert.deepEqual(directEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { directEndpoints: endpoints },
+      });
+      yield* acknowledge;
+
+      yield* Deferred.succeed(finishEditors, undefined);
+      const editorsEvent = yield* Queue.take(responses);
+      assert.deepEqual(editorsEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: {
+          availableEditors: ["file-manager"],
+          shellRevealInFileManager: true,
+          shellRevealInFileManagerKind: "file-explorer",
+        },
+      });
+      yield* acknowledge;
+
+      const deltaBytes = JSON.stringify([remoteEvent, directEvent, editorsEvent]).length;
+      assert.isBelow(deltaBytes, snapshotBytes * 0.25);
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -2556,6 +2825,329 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
 );
 
 it.effect(
+  "subscribeServerConfig with checkStampDeltas emits compact checkStampsUpdated deltas without resending catalogs",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const hubId = UsageLimitSourceId.make("hub");
+      const initialProvider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        models: Array.from({ length: 40 }, (_, index) => ({
+          slug: `model-${index}`,
+          name: `Model ${index}`,
+          isCustom: false,
+          capabilities: null,
+        })),
+        slashCommands: Array.from({ length: 80 }, (_, index) => ({
+          name: `command-${index}`,
+          description: "d".repeat(200),
+        })),
+        skills: Array.from({ length: 60 }, (_, index) => ({
+          name: `skill-${index}`,
+          description: "s".repeat(200),
+          path: `/home/user/.claude/skills/skill-${index}/SKILL.md`,
+          enabled: true,
+        })),
+        usageLimits: {
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 10 }],
+        },
+        versionAdvisory: {
+          status: "current",
+          currentVersion: "1.0.0",
+          latestVersion: "1.0.0",
+          updateCommand: null,
+          canUpdate: false,
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          message: null,
+        },
+      };
+      const initialSource: UsageLimitSourceSnapshot = {
+        id: hubId,
+        kind: "cliproxy",
+        label: "Team Hub",
+        origin: "http://hub.test:8317",
+        endpoint: "http://hub.test:8317",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [
+          {
+            id: "acc-1",
+            driver: ProviderDriverKind.make("codex"),
+            email: "first@example.com",
+            plan: "Pro",
+            models: Array.from({ length: 50 }, (_, index) => `gpt-model-${index}`),
+            usageLimits: {
+              checkedAt: "2026-10-25T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+            },
+          },
+          {
+            id: "acc-2",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            email: "second@example.com",
+            plan: "Max",
+            models: Array.from({ length: 50 }, (_, index) => `claude-model-${index}`),
+            usageLimits: {
+              checkedAt: "2026-10-25T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 50 }],
+            },
+          },
+        ],
+      };
+
+      const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const providerPulled = yield* Queue.unbounded<void>();
+      const sourceChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const configRpcServices = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveSettledAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([initialProvider]),
+          streamChanges: Stream.fromQueue(providerChanges).pipe(
+            Stream.tap(() => Queue.offer(providerPulled, undefined)),
+          ),
+        }),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          listInstances: Effect.succeed([
+            {
+              instanceId,
+              snapshotForCwd: () => Effect.undefined,
+            } as unknown as ProviderInstance,
+          ]),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.succeed([initialSource]),
+          get streamChanges() {
+            return Stream.unwrap(
+              Effect.map(PubSub.subscribe(sourceChanges), (subscription) =>
+                Stream.concat(Stream.make([initialSource]), Stream.fromSubscription(subscription)),
+              ),
+            );
+          },
+        }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+          resolveSettledTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () => Effect.succeed([]),
+          resolve: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("check-stamp-delta-test"),
+            label: "Check stamp delta test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "check-stamp-delta-test-session",
+            }),
+        }),
+      );
+
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("check-stamp-delta-test"),
+              subject: "check-stamp-delta-test",
+              method: "browser-session-cookie",
+              scopes: [],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+
+      const requestId = RpcMessage.RequestId("check-stamps");
+      const ack = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          workspaceSnapshotsOnDemand: true,
+          providerCatalogsOnDemand: true,
+          providerCatalogDigests: true,
+          providerStatusDeltas: true,
+          usageLimitSources: true,
+          discoveryDeltas: true,
+          checkStampDeltas: true,
+        },
+        headers: Headers.empty,
+      });
+
+      const snapshot = yield* Queue.take(responses);
+      assert.equal(snapshot.type, "snapshot");
+      yield* ack;
+      const initialSourcesEvent = yield* Queue.take(responses);
+      assert.equal(initialSourcesEvent.type, "usageLimitSourcesUpdated");
+      const fullSourceEventBytes = JSON.stringify(initialSourcesEvent).length;
+      yield* ack;
+
+      // 1. Provider health tick with only checkedAt changes sends a tiny checkStampsUpdated delta.
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          usageLimits: {
+            ...initialProvider.usageLimits!,
+            checkedAt: "2026-10-25T00:05:00.000Z",
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      yield* TestClock.adjust("1 second");
+      const providerStampEvent = yield* Queue.take(responses);
+      assert.deepEqual(providerStampEvent, {
+        version: 1,
+        type: "checkStampsUpdated",
+        payload: {
+          providers: [
+            {
+              instanceId,
+              checkedAt: "2026-10-25T00:05:00.000Z",
+              usageLimitsCheckedAt: "2026-10-25T00:05:00.000Z",
+            },
+          ],
+        },
+      });
+      assert.isBelow(JSON.stringify(providerStampEvent).length, 256);
+      yield* ack;
+
+      // 2. Hub poll where acc-1 succeeded and acc-2 kept its last good reading sends only acc-1's stamp.
+      yield* PubSub.publish(sourceChanges, [
+        {
+          ...initialSource,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          accounts: [
+            {
+              ...initialSource.accounts[0]!,
+              usageLimits: {
+                ...initialSource.accounts[0]!.usageLimits,
+                checkedAt: "2026-10-25T00:05:00.000Z",
+              },
+            },
+            initialSource.accounts[1]!,
+          ],
+        },
+      ]);
+      const sourceStampEvent = yield* Queue.take(responses);
+      assert.deepEqual(sourceStampEvent, {
+        version: 1,
+        type: "checkStampsUpdated",
+        payload: {
+          usageLimitSources: [
+            {
+              id: hubId,
+              checkedAt: "2026-10-25T00:05:00.000Z",
+              accounts: [{ index: 0, id: "acc-1", checkedAt: "2026-10-25T00:05:00.000Z" }],
+            },
+          ],
+        },
+      });
+      assert.isBelow(JSON.stringify(sourceStampEvent).length, fullSourceEventBytes * 0.2);
+      yield* ack;
+
+      // 3. A real quota change still delivers providerStatusDeltas (still omitting unchanged catalogs).
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:10:00.000Z",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:10:00.000Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      yield* TestClock.adjust("1 second");
+      const realProviderDelta = yield* Queue.take(responses);
+      assert.equal(realProviderDelta.type, "providerStatusDeltas");
+      if (realProviderDelta.type === "providerStatusDeltas") {
+        assert.equal(realProviderDelta.payload.providers[0]?.models, undefined);
+        assert.equal(realProviderDelta.payload.providers[0]?.slashCommands, undefined);
+        assert.equal(realProviderDelta.payload.providers[0]?.skills, undefined);
+        assert.equal(
+          realProviderDelta.payload.providers[0]?.usageLimits?.windows[0]?.usedPercent,
+          25,
+        );
+      }
+      yield* ack;
+
+      // 4. A real hub balance change still delivers usageLimitSourcesUpdated.
+      yield* PubSub.publish(sourceChanges, [
+        {
+          ...initialSource,
+          checkedAt: "2026-10-25T00:10:00.000Z",
+          accounts: [
+            {
+              ...initialSource.accounts[0]!,
+              usageLimits: {
+                checkedAt: "2026-10-25T00:10:00.000Z",
+                windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 48 }],
+              },
+            },
+            initialSource.accounts[1]!,
+          ],
+        },
+      ]);
+      const realSourceUpdate = yield* Queue.take(responses);
+      assert.equal(realSourceUpdate.type, "usageLimitSourcesUpdated");
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "worktree requests run a project's layout commands only for a session that may run commands",
   () =>
     Effect.gen(function* () {
@@ -3103,6 +3695,99 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
       done: true,
     });
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "settled reasoning keeps its final chunk as a delta before compaction, live and on replay",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
+      const threadId = ThreadId.make("thread:reasoning-compact-delta");
+      const itemId = TurnItemId.make("item:reasoning-compact-delta");
+      // Longer than the compaction threshold, so the settled body would become a preview.
+      const streamedText = "Reasoning step that keeps going. ".repeat(10);
+      const reasoning = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+        id: itemId,
+        type: "reasoning" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: streaming ? ("running" as const) : ("completed" as const),
+        title: null,
+        startedAt: now,
+        completedAt: streaming ? null : updatedAt,
+        updatedAt,
+        text,
+        streaming,
+      });
+      const events = [
+        { occurredAt: now, payload: reasoning(streamedText, true, now) },
+        { occurredAt: later, payload: reasoning(`${streamedText}Final tail.`, false, later) },
+      ];
+      const subscribe = (live: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+        subscribeOrchestrationV2Thread({
+          threadId,
+          afterSequence: 0,
+          acceptDedupedBodies: true,
+          acceptTextDeltas: true,
+          acceptCompactItemBodies: true,
+        }).pipe(
+          Effect.flatMap(Stream.runCollect),
+          Effect.map((items) => Array.from(items)),
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            ensureLegacyTranscript: () => Effect.void,
+            streamStoredEventsFrom: () => Stream.fromIterable(live),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        );
+      const finalDelta = (sequence: number) => ({
+        kind: "text-delta" as const,
+        sequence,
+        target: "turn-item" as const,
+        id: itemId,
+        offset: streamedText.length,
+        chunk: "Final tail.",
+        occurredAt: later,
+        done: true as const,
+      });
+
+      const liveItems = yield* subscribe(
+        events.map((event, index) => ({
+          sequence: index + 1,
+          commandId: null,
+          event: {
+            id: EventId.make(`reasoning-delta:${index}`),
+            threadId,
+            type: "turn-item.updated" as const,
+            ...event,
+          },
+        })),
+      );
+      assert.deepEqual(liveItems.at(-1), finalDelta(2));
+
+      let lastSequence = 0;
+      for (const [version, event] of events.entries()) {
+        const [row] = yield* sql<{ sequence: number }>`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          ${`reasoning-replay:${version}`}, 'thread', ${threadId}, ${version}, 'turn-item.updated',
+          ${DateTime.formatIso(event.occurredAt)}, 'server',
+          ${JSON.stringify(event.payload)}, '{}', 2
+        ) RETURNING sequence
+      `;
+        lastSequence = row!.sequence;
+      }
+      const replayItems = yield* subscribe([]);
+      assert.deepEqual(replayItems.at(-1), finalDelta(lastSequence));
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect(
