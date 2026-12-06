@@ -82,7 +82,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         {
           loadFailed: m(msg("This image could not be loaded.")),
           retry: m(msg("Try Again")),
-          save: m(msg("Save image")),
+          save: m(msg("Save to Photos")),
           saved: m(msg("Saved to Photos")),
           saveFailed: m(msg("Could not save image")),
           photosAccessDenied: m(msg("Allow T3 Code to add photos in Settings.")),

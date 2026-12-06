@@ -160,7 +160,7 @@ export async function saveMediaUrlToLibrary(
   try {
     await saveToMediaLibrary(url, mimeType, fileNameWithExtension(media.name, mimeType), {
       saved: Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "",
-      accessDenied: resolve(msg("Allow T3 Code to add photos in Settings.")),
+      accessDenied: resolve(msg("Allow Photos access in Settings to save media.")),
       failed:
         libraryKind === "video"
           ? resolve(msg("Photos could not save this video."))

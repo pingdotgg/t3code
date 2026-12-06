@@ -9,7 +9,6 @@ export interface ChoiceOption {
   readonly selected: boolean;
 }
 
-/** A button in {@linkcode T3UIKit.alert}: `default`, `cancel` or `destructive`. */
 export interface MediaSaveMessages {
   /** Shown as a toast on Android when non-empty. */
   readonly saved: string;
@@ -24,6 +23,7 @@ export interface CacheFilePreviewLabels {
   readonly next: string;
 }
 
+/** A button in {@linkcode T3UIKit.alert}: `default`, `cancel` or `destructive`. */
 export interface AlertButton {
   readonly title: string;
   readonly style: string;
