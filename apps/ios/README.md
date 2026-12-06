@@ -4,6 +4,8 @@ This Swift and UIKit prototype installs as **T3 Native** alongside the released 
 
 ## Run it
 
+If you run the server from this prototype branch, use a separate T3 home directory. This branch and main use migration 128 for different changes. Each server refuses the other database. You can connect the phone to an existing host without changing its server.
+
 1. Open [T3Code.xcodeproj](T3Code.xcodeproj) in **Xcode 27.1 or later**. Let Swift Package Manager resolve the pinned packages. In Xcode Settings, install the separate iPhone Duo simulator runtime. For Xcode 27.2, check that `xcrun simctl list runtimes` includes `iOS-27-2-iPhone19-4`.
 2. Choose a scheme and destination.
    - **Simulator** — Use **T3Code** on Apple silicon.
