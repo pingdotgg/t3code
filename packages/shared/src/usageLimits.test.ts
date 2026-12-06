@@ -1153,6 +1153,21 @@ describe("/usage-limits", () => {
         now,
       ),
     ).toBeNull();
+    const downHttp = {
+      id: UsageLimitSourceId.make("http-quota"),
+      kind: "http" as const,
+      label: "Quota server",
+      checkedAt: limits.checkedAt,
+      accounts: [],
+      error: "Could not read the HTTP quota source.",
+    };
+    const downHub = { ...sources[0]!, accounts: [], error: "token expired" };
+    expect(
+      collectProviderUsageLimits(selected.instanceId, [selected], [downHttp], now)?.notices,
+    ).toEqual([]);
+    expect(
+      collectProviderUsageLimits(selected.instanceId, [selected], [downHub], now)?.notices,
+    ).toEqual(["Accounts: token expired"]);
   });
 
   it("advertises global and workspace commands only for providers present in Limits", () => {

@@ -1172,7 +1172,7 @@ export function collectProviderUsageLimits(
         limits: withOrderedWindows(account.driver, account.usageLimits),
       });
     }
-    if (source.error && (matching.length > 0 || source.accounts.length === 0)) {
+    if (source.error && (matching.length > 0 || unreadableHub(source))) {
       notices.push(`${source.label}: ${source.error}`);
     }
   }
