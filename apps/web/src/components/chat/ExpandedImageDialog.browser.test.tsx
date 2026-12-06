@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 
 describe("ExpandedImageDialog", () => {
@@ -156,5 +156,49 @@ describe("ExpandedImageDialog", () => {
     }
     expect(redPixels).toBeGreaterThan(0);
     expect(bluePixels).toBe(0);
+  });
+
+  it("preserves cursor-anchored zoom in an RTL document", async () => {
+    const previousDir = document.documentElement.getAttribute("dir");
+    using _restoreDir = {
+      [Symbol.dispose]: () => {
+        if (previousDir === null) document.documentElement.removeAttribute("dir");
+        else document.documentElement.setAttribute("dir", previousDir);
+      },
+    };
+    const canvas = document.createElement("canvas");
+    canvas.width = 1600;
+    canvas.height = 1200;
+    await using _screen = await render(
+      <ExpandedImageDialog
+        preview={{ images: [{ src: canvas.toDataURL(), name: "rtl-large.png" }], index: 0 }}
+        onClose={() => {}}
+      />,
+      { router: false },
+    );
+    // Set after render because GTProvider updates documentElement.dir for its default "en" locale on mount.
+    document.documentElement.dir = "rtl";
+    const viewportLocator = page.getByRole("region", { name: "rtl-large.png, zoomable image" });
+    const viewport = viewportLocator.element() as HTMLElement;
+    const image = page.getByRole("img", { name: "rtl-large.png" }).element() as HTMLElement;
+    await vi.waitFor(() => expect(image.style.width).not.toBe(""));
+    expect(getComputedStyle(document.documentElement).direction).toBe("rtl");
+    expect(getComputedStyle(viewport).direction).toBe("ltr");
+
+    const bounds = viewport.getBoundingClientRect();
+    const clickX = bounds.left + bounds.width * 0.4;
+    const clickY = bounds.top + bounds.height * 0.5;
+    const imageBefore = image.getBoundingClientRect();
+    const expectedFractionX = (clickX - imageBefore.left) / imageBefore.width;
+
+    await act(() => {
+      viewport.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, clientX: clickX, clientY: clickY }),
+      );
+    });
+    const imageAfter = image.getBoundingClientRect();
+    const actualFractionX = (clickX - imageAfter.left) / imageAfter.width;
+    expect(imageAfter.width).toBeGreaterThan(imageBefore.width);
+    expect(actualFractionX).toBeCloseTo(expectedFractionX, 2);
   });
 });
