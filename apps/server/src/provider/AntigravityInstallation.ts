@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
@@ -67,6 +68,7 @@ const MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024;
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
 const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 const RECORD_MAX_BYTES = 8 * 1024;
+const EXTERNAL_PROBE_TIMEOUT_MS = 5_000;
 const PROBE_MAX_OUTPUT_BYTES = 16 * 1024;
 const RELEASE_RECORD = ".install-complete.json";
 const LARGE_PAGE_KERNEL_MESSAGE =
@@ -619,6 +621,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       args: ReadonlyArray<string>,
       processEnvironment: NodeJS.ProcessEnv,
       collectStdout: boolean,
+      _timeoutMs: number,
     ) {
       const spawnEnv: Record<string, string> = {};
       for (const [key, value] of Object.entries(processEnvironment)) {
@@ -654,7 +657,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       );
     },
     Effect.scoped,
-    Effect.timeoutOption("5 seconds"),
+    (effect, _executablePath, _args, _processEnvironment, _collectStdout, timeoutMs) =>
+      effect.pipe(Effect.timeoutOption(timeoutMs)),
     // Timeouts and nonzero exits can be transient (cold start, antivirus), so retry after the cooldown.
     Effect.map((result) =>
       Option.isSome(result) && result.value[1] === 0
@@ -687,11 +691,18 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         fingerprint,
         persists: !launcher,
         run: Effect.gen(function* () {
+          const probeTimeoutMs = resolveProviderProbeTimeoutMs(
+            "antigravity",
+            EXTERNAL_PROBE_TIMEOUT_MS,
+            processEnvironment,
+          );
+          const startedAt = yield* Clock.currentTimeMillis;
           const versionResult = yield* runExternalProbeCommand(
             executablePath,
             ["--version"],
             processEnvironment,
             true,
+            probeTimeoutMs,
           );
           if (versionResult.retryable) {
             return {
@@ -703,11 +714,25 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           const version =
             versionResult.output === null ? null : parseAntigravityCliVersion(versionResult.output);
           if (version === null) return null;
+          // Share one override budget across both commands so an overridden PATH probe cannot
+          // outlast the outer health or usage deadline.
+          const acpTimeoutMs =
+            probeTimeoutMs === EXTERNAL_PROBE_TIMEOUT_MS
+              ? EXTERNAL_PROBE_TIMEOUT_MS
+              : Math.max(0, probeTimeoutMs - ((yield* Clock.currentTimeMillis) - startedAt));
+          if (acpTimeoutMs <= 0) {
+            return {
+              version,
+              supportsAcp: false,
+              retryable: true,
+            } satisfies ProbedExternalAntigravity;
+          }
           const acpResult = yield* runExternalProbeCommand(
             executablePath,
             ["acp", "--help"],
             processEnvironment,
             false,
+            acpTimeoutMs,
           );
           return {
             version,

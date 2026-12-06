@@ -1072,6 +1072,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* fs.makeDirectory(slowBinDir);
         yield* fs.writeFileString(slowAgy, "\x7fELF-fake-agy", { mode: 0o755 });
         const hungSpawned = yield* Deferred.make<void>();
+        const slowOverrideSpawned = yield* Deferred.make<void>();
+        const sharedBudgetSpawned = yield* Deferred.make<void>();
         const observedForceKillAfter: Array<unknown> = [];
         const retryingSpawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
@@ -1082,21 +1084,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             timeoutAttempts += 1;
             const isVersion = command.args[0] === "--version";
             const shouldHang = timeoutAttempts === 1;
+            const delay =
+              timeoutAttempts === 4 || timeoutAttempts === 6
+                ? "8 seconds"
+                : timeoutAttempts === 5 || timeoutAttempts === 7
+                  ? "4 seconds"
+                  : null;
             if (shouldHang) {
               yield* Deferred.succeed(hungSpawned, undefined);
+            } else if (timeoutAttempts === 4) {
+              yield* Deferred.succeed(slowOverrideSpawned, undefined);
+            } else if (timeoutAttempts === 6) {
+              yield* Deferred.succeed(sharedBudgetSpawned, undefined);
             }
+            const finish = delay === null ? Effect.void : Effect.sleep(delay);
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(999),
               stdin: Sink.drain,
               stdout: shouldHang
                 ? Stream.never
-                : Stream.fromIterable([new TextEncoder().encode(isVersion ? "1.5.18\n" : "acp\n")]),
+                : Stream.fromEffect(
+                    finish.pipe(
+                      Effect.as(new TextEncoder().encode(isVersion ? "1.5.18\n" : "acp\n")),
+                    ),
+                  ),
               stderr: Stream.empty,
               all: Stream.empty,
-              exitCode: shouldHang ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitCode: shouldHang
+                ? Effect.never
+                : finish.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
               exitStatus: shouldHang
                 ? Effect.never
-                : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+                : finish.pipe(
+                    Effect.as({ _tag: "Exited" as const, code: ChildProcessSpawner.ExitCode(0) }),
+                  ),
               isRunning: Effect.succeed(shouldHang),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -1133,6 +1154,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         });
         expect(timeoutAttempts).toBe(3);
         expect(observedForceKillAfter).toEqual(["1 second", "1 second", "1 second"]);
+
+        // T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS extends the probe past 5s and caps both commands together.
+        const overrideAttempt = yield* retryInstallation
+          .resolve(undefined, {
+            PATH: slowBinDir,
+            T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "15000",
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(slowOverrideSpawned);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("8 seconds");
+        yield* TestClock.adjust("4 seconds");
+        expect(yield* Fiber.join(overrideAttempt)).toMatchObject({
+          source: "path",
+          executablePath: slowAgy,
+          version: "1.5.18",
+        });
+
+        const budgetAttempt = yield* retryInstallation
+          .resolve(undefined, {
+            PATH: slowBinDir,
+            T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "10000",
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(sharedBudgetSpawned);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("8 seconds");
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* Fiber.join(budgetAttempt)).toMatchObject(unversioned);
 
         // Launcher shims expire in memory so upgrading the underlying tool does not stay stale.
         const launcherDir = path.join(baseDir, "launcher-ttl-bin");
