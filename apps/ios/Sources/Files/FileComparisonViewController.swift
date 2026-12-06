@@ -11,6 +11,34 @@ import UIKit
     return label
 }
 
+private final class ExportHeader: UIView {
+    private weak var table: UITableView?
+    private let label = exportLabel()
+
+    init(_ message: String, in table: UITableView) {
+        self.table = table
+        super.init(frame: CGRect(x: 0, y: 0, width: table.bounds.width, height: 44))
+        label.text = message
+        addSubview(label)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.setNeedsLayout() }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let table, table.tableHeaderView === self else { return }
+        let left = safeAreaInsets.left + 16
+        let width = max(1, bounds.width - left - safeAreaInsets.right - 16)
+        let height = ceil(label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        label.frame = CGRect(x: left, y: 12, width: width, height: height)
+        // UITableView caches the header height across folds and text size changes.
+        guard frame.height != height + 24 else { return }
+        frame.size.height = height + 24
+        table.tableHeaderView = self
+    }
+}
+
 @MainActor private func exportCopies(_ files: [(String, Data)], from page: UIViewController) {
     let editor = page as? SourceFileViewController
     let table = (page as? UITableViewController)?.tableView
@@ -22,12 +50,8 @@ import UIKit
             // On Duo a navigation prompt can reserve space without drawing the result.
             editor?.exportResult.text = message
             if let table {
-                let label = exportLabel()
-                label.text = message
-                let width = table.bounds.width
-                let size = label.sizeThatFits(CGSize(width: width - 32, height: .greatestFiniteMagnitude))
-                label.frame = CGRect(x: 0, y: 0, width: width, height: ceil(size.height) + 24)
-                table.tableHeaderView = label
+                table.tableHeaderView = ExportHeader(message, in: table)
+                table.layoutIfNeeded()
                 table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
             }
             UIAccessibility.post(notification: .announcement, argument: message)

@@ -826,6 +826,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 localFailure = false
                 hideNotice()
                 if !merged.utf8.elementsEqual(text.text.utf8) {
+                    exportResult.text = nil
                     let range = NSRange(location: 0, length: text.textStorage.length)
                     text.selectedRange = range
                     text.isEditable = true
@@ -1161,6 +1162,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             let kept = await keepLocal(draft)
             writing = nil
             guard kept else { return }
+            exportResult.text = nil
             saving = false
             updateControls()
             showNotice(String(localized: "Earlier backups deleted. Tap Save to try again."), recovery: true)
