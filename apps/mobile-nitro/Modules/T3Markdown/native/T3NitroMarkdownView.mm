@@ -1294,8 +1294,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 {
   UITextView *textView = (UITextView *)recognizer.view;
   if (!_streaming &&
-      handleTaskListTapWithSharedLogic(
-          textView, recognizer, &self->_markdown, self->_config,
+      handleTaskListTapWithSharedLogicWithFlags(
+          textView, recognizer, &self->_markdown, self->_config, self->_flags, YES,
           ^(NSInteger index, BOOL checked, NSString *itemText) {
             [self emitTaskListItemPress:index checked:checked text:itemText];
           },
