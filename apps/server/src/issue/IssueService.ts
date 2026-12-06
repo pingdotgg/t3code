@@ -284,6 +284,29 @@ const make = Effect.gen(function* () {
         const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
         return [...resolveStandaloneBindings(binding), ...gitHost];
       }),
+      // A multi-repository project's folder is usually not a repository itself: each tracked
+      // repository stands in as the project, checked out at its own folder.
+      Effect.flatMap((own) =>
+        Effect.forEach(
+          project.trackedFolders ?? [],
+          (folder) =>
+            repositoryIdentities.resolve(folder.path).pipe(
+              Effect.map((repositoryIdentity) => {
+                const standIn = { ...project, workspaceRoot: folder.path, repositoryIdentity };
+                return resolveGitHostBindings(standIn).map((candidate) => ({
+                  ...candidate,
+                  project: standIn,
+                }));
+              }),
+            ),
+          { concurrency: SCOPE_CONCURRENCY },
+        ).pipe(
+          Effect.map((folders) => [
+            ...own.map((candidate) => ({ ...candidate, project })),
+            ...folders.flat(),
+          ]),
+        ),
+      ),
     );
 
   const listProjects = (filter: {
@@ -325,12 +348,7 @@ const make = Effect.gen(function* () {
           );
           return yield* Effect.forEach(
             shells,
-            (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
-                Effect.map((candidates) =>
-                  candidates.map((candidate) => ({ project, ...candidate })),
-                ),
-              ),
+            (project) => resolveProjectTracker(project, bound.get(project.id)),
             { concurrency: SCOPE_CONCURRENCY },
           );
         }),
