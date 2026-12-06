@@ -3,8 +3,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -664,6 +666,222 @@ describe("mobile background activity", () => {
           [1350, true],
           [1750, true],
         ]);
+      }),
+  );
+
+  it.effect(
+    "does not stall a healthy environment behind a hanging state lookup on another environment and cleanly interrupts lookups on shutdown",
+    () =>
+      Effect.gen(function* () {
+        reports.length = 0;
+        const appState = makeAppState();
+        const activity = makeActivity(appState);
+        const envA = EnvironmentId.make("mobile-stalled-state-a");
+        const envB = EnvironmentId.make("mobile-healthy-state-b");
+        const entries = yield* SubscriptionRef.make(
+          new Map([
+            [envA, { enabled: true }],
+            [envB, { enabled: true }],
+          ]),
+        );
+        let envAStateCalls = 0;
+        let stallEnvA = true;
+        const sent: Array<readonly [number, EnvironmentId, boolean]> = [];
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          state: (environmentId: EnvironmentId) => {
+            if (environmentId === envA) {
+              envAStateCalls += 1;
+              if (stallEnvA) return Effect.never;
+            }
+            return Effect.succeed({
+              ...AVAILABLE_CONNECTION_STATE,
+              desired: true,
+              phase: "connected" as const,
+              generation: 1,
+            });
+          },
+          run: (environmentId: EnvironmentId) => {
+            const payload = reports.at(-1)!;
+            return Effect.gen(function* () {
+              sent.push([yield* Clock.currentTimeMillis, environmentId, payload.visible]);
+            });
+          },
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+        const layerScope = yield* Scope.make();
+        yield* Layer.buildWithScope(
+          activity.layerReporter.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+          layerScope,
+        );
+
+        // t = 0.25s: envA's state lookup hangs for 15s (until t = 15.25s), while healthy envB
+        // reports foreground immediately without waiting for envA.
+        yield* TestClock.adjust("1 second");
+        expect(sent).toEqual([[250, envB, true]]);
+
+        // t = 1.00s: background then resume while envA's state lookup is still hanging; envB must
+        // keep reporting immediately instead of stalling behind envA.
+        appState.change("background");
+        yield* TestClock.adjust("50 millis");
+        appState.change("active");
+        yield* TestClock.adjust("450 millis");
+
+        expect(sent.filter(([, env]) => env === envB)).toEqual([
+          [250, envB, true],
+          [1000, envB, false],
+          [1300, envB, true],
+        ]);
+        // Duplicate lookups must not pile up for envA while its state lookup is already in flight.
+        expect(envAStateCalls).toBe(1);
+
+        // t = 15.25s: envA's hanging lookup times out and sends CURRENT foreground state.
+        yield* TestClock.adjust("14 seconds");
+        expect(sent.filter(([, env]) => env === envA)).toEqual([[15250, envA, true]]);
+
+        // Closing the layer scope while a new lookup is hanging interrupts it without leaking sends.
+        const releaseEnvA = yield* activity.observeSubscription({
+          environmentId: envA,
+          method: WS_METHODS.subscribeVcsStatus,
+          input: { cwd: "/workspace-a" },
+        });
+        yield* TestClock.adjust("300 millis");
+        expect(envAStateCalls).toBe(2);
+        const sentCountBeforeClose = sent.length;
+        yield* Scope.close(layerScope, Exit.void);
+        yield* TestClock.adjust("30 seconds");
+        expect(sent).toHaveLength(sentCountBeforeClose);
+        stallEnvA = false;
+        yield* releaseEnvA;
+      }),
+  );
+
+  it.effect(
+    "retries a failed or timed-out foreground renewal once within 5s before the 120s lease expires without looping",
+    () =>
+      Effect.gen(function* () {
+        // Immediate RPC failure at t = 150.25s after a t = 51.25s active report (lease expires 171.25s).
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            reports.length = 0;
+            const appState = makeAppState();
+            const activity = makeActivity(appState);
+            const environmentId = EnvironmentId.make("mobile-retry-immediate");
+            const entries = yield* SubscriptionRef.make(
+              new Map([[environmentId, { enabled: true }]]),
+            );
+            const startMs = yield* Clock.currentTimeMillis;
+            const attempts: Array<number> = [];
+            let failMode: "none" | "once" | "always" = "none";
+            const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+              entries,
+              run: () =>
+                Effect.gen(function* () {
+                  attempts.push((yield* Clock.currentTimeMillis) - startMs);
+                  if (failMode === "once") {
+                    failMode = "none";
+                    return yield* Effect.fail("transient-transport-failure");
+                  }
+                  if (failMode === "always") {
+                    return yield* Effect.fail("server-offline");
+                  }
+                }),
+            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+            yield* Layer.build(
+              activity.layerReporter.pipe(
+                Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+              ),
+            );
+
+            // t = 0.25s: initial foreground report.
+            yield* TestClock.adjust("51 seconds");
+            expect(attempts).toEqual([250]);
+
+            // t = 51.00s -> 51.25s: active report succeeds (lease expires at 171.25s), suppressing 75.25s.
+            const release = yield* activity.observeSubscription({
+              environmentId,
+              method: WS_METHODS.subscribeVcsStatus,
+              input: { cwd: "/workspace-retry" },
+            });
+            yield* TestClock.adjust("1 second");
+            expect(attempts).toEqual([250, 51250]);
+
+            // Advance past 75.25s (skipped because 24s < 25s) to just before 150.25s.
+            yield* TestClock.adjust("98 seconds");
+            expect(attempts).toEqual([250, 51250]);
+
+            // t = 150.25s: periodic renewal fails -> single bounded retry succeeds at 155.25s (< 171.25s).
+            failMode = "once";
+            yield* TestClock.adjust("10 seconds");
+            expect(attempts).toEqual([250, 51250, 150250, 155250]);
+            expect(attempts.at(-1)! - 51250).toBeLessThan(120_000);
+
+            // If both the 225.25s renewal and its 230.25s retry fail, stop retrying until 300.25s.
+            failMode = "always";
+            yield* TestClock.adjust("139 seconds");
+            expect(attempts).toEqual([250, 51250, 150250, 155250, 225250, 230250]);
+
+            // Backgrounding while a retry is pending cancels the retry.
+            failMode = "once";
+            yield* TestClock.adjust("2 seconds");
+            expect(attempts.at(-1)).toBe(300250);
+            appState.change("background");
+            yield* TestClock.adjust("10 seconds");
+            expect(attempts).toEqual([250, 51250, 150250, 155250, 225250, 230250, 300250, 301000]);
+            yield* release;
+          }),
+        );
+
+        // Full 15s RPC timeout at t = 150.25s (settles at 165.25s) must STILL retry at 170.25s (< 171.25s).
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            reports.length = 0;
+            const appState = makeAppState();
+            const activity = makeActivity(appState);
+            const environmentId = EnvironmentId.make("mobile-retry-timeout");
+            const entries = yield* SubscriptionRef.make(
+              new Map([[environmentId, { enabled: true }]]),
+            );
+            const startMs = yield* Clock.currentTimeMillis;
+            const attempts: Array<number> = [];
+            let hangNext = false;
+            const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+              entries,
+              run: () =>
+                Effect.gen(function* () {
+                  attempts.push((yield* Clock.currentTimeMillis) - startMs);
+                  if (hangNext) {
+                    hangNext = false;
+                    return yield* Effect.never;
+                  }
+                }),
+            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+            yield* Layer.build(
+              activity.layerReporter.pipe(
+                Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+              ),
+            );
+
+            yield* TestClock.adjust("51 seconds");
+            const release = yield* activity.observeSubscription({
+              environmentId,
+              method: WS_METHODS.subscribeVcsStatus,
+              input: { cwd: "/workspace-timeout" },
+            });
+            yield* TestClock.adjust("99 seconds");
+            expect(attempts).toEqual([250, 51250]);
+
+            hangNext = true;
+            yield* TestClock.adjust("21 seconds");
+            expect(attempts).toEqual([250, 51250, 150250, 170250]);
+            expect(attempts.at(-1)! - 51250).toBeLessThan(120_000);
+            yield* release;
+          }),
+        );
       }),
   );
 });

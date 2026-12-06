@@ -212,6 +212,7 @@ import {
 import {
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
+  omitProjectionCheckpointFilesForWire,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
   threadStreamEventItem,
@@ -2835,21 +2836,13 @@ export const layerWsRpc = (
           ).pipe(Effect.map(({ threads }) => ({ threadIds: threads.map((thread) => thread.id) }))),
         [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
           const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
-          const stripCheckpointFiles = (
-            checkpoints: OrchestrationV2ThreadProjection["checkpoints"],
-          ) =>
-            input.omitCheckpointFiles === true
-              ? checkpoints.map((checkpoint) =>
-                  checkpoint.files.length === 0 ? checkpoint : { ...checkpoint, files: [] },
-                )
-              : checkpoints;
+          const omitCheckpointFiles = input.omitCheckpointFiles === true;
           const sliceProjection = (
             records: Pick<OrchestrationV2ThreadProjection, "thread"> &
               Partial<OrchestrationV2ThreadProjection>,
           ): OrchestrationV2ThreadProjection => {
             const requested = new Set(input.fields);
             const rawSubagents = requested.has("subagents") ? (records.subagents ?? []) : [];
-            const rawCheckpoints = requested.has("checkpoints") ? (records.checkpoints ?? []) : [];
             return {
               thread: records.thread,
               runs: requested.has("runs") ? (records.runs ?? []) : [],
@@ -2875,7 +2868,7 @@ export const layerWsRpc = (
               checkpointScopes: requested.has("checkpointScopes")
                 ? (records.checkpointScopes ?? [])
                 : [],
-              checkpoints: stripCheckpointFiles(rawCheckpoints),
+              checkpoints: requested.has("checkpoints") ? (records.checkpoints ?? []) : [],
               contextHandoffs: requested.has("contextHandoffs")
                 ? (records.contextHandoffs ?? [])
                 : [],
@@ -2903,15 +2896,21 @@ export const layerWsRpc = (
                         : undefined,
                     )
                     .pipe(
-                      Effect.flatMap((records) =>
-                        records.thread.deletedAt !== null
-                          ? Effect.fail(
-                              new ProjectionStoreThreadNotFoundError({ threadId: input.threadId }),
-                            )
-                          : Effect.succeed(
-                              projectThreadProjectionForWire(sliceProjection(records)),
-                            ),
-                      ),
+                      Effect.flatMap((records) => {
+                        if (records.thread.deletedAt !== null) {
+                          return Effect.fail(
+                            new ProjectionStoreThreadNotFoundError({ threadId: input.threadId }),
+                          );
+                        }
+                        const sliced = sliceProjection(records);
+                        return Effect.succeed(
+                          projectThreadProjectionForWire(
+                            omitCheckpointFiles
+                              ? omitProjectionCheckpointFilesForWire(sliced)
+                              : sliced,
+                          ),
+                        );
+                      }),
                     )
                 : // Bound compatibility snapshots so pre-pagination clients cannot materialize unlimited transcripts.
                   threadManagement
@@ -2921,16 +2920,15 @@ export const layerWsRpc = (
                     })
                     .pipe(
                       Effect.map((snapshot) => {
+                        const projected = projectThreadProjectionForWire(snapshot.projection);
                         const bounded = buildBoundedThreadProjection({
-                          projection: projectThreadProjectionForWire(snapshot.projection),
+                          projection: omitCheckpointFiles
+                            ? omitProjectionCheckpointFilesForWire(projected)
+                            : projected,
                           snapshotSequence: snapshot.snapshotSequence,
                           pruneOffWindowMessages,
                         }).projection;
-                        return input.fields !== undefined
-                          ? sliceProjection(bounded)
-                          : input.omitCheckpointFiles === true
-                            ? { ...bounded, checkpoints: stripCheckpointFiles(bounded.checkpoints) }
-                            : bounded;
+                        return input.fields !== undefined ? sliceProjection(bounded) : bounded;
                       }),
                     )
               ).pipe(

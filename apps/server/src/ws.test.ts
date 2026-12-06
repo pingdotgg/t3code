@@ -6280,6 +6280,28 @@ it.effect(
         text: "Heavy history message",
         attachments: [],
       } as const;
+      const checkpointTurnItem = {
+        createdBy: "system",
+        creationSource: "server",
+        id: TurnItemId.make("item-checkpoint-1"),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make("node-root"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "checkpoint",
+        checkpointId: checkpoint.id,
+        scopeId: scope.id,
+        files: checkpoint.files,
+      } as const;
       const fullProjection: OrchestrationV2ThreadProjection = {
         thread,
         runs: [],
@@ -6307,7 +6329,7 @@ it.effect(
           },
         ],
         plans: [],
-        turnItems: [userTurnItem],
+        turnItems: [userTurnItem, checkpointTurnItem],
         checkpointScopes: [scope],
         checkpoints: [checkpoint],
         contextHandoffs: [],
@@ -6319,6 +6341,13 @@ it.effect(
             sourceThreadId: threadId,
             sourceItemId: userTurnItem.id,
             item: userTurnItem,
+          },
+          {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: checkpointTurnItem.id,
+            item: checkpointTurnItem,
           },
         ],
         updatedAt: now,
@@ -6410,14 +6439,15 @@ it.effect(
       );
       assert.deepEqual(singleSubagent.providerSessions, []);
 
+      const expectedFilesTotal = { count: 1, additions: 10, deletions: 2 };
       const checkpointsLight = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
         threadId,
         fields: ["checkpoints", "checkpointScopes"],
         omitCheckpointFiles: true,
       });
       assert.deepEqual(
-        checkpointsLight.checkpoints.map((entry) => [entry.id, entry.files]),
-        [[checkpoint.id, []]],
+        checkpointsLight.checkpoints.map((entry) => [entry.id, entry.files, entry.filesTotal]),
+        [[checkpoint.id, [], expectedFilesTotal]],
       );
       assert.deepEqual(
         checkpointsLight.checkpointScopes.map((entry) => entry.id),
@@ -6439,18 +6469,40 @@ it.effect(
       const transcriptSlice = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
         threadId,
         fields: ["runs", "providerThreads", "turnItems"],
+        omitCheckpointFiles: true,
       });
       assert.equal(snapshotWindowCalls, 1);
       assert.deepEqual(transcriptSlice.messages, []);
       assert.deepEqual(transcriptSlice.checkpoints, []);
       assert.deepEqual(transcriptSlice.providerSessions, []);
+      const slicedCheckpointItem = transcriptSlice.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      assert.deepEqual(slicedCheckpointItem?.files, []);
+      assert.deepEqual(slicedCheckpointItem?.filesTotal, expectedFilesTotal);
+      assert.strictEqual(slicedCheckpointItem?.filesOmitted, true);
 
       const legacyFull = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
         threadId,
       });
       assert.equal(snapshotWindowCalls, 2);
       assert.equal(legacyFull.messages.length, 1);
-      assert.equal(legacyFull.checkpoints[0]?.files.length, 1);
+      const legacyFullCheckpointItem = legacyFull.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      const legacyFullVisibleCheckpointItem = legacyFull.visibleTurnItems.find(
+        (row) => row.item.type === "checkpoint",
+      )?.item;
+      assert.deepEqual(
+        [
+          legacyFull.checkpoints[0]?.files.length,
+          legacyFullCheckpointItem?.files.length,
+          legacyFullVisibleCheckpointItem?.type === "checkpoint"
+            ? legacyFullVisibleCheckpointItem.files.length
+            : -1,
+        ],
+        [1, 1, 1],
+      );
 
       const legacyWithoutCheckpointFiles = yield* client[
         ORCHESTRATION_V2_WS_METHODS.getThreadProjection
@@ -6460,10 +6512,30 @@ it.effect(
       });
       assert.equal(snapshotWindowCalls, 3);
       assert.equal(legacyWithoutCheckpointFiles.messages.length, 1);
-      assert.deepEqual(
-        legacyWithoutCheckpointFiles.checkpoints.map((entry) => [entry.id, entry.files]),
-        [[checkpoint.id, []]],
+      const omittedTurnCheckpointItem = legacyWithoutCheckpointFiles.turnItems.find(
+        (item) => item.type === "checkpoint",
       );
+      const omittedVisibleCheckpointItem = legacyWithoutCheckpointFiles.visibleTurnItems.find(
+        (row) => row.item.type === "checkpoint",
+      )?.item;
+      assert.deepEqual(
+        [
+          legacyWithoutCheckpointFiles.checkpoints[0]?.files.length,
+          omittedTurnCheckpointItem?.files.length,
+          omittedVisibleCheckpointItem?.type === "checkpoint"
+            ? omittedVisibleCheckpointItem.files.length
+            : -1,
+        ],
+        [0, 0, 0],
+      );
+      assert.deepEqual(legacyWithoutCheckpointFiles.checkpoints[0]?.filesTotal, expectedFilesTotal);
+      assert.deepEqual(omittedTurnCheckpointItem?.filesTotal, expectedFilesTotal);
+      assert.strictEqual(omittedTurnCheckpointItem?.filesOmitted, true);
+      assert.strictEqual(omittedVisibleCheckpointItem?.type, "checkpoint");
+      if (omittedVisibleCheckpointItem?.type === "checkpoint") {
+        assert.deepEqual(omittedVisibleCheckpointItem.filesTotal, expectedFilesTotal);
+        assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
+      }
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
