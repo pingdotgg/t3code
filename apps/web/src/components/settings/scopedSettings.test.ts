@@ -10,7 +10,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings, resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -28,6 +28,7 @@ import {
   scopedSettingsAreMixed,
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
+  type ScopedSettingsPatch,
 } from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
 import { useUpdateScopedSettings } from "./useScopedSettings";
@@ -887,6 +888,7 @@ describe("model selection patches at project scope", () => {
       projectSettingsOverrides: {
         [projectId]: {
           defaultModelSelection: saved,
+          defaultDelegateModelSelection: saved,
           sourceControlWriterModelSelection: saved,
           reviewGuideModelSelection: saved,
           textGenerationModelSelection: saved,
@@ -899,15 +901,152 @@ describe("model selection patches at project scope", () => {
   it("replaces old options when changing model selections", () => {
     const plan = planScopedSettingsPatch(checkout, [customized], {
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
+      defaultDelegateModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
     expect(plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
+      defaultDelegateModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+    });
+  });
+});
+
+describe("delegateRoles patches at environment and project scope", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const saved = {
+    instanceId: codex,
+    model: "gpt-5.6",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
+  const savedImplementation = {
+    instanceId: claude,
+    model: "claude-opus-4-8",
+    options: [{ id: "effort", value: "max" }],
+  };
+
+  it("merges role entries without leaking options and deletes null roles at environment/all scope", () => {
+    const envWithRoles = environment("Server", {
+      settings: {
+        delegateRoles: {
+          reviewer: { modelSelection: saved, prompt: "Review the diff." },
+          security: { modelSelection: savedImplementation, description: "audit auth" },
+        },
+      },
+    });
+    const otherEnv = environment("Laptop", {
+      settings: {
+        delegateRoles: {
+          reviewer: { modelSelection: saved },
+        },
+      },
+    });
+    const envScope = resolveSettingsScope(
+      { machine: envWithRoles.environmentId },
+      [],
+      [envWithRoles, otherEnv],
+    );
+    const patch: ScopedSettingsPatch = {
+      delegateRoles: {
+        reviewer: { modelSelection: { instanceId: claude, model: "claude-sonnet-4-6" } },
+        security: null,
+      },
+    };
+
+    const envPlan = planScopedSettingsPatch(envScope, [envWithRoles, otherEnv], patch);
+    expect(envPlan.serverWrites).toHaveLength(1);
+    expect(envPlan.serverWrites[0]?.patch).toEqual(patch);
+    const updated = applyServerSettingsPatch(
+      envWithRoles.serverConfig!.settings,
+      envPlan.serverWrites[0]!.patch,
+    );
+    expect(updated.delegateRoles).toEqual({
+      reviewer: {
+        modelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+        prompt: "Review the diff.",
+      },
+    });
+    expect(updated.delegateRoles.reviewer?.modelSelection?.options).toBeUndefined();
+
+    const allScope = resolveSettingsScope({}, [], [envWithRoles, otherEnv]);
+    const allPlan = planScopedSettingsPatch(allScope, [envWithRoles, otherEnv], patch);
+    expect(allPlan.serverWrites).toHaveLength(2);
+    for (const write of allPlan.serverWrites) {
+      expect(write.patch).toEqual(patch);
+      const next = applyServerSettingsPatch(write.previous, write.patch);
+      expect(next.delegateRoles.reviewer?.modelSelection).toEqual({
+        instanceId: claude,
+        model: "claude-sonnet-4-6",
+      });
+      expect("security" in next.delegateRoles).toBe(false);
+    }
+  });
+
+  it("updates and suppresses roles at project scope without copying unrelated environment roles or leaking options", () => {
+    const customized = environment("Server", {
+      settings: {
+        delegateRoles: {
+          research: { modelSelection: saved, prompt: "Environment research prompt." },
+          reviewer: { modelSelection: saved, prompt: "Environment review prompt." },
+        },
+        projectSettingsOverrides: {
+          [projectId]: {
+            delegateRoles: {
+              reviewer: { modelSelection: saved },
+              test: { modelSelection: savedImplementation, prompt: "Project test prompt." },
+            },
+          },
+        },
+      },
+    });
+
+    const updatePlan = planScopedSettingsPatch(checkout, [customized], {
+      delegateRoles: {
+        reviewer: {
+          modelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+          prompt: "Project review prompt.",
+          description: "Project review description",
+        },
+      },
+    });
+    const updateOverride =
+      updatePlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]?.delegateRoles;
+    expect(updateOverride).toEqual({
+      reviewer: {
+        modelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+        prompt: "Project review prompt.",
+        description: "Project review description",
+      },
+      test: { modelSelection: savedImplementation, prompt: "Project test prompt." },
+    });
+    expect(updateOverride && "research" in updateOverride).toBe(false);
+    expect(updateOverride?.reviewer?.modelSelection?.options).toBeUndefined();
+
+    const nullPlan = planScopedSettingsPatch(checkout, [customized], {
+      delegateRoles: {
+        research: null,
+        test: null,
+      },
+    });
+    const nullOverride =
+      nullPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]?.delegateRoles;
+    expect(nullOverride).toEqual({
+      reviewer: { modelSelection: saved },
+      research: null,
+    });
+    expect(nullOverride && "test" in nullOverride).toBe(false);
+
+    const applied = applyServerSettingsPatch(
+      customized.serverConfig!.settings,
+      nullPlan.serverWrites[0]!.patch,
+    );
+    expect(resolveProjectSettings(applied, projectId).settings.delegateRoles).toEqual({
+      reviewer: { modelSelection: saved, prompt: "Environment review prompt." },
     });
   });
 });

@@ -307,6 +307,73 @@ function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): S
   return { ...rest, ...idleCompactionPatch(previous, idleCompaction) };
 }
 
+function mergeScopedDelegateRoles(
+  currentOverride: unknown,
+  patchValue: Record<string, unknown>,
+  base: unknown,
+  environmentRoles: ServerSettings["delegateRoles"] | undefined,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = isPlainObject(currentOverride)
+    ? { ...currentOverride }
+    : {};
+  for (const [role, roleValue] of Object.entries(patchValue)) {
+    if (roleValue === undefined) continue;
+    if (roleValue === null) {
+      if (environmentRoles !== undefined && Object.hasOwn(environmentRoles, role)) {
+        merged[role] = null;
+      } else {
+        delete merged[role];
+      }
+      continue;
+    }
+    if (!isPlainObject(roleValue)) continue;
+    const mergedRole = Object.hasOwn(merged, role) ? merged[role] : undefined;
+    const nextRole: Record<string, unknown> = isPlainObject(mergedRole) ? { ...mergedRole } : {};
+    const envRole =
+      environmentRoles !== undefined && Object.hasOwn(environmentRoles, role)
+        ? environmentRoles[role]
+        : undefined;
+    const baseRole = isPlainObject(base) && Object.hasOwn(base, role) ? base[role] : undefined;
+
+    if (roleValue.enabled !== undefined) nextRole.enabled = roleValue.enabled;
+    if (roleValue.description !== undefined) nextRole.description = roleValue.description;
+    if (roleValue.prompt !== undefined) nextRole.prompt = roleValue.prompt;
+    if (roleValue.modelSelection !== undefined) {
+      if (roleValue.modelSelection === null) {
+        if (envRole?.modelSelection !== undefined && envRole.modelSelection !== null) {
+          nextRole.modelSelection = null;
+        } else {
+          delete nextRole.modelSelection;
+        }
+      } else if (isPlainObject(roleValue.modelSelection)) {
+        const existingModel = isPlainObject(nextRole.modelSelection)
+          ? nextRole.modelSelection
+          : isPlainObject(baseRole) && isPlainObject(baseRole.modelSelection)
+            ? baseRole.modelSelection
+            : undefined;
+        if (
+          roleValue.modelSelection.instanceId !== undefined ||
+          roleValue.modelSelection.model !== undefined
+        ) {
+          nextRole.modelSelection = existingModel
+            ? {
+                instanceId: existingModel.instanceId,
+                model: existingModel.model,
+                ...roleValue.modelSelection,
+              }
+            : roleValue.modelSelection;
+        } else {
+          nextRole.modelSelection = existingModel
+            ? { ...existingModel, ...roleValue.modelSelection }
+            : roleValue.modelSelection;
+        }
+      }
+    }
+    merged[role] = nextRole;
+  }
+  return merged;
+}
+
 export function planScopedSettingsPatch(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
@@ -367,11 +434,21 @@ export function planScopedSettingsPatch(
                   continue;
                 }
                 const base: unknown = effective[key as keyof ServerSettings];
+                if (key === "delegateRoles" && isPlainObject(value)) {
+                  next[key] = mergeScopedDelegateRoles(
+                    current[key],
+                    value,
+                    base,
+                    settings.delegateRoles,
+                  );
+                  continue;
+                }
                 // A new model must not inherit the previous model's options.
                 if (
                   isPlainObject(value) &&
                   isPlainObject(base) &&
                   (key === "defaultModelSelection" ||
+                    key === "defaultDelegateModelSelection" ||
                     key === "sourceControlWriterModelSelection" ||
                     key === "reviewGuideModelSelection" ||
                     key === "textGenerationModelSelection") &&

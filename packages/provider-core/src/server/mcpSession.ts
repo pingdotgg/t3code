@@ -1,4 +1,5 @@
 import type {
+  DelegateRoleDescriptor,
   EnvironmentId,
   ProviderInstanceId,
   ResolvedMcpServer,
@@ -63,6 +64,10 @@ export interface McpProviderSessionConfig {
   readonly authorizationHeader: string;
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
+  /** True when this environment or project configured a delegation target; route subagents by role. */
+  readonly configuredDelegationTarget?: boolean;
+  /** Enabled delegation roles (built-in minus disabled, plus custom); absent means all built-ins. */
+  readonly delegateRoles?: ReadonlyArray<DelegateRoleDescriptor>;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task this thread started will wake it with its result. */

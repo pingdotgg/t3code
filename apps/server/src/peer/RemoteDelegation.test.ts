@@ -1226,6 +1226,113 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect.each([
+  {
+    name: "custom prompt",
+    delegateRoles: { review: { prompt: "Review on the laptop's terms." } },
+    expected: "Review on the laptop's terms.\n\nRun the full suite on the box.",
+  },
+  {
+    name: "blank prompt",
+    delegateRoles: { review: { prompt: "   " } },
+    expected: "Run the full suite on the box.",
+  },
+] as const)(
+  "resolves the peer's message from the LOCAL parent project's prompts: %s",
+  ({ name, delegateRoles, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        yield* a.settings.updateSettings({ delegateRoles });
+
+        const result = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: `local-prompt-${name.replace(" ", "-")}`,
+        });
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        expect(yield* Ref.get(thread.message)).toBe(expected);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "rejects disabled delegation roles on remote peer delegation while allowing idempotent retries",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        const accepted = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: "remote-retry-role",
+        });
+        expect(accepted.isError).toBe(false);
+
+        yield* a.settings.updateSettings({ delegateRoles: { review: { enabled: false } } });
+
+        const retry = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: "remote-retry-role",
+        });
+        expect(retry.isError).toBe(false);
+
+        const result = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+          clientRequestId: "remote-disabled-role",
+        });
+        expect(result.isError).toBe(true);
+        const firstBlock = result.content[0];
+        expect(firstBlock?.type === "text" ? firstBlock.text : "").toContain(
+          'Delegation role \\"review\\" is disabled.',
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect.each(["no active parent run"] as const)(
   "preserves remote observation guards with %s",
   (observer) =>
@@ -1558,10 +1665,8 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       const { taskId } = result.structuredContent as { taskId: NodeId };
-      // The role reaches the thread there, as it does a child here.
-      expect(yield* Ref.get(thread.message)).toBe(
-        "Act as the review sub-agent for this task.\n\nReview the diff.",
-      );
+      // Unconfigured roles pass the task verbatim without a built-in prefix.
+      expect(yield* Ref.get(thread.message)).toBe("Review the diff.");
 
       // A reply longer than one read, then a later run's reply on the same thread.
       const long = "x".repeat(45_000);

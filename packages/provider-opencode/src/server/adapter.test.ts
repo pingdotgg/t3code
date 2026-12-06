@@ -4900,3 +4900,51 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
     ]),
   ),
 );
+
+it.effect("propagates mcpSession.configuredDelegationTarget into the OpenCode system prompt", () =>
+  Effect.gen(function* () {
+    const nativeEvents = asyncEventStream();
+    let capturedSystem: string | undefined;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const threadId = ThreadId.make("thread-opencode-delegation-target");
+    yield* mcpSessions.set({
+      environmentId: EnvironmentId.make("environment-opencode-delegation"),
+      threadId,
+      providerSessionId: "session-opencode-delegation-target",
+      providerInstanceId: ProviderInstanceId.make("opencode-delegation-target"),
+      endpoint: "http://127.0.0.1:43123/mcp",
+      authorizationHeader: "Bearer test-opencode-token",
+      browserToolsAvailable: false,
+      configuredDelegationTarget: true,
+    });
+    const harness = yield* makeOpenCodeRuntimeHarness(
+      "delegation-target",
+      "root",
+      {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        mcp: { add: async () => ({ data: {} }) },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { messageID: string; system?: string }) => {
+            capturedSystem = input.system;
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+      },
+      {},
+      { exitCode: Effect.never },
+    );
+    yield* harness.startTurn("Delegate this task.");
+    assert.include(capturedSystem ?? "", "Prefer `role` over an explicit `target`");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      NodeServices.layer,
+      TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
+      IdAllocator.layer,
+      McpProviderSessions.layer,
+    ]),
+  ),
+);

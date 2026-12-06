@@ -29,6 +29,7 @@ import {
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
@@ -732,5 +733,177 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("delegation model selection patches", () => {
+  it("replaces defaultDelegateModelSelection across providers/models without leaking prior options", () => {
+    const codexWithOptions = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+      { id: "reasoningEffort", value: "high" },
+      { id: "fastMode", value: true },
+    ]);
+    const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultDelegateModelSelection: codexWithOptions,
+    });
+    expect(initial.defaultDelegateModelSelection).toEqual(codexWithOptions);
+
+    const claudeReplacement = createModelSelection(
+      ProviderInstanceId.make("claudeAgent"),
+      "claude-sonnet-4-6",
+    );
+    const crossProvider = applyServerSettingsPatch(initial, {
+      defaultDelegateModelSelection: claudeReplacement,
+    });
+    expect(crossProvider.defaultDelegateModelSelection).toEqual(claudeReplacement);
+    expect(crossProvider.defaultDelegateModelSelection?.options).toBeUndefined();
+
+    const cleared = applyServerSettingsPatch(crossProvider, {
+      defaultDelegateModelSelection: null,
+    });
+    expect(cleared.defaultDelegateModelSelection).toBeNull();
+  });
+
+  it("merges delegateRoles entries without leaking model options and deletes roles via null", () => {
+    const reviewWithOptions = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+      { id: "reasoningEffort", value: "high" },
+    ]);
+    const implSelection = createModelSelection(
+      ProviderInstanceId.make("claudeAgent"),
+      "claude-opus-4-6",
+    );
+    const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      delegateRoles: {
+        reviewer: {
+          modelSelection: reviewWithOptions,
+          description: "audit diffs",
+          prompt: "Review the diff.",
+        },
+        security: {
+          modelSelection: implSelection,
+          description: "audit auth",
+        },
+      },
+    });
+    expect(initial.delegateRoles).toEqual({
+      reviewer: {
+        modelSelection: reviewWithOptions,
+        description: "audit diffs",
+        prompt: "Review the diff.",
+      },
+      security: {
+        modelSelection: implSelection,
+        description: "audit auth",
+      },
+    });
+
+    const decodedPatch = decodeServerSettingsPatch({
+      delegateRoles: {
+        reviewer: {
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-sonnet-4-6",
+          },
+        },
+        security: null,
+      },
+    });
+    const updated = applyServerSettingsPatch(initial, decodedPatch);
+    expect(updated.delegateRoles).toEqual({
+      reviewer: {
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-sonnet-4-6",
+        },
+        description: "audit diffs",
+        prompt: "Review the diff.",
+      },
+    });
+    expect(updated.delegateRoles.reviewer?.modelSelection?.options).toBeUndefined();
+    expect(encodeServerSettings(updated).delegateRoles).toEqual({
+      reviewer: {
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-sonnet-4-6",
+        },
+        description: "audit diffs",
+        prompt: "Review the diff.",
+      },
+    });
+  });
+});
+
+describe("delegateRoles patches", () => {
+  const projectId = ProjectId.make("project-prompts");
+
+  it("sets and clears global role fields without touching unrelated roles", () => {
+    const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      delegateRoles: {
+        reviewer: { prompt: "Review the diff." },
+        research: { prompt: "Research first.", description: "deep codebase research" },
+      },
+    });
+    expect(initial.delegateRoles).toEqual({
+      reviewer: { prompt: "Review the diff." },
+      research: { prompt: "Research first.", description: "deep codebase research" },
+    });
+
+    const updated = applyServerSettingsPatch(initial, {
+      delegateRoles: { reviewer: null, design: { prompt: "Design it." } },
+    });
+    expect(updated.delegateRoles).toEqual({
+      research: { prompt: "Research first.", description: "deep codebase research" },
+      design: { prompt: "Design it." },
+    });
+    expect(initial.delegateRoles.reviewer?.prompt).toBe("Review the diff.");
+    expect(encodeServerSettings(updated).delegateRoles).toEqual({
+      research: { prompt: "Research first.", description: "deep codebase research" },
+      design: { prompt: "Design it." },
+    });
+  });
+
+  it("round-trips project-scoped roles and prunes empty built-in entries", () => {
+    const patched = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      delegateRoles: { reviewer: { prompt: "Global review prompt." } },
+      projectSettingsOverrides: {
+        [projectId]: {
+          delegateRoles: {
+            reviewer: null,
+            test: { prompt: "Project test prompt." },
+          },
+        },
+      },
+    });
+    expect(patched.projectSettingsOverrides[projectId]?.delegateRoles).toEqual({
+      reviewer: null,
+      test: { prompt: "Project test prompt." },
+    });
+    expect(encodeServerSettings(patched).delegateRoles).toEqual({
+      reviewer: { prompt: "Global review prompt." },
+    });
+
+    const cleared = applyServerSettingsPatch(patched, {
+      delegateRoles: { reviewer: { prompt: null } },
+    });
+    expect(encodeServerSettings(cleared).delegateRoles).toEqual({});
+    expect(decodeServerSettings(encodeServerSettings(cleared)).delegateRoles).toEqual({});
+  });
+});
+
+describe("disabledSkills patches", () => {
+  it("replaces disabledSkills when patched and preserves them when omitted", () => {
+    const disabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      disabledSkills: ["skill-a", "skill-b"],
+    });
+    expect(disabled.disabledSkills).toEqual(["skill-a", "skill-b"]);
+
+    const untouched = applyServerSettingsPatch(disabled, {
+      delegateRoles: { reviewer: { prompt: "Keep skills." } },
+    });
+    expect(untouched.disabledSkills).toEqual(["skill-a", "skill-b"]);
+
+    const narrowed = applyServerSettingsPatch(untouched, {
+      disabledSkills: ["skill-b"],
+    });
+    expect(narrowed.disabledSkills).toEqual(["skill-b"]);
   });
 });
