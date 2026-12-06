@@ -1459,6 +1459,28 @@ index a33af5723376a633dfe3ec16b48227fc13ef1091..bd7020ff6763c4039ad6a4fc31e969a2
    }
  
    func afterUpdate() {}
+diff --git a/Sources/NitroUIRenderer/CustomViewController.swift b/Sources/NitroUIRenderer/CustomViewController.swift
+index d8a4378..1b78780 100644
+--- a/Sources/NitroUIRenderer/CustomViewController.swift
++++ b/Sources/NitroUIRenderer/CustomViewController.swift
+@@ -56,6 +56,17 @@ final class CustomViewController: UIViewController {
+     })
+   }
+ 
++  #if canImport(UIKit, _version: 9127.0.85)
++  // A plain controller keeps the vertical bar decision to itself, unlike UIKit's containers. As
++  // the window's root that leaves the iPhone Duo's rail and its clock up over a presented sheet
++  // that asked for horizontal bars.
++  @available(iOS 27.1, *)
++  override var childForPreferredVerticalBarBehavior: UIViewController? {
++    guard let presented = presentedViewController, !presented.isBeingDismissed else { return nil }
++    return presented
++  }
++  #endif
++
+   @objc private func handleKeyCommand(_ command: UIKeyCommand) {
+     guard let listener = onKeyPressedListeners[command] else { return }
+     listener()
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb12a875a69 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt

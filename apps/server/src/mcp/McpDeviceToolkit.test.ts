@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DeviceHostUnavailableError,
   DeviceId,
+  DeviceOperationError,
   EnvironmentId,
   type OrchestrationV2ThreadShell,
   ProviderInstanceId,
@@ -556,6 +557,49 @@ describe("device targeting across hosts", () => {
     );
   });
 
+  it.effect("advises calling device_list when locateDevice or open reports a listing failure", () =>
+    Effect.gen(function* () {
+      const listFailure = new DeviceService.DeviceListFailedError({
+        deviceId: DeviceId.make("Medium_Phone"),
+        hosts: [{ id: "local", label: "This machine", detail: "hub unreachable" }],
+      });
+      const expected =
+        "Device Medium_Phone is not in the last device list, and listing devices failed on This machine (hub unreachable). Call device_list to retry.";
+      yield* run(
+        [],
+        ({ opened, call }) =>
+          Effect.gen(function* () {
+            const result = yield* call("device_open", { deviceId: "Medium_Phone" });
+            expect(result.isError).toBe(true);
+            expect(text(result)).toBe(expected);
+            expect(opened).toEqual([]);
+          }),
+        { locateDevice: () => Effect.fail(listFailure) },
+      );
+      yield* run(
+        [],
+        ({ call }) =>
+          Effect.gen(function* () {
+            const result = yield* call("device_open", {
+              deviceId: "Pixel_10",
+              hostId: "local",
+            });
+            expect(result.isError).toBe(true);
+            expect(text(result)).toBe(expected);
+          }),
+        {
+          open: () =>
+            Effect.fail(
+              new DeviceOperationError({
+                operation: "list",
+                reason: "request_failed",
+                cause: listFailure,
+              }),
+            ),
+        },
+      );
+    }),
+  );
   it.effect("screenshots an open device by id on whichever host it is on", () =>
     run([session("mac-mini", "MAC-UDID", "ios")], ({ call }) =>
       Effect.gen(function* () {

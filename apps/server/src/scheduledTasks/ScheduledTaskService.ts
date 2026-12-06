@@ -97,6 +97,7 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
@@ -396,9 +397,15 @@ function errorMessage(error: unknown): string {
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
-  return isOrchestratorDispatchError(failure) && typeof failure.cause === "string"
-    ? (userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure))
-    : errorMessage(failure);
+  if (isOrchestratorDispatchError(failure) && typeof failure.cause === "string") {
+    return userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure);
+  }
+  // A launch's string causes are its own short reasons, such as "Project no longer exists.";
+  // its message only names the command id and step.
+  if (isThreadLaunchError(failure) && typeof failure.cause === "string") {
+    return failure.cause;
+  }
+  return errorMessage(failure);
 }
 
 function webhookPath(taskId: string, token: string): string {
