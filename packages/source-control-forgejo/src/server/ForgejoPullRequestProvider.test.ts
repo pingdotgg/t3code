@@ -327,3 +327,73 @@ it.effect("lists organization labels after repository labels, tolerating a perso
     });
   }),
 );
+
+it.effect("lists and summarizes open pull requests with their rolled-up checks state", () =>
+  Effect.gen(function* () {
+    const pull = {
+      number: 4,
+      title: "Red build",
+      body: "",
+      html_url: "https://forge.example:3000/maria/project/pulls/4",
+      user: { login: "maria" },
+      state: "open",
+      merged: false,
+      head: { ref: "feature", sha: "head-sha", repo: null },
+      base: { ref: "main", sha: "base-sha", repo: null },
+      created_at: "2026-10-12T00:00:00Z",
+      updated_at: "2026-10-12T00:00:00Z",
+      closed_at: null,
+      merged_at: null,
+      labels: [],
+    };
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            const [path, query] = input.path.split("?");
+            const firstPage = new URLSearchParams(query).get("page") === "1";
+            const reply = (value: unknown) =>
+              Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(value)));
+            switch (path) {
+              case "repos/maria/project/pulls":
+                return reply(firstPage ? [pull] : []);
+              case "repos/maria/project/pulls/4":
+                return reply(pull);
+              case "repos/maria/project/branches/main":
+                return reply({ enable_status_check: true, status_check_contexts: ["ci/build"] });
+              case "repos/maria/project/statuses/head-sha":
+                return reply(
+                  firstPage
+                    ? [
+                        {
+                          id: 1,
+                          context: "ci/build",
+                          status: "failure",
+                          description: null,
+                          target_url: null,
+                          updated_at: "2026-10-12T00:00:00Z",
+                        },
+                      ]
+                    : [],
+                );
+              default:
+                return reply([]);
+            }
+          },
+        }),
+      ),
+    );
+    const repository = { cwd: "/forgejo", repository: "maria/project", host: "forge.example:3000" };
+    const listed = yield* provider.listChangeRequests({
+      ...repository,
+      state: "open",
+      involvement: "all",
+      viewer: "maria",
+      limit: 10,
+    });
+    assert.strictEqual(listed.items[0]?.checksState, "failing");
+    assert.isDefined(provider.getChangeRequestSummary);
+    const summary = yield* provider.getChangeRequestSummary({ ...repository, number: 4 });
+    assert.strictEqual(summary.checksState, "failing");
+  }),
+);
