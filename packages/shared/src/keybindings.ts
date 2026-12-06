@@ -82,22 +82,22 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "ctrl+shift+tab",
     command: "rightPanel.previous",
-    when: "previewFocus && !terminalFocus",
+    when: "previewTabFocus",
   },
   {
     key: "ctrl+tab",
     command: "rightPanel.next",
-    when: "previewFocus && !terminalFocus",
+    when: "previewTabFocus",
   },
   {
     key: "ctrl+pageup",
     command: "rightPanel.previous",
-    when: "previewFocus && !terminalFocus",
+    when: "previewTabFocus",
   },
   {
     key: "ctrl+pagedown",
     command: "rightPanel.next",
-    when: "previewFocus && !terminalFocus",
+    when: "previewTabFocus",
   },
   { key: "mod+shift+t", command: "view.reopenClosed" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
@@ -163,22 +163,22 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "cmd+shift+[",
     command: "rightPanel.previous",
-    when: "previewFocus && !terminalFocus && isMac",
+    when: "macPreviewTabFocus",
   },
   {
     key: "cmd+shift+]",
     command: "rightPanel.next",
-    when: "previewFocus && !terminalFocus && isMac",
+    when: "macPreviewTabFocus",
   },
   {
     key: "cmd+alt+arrowleft",
     command: "rightPanel.previous",
-    when: "previewFocus && !terminalFocus && isMac",
+    when: "macPreviewTabFocus",
   },
   {
     key: "cmd+alt+arrowright",
     command: "rightPanel.next",
-    when: "previewFocus && !terminalFocus && isMac",
+    when: "macPreviewTabFocus",
   },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
@@ -197,7 +197,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   ...RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
     key: `mod+${index + 1}`,
     command,
-    when: "previewFocus && !terminalFocus && !modelPickerOpen && isDesktop",
+    when: "desktopTabFocus",
   })),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },

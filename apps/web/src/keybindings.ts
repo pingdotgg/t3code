@@ -78,7 +78,7 @@ function resolvePlatform(options: ShortcutMatchOptions | undefined): string {
 }
 
 function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatchContext {
-  return {
+  const context = {
     terminalFocus: false,
     terminalOpen: false,
     previewFocus: false,
@@ -88,6 +88,14 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
     editableFocus: false,
     isMac: isMacPlatform(resolvePlatform(options)),
     ...options?.context,
+  };
+  // Defaults share these predicates instead of repeating their full ASTs in every config snapshot.
+  const previewTabFocus = context.previewFocus && !context.terminalFocus;
+  return {
+    ...context,
+    previewTabFocus,
+    macPreviewTabFocus: previewTabFocus && context.isMac,
+    desktopTabFocus: previewTabFocus && context.isDesktop && !options?.context?.modelPickerOpen,
   };
 }
 
