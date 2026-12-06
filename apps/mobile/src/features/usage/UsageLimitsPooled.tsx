@@ -4,12 +4,14 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  type ExternalUsageLink,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -442,6 +444,48 @@ function PoolWindowCard({
   );
 }
 
+function ExternalUsageCard({
+  link,
+  embedded = false,
+}: {
+  readonly link: ExternalUsageLink;
+  readonly embedded?: boolean;
+}) {
+  const showSharingExplanation =
+    link.subscriptionSharing || (link.url === CHATGPT_USAGE_URL && !link.message);
+  return (
+    <View
+      className={
+        embedded
+          ? "gap-2 rounded-[24px] border-continuous bg-grouped-card p-4"
+          : "gap-3 rounded-xl border border-border-subtle p-4"
+      }
+    >
+      <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
+      <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
+      {showSharingExplanation ? (
+        <Text className="text-sm text-foreground-muted">
+          <T>
+            ChatGPT connections do not report 5-hour or weekly limits to T3 Code. View usage in
+            ChatGPT, or use a Codex CLI sign-in to see limits here.
+          </T>
+        </Text>
+      ) : link.message ? (
+        <Text className="text-sm text-foreground-muted">{link.message}</Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="link"
+        className="min-h-11 justify-center"
+        onPress={() => void tryOpenExternalUrl(link.url)}
+      >
+        <Text className="text-sm font-t3-medium text-primary">
+          <T>Manage usage</T>
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -466,6 +510,10 @@ export function UsageLimitsSection({
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
+  const poolDrivers = new Set(pools.map((pool) => pool.driver));
+  const standaloneExternalLinks = externalLinks.filter(
+    (link) => link.driver === null || !poolDrivers.has(link.driver),
+  );
   const colors = useProviderColors();
   const gt = useGT();
   return (
@@ -505,6 +553,7 @@ export function UsageLimitsSection({
       ))}
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
+        const poolExternalLinks = externalLinks.filter((link) => link.driver === pool.driver);
         return (
           <Fragment key={pool.driver}>
             <View className="gap-3">
@@ -534,27 +583,15 @@ export function UsageLimitsSection({
                   />
                 );
               })}
+              {poolExternalLinks.map((link) => (
+                <ExternalUsageCard key={link.url} link={link} embedded />
+              ))}
             </View>
           </Fragment>
         );
       })}
-      {externalLinks.map((link) => (
-        <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
-          <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
-          <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
-          {link.message ? (
-            <Text className="text-sm text-foreground-muted">{link.message}</Text>
-          ) : null}
-          <Pressable
-            accessibilityRole="link"
-            className="min-h-11 justify-center"
-            onPress={() => void tryOpenExternalUrl(link.url)}
-          >
-            <Text className="text-sm font-t3-medium text-primary">
-              <T>Manage usage</T>
-            </Text>
-          </Pressable>
-        </View>
+      {standaloneExternalLinks.map((link) => (
+        <ExternalUsageCard key={link.url} link={link} />
       ))}
       {notices.length > 0 || failedLabels.length > 0 ? (
         <View

@@ -13745,5 +13745,7 @@
     ]
   ],
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
-  "15cf1e5f6faf65ee": "Aucune voix ne correspond."
+  "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
+  "46e0d61827cf9ec9": "Les connexions ChatGPT ne transmettent pas les limites de 5 heures ni les limites hebdomadaires à T3 Code. Consultez votre utilisation dans ChatGPT ou utilisez une connexion Codex CLI pour voir les limites ici.",
+  "84de0306c0ae1af8": "Les connexions ChatGPT ne transmettent pas les limites de 5 heures ni les limites hebdomadaires à T3 Code. Consultez votre utilisation dans ChatGPT ou utilisez une connexion Codex CLI pour voir les limites ici."
 }

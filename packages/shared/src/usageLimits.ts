@@ -184,31 +184,40 @@ export type LimitPresentations = ReadonlyMap<
   }
 >;
 
+export interface ExternalUsageLink {
+  readonly label: string;
+  readonly url: string;
+  readonly driver: ServerProvider["driver"] | null;
+  readonly subscriptionSharing: boolean;
+  readonly message: string | undefined;
+  readonly accounts: readonly string[];
+}
+
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
   accountLabel = (provider: string, environment: string) => `${provider} on ${environment}`,
-) {
-  const links = new Map<
-    string,
-    {
-      readonly label: string;
-      readonly url: string;
-      readonly message: string | undefined;
-      readonly accounts: readonly string[];
-    }
-  >();
+): readonly ExternalUsageLink[] {
+  const links = new Map<string, ExternalUsageLink>();
   for (const presentation of presentations.values()) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const external = provider.usageLimits?.externalUsage;
       if (external && provider.auth.status === "authenticated") {
         const account = accountLabel(
-          provider.displayName ?? provider.instanceId,
+          provider.displayName?.trim() || provider.instanceId,
           presentation.entry.target.label,
         );
+        const existing = links.get(external.url);
+        const sharing = usesChatGptSharing(provider);
         links.set(external.url, {
           ...external,
-          message: provider.usageLimits?.unavailable?.message,
-          accounts: [...new Set([...(links.get(external.url)?.accounts ?? []), account])],
+          driver: existing
+            ? existing.driver === provider.driver
+              ? existing.driver
+              : null
+            : provider.driver,
+          subscriptionSharing: existing ? existing.subscriptionSharing && sharing : sharing,
+          message: provider.usageLimits?.unavailable?.message ?? existing?.message,
+          accounts: [...new Set([...(existing?.accounts ?? []), account])],
         });
       }
     }
