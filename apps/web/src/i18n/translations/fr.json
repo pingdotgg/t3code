@@ -5753,6 +5753,18 @@
   "5ce2e1997e265e92": "Ce lien désigne une pull request que T3 Code ne peut pas lire.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
   "a1c2c8fb58478ef7": "Ce lien désigne un dépôt que T3 Code ne peut pas lire.",
+  "1cd0a32c541d9d2c": [
+    "Une fois l’enregistrement terminé, ",
+    ["environment"],
+    " envoie votre enregistrement à votre point de terminaison sur ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Une fois l’enregistrement terminé, ",
+    ["environment"],
+    " envoie votre enregistrement au point de terminaison personnalisé configuré."
+  ],
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],
@@ -16244,16 +16256,24 @@
   "3bb51add3e84fb82": "Saisissez la clé API",
   "715783d9968a9d2d": "Saisissez une clé API, pas une URL ni une référence de secret.",
   "8edea18701ee8b41": "Mettre à jour la clé garde la dictée activée.",
+  "220f6bed6351bfc5": "Saisissez à nouveau la clé pour la nouvelle URL.",
   "92c8d5032c9246f6": "Laissez vide pour garder la clé enregistrée.",
   "5b2c6347bde9c5e5": [
     "Toute personne ayant accès à la dictée sur ",
     ["environment"],
     " peut facturer cette clé."
   ],
+  "e80a38cee0a0fa8b": "Supprimer la dictée personnalisée ?",
   "822380c2ff0a8309": ["Supprimer la clé ", ["company"], " ?"],
+  "2688388da1e61c69": "Gérer la dictée personnalisée",
   "e22c03de4e764460": "Gérer la dictée OpenRouter",
   "4be7d75a16e7a2a4": ["Gérer la clé ", ["company"]],
   "1802ae99e5708939": ["Utiliser ", ["name"], " pour la dictée ?"],
+  "b0cd5717b9df1dfa": [
+    "Supprime l’URL du point de terminaison et la clé sur ",
+    ["environment"],
+    ". Toutes les personnes qui l’utilisent pour la dictée perdent l’accès."
+  ],
   "157d15b1d1012d1b": [
     "Toutes les personnes qui utilisent ",
     ["name"],
@@ -16286,15 +16306,22 @@
     " avec l’accès à la dictée pour continuer."
   ],
   "1d33877ef8ea3559": "Réessayer de charger la clé API",
-  "ac17621b48da9bb1": [
+  "aa529498c436082c": [
     "Mettez à jour ",
     {
       "i": 1,
       "v": "v"
     },
-    " pour utiliser la dictée OpenRouter."
+    " pour utiliser la dictée avec ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
   ],
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
+  "e12429ce0cec3dc3": "URL de base d’un serveur compatible OpenAI, y compris le chemin de version. L’audio est envoyé à sa route /audio/transcriptions. Utilisez https sauf si le point de terminaison se trouve sur un réseau de confiance.",
+  "242717485ad57422": "Saisissez une URL http ou https.",
   "8257030da7a4ad4e": "Modèle",
   "e3202f9db28aaf1c": [
     "Demandez à un administrateur de ",
@@ -20873,6 +20900,7 @@
   "170505c0489f4421": "Fermer le test du modèle",
   "a836a4f621b15434": "Apple Speech (indisponible)",
   "b12c91a8ad1a965e": "Gérer OpenRouter",
+  "361b316b31b4a775": "Gérer le point de terminaison",
   "f08f50f15e5fb4d4": "Gérer la clé",
   "84f46bbfb6d142e3": "Entrée",
   "c24ee4d1a8a1787a": "La saisie vocale utilise le premier microphone connecté de cette liste.",

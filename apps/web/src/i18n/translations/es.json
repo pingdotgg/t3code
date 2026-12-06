@@ -5724,6 +5724,18 @@
   "5ce2e1997e265e92": "Este enlace apunta a una pull request que T3 Code no puede leer.",
   "7e2a2a42f64ae9aa": "Este enlace no tiene prompt.",
   "a1c2c8fb58478ef7": "Este enlace apunta a un repositorio que T3 Code no puede leer.",
+  "1cd0a32c541d9d2c": [
+    "Cuando dejes de hablar, ",
+    ["environment"],
+    " enviará tu grabación a tu endpoint en ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Cuando dejes de hablar, ",
+    ["environment"],
+    " enviará tu grabación al endpoint personalizado configurado."
+  ],
   "f6dd82054d2c8b75": [
     "Cuando te detengas, ",
     ["environment"],
@@ -16160,16 +16172,24 @@
   "3bb51add3e84fb82": "Introduce la clave de API",
   "715783d9968a9d2d": "Introduce una clave de API, no una URL ni una referencia a un secreto.",
   "8edea18701ee8b41": "Actualizar la clave mantiene el dictado activado.",
+  "220f6bed6351bfc5": "Introduce la clave de nuevo para la nueva URL.",
   "92c8d5032c9246f6": "Déjalo en blanco para conservar la clave guardada.",
   "5b2c6347bde9c5e5": [
     "Cualquiera con acceso al dictado en ",
     ["environment"],
     " puede cargar costes a esta clave."
   ],
+  "e80a38cee0a0fa8b": "¿Eliminar el dictado personalizado?",
   "822380c2ff0a8309": ["¿Quitar la clave de ", ["company"], "?"],
+  "2688388da1e61c69": "Gestionar el dictado personalizado",
   "e22c03de4e764460": "Gestionar el dictado con OpenRouter",
   "4be7d75a16e7a2a4": ["Gestionar la clave de ", ["company"]],
   "1802ae99e5708939": ["¿Usar ", ["name"], " para el dictado?"],
+  "b0cd5717b9df1dfa": [
+    "Elimina la URL del endpoint y la clave en ",
+    ["environment"],
+    ". Todos los que lo usan para dictado pierden el acceso."
+  ],
   "157d15b1d1012d1b": [
     "Todos los que usan ",
     ["name"],
@@ -16202,15 +16222,22 @@
     " con acceso al dictado para continuar."
   ],
   "1d33877ef8ea3559": "Reintentar la carga de la clave de API",
-  "ac17621b48da9bb1": [
+  "aa529498c436082c": [
     "Actualiza ",
     {
       "i": 1,
       "v": "v"
     },
-    " para usar el dictado con OpenRouter."
+    " para usar el dictado con ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
   ],
   "d7acad5dde4c1d1b": "Buscando una clave de API…",
+  "e12429ce0cec3dc3": "URL base de un servidor compatible con OpenAI, incluida la ruta de versión. El audio se envía a su ruta /audio/transcriptions. Usa https salvo que el endpoint esté en una red de confianza.",
+  "242717485ad57422": "Introduce una URL http o https.",
   "8257030da7a4ad4e": "Modelo",
   "e3202f9db28aaf1c": [
     "Pide a un administrador de ",
@@ -20750,6 +20777,7 @@
   "170505c0489f4421": "Cerrar prueba del modelo",
   "a836a4f621b15434": "Apple Speech (no disponible)",
   "b12c91a8ad1a965e": "Gestionar OpenRouter",
+  "361b316b31b4a775": "Gestionar endpoint",
   "f08f50f15e5fb4d4": "Gestionar clave",
   "84f46bbfb6d142e3": "Entrada",
   "c24ee4d1a8a1787a": "La entrada de voz usa el primer micrófono conectado de esta lista.",

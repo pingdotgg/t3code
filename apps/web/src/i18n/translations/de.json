@@ -5785,6 +5785,18 @@
   "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den T3 Code nicht lesen kann.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
   "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das T3 Code nicht lesen kann.",
+  "1cd0a32c541d9d2c": [
+    "Nachdem du aufgehört hast, sendet ",
+    ["environment"],
+    " deine Aufnahme an deinen Endpunkt unter ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Nachdem du aufgehört hast, sendet ",
+    ["environment"],
+    " deine Aufnahme an den dafür konfigurierten benutzerdefinierten Endpunkt."
+  ],
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
@@ -16239,16 +16251,24 @@
   "3bb51add3e84fb82": "API-Schlüssel eingeben",
   "715783d9968a9d2d": "Gib einen API-Schlüssel ein, keine URL oder Geheimnisreferenz.",
   "8edea18701ee8b41": "Beim Aktualisieren des Schlüssels bleibt das Diktat aktiviert.",
+  "220f6bed6351bfc5": "Gib den Schlüssel für die neue URL erneut ein.",
   "92c8d5032c9246f6": "Leer lassen, um den gespeicherten Schlüssel zu behalten.",
   "5b2c6347bde9c5e5": [
     "Alle mit Diktat-Zugriff auf ",
     ["environment"],
     " können über diesen Schlüssel abrechnen."
   ],
+  "e80a38cee0a0fa8b": "Benutzerdefiniertes Diktat entfernen?",
   "822380c2ff0a8309": [["company"], "-Schlüssel entfernen?"],
+  "2688388da1e61c69": "Benutzerdefiniertes Diktat verwalten",
   "e22c03de4e764460": "OpenRouter-Diktat verwalten",
   "4be7d75a16e7a2a4": [["company"], "-Schlüssel verwalten"],
   "1802ae99e5708939": [["name"], " für Diktat verwenden?"],
+  "b0cd5717b9df1dfa": [
+    "Entfernt die Endpunkt-URL und den Schlüssel auf ",
+    ["environment"],
+    ". Alle, die es für Diktat nutzen, verlieren den Zugriff."
+  ],
   "157d15b1d1012d1b": [
     "Alle, die ",
     ["name"],
@@ -16281,15 +16301,22 @@
     ", um fortzufahren."
   ],
   "1d33877ef8ea3559": "Laden des API-Schlüssels wiederholen",
-  "ac17621b48da9bb1": [
+  "aa529498c436082c": [
     "Aktualisiere ",
     {
       "i": 1,
       "v": "v"
     },
-    ", um OpenRouter-Diktat zu nutzen."
+    ", um Diktat mit ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " zu nutzen."
   ],
   "d7acad5dde4c1d1b": "Es wird nach einem API-Schlüssel gesucht…",
+  "e12429ce0cec3dc3": "Basis-URL eines OpenAI-kompatiblen Servers einschließlich Versionspfad. Audio wird an seine Route /audio/transcriptions gesendet. Verwende https, außer der Endpunkt befindet sich in einem Netzwerk, dem du vertraust.",
+  "242717485ad57422": "Gib eine http- oder https-URL ein.",
   "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
     "Bitte einen Administrator auf ",
@@ -20834,6 +20861,7 @@
   "170505c0489f4421": "Modelltest schließen",
   "a836a4f621b15434": "Apple Speech (nicht verfügbar)",
   "b12c91a8ad1a965e": "OpenRouter verwalten",
+  "361b316b31b4a775": "Endpunkt verwalten",
   "f08f50f15e5fb4d4": "Schlüssel verwalten",
   "84f46bbfb6d142e3": "Eingabe",
   "c24ee4d1a8a1787a": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste.",

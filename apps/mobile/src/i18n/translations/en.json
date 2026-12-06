@@ -9915,6 +9915,18 @@
   "5ce2e1997e265e92": "This link names a pull request T3 Code cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
   "a1c2c8fb58478ef7": "This link names a repository T3 Code cannot read.",
+  "1cd0a32c541d9d2c": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to your endpoint at ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to the custom endpoint configured on it."
+  ],
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],

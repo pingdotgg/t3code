@@ -164,6 +164,7 @@ function CloudSpeechLogo({ provider }: { provider: CloudSpeechProvider }) {
         iconClassName="size-4"
       />
     );
+  if (provider === "custom") return <AudioLinesIcon aria-hidden className="size-4 shrink-0" />;
   return (
     <ProviderPackageIcon
       icon={provider === "openrouter" ? openRouterIcon : xaiIcon}
@@ -1494,7 +1495,11 @@ export function VoiceSettingsPanel() {
   );
   // OpenRouter users without settings access still manage their own model choice.
   const manageLabel =
-    destination.cloudProvider === "openrouter" ? gt`Manage OpenRouter` : gt`Manage key`;
+    destination.cloudProvider === "openrouter"
+      ? gt`Manage OpenRouter`
+      : destination.cloudProvider === "custom"
+        ? gt`Manage endpoint`
+        : gt`Manage key`;
   const chosenEnvironment = environments.find(
     (environment) => environment.environmentId === destination.environmentId,
   );
@@ -1731,7 +1736,9 @@ export function VoiceSettingsPanel() {
               </Select>
               {destination.cloudProvider &&
                 chosenEnvironment &&
-                (canManageKey || destination.cloudProvider === "openrouter") && (
+                (canManageKey ||
+                  destination.cloudProvider === "openrouter" ||
+                  destination.cloudProvider === "custom") && (
                   <SharedTooltipTrigger
                     render={
                       <Button

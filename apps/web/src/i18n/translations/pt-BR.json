@@ -5730,6 +5730,18 @@
   "5ce2e1997e265e92": "Este link aponta para um pull request que o T3 Code não consegue ler.",
   "7e2a2a42f64ae9aa": "Este link não tem prompt.",
   "a1c2c8fb58478ef7": "Este link aponta para um repositório que o T3 Code não consegue ler.",
+  "1cd0a32c541d9d2c": [
+    "Quando você parar, ",
+    ["environment"],
+    " enviará sua gravação para o seu endpoint em ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Quando você parar, ",
+    ["environment"],
+    " enviará sua gravação para o endpoint personalizado configurado."
+  ],
   "f6dd82054d2c8b75": [
     "Depois que você parar, ",
     ["environment"],
@@ -16199,16 +16211,24 @@
   "3bb51add3e84fb82": "Informe a chave de API",
   "715783d9968a9d2d": "Informe uma chave de API, não uma URL nem uma referência de segredo.",
   "8edea18701ee8b41": "Atualizar a chave mantém o ditado ativado.",
+  "220f6bed6351bfc5": "Insira a chave novamente para a nova URL.",
   "92c8d5032c9246f6": "Deixe em branco para manter a chave salva.",
   "5b2c6347bde9c5e5": [
     "Qualquer pessoa com acesso ao ditado em ",
     ["environment"],
     " pode gerar cobranças nesta chave."
   ],
+  "e80a38cee0a0fa8b": "Remover o ditado personalizado?",
   "822380c2ff0a8309": ["Remover a chave da ", ["company"], "?"],
+  "2688388da1e61c69": "Gerenciar o ditado personalizado",
   "e22c03de4e764460": "Gerenciar o ditado do OpenRouter",
   "4be7d75a16e7a2a4": ["Gerenciar a chave da ", ["company"]],
   "1802ae99e5708939": ["Usar ", ["name"], " para ditado?"],
+  "b0cd5717b9df1dfa": [
+    "Remove a URL do endpoint e a chave em ",
+    ["environment"],
+    ". Todos que o usam para ditado perdem o acesso."
+  ],
   "157d15b1d1012d1b": [
     "Todos que usam ",
     ["name"],
@@ -16241,15 +16261,22 @@
     " com acesso ao ditado para continuar."
   ],
   "1d33877ef8ea3559": "Tentar carregar a chave de API novamente",
-  "ac17621b48da9bb1": [
+  "aa529498c436082c": [
     "Atualize ",
     {
       "i": 1,
       "v": "v"
     },
-    " para usar o ditado do OpenRouter."
+    " para usar o ditado com ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
   ],
   "d7acad5dde4c1d1b": "Verificando se há uma chave de API…",
+  "e12429ce0cec3dc3": "URL base de um servidor compatível com OpenAI, incluindo o caminho da versão. O áudio é enviado para a rota /audio/transcriptions. Use https, a menos que o endpoint esteja em uma rede confiável.",
+  "242717485ad57422": "Insira uma URL http ou https.",
   "8257030da7a4ad4e": "Modelo",
   "e3202f9db28aaf1c": [
     "Peça a um administrador de ",
@@ -20779,6 +20806,7 @@
   "170505c0489f4421": "Fechar teste do modelo",
   "a836a4f621b15434": "Apple Speech (indisponível)",
   "b12c91a8ad1a965e": "Gerenciar OpenRouter",
+  "361b316b31b4a775": "Gerenciar endpoint",
   "f08f50f15e5fb4d4": "Gerenciar chave",
   "84f46bbfb6d142e3": "Entrada",
   "c24ee4d1a8a1787a": "A entrada de voz usa o primeiro microfone conectado desta lista.",

@@ -6435,6 +6435,18 @@
   "5ce2e1997e265e92": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
   "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
+  "1cd0a32c541d9d2c": [
+    "Po zatrzymaniu ",
+    ["environment"],
+    " wysyła Twoje nagranie do Twojego punktu końcowego pod adresem ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Po zatrzymaniu ",
+    ["environment"],
+    " wysyła Twoje nagranie do skonfigurowanego na nim niestandardowego punktu końcowego."
+  ],
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
     ["environment"],
@@ -17546,16 +17558,24 @@
   "3bb51add3e84fb82": "Podaj klucz API",
   "715783d9968a9d2d": "Podaj klucz API, a nie adres URL ani referencję sekretu.",
   "8edea18701ee8b41": "Po zaktualizowaniu klucza dyktowanie pozostanie włączone.",
+  "220f6bed6351bfc5": "Podaj klucz ponownie dla nowego adresu URL.",
   "92c8d5032c9246f6": "Zostaw puste, aby zachować zapisany klucz.",
   "5b2c6347bde9c5e5": [
     "Każdy z dostępem do dyktowania w ",
     ["environment"],
     " może generować opłaty na tym kluczu."
   ],
+  "e80a38cee0a0fa8b": "Usunąć niestandardowe dyktowanie?",
   "822380c2ff0a8309": ["Usunąć klucz ", ["company"], "?"],
+  "2688388da1e61c69": "Zarządzaj niestandardowym dyktowaniem",
   "e22c03de4e764460": "Zarządzaj dyktowaniem OpenRouter",
   "4be7d75a16e7a2a4": ["Zarządzaj kluczem ", ["company"]],
   "1802ae99e5708939": ["Użyć ", ["name"], " do dyktowania?"],
+  "b0cd5717b9df1dfa": [
+    "Usuwa adres URL punktu końcowego i klucz w ",
+    ["environment"],
+    ". Wszyscy, którzy używają go do dyktowania, stracą dostęp."
+  ],
   "157d15b1d1012d1b": [
     "Wszyscy, którzy używają ",
     ["name"],
@@ -17588,15 +17608,22 @@
     " z dostępem do dyktowania, aby kontynuować."
   ],
   "1d33877ef8ea3559": "Ponów ładowanie klucza API",
-  "ac17621b48da9bb1": [
+  "aa529498c436082c": [
     "Zaktualizuj ",
     {
       "i": 1,
       "v": "v"
     },
-    " aby korzystać z dyktowania OpenRouter."
+    ", aby korzystać z dyktowania ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
   ],
   "d7acad5dde4c1d1b": "Sprawdzanie klucza API…",
+  "e12429ce0cec3dc3": "Bazowy adres URL serwera zgodnego z OpenAI, wraz ze ścieżką wersji. Dźwięk jest wysyłany do jego ścieżki /audio/transcriptions. Używaj https, chyba że punkt końcowy znajduje się w sieci, której ufasz.",
+  "242717485ad57422": "Podaj adres URL http lub https.",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
     "Poproś administratora w ",
@@ -22253,6 +22280,7 @@
   "170505c0489f4421": "Zamknij test modelu",
   "a836a4f621b15434": "Apple Speech (niedostępne)",
   "b12c91a8ad1a965e": "Zarządzaj OpenRouter",
+  "361b316b31b4a775": "Zarządzaj punktem końcowym",
   "f08f50f15e5fb4d4": "Zarządzaj kluczem",
   "84f46bbfb6d142e3": "Wejście",
   "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",
