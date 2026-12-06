@@ -45,6 +45,7 @@ import {
   isThreadMoveMessage,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -91,6 +92,7 @@ import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { userMessageMarkdown } from "./userMessageText.ts";
+import { savedCommandOutputScreen } from "./savedCommandOutput.logic.ts";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -813,6 +815,11 @@ function DetailText(props: {
   );
 }
 
+function fetchedOutputText(item: OrchestrationV2TurnItem): string | null {
+  const text = turnItemOutputText(item);
+  return text !== null && item.type === "command_execution" ? savedCommandOutputScreen(text) : text;
+}
+
 type DetailResult = ReturnType<typeof detailTarget> extends Atom.Atom<infer R> ? R : never;
 
 /** Reads the row's settled detail from the server while it is open. */
@@ -874,7 +881,7 @@ function WorkRowDetail(props: {
     shown.type === "file_search" || shown.type === "web_search"
       ? turnItemOutputText(shown)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ??
+        ? (fetchedOutputText(fetchedItem) ??
           (fetchedItem.type === "notification"
             ? fetchedItem.summary
             : fullDetail
