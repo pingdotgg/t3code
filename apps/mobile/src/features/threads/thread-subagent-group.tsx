@@ -21,10 +21,10 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
 import type { ThreadFeedActivity } from "@t3tools/client-runtime/work-log/thread-feed";
-import { serverEnvironment } from "../../state/server";
+import { Atom } from "effect/reactivity";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
-import { useServerConfigs } from "../../state/entities";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
@@ -33,6 +33,10 @@ import { WorkLogBlock } from "./work-log-layout";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+
+const EMPTY_SERVER_CONFIGS_ATOM = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
+  new Map(),
+).pipe(Atom.withLabel("mobile-subagent-group:server-configs:empty"));
 
 type SubagentItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 type AgentTiming = Pick<OrchestrationV2Subagent, "status" | "startedAt" | "completedAt">;
@@ -150,7 +154,10 @@ export function ThreadSubagentGroup(props: {
     messages,
   );
   const expanded = props.expandedRows[props.anchorKey] ?? false;
-  const serverConfigs = useServerConfigs();
+  const hasRemoteChild = agents.some((agent) => agent.item.remoteChild !== undefined);
+  const serverConfigs = useAtomValue(
+    hasRemoteChild ? environmentServerConfigsAtom : EMPTY_SERVER_CONFIGS_ATOM,
+  );
   // A task in a linked environment runs a provider instance of that environment.
   const configOf = (item: SubagentItem) =>
     item.remoteChild === undefined ? config : serverConfigs.get(item.remoteChild.environmentId);

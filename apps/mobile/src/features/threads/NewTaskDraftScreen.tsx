@@ -77,10 +77,8 @@ import {
   resolveSelectableModelSelection,
 } from "../../lib/modelOptions";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import {
-  useRemoteConnections,
-  useRemoteEnvironmentRuntime,
-} from "../../state/use-remote-environment-registry";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import {
   nextEnvironmentId,
@@ -198,7 +196,7 @@ export function NewTaskDraftScreen(props: {
     );
     return scope?.title ?? selectedProject.title;
   })();
-  const { onReconnectEnvironment } = useRemoteConnections();
+  const onReconnectEnvironment = useRetryEnvironment();
   const environmentRuntime = useRemoteEnvironmentRuntime(selectedProject?.environmentId ?? null);
   const connectionState = environmentRuntime?.connectionState ?? "offline";
   const selectedEnvironmentServerConfig = useEnvironmentServerConfig(

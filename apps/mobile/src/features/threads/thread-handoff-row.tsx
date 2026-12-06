@@ -30,7 +30,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { environmentThreadDetails } from "../../state/threads";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironmentPresentation } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
 
@@ -65,11 +65,8 @@ export function ThreadMovedDivider(props: {
   iconColor: ColorValue;
 }) {
   const gt = useGT();
-  const { environments } = useEnvironments();
-  const find = (id: EnvironmentId | undefined) =>
-    environments.find((environment) => environment.environmentId === id);
-  const from = find(props.fromEnvironmentId);
-  const to = find(props.toEnvironmentId);
+  const { presentation: from } = useEnvironmentPresentation(props.fromEnvironmentId ?? null);
+  const { presentation: to } = useEnvironmentPresentation(props.toEnvironmentId);
   const endpoint = (environment: NonNullable<typeof from>) => (
     <View className="max-w-full flex-row items-center gap-1.5">
       <EnvironmentMachineSymbol
@@ -78,21 +75,22 @@ export function ThreadMovedDivider(props: {
         tintColorClassName="accent-foreground-muted"
       />
       <Text numberOfLines={1} className="shrink font-t3-medium text-xs text-foreground-muted">
-        {environment.label}
+        {environment.entry.target.label}
       </Text>
     </View>
   );
-  const arrives = to !== undefined && to.environmentId !== from?.environmentId ? to : null;
+  const arrives =
+    to !== null && to.entry.target.environmentId !== from?.entry.target.environmentId ? to : null;
   return (
     // Imported messages above have no footer row, so the divider brings its own space.
     <View className="mt-3">
       <ThreadContextDivider
         icon="arrow.up.right"
         iconColor={props.iconColor}
-        label={from !== undefined && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
+        label={from !== null && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
       >
         <View className="flex-row flex-wrap items-center justify-center gap-1.5">
-          {from === undefined ? (
+          {from === null ? (
             <Text className="text-xs text-foreground-muted">{gt`from another machine`}</Text>
           ) : (
             endpoint(from)

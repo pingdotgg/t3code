@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react-native";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
@@ -6,15 +7,17 @@ import { useMemo, useRef } from "react";
 import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { useServerConfigs } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 
 const FOLLOW_SLACK = 8;
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return (
-    useServerConfigs().get(environmentId)?.environment.capabilities.commandOutputStreaming === true
+  return useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) =>
+      presentation?.serverConfig?.environment.capabilities.commandOutputStreaming === true,
   );
 }
 

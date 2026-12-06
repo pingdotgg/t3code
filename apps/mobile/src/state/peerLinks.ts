@@ -6,15 +6,40 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironments } from "./environments";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentIdentitiesAtom,
+  environmentPresentations,
+} from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    offersLinkedEnvironments(
+      get(environmentPresentations.presentationAtom(environmentId))?.serverConfig,
+    ),
+  ).pipe(Atom.withLabel(`mobile-peer-links:offered:${environmentId}`)),
+);
+
+const OFFERS_NO_LINKS_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("mobile-peer-links:offered:none"),
+);
+const EMPTY_IDENTITIES_ATOM = Atom.make<
+  ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>
+>([]).pipe(Atom.withLabel("mobile-peer-links:identities:empty"));
+const EMPTY_CONNECTED_IDS_ATOM = Atom.make<ReadonlyArray<EnvironmentId>>([]).pipe(
+  Atom.withLabel("mobile-peer-links:connected:empty"),
+);
+const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
@@ -25,20 +50,23 @@ export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
   wanted: ReadonlyArray<EnvironmentId> = [],
 ): ReadonlyMap<EnvironmentId, string> {
-  const { environments } = useEnvironments();
-  const offered = offersLinkedEnvironments(
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig,
+  const offered = useAtomValue(
+    environmentId === null ? OFFERS_NO_LINKS_ATOM : offersLinkedEnvironmentsAtom(environmentId),
   );
   const queried = offered ? environmentId : null;
+  const identities = useAtomValue(offered ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM);
   const links = useEnvironmentQuery(
     queried === null ? null : peerLinkEnvironment.names({ environmentId: queried, input: {} }),
   );
-  const connected = new Set(
-    environments
-      .filter((environment) => environment.connection.phase === "connected")
-      .map((environment) => environment.environmentId),
+  const needsConnectionCheck = queried !== null && wanted.length > 0;
+  const connectedIds = useAtomValue(
+    needsConnectionCheck ? connectedEnvironmentIdsAtom : EMPTY_CONNECTED_IDS_ATOM,
   );
-  const missing = [...new Set(wanted)].filter((id) => id !== environmentId && !connected.has(id));
+  const connected = needsConnectionCheck ? new Set(connectedIds) : null;
+  const missing =
+    connected === null
+      ? []
+      : [...new Set(wanted)].filter((id) => id !== environmentId && !connected.has(id));
   const refreshKey =
     queried === null || missing.length === 0 ? "" : [queried, ...[...missing].sort()].join(" ");
   const registry = useContext(RegistryContext);
@@ -50,8 +78,11 @@ export function useLinkedEnvironments(
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
   return useMemo(
-    () => linkedEnvironmentNames({ links: offered ? (links.data?.links ?? []) : [], environments }),
-    [environments, links.data, offered],
+    () =>
+      offered
+        ? linkedEnvironmentNames({ links: links.data?.links ?? [], environments: identities })
+        : EMPTY_LINKED_ENVIRONMENTS,
+    [identities, links.data, offered],
   );
 }
 

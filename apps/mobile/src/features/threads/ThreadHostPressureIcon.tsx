@@ -11,7 +11,7 @@ import { Pressable } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { environmentPresentations } from "../../state/presentation";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 import { hostPressureAgentUsage } from "../home/hostPressureAgentUsage";
 
 export interface ThreadHostPressureNote {
@@ -26,16 +26,16 @@ export function useThreadHostPressureNote(
 ): ThreadHostPressureNote | null {
   const gt = useGT();
   // Selects the server's own agent object and primitives, so only culprit rows re-render.
-  const agent = useAtomValue(environmentServerConfigsAtom, (configs) =>
-    hostPressureCulprit(configs.get(environmentId)?.hostPressure, threadId),
+  const agent = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    hostPressureCulprit(config?.hostPressure, threadId),
   );
-  const rankedBy = useAtomValue(environmentServerConfigsAtom, (configs) => {
-    const pressure = configs.get(environmentId)?.hostPressure;
+  const rankedBy = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) => {
+    const pressure = config?.hostPressure;
     return pressure === undefined ? "memory" : hostPressureRanking(pressure);
   });
   const connected = useAtomValue(
-    environmentPresentations.presentationsAtom,
-    (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) => presentation?.connection.phase === "connected",
   );
   if (agent === null || !connected) return null;
   const usage = hostPressureAgentUsage(gt, agent, rankedBy);

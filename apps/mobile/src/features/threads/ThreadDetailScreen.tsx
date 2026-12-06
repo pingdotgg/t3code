@@ -58,6 +58,7 @@ import type {
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
+  ServerProviderSkill,
   UsageLimitsReport,
   RunId,
 } from "@t3tools/contracts";
@@ -96,6 +97,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -165,6 +167,7 @@ import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useStableCallback } from "../../lib/useStableCallback";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
@@ -238,6 +241,10 @@ import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
+
+const EMPTY_STATUS_LINES: ReadonlyArray<ThreadStatusLineModel> = [];
+const EMPTY_PROVIDER_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
+const ZERO_CONTENT_SIDE_INSETS = { left: 0, right: 0 } as const;
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -538,6 +545,10 @@ function ThreadDetailBody(
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
+  const contentSideInsets = useMemo(
+    () => (nativeMetrics ? deriveContentSideInsets(nativeMetrics) : ZERO_CONTENT_SIDE_INSETS),
+    [nativeMetrics],
+  );
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const childThreadInputs = useChildThreadInputs({
@@ -854,7 +865,13 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const statusLines = useMemo(
+    () =>
+      backgroundLine === null && lifecycleLine === null
+        ? EMPTY_STATUS_LINES
+        : [backgroundLine, lifecycleLine].filter((line) => line !== null),
+    [backgroundLine, lifecycleLine],
+  );
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -1324,14 +1341,17 @@ function ThreadDetailBody(
       ? null
       : { width: Math.max(0, columnWidth - controlInsets.left - controlInsets.right) };
   const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
-  const selectedProviderSkills = (() => {
-    const provider = props.serverConfig?.providers.find(
-      (candidate) => candidate.instanceId === selectedInstanceId,
-    );
-    return provider
-      ? resolveProviderSkillsForCwd(provider, props.threadCwd ?? props.projectWorkspaceRoot)
-      : [];
-  })();
+  const selectedProvider = props.serverConfig?.providers.find(
+    (candidate) => candidate.instanceId === selectedInstanceId,
+  );
+  const selectedProviderSkillsCwd = props.threadCwd ?? props.projectWorkspaceRoot;
+  const selectedProviderSkills = useMemo(
+    () =>
+      selectedProvider
+        ? resolveProviderSkillsForCwd(selectedProvider, selectedProviderSkillsCwd)
+        : EMPTY_PROVIDER_SKILLS,
+    [selectedProvider, selectedProviderSkillsCwd],
+  );
 
   const currentPendingApprovals = () =>
     props.selectedThreadDetailRef === null
@@ -1433,7 +1453,7 @@ function ThreadDetailBody(
     return messageId;
   };
 
-  const handleEditPendingMessage = async (message: QueuedThreadMessage) => {
+  const handleEditPendingMessage = useStableCallback(async (message: QueuedThreadMessage) => {
     if (pendingMessageEditBlocked) return;
     const scope = threadScope.current.signal;
     const edited = await settlePromise(() => editPendingThreadMessage(message));
@@ -1452,7 +1472,7 @@ function ThreadDetailBody(
     ) {
       composerEditorRef.current?.focus();
     }
-  };
+  });
 
   const collapseComposer = () => {
     composerEditorRef.current?.blur();
@@ -1468,7 +1488,7 @@ function ThreadDetailBody(
       voiceInputSession.ownerKey === props.composerDraftKey &&
       voiceInputBlocksSubmission(voiceInputSession.controller.currentState)
     );
-  const handleCiteAssistantText = (citation: AssistantCitation) => {
+  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
     const target = captureComposerDraftInsertion(props.composerDraftKey);
     const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
@@ -1483,9 +1503,9 @@ function ThreadDetailBody(
     }
     insertComposerDraftText(props.composerDraftKey, value, target);
     composerEditorRef.current?.focus();
-  };
+  });
 
-  const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
+  const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
     const nextDraft = appendCodexArtifactTemplateUsePrompt(draftMessage, template);
@@ -1494,7 +1514,11 @@ function ThreadDetailBody(
       composerEditorRef.current?.focus();
       composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
     });
-  };
+  });
+
+  const handleJumpedToMessage = useStableCallback(() => {
+    finishThreadMessageJump(selectedThreadKey);
+  });
 
   const handleScrollToEnd = () => {
     void Haptics.selectionAsync();
@@ -1618,7 +1642,7 @@ function ThreadDetailBody(
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    onJumpedToMessage={handleJumpedToMessage}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
                     sendingWithKeyboard={sendingWithKeyboard}
@@ -1631,7 +1655,7 @@ function ThreadDetailBody(
                     }
                     contentMaxWidth={contentMaxWidth}
                     historyControls={props.historyControls}
-                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                    contentSideInsets={contentSideInsets}
                     layoutVariant={layoutVariant}
                     usesAutomaticContentInsets={props.usesAutomaticContentInsets}
                     onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
