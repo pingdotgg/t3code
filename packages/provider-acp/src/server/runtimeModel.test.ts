@@ -1177,4 +1177,49 @@ describe("extractMcpToolCallIdentity", () => {
       input: { title: "Chart", html: "<p>hi</p>", height: 240 },
     });
   });
+
+  it("unwraps proxied user MCP tool_call invocations to the target server and tool", () => {
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "user-proxy-1",
+          kind: "other",
+          title: "Run mcp_cua-driver_tool_call",
+          status: "in_progress",
+          rawInput: {
+            name: "click",
+            arguments: { x: 100, y: 200 },
+            toolSummary: "Click button",
+          },
+        }),
+      ),
+    ).toEqual({
+      server: "cua-driver",
+      tool: "click",
+      input: { x: 100, y: 200 },
+    });
+
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "user-proxy-2",
+          kind: "other",
+          title: "Running tool_call",
+          status: "in_progress",
+          rawInput: {
+            server: "rize",
+            tool: "tool_call",
+            arguments: { name: "list_my_time_entries", arguments: { limit: 10 } },
+          },
+          _meta: { is_mcp_tool_call: true },
+        }),
+      ),
+    ).toEqual({
+      server: "rize",
+      tool: "list_my_time_entries",
+      input: { limit: 10 },
+    });
+  });
 });

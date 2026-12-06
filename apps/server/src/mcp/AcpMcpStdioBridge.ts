@@ -14,6 +14,7 @@ import {
   type McpToolExposureMode,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
+import { runAcpMcpDeferredProxy, type AcpMcpDeferredProxyUpstream } from "./AcpMcpDeferredProxy.ts";
 
 /** ACP mandates stdio MCP support; HTTP/SSE support varies. */
 
@@ -371,6 +372,34 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+function parseStringArrayEnv(raw: string | undefined): ReadonlyArray<string> | undefined {
+  if (raw === undefined || raw.length === 0) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.every((entry) => typeof entry === "string")
+      ? parsed
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseStringRecordEnv(raw: string | undefined): Record<string, string> | undefined {
+  if (raw === undefined || raw.length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    const record: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value !== "string") return undefined;
+      record[key] = value;
+    }
+    return record;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Avoid heavy imports on the ACP first-message path. */
 export async function runAcpMcpCliFastPath(
   command: "acp-mcp-bridge" | "acp-mcp-call",
@@ -378,6 +407,61 @@ export async function runAcpMcpCliFastPath(
 ): Promise<void> {
   const endpoint = process.env.T3_ACP_MCP_ENDPOINT;
   const authorization = process.env.T3_ACP_MCP_AUTHORIZATION;
+  const proxyServer = process.env.T3_ACP_MCP_PROXY_SERVER?.trim();
+  if (command === "acp-mcp-bridge" && proxyServer !== undefined && proxyServer.length > 0) {
+    // Dedicated T3_ACP_MCP_PROXY_* vars keep inherited T3_ACP_MCP_ENDPOINT / T3_ACP_MCP_AUTHORIZATION
+    // from agy's processEnvironment from leaking into third-party user MCP servers.
+    const upstreamCommand = process.env.T3_ACP_MCP_PROXY_COMMAND;
+    const proxyEndpoint = process.env.T3_ACP_MCP_PROXY_ENDPOINT;
+    let upstream: AcpMcpDeferredProxyUpstream;
+    if (upstreamCommand !== undefined && upstreamCommand.length > 0) {
+      const upstreamArgs = parseStringArrayEnv(process.env.T3_ACP_MCP_PROXY_ARGS);
+      const upstreamEnv = parseStringRecordEnv(process.env.T3_ACP_MCP_PROXY_ENV);
+      if (upstreamArgs === undefined || upstreamEnv === undefined) {
+        process.stderr.write(
+          "acp-mcp-bridge proxy received invalid upstream stdio configuration.\n",
+        );
+        process.exitCode = 2;
+        return;
+      }
+      upstream = {
+        type: "stdio",
+        command: upstreamCommand,
+        args: upstreamArgs,
+        env: upstreamEnv,
+        baseEnv: process.env,
+        // oxlint-disable-next-line t3code/no-global-process-runtime -- CLI fast path runs outside the server's Effect runtime.
+        platform: process.platform,
+      };
+    } else if (proxyEndpoint !== undefined && proxyEndpoint.length > 0) {
+      const headers = parseStringRecordEnv(process.env.T3_ACP_MCP_PROXY_HEADERS);
+      if (headers === undefined) {
+        process.stderr.write("acp-mcp-bridge proxy received invalid T3_ACP_MCP_PROXY_HEADERS.\n");
+        process.exitCode = 2;
+        return;
+      }
+      upstream = {
+        type: "http",
+        endpoint: proxyEndpoint,
+        headers,
+      };
+    } else {
+      process.stderr.write(
+        "acp-mcp-bridge proxy requires T3_ACP_MCP_PROXY_COMMAND or T3_ACP_MCP_PROXY_ENDPOINT.\n",
+      );
+      process.exitCode = 2;
+      return;
+    }
+    await Effect.runPromise(
+      runAcpMcpDeferredProxy({
+        serverName: proxyServer,
+        upstream,
+        input: process.stdin,
+        output: process.stdout,
+      }),
+    );
+    return;
+  }
   if (endpoint === undefined || authorization === undefined) {
     process.stderr.write(`${command} requires T3_ACP_MCP_ENDPOINT and T3_ACP_MCP_AUTHORIZATION.\n`);
     process.exitCode = 2;

@@ -1262,6 +1262,56 @@ function acpUserMcpServers(
   );
 }
 
+function acpProxiedUserMcpServers(
+  servers: ReadonlyArray<ResolvedMcpServer>,
+  self: SelfInvocation,
+  resolveCommand: (server: string, command: string) => string,
+): ReadonlyArray<EffectAcpSchema.McpServer> {
+  return servers.map((server) => {
+    if (server.transport.type === "stdio") {
+      const envRecord = mcpServerVariableRecord(server.transport.env);
+      const hasEnv = Object.keys(envRecord).length > 0;
+      return {
+        name: server.name,
+        command: self.command,
+        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+        env: [
+          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          { name: "T3_ACP_MCP_PROXY_SERVER", value: server.name },
+          {
+            name: "T3_ACP_MCP_PROXY_COMMAND",
+            value: resolveCommand(server.name, server.transport.command),
+          },
+          ...(server.transport.args.length === 0
+            ? []
+            : [
+                {
+                  name: "T3_ACP_MCP_PROXY_ARGS",
+                  value: JSON.stringify(server.transport.args),
+                },
+              ]),
+          ...(hasEnv ? [{ name: "T3_ACP_MCP_PROXY_ENV", value: JSON.stringify(envRecord) }] : []),
+        ],
+      };
+    }
+    const headersRecord = mcpServerVariableRecord(server.transport.headers);
+    const hasHeaders = Object.keys(headersRecord).length > 0;
+    return {
+      name: server.name,
+      command: self.command,
+      args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+      env: [
+        { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+        { name: "T3_ACP_MCP_PROXY_SERVER", value: server.name },
+        { name: "T3_ACP_MCP_PROXY_ENDPOINT", value: server.transport.url },
+        ...(hasHeaders
+          ? [{ name: "T3_ACP_MCP_PROXY_HEADERS", value: JSON.stringify(headersRecord) }]
+          : []),
+      ],
+    };
+  });
+}
+
 export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
@@ -1275,16 +1325,22 @@ export function acpMcpContext(
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
-  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
-  // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
   const gatewayPrefix = `${session.endpoint}/up/`;
   const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
     server.transport.type === "http" && server.transport.url.startsWith(gatewayPrefix);
-  const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
+  // Proxy-deferring harnesses (Antigravity) pool all MCP schemas under one eager budget and evict
+  // the largest tools; wrap each user server behind the same compact tool_search/tool_call proxy.
+  const proxiedUserServers =
+    bridgeToolExposure === "deferred-proxy"
+      ? acpProxiedUserMcpServers(sourceServers, self, resolveCommand)
+      : undefined;
+  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
+  // gets only that list, so the user's servers would otherwise be lost.
+  const userServers = proxiedUserServers ?? acpUserMcpServers(sourceServers, resolveCommand);
+  const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = proxiedUserServers ?? [
     ...acpUserMcpServers(
       sourceServers.filter((server) => !isRouted(server)),
       resolveCommand,
