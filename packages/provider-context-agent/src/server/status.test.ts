@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -14,6 +15,7 @@ import {
   type ContextAgentSubscriptionQuota,
   contextAgentSubscriptions,
   contextAgentUsageLimits,
+  postContextAgentSessionClosed,
 } from "./status.ts";
 
 const checkedAt = "2026-12-06T10:43:02.745Z";
@@ -327,6 +329,73 @@ describe("context-agent status", () => {
         reason: "probeFailed",
         message: "The context-agent app could not read the Claude usage limits.",
       });
+    }),
+  );
+});
+
+describe("closing a context-agent conversation", () => {
+  /** An app that answers a Goal stop with `stop` and takes every archive; `sent` gets each body. */
+  const app = (stop: { readonly status: number; readonly body: object }) => {
+    const sent: Array<unknown> = [];
+    const client = HttpClient.make((request) => {
+      const body: unknown =
+        request.body._tag === "Uint8Array"
+          ? JSON.parse(new TextDecoder().decode(request.body.body))
+          : null;
+      sent.push(body);
+      const answer =
+        Predicate.hasProperty(body, "_tag") && body._tag === "Control"
+          ? stop
+          : { status: 200, body: {} };
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(request, Response.json(answer.body, { status: answer.status })),
+      );
+    });
+    return { client, sent };
+  };
+  const close = (client: HttpClient.HttpClient) =>
+    postContextAgentSessionClosed(client, "http://engine.test", "session-1");
+  const stopRequest = { _tag: "Control", workflowAction: "stop" };
+  const archiveRequest = { _tag: "Archive", archived: true };
+
+  it.effect(
+    "archives once no Goal runs: stopped now, ended before, never set, or no conversation",
+    () =>
+      Effect.forEach(
+        [
+          { status: 200, body: { phase: "goal" } },
+          { status: 409, body: { error: "goal_terminal" } },
+          { status: 409, body: { error: "goal_missing" } },
+          { status: 404, body: { error: "session_not_found" } },
+        ],
+        (stop) =>
+          Effect.gen(function* () {
+            const { client, sent } = app(stop);
+            yield* close(client);
+            assert.deepEqual(sent, [stopRequest, archiveRequest]);
+          }),
+        { discard: true },
+      ),
+  );
+
+  it.effect("fails without archiving when the app does not stop the Goal", () =>
+    Effect.gen(function* () {
+      const failed = (stop: { readonly status: number; readonly body: object }) =>
+        Effect.gen(function* () {
+          const { client, sent } = app(stop);
+          const error = yield* Effect.flip(close(client));
+          // The Goal may run on, so the conversation stays as it is until a stop is taken.
+          assert.deepEqual(sent, [stopRequest]);
+          return error.message;
+        });
+      assert.strictEqual(
+        yield* failed({ status: 500, body: {} }),
+        "The context-agent app did not stop the conversation's Goal (500).",
+      );
+      assert.strictEqual(
+        yield* failed({ status: 409, body: { error: "run_in_progress" } }),
+        "The context-agent app did not stop the conversation's Goal (409 run_in_progress).",
+      );
     }),
   );
 });
