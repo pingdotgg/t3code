@@ -921,6 +921,47 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("includes an own post in the initial watch second without older backfill", () => {
+    const startedAt = "2026-10-02T12:04:01.400Z";
+    const post = remark("agent-user", "2026-10-02T12:04:01Z");
+    const older = remark("agent-user", "2026-10-02T12:04:00Z");
+    const settings = { everywhere: Date.parse("2026-10-02T12:04:01.250Z") };
+    const report = evaluatePullRequestWatch(
+      watch({ startedAt, remarksThrough: startedAt }),
+      detail(),
+      [older, post],
+      settings,
+    );
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [post] }]);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        decodeWatch(encodeWatch(report.next)),
+        detail(),
+        [older, post],
+        settings,
+      ).changes,
+      [],
+    );
+  });
+
+  it("keeps other authors retryable after observing suppressed own posts", () => {
+    const own = remark("agent-user", "2026-10-02T12:05:00Z");
+    const other = remark("reviewer", "2026-10-02T12:04:00Z");
+    const first = evaluatePullRequestWatch(watch(), detail(), [own]);
+    assert.equal(first.next.remarksThrough, STARTED);
+    const second = evaluatePullRequestWatch(decodeWatch(encodeWatch(first.next)), detail(), [
+      own,
+      other,
+    ]);
+    assert.deepEqual(second.changes, [{ kind: "remarks", remarks: [other] }]);
+    assert.deepEqual(
+      evaluatePullRequestWatch(second.next, detail(), [own, other], {
+        everywhere: Date.parse(STARTED),
+      }).changes,
+      [],
+    );
+  });
+
   it("delivers post-enable own remarks of every kind once alongside other authors", () => {
     const since = Date.parse("2026-10-02T12:04:00Z");
     const historical = remark("agent-user", "2026-10-02T12:03:00Z");

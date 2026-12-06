@@ -66,6 +66,7 @@ export function SettingsLabsRouteScreen() {
         <MachineBetaSection
           title={gt("Detect my posts in repositories I own")}
           icon="arrow.triangle.branch"
+          capability="pullRequestWatchOwnPosts"
           setting="pullRequestWatchOwnPostsInOwnedRepos"
           description={gt(
             "Include posts from the monitoring GitHub account when it directly owns the PR’s merge target.",
@@ -74,6 +75,7 @@ export function SettingsLabsRouteScreen() {
         <MachineBetaSection
           title={gt("Detect my posts in all repositories")}
           icon="arrow.triangle.branch"
+          capability="pullRequestWatchOwnPosts"
           setting="pullRequestWatchOwnPostsEverywhere"
           description={gt(
             "Include posts from the monitoring GitHub account on every watched GitHub PR, regardless of who owns the repository.",
@@ -293,7 +295,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "peerLinks" | "fastWorktreeCheckout";
+  readonly capability?: "peerLinks" | "fastWorktreeCheckout" | "pullRequestWatchOwnPosts";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

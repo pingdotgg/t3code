@@ -216,25 +216,52 @@ export function evaluatePullRequestWatch(
   const ownCutoff = Math.floor(ownPostsCutoff(detail, ownPostsSince) / 1000) * 1000;
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  const suppressed = watch.suppressedRemarks ?? [];
+  const suppressedById = new Map(suppressed.map((remark) => [remark.id, remark.at]));
+  // Only the initial own-post boundary needs GitHub's whole-second precision.
+  const initialOwnThrough = Math.floor(Date.parse(watch.startedAt) / 1000) * 1000;
   const unseen = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
-    return at > through || (at === through && !watch.remarkIds.includes(remark.id));
+    if (suppressedById.get(remark.id) === activeAt(remark)) return false;
+    return (
+      at > through ||
+      (at === through && !watch.remarkIds.includes(remark.id)) ||
+      (remark.author?.login.toLowerCase() === own &&
+        through === Date.parse(watch.startedAt) &&
+        at >= initialOwnThrough &&
+        !watch.remarkIds.includes(remark.id))
+    );
   });
-  // Keep observed IDs even while disabled. An unseen GitHub post in the enable second
-  // can be up to one second older than the opt-in.
   const fresh = unseen.filter(
     (remark) =>
       remark.author?.login.toLowerCase() !== own || Date.parse(activeAt(remark)) >= ownCutoff,
   );
   if (fresh.length > 0) changes.push({ kind: "remarks", remarks: fresh });
-  const latest = Math.max(through, ...unseen.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = unseen.filter((remark) => Date.parse(activeAt(remark)) === latest);
+  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
+  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
   const remarkIds = [
     ...(latest === through ? watch.remarkIds : []),
-    ...atLatest.map((remark) => remark.id),
+    ...fresh
+      .filter(
+        (remark) =>
+          Date.parse(activeAt(remark)) === latest ||
+          (latest === Date.parse(watch.startedAt) &&
+            Date.parse(activeAt(remark)) >= initialOwnThrough),
+      )
+      .map((remark) => remark.id),
   ];
+  const freshIds = new Set(fresh.map((remark) => remark.id));
+  const suppressedRemarks = [
+    ...suppressed,
+    ...unseen
+      .filter((remark) => !freshIds.has(remark.id))
+      .map((remark) => ({ id: remark.id, at: activeAt(remark) })),
+  ].filter(
+    (remark) =>
+      Date.parse(remark.at) >=
+      (latest === Date.parse(watch.startedAt) ? initialOwnThrough : latest),
+  );
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
@@ -283,6 +310,7 @@ export function evaluatePullRequestWatch(
       approvalAnnounced,
       remarksThrough,
       remarkIds,
+      ...(suppressedRemarks.length > 0 && { suppressedRemarks }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,

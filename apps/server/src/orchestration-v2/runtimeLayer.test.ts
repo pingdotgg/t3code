@@ -1,5 +1,9 @@
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  ServerSettingsError,
+  PullRequestUnavailableError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -7099,6 +7103,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   it.effect.each([
     "single page",
     "same account",
+    "settings recovery",
     "paginated",
     "page failure",
     "repeated cursor",
@@ -7109,7 +7114,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const ownPosts = mode === "same account";
+      const ownPosts = mode === "same account" || mode === "settings recovery";
       const singlePage = mode === "single page" || ownPosts;
       const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${mode}`);
       const projectId = ProjectId.make(`pr-watch-wake-project-${mode}`);
@@ -7207,12 +7212,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
       }
       let recovering = false;
+      let settingsUnavailable = mode === "settings recovery";
       let pagesRead = 0;
       const makeReactor = PullRequestWatchReactor.make.pipe(
         Effect.provide(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
+            Layer.succeed(ServerSettings.ServerSettingsService, {
+              ...settings,
+              getSettings: Effect.suspend(() =>
+                settingsUnavailable
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "/settings.json",
+                        operation: "read-file",
+                        cause: "Temporarily unavailable",
+                      }),
+                    )
+                  : settings.getSettings,
+              ),
+            }),
             Layer.mock(PullRequestService.PullRequestService)({
               detail: () => Effect.succeed(detail),
               activity: () =>
@@ -7274,6 +7294,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ),
       );
       const reactor = yield* makeReactor;
+      if (settingsUnavailable) {
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const held = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.equal(held?.remarksThrough, initialWatch?.remarksThrough);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+          [],
+        );
+        settingsUnavailable = false;
+      }
       if (incomplete) {
         yield* reactor.sweep;
         const held = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
@@ -7322,7 +7353,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* worker.drain();
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
-          commandId: CommandId.make("pr-watch-wake-stop-own"),
+          commandId: CommandId.make(`pr-watch-wake-stop-own-${mode}`),
           threadId,
           ...key,
           watching: false,

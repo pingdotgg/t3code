@@ -725,7 +725,7 @@ export const make = Effect.gen(function* () {
       : Option.none<PullRequestActivity>();
 
     // Never advance the remark watermark past comments an incomplete read could have missed.
-    const remarks = Option.isSome(activity)
+    let remarks = Option.isSome(activity)
       ? yield* readRemarks(
           group.key,
           reference,
@@ -737,6 +737,8 @@ export const make = Effect.gen(function* () {
     const settings = remarks?.length
       ? yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null))
       : null;
+    const settingsUnavailable = Boolean(remarks?.length) && settings === null;
+    if (settingsUnavailable) remarks = null;
     const since = settings?.pullRequestWatchOwnPostsSince;
     const ownPostsSince = {
       ...(settings?.pullRequestWatchOwnPostsInOwnedRepos && since?.ownedRepos !== undefined
@@ -755,7 +757,11 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
+      remarksComplete: settingsUnavailable
+        ? false
+        : plan.activity
+          ? remarks !== null
+          : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
