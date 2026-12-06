@@ -208,8 +208,10 @@ export const readAloudController = createReadAloudController(
         else if (
           session.requested &&
           status.isLoaded &&
-          status.duration > 0 &&
-          status.currentTime < status.duration &&
+          // ExoPlayer can be ready with no known duration for streamed speech.
+          (Platform.OS === "android"
+            ? status.playbackState === "ready"
+            : status.duration > 0 && status.currentTime < status.duration) &&
           !status.playing &&
           !status.isBuffering &&
           status.timeControlStatus === "paused" &&

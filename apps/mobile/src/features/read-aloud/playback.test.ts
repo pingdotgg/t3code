@@ -84,7 +84,8 @@ it("falls back from a removed system voice and completes playback", async () => 
   }
 });
 
-it("removes lock-screen playback when recording takes audio focus", async () => {
+it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) => {
+  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue(os);
   const started = Promise.withResolvers<void>();
   const playing = Promise.withResolvers<void>();
   const unsubscribe = readAloudController.subscribe(() => {
@@ -130,32 +131,29 @@ it("removes lock-screen playback when recording takes audio focus", async () => 
     expect.objectContaining({ model: "server-model", speed: 1.25 }),
   );
   const statusChanged = player.addListener.mock.calls[0]![1];
-  statusChanged({
+  const pausedStatus = {
     currentTime: 1,
-    duration: 10,
+    duration: os === "android" ? 0 : 10,
+    playbackState: "ready",
     playing: false,
     isLoaded: true,
+    isBuffering: false,
+    timeControlStatus: "paused",
+  };
+  statusChanged({
+    ...pausedStatus,
+    playbackState: "buffering",
     isBuffering: true,
     timeControlStatus: "waiting",
   });
   expect(readAloudController.getSnapshot().status).toBe("playing");
   statusChanged({
-    currentTime: 10,
-    duration: 10,
-    playing: false,
-    isLoaded: true,
-    isBuffering: false,
-    timeControlStatus: "paused",
+    ...pausedStatus,
+    currentTime: pausedStatus.duration,
+    playbackState: "ended",
   });
   expect(readAloudController.getSnapshot().status).toBe("playing");
-  statusChanged({
-    currentTime: 1,
-    duration: 10,
-    playing: false,
-    isLoaded: true,
-    isBuffering: false,
-    timeControlStatus: "paused",
-  });
+  statusChanged(pausedStatus);
   expect(readAloudController.getSnapshot().status).toBe("paused");
   expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(true, expect.anything());
   const pausedRecorder = acquireAudioSession("recording");
@@ -165,14 +163,7 @@ it("removes lock-screen playback when recording takes audio focus", async () => 
     await releaseAudioSession(pausedRecorder);
   }
   await readAloudController.resume();
-  statusChanged({
-    currentTime: 1,
-    duration: 10,
-    playing: false,
-    isLoaded: true,
-    isBuffering: false,
-    timeControlStatus: "paused",
-  });
+  statusChanged(pausedStatus);
   const resumed = Promise.withResolvers<void>();
   const unsubscribeResume = readAloudController.subscribe(() => {
     if (readAloudController.getSnapshot().status === "playing") resumed.resolve();
