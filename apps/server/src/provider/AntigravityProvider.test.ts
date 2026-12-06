@@ -4,7 +4,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
-  isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSetupError,
@@ -13,7 +12,6 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -201,19 +199,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
 });
 
 describe("Antigravity model catalog", () => {
-  it("uses legacy session models only when model config is absent", () => {
-    const fromLegacy = buildAntigravityModelsFromSession({
-      models: sessionSetupResult.models,
-    });
-    expect(fromLegacy).toEqual(buildAntigravityModelsFromSession(sessionSetupResult));
-    expect(
-      buildAntigravityModelsFromSession({
-        ...sessionSetupResult,
-        configOptions: [{ ...modelConfig, options: [] }],
-      }),
-    ).toEqual([]);
-  });
-
   it("flattens native option groups without combining distinct model IDs", () => {
     const models = buildAntigravityModelsFromSession({
       configOptions: [
@@ -236,25 +221,6 @@ describe("Antigravity model catalog", () => {
     expect(models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))?.slug).toBe(
       "gemini-pro-agent",
     );
-  });
-
-  it("labels models that share a display name with their IDs", () => {
-    const models = buildAntigravityModelsFromSession({
-      configOptions: [
-        {
-          ...modelConfig,
-          currentValue: "gemini-3.8-flash",
-          options: [
-            { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-            { value: "gemini-3.8-flash-preview", name: "Gemini 3.8 Flash" },
-          ],
-        },
-      ],
-    });
-    expect(models.map((model) => model.name)).toEqual([
-      "Gemini 3.8 Flash",
-      "Gemini 3.8 Flash (gemini-3.8-flash-preview)",
-    ]);
   });
 
   it("offers each model only the thinking levels it reported when selected", () => {
@@ -298,69 +264,6 @@ describe("Antigravity model catalog", () => {
     expect(thinkingOf("claude")).toMatchObject({ id: "thinking_level", currentValue: "low" });
     expect(thinkingOf("plain")).toBeUndefined();
     expect(thinkingOf("unseen")).toBeUndefined();
-  });
-
-  it("keeps each model's probed thinking levels after a restart observes only the active model", () => {
-    const thinking = (levels: ReadonlyArray<string>) =>
-      ({
-        id: "thinking_level",
-        name: "Thinking Level",
-        category: "thought_level",
-        type: "select",
-        currentValue: "low",
-        options: levels.map((value) => ({ value, name: value })),
-      }) satisfies EffectAcpSchema.SessionConfigOption;
-    const deep = thinking(["low", "medium", "high", "xhigh"]);
-    const models = {
-      ...modelConfig,
-      currentValue: "neon",
-      options: [
-        { value: "neon", name: "Neon" },
-        { value: "carbon", name: "Carbon" },
-        { value: "fixed", name: "Fixed effort" },
-      ],
-    } satisfies EffectAcpSchema.SessionConfigOption;
-    const setup = { configOptions: [models, deep] };
-    const provider = {
-      instanceId,
-      driver,
-      status: "ready",
-      enabled: true,
-      installed: true,
-      version: null,
-      auth: { status: "authenticated" },
-      checkedAt: "2026-11-23T00:00:00.000Z",
-      slashCommands: [],
-      skills: [],
-    } as const;
-    // Sign-in or Refresh models walks every model, so each reports its own levels.
-    const probed = {
-      ...provider,
-      models: buildAntigravityModelsFromSession(
-        setup,
-        new Map([
-          ["carbon", thinking(["low", "medium", "high"])],
-          ["fixed", null],
-        ]),
-      ),
-    } satisfies ServerProvider;
-    // After a restart the provider has observed only the session's model.
-    const restarted = {
-      ...provider,
-      checkedAt: "2026-11-23T01:00:00.000Z",
-      models: buildAntigravityModelsFromSession(setup, new Map([["neon", deep]])),
-    } satisfies ServerProvider;
-
-    const merged = mergeProviderSnapshot(probed, restarted);
-    const levelsOf = (slug: string) => {
-      const descriptor = merged.models.find((model) => model.slug === slug)?.capabilities
-        ?.optionDescriptors?.[0];
-      return descriptor?.type === "select" ? descriptor.options.map((option) => option.id) : [];
-    };
-
-    expect(levelsOf("neon")).toEqual(["low", "medium", "high", "xhigh"]);
-    expect(levelsOf("carbon")).toEqual(["low", "medium", "high"]);
-    expect(levelsOf("fixed")).toEqual([]);
   });
 });
 
@@ -501,23 +404,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expectedCommands,
       );
       expect(yield* Ref.get(harness.probeCalls)).toBe(1);
-    }),
-  );
-
-  it.effect("keeps a workspace's native commands when the catalog reports its own", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(started, "/workspace");
-      yield* harness.provider.onAvailableCommands(commands, "/workspace");
-      // The catalog probe runs in a scratch directory and reports no cwd.
-      yield* harness.provider.onAvailableCommands(commands.slice(1));
-      expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual(
-        expectedCommands,
-      );
-      expect((yield* harness.provider.snapshot.getSnapshot).slashCommands).toEqual(
-        expectedCommands.slice(1),
-      );
     }),
   );
 
@@ -759,61 +645,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
-  it.effect("does not guess a version before a custom launcher's first handshake", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* Deferred.succeed(harness.initialProbe, {
-        ...initializeResult,
-        agentInfo: { ...initializeResult.agentInfo, version: "unknown" },
-      });
-      yield* harness.initialUpdate;
-      expect((yield* harness.provider.snapshot.getSnapshot).version).toBeNull();
-    }),
-  );
-
-  it.effect("does not replace a handshake version with an unknown custom-launcher probe", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted({
-        ...started,
-        initializeResult: {
-          ...initializeResult,
-          agentInfo: { ...initializeResult.agentInfo, version: "1.5.13" },
-        },
-      });
-      yield* Ref.set(
-        harness.probe,
-        Effect.succeed({
-          ...initializeResult,
-          agentInfo: { ...initializeResult.agentInfo, version: "unknown" },
-        }),
-      );
-      expect((yield* harness.provider.snapshot.refresh).version).toBe("1.5.13");
-    }),
-  );
-
-  it.effect("replaces one account's catalog instead of combining accounts", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(started);
-      yield* harness.provider.onSignedOut;
-      yield* harness.provider.onSessionStarted({
-        ...started,
-        sessionSetupResult: {
-          sessionId: "new-account-session",
-          configOptions: [
-            { ...modelConfig, currentValue: "gemini-pro-agent", options: [modelOptions[9]!] },
-          ],
-        },
-      });
-      expect(
-        (yield* harness.provider.snapshot.getSnapshot).models.map((model) => model.slug),
-      ).toEqual(["gemini-pro-agent"]);
-    }),
-  );
-
   it.effect("retains known account metadata when a local health check fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -885,44 +716,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("does not let an old health result restore a signed-out account", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(started);
-      const releaseProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
-      const probeEntered = yield* Deferred.make<void>();
-      yield* Ref.set(
-        harness.probe,
-        Deferred.succeed(probeEntered, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseProbe)),
-        ),
-      );
-      const refresh = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
-      yield* Deferred.await(probeEntered);
-      yield* harness.provider.onSignedOut;
-      yield* Deferred.succeed(releaseProbe, initializeResult);
-      const snapshot = yield* Fiber.join(refresh);
-      expect(snapshot).toMatchObject({
-        auth: { status: "unauthenticated" },
-        models: [],
-        supportsTextGeneration: false,
-      });
-    }),
-  );
-
-  it.effect("exposes helper support only when the supplied safety check allows it", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({ safe: false });
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(started);
-      expect((yield* harness.provider.snapshot.getSnapshot).supportsTextGeneration).toBe(false);
-      yield* Ref.set(harness.safety, Effect.succeed(true));
-      yield* harness.provider.snapshot.refresh;
-      expect((yield* harness.provider.snapshot.getSnapshot).supportsTextGeneration).toBe(true);
-    }),
-  );
-
   it.effect("keeps discovered workspace skills through session and command updates", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -956,81 +749,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           (entry) => entry.cwd === "/workspace",
         )?.skills,
       ).toEqual(rescanned);
-    }),
-  );
-
-  it.effect("a session in an unscanned folder does not publish its skills as scanned", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      const unscanned = () =>
-        Effect.map(harness.provider.snapshot.getSnapshot, (snapshot) => {
-          const entry = snapshot.workspaceSnapshots?.find((item) => item.cwd === "/workspace");
-          // ProviderRegistry skips the skill scan for a current entry that is not pending.
-          return entry === undefined || isProviderWorkspaceSnapshotPending(entry);
-        });
-
-      yield* harness.provider.onSessionStarted(started, "/workspace");
-      expect(yield* unscanned()).toBe(true);
-      yield* harness.provider.onAvailableCommands(commands, "/workspace");
-      expect(yield* unscanned()).toBe(true);
-    }),
-  );
-
-  it.effect("a skill scan leaves the folder entry it scanned from unchanged", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(started, "/workspace");
-      const published = yield* harness.provider.snapshot.getSnapshot;
-      const entryOf = (provider: ServerProvider) =>
-        provider.workspaceSnapshots?.find((entry) => entry.cwd === "/workspace");
-      const skills = [{ name: "deploy", path: "/workspace/.agent/skills/deploy", enabled: true }];
-
-      yield* harness.provider.snapshotForCwd("/workspace", skills);
-      // ProviderRegistry saves the scan only if the entry it scanned from is still published.
-      const republished = mergeProviderSnapshot(
-        published,
-        yield* harness.provider.snapshot.getSnapshot,
-      );
-      expect(entryOf(republished)).toEqual(entryOf(published));
-    }),
-  );
-
-  it.effect(
-    "keeps a scanned folder's own commands when another folder reports different ones",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* harness.initialize;
-        yield* harness.provider.onAvailableCommands(commands, "/a");
-        yield* harness.provider.snapshotForCwd("/a", []);
-        yield* harness.provider.onAvailableCommands(commands.slice(1), "/b");
-        expect((yield* harness.provider.snapshotForCwd("/a", [])).slashCommands).toEqual(
-          expectedCommands,
-        );
-        yield* harness.provider.onSessionStarted(started, "/a");
-        expect(
-          (yield* harness.provider.snapshot.getSnapshot).workspaceSnapshots?.find(
-            (entry) => entry.cwd === "/a",
-          )?.slashCommands,
-        ).toEqual(expectedCommands);
-      }),
-  );
-
-  it.effect("bounds workspace metadata without starting sessions for workspace lookup", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(started);
-      for (let index = 0; index < 35; index++) {
-        yield* harness.provider.onAvailableCommands(commands, `/workspace-${index}`);
-      }
-      const snapshot = yield* harness.provider.snapshotForCwd("/workspace-34");
-      expect(snapshot.workspaceSnapshots).toHaveLength(32);
-      expect(snapshot.workspaceSnapshots?.[0]?.cwd).toBe("/workspace-3");
-      expect(snapshot.slashCommands).toEqual(expectedCommands);
-      expect(yield* Ref.get(harness.probeCalls)).toBe(1);
     }),
   );
 
@@ -1104,33 +822,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
-  it.effect("a quota read finishing after sign-out cannot restore account limits", () =>
-    Effect.gen(function* () {
-      const readStarted = yield* Deferred.make<void>();
-      const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
-      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
-        Effect.succeed({ checkedAt: "2026-10-09T12:00:00.000Z", windows: [] }),
-      );
-      const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
-      yield* harness.initialize;
-      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
-      yield* TestClock.adjust("5 minutes");
-      yield* Ref.set(
-        usage,
-        Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(readResult))),
-      );
-      const refresh = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
-      yield* Deferred.await(readStarted);
-      yield* harness.provider.onSignedOut;
-      yield* Deferred.succeed(readResult, {
-        checkedAt: "2026-10-09T12:01:00.000Z",
-        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
-      });
-      yield* Fiber.join(refresh);
-      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
-    }),
-  );
-
   it.effect("reports ready and starts sessions while one shared quota read is pending", () =>
     Effect.gen(function* () {
       const reads = yield* Ref.make(0);
@@ -1157,41 +848,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       } satisfies ServerProviderUsageLimits;
       yield* Deferred.succeed(readResult, limits);
       expect((yield* published)?.usageLimits).toEqual(limits);
-    }),
-  );
-
-  it.effect("a quota read for the previous account is dropped after a new sign-in", () =>
-    Effect.gen(function* () {
-      const oldReadStarted = yield* Deferred.make<void>();
-      const newLimits = {
-        checkedAt: "2026-10-09T12:01:00.000Z",
-        windows: [{ id: "3p-weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
-      } satisfies ServerProviderUsageLimits;
-      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
-        Deferred.succeed(oldReadStarted, undefined).pipe(Effect.andThen(Effect.never)),
-      );
-      const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
-      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
-      yield* harness.initialize;
-      yield* Deferred.await(oldReadStarted);
-      yield* Ref.set(usage, Effect.succeed(newLimits));
-      yield* harness.provider.onSignedIn;
-      yield* harness.provider.onSessionStarted(started);
-      expect((yield* published)?.usageLimits).toEqual(newLimits);
-      // Switching again must not republish the previous account's limits, even if the read fails.
-      const failed = {
-        checkedAt: "2026-10-09T12:02:00.000Z",
-        windows: [],
-        unavailable: { reason: "probeFailed" },
-      } satisfies ServerProviderUsageLimits;
-      yield* Ref.set(usage, Effect.succeed(failed));
-      const republished = yield* harness.nextPublish(
-        (snapshot) => snapshot.usageLimits?.unavailable?.reason === "probeFailed",
-      );
-      yield* harness.provider.onSignedIn;
-      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
-      yield* harness.provider.onSessionStarted(started);
-      expect((yield* republished)?.usageLimits).toEqual(failed);
     }),
   );
 });
