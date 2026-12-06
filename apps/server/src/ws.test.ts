@@ -3106,6 +3106,99 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
 );
 
 it.effect(
+  "settled reasoning keeps its final chunk as a delta before compaction, live and on replay",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
+      const threadId = ThreadId.make("thread:reasoning-compact-delta");
+      const itemId = TurnItemId.make("item:reasoning-compact-delta");
+      // Longer than the compaction threshold, so the settled body would become a preview.
+      const streamedText = "Reasoning step that keeps going. ".repeat(10);
+      const reasoning = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+        id: itemId,
+        type: "reasoning" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: streaming ? ("running" as const) : ("completed" as const),
+        title: null,
+        startedAt: now,
+        completedAt: streaming ? null : updatedAt,
+        updatedAt,
+        text,
+        streaming,
+      });
+      const events = [
+        { occurredAt: now, payload: reasoning(streamedText, true, now) },
+        { occurredAt: later, payload: reasoning(`${streamedText}Final tail.`, false, later) },
+      ];
+      const subscribe = (live: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+        subscribeOrchestrationV2Thread({
+          threadId,
+          afterSequence: 0,
+          acceptDedupedBodies: true,
+          acceptTextDeltas: true,
+          acceptCompactItemBodies: true,
+        }).pipe(
+          Effect.flatMap(Stream.runCollect),
+          Effect.map((items) => Array.from(items)),
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            ensureLegacyTranscript: () => Effect.void,
+            streamStoredEventsFrom: () => Stream.fromIterable(live),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        );
+      const finalDelta = (sequence: number) => ({
+        kind: "text-delta" as const,
+        sequence,
+        target: "turn-item" as const,
+        id: itemId,
+        offset: streamedText.length,
+        chunk: "Final tail.",
+        occurredAt: later,
+        done: true as const,
+      });
+
+      const liveItems = yield* subscribe(
+        events.map((event, index) => ({
+          sequence: index + 1,
+          commandId: null,
+          event: {
+            id: EventId.make(`reasoning-delta:${index}`),
+            threadId,
+            type: "turn-item.updated" as const,
+            ...event,
+          },
+        })),
+      );
+      assert.deepEqual(liveItems.at(-1), finalDelta(2));
+
+      let lastSequence = 0;
+      for (const [version, event] of events.entries()) {
+        const [row] = yield* sql<{ sequence: number }>`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          ${`reasoning-replay:${version}`}, 'thread', ${threadId}, ${version}, 'turn-item.updated',
+          ${DateTime.formatIso(event.occurredAt)}, 'server',
+          ${JSON.stringify(event.payload)}, '{}', 2
+        ) RETURNING sequence
+      `;
+        lastSequence = row!.sequence;
+      }
+      const replayItems = yield* subscribe([]);
+      assert.deepEqual(replayItems.at(-1), finalDelta(lastSequence));
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
   "mid-turn socket drop and afterSequence resume with text-deltas matches legacy projection",
   () =>
     Effect.gen(function* () {
