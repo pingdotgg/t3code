@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -35,6 +36,7 @@ import * as HostProcess from "@l3tools/shared/HostProcess";
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath } from "@l3tools/shared/windowsSystem";
 import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
+import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 
 const PINNED_RUNTIME_DIR = "runtime";
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
@@ -130,8 +132,11 @@ interface PinnedRuntimeInstallInput {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
-  /** Reuse a cached runtime only when it records the archive the release's SHA256SUMS lists. */
-  readonly requireProvenance?: boolean;
+  /**
+   * The executable this process runs, if any. A cached runtime that is this very executable is
+   * reused as is; any other must record the archive the release's SHA256SUMS lists.
+   */
+  readonly runningExecutable?: string | undefined;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
 }
 
@@ -330,9 +335,62 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   return { archive, provenance: { url, sha256: expected } };
 });
 
+const isAbsoluteArchivePath = (member: string): boolean => /^(?:[\\/]|[A-Za-z]:)/.test(member);
+
 /** An archive member tar could write outside the staging directory. */
 const isUnsafeArchiveMember = (member: string): boolean =>
-  /^(?:[\\/]|[A-Za-z]:)/.test(member) || member.split(/[\\/]/).includes("..");
+  isAbsoluteArchivePath(member) || member.split(/[\\/]/).includes("..");
+
+const archivePathParts = (member: string) =>
+  member.split(/[\\/]/).filter((part) => part !== "" && part !== ".");
+
+/**
+ * Whether a link in `directory` (its parts below the staging root) stays inside. A `..` after a
+ * name may climb out of another link, where the kernel and text resolution disagree, so `..` may
+ * only lead.
+ */
+const linkStaysInside = (directory: ReadonlyArray<string>, target: string): boolean => {
+  if (isAbsoluteArchivePath(target)) return false;
+  const parts = [...directory];
+  let descended = false;
+  for (const part of archivePathParts(target)) {
+    if (part !== "..") {
+      descended = true;
+      parts.push(part);
+    } else if (descended || parts.pop() === undefined) {
+      return false;
+    }
+  }
+  return parts.length > 0;
+};
+
+/**
+ * Why an archive is unsafe to extract, from `tar -tf` (names) and `tar -tvf` (types and link
+ * targets), which list the same members in the same order and spelling.
+ */
+const unsafeArchiveListing = (
+  names: ReadonlyArray<string>,
+  verbose: ReadonlyArray<string>,
+): string | undefined => {
+  if (names.length !== verbose.length) return "its listings disagree";
+  for (const [index, name] of names.entries()) {
+    if (isUnsafeArchiveMember(name)) return `${name} leaves its directory`;
+    const line = verbose[index] ?? "";
+    const type = line[0];
+    if (type === "-" || type === "d") continue;
+    if (type !== "l") return `${name} is not a file, directory, or symlink`;
+    const marker = ` ${name} -> `;
+    const at = line.indexOf(marker);
+    // Below the stem directory tar strips.
+    const directory = archivePathParts(name).slice(1, -1);
+    if (at === -1 || !linkStaysInside(directory, line.slice(at + marker.length))) {
+      return `${name} links outside it`;
+    }
+  }
+  return undefined;
+};
+
+const listingLines = (stdout: string) => stdout.split(/\r?\n/).filter((line) => line.length > 0);
 
 const isInside = (path: Path.Path, root: string, candidate: string): boolean => {
   const relative = path.relative(root, candidate);
@@ -366,8 +424,9 @@ const runTar = Effect.fn("cloud.pinned_runtime.run_tar")(function* (
 });
 
 /**
- * Tar refuses most escapes itself; this makes the refusal ours. No link may leave the staging
- * directory, and the entrypoint must be a real executable inside it before anything runs it.
+ * The listing already refused escapes; this checks what tar actually wrote. Only files,
+ * directories, and links that stay inside are allowed, never hardlinks, and the entrypoint must be
+ * a real executable inside it before anything runs it.
  */
 const checkExtractedRuntime = Effect.fn("cloud.pinned_runtime.check_extracted")(function* (
   input: PinnedRuntimeInstallInput,
@@ -376,21 +435,42 @@ const checkExtractedRuntime = Effect.fn("cloud.pinned_runtime.check_extracted")(
 ) {
   const { fs, path } = input;
   const unsafe = (step: string) => new PinnedRuntimeInstallError({ step });
-  const entries = yield* fs.readDirectory(stagingDir, { recursive: true });
-  yield* Effect.forEach(
-    entries,
-    Effect.fnUntraced(function* (entry) {
-      const entryFile = path.join(stagingDir, entry);
-      if ((yield* fs.lstat(entryFile)).type !== "SymbolicLink") return;
-      const target = path.resolve(path.dirname(entryFile), yield* fs.readLink(entryFile));
-      if (!isInside(path, stagingDir, target)) {
-        return yield* unsafe(`checking the l3 release archive (${entry} links outside it)`);
-      }
-    }),
-    { concurrency: 16, discard: true },
-  );
-  const entry = yield* fs.lstat(entryPath);
   const realStaging = yield* fs.realPath(stagingDir);
+  // Walked by hand: a recursive readDirectory follows directory links and loops on a cycle.
+  const check = (
+    directory: string,
+  ): Effect.Effect<void, PinnedRuntimeInstallError | PlatformError> =>
+    fs.readDirectory(directory).pipe(
+      Effect.flatMap((names) =>
+        Effect.forEach(
+          names,
+          Effect.fnUntraced(function* (name) {
+            const entryFile = path.join(directory, name);
+            const entry = path.relative(stagingDir, entryFile);
+            const info = yield* fs.lstat(entryFile);
+            const hardlinked = info.type === "File" && Option.getOrElse(info.nlink, () => 1n) > 1n;
+            if (
+              hardlinked ||
+              (info.type !== "File" && info.type !== "Directory" && info.type !== "SymbolicLink")
+            ) {
+              return yield* unsafe(
+                `checking the l3 release archive (${entry} is not a file, directory, or symlink)`,
+              );
+            }
+            if (info.type === "Directory") return yield* check(entryFile);
+            if (info.type !== "SymbolicLink") return;
+            // Node's realpath resolves `..` as text, so links are checked one at a time instead.
+            const linkDirectory = archivePathParts(path.relative(stagingDir, directory));
+            if (!linkStaysInside(linkDirectory, yield* fs.readLink(entryFile))) {
+              return yield* unsafe(`checking the l3 release archive (${entry} links outside it)`);
+            }
+          }),
+          { concurrency: 16, discard: true },
+        ),
+      ),
+    );
+  yield* check(stagingDir);
+  const entry = yield* fs.lstat(entryPath);
   if (
     entry.type !== "File" ||
     (input.platform !== "win32" && (entry.mode & 0o111) === 0) ||
@@ -416,11 +496,12 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
       ),
     );
   input.onProgress?.({ stage: "extract" });
-  const listing = yield* runTar(input, ["-tf", archivePath], "listing the l3 release archive");
-  const unsafeMember = listing.stdout.split(/\r?\n/).find(isUnsafeArchiveMember);
-  if (unsafeMember !== undefined) {
+  const names = yield* runTar(input, ["-tf", archivePath], "listing the l3 release archive");
+  const verbose = yield* runTar(input, ["-tvf", archivePath], "listing the l3 release archive");
+  const unsafe = unsafeArchiveListing(listingLines(names.stdout), listingLines(verbose.stdout));
+  if (unsafe !== undefined) {
     return yield* new PinnedRuntimeInstallError({
-      step: `checking the l3 release archive (${unsafeMember} leaves its directory)`,
+      step: `checking the l3 release archive (${unsafe})`,
     });
   }
   // Strip the archive's stem directory so the executable lands at <versionDir>/l3.
@@ -490,6 +571,27 @@ export function pinnedRuntimeFailureReason(
   return `Could not install l3@${targetVersion} while ${error.step}${failure ? ` (${failure})` : ""}, so l3 was left unchanged.`;
 }
 
+interface PinnedRuntimeProvenanceRecord {
+  readonly url: string;
+  readonly sha256: string;
+}
+
+/** Whether the runtime at `versionDir` records exactly this verified archive. */
+const recordsProvenance = Effect.fn("cloud.pinned_runtime.records_provenance")(function* (
+  input: PinnedRuntimeInstallInput,
+  versionDir: string,
+  provenance: PinnedRuntimeProvenanceRecord,
+) {
+  const recorded = yield* input.fs
+    .readFileString(input.path.join(versionDir, PINNED_RUNTIME_PROVENANCE_FILE))
+    .pipe(Effect.flatMap(decodeProvenance), Effect.option);
+  return (
+    Option.isSome(recorded) &&
+    recorded.value.sha256 === provenance.sha256 &&
+    recorded.value.url === provenance.url
+  );
+});
+
 /** Whether a cached runtime records the archive and checksum the release publishes today. */
 const hasPublishedProvenance = Effect.fn("cloud.pinned_runtime.has_published_provenance")(
   function* (input: PinnedRuntimeInstallInput, versionDir: string) {
@@ -500,24 +602,109 @@ const hasPublishedProvenance = Effect.fn("cloud.pinned_runtime.has_published_pro
       });
     }
     const { fileName, expected } = yield* publishedArchive(input, platformKey);
-    const recorded = yield* input.fs
-      .readFileString(input.path.join(versionDir, PINNED_RUNTIME_PROVENANCE_FILE))
-      .pipe(Effect.flatMap(decodeProvenance), Effect.option);
-    return (
-      Option.isSome(recorded) &&
-      recorded.value.sha256 === expected &&
-      recorded.value.url === cliReleaseAssetUrl(input.version, fileName)
-    );
+    return yield* recordsProvenance(input, versionDir, {
+      url: cliReleaseAssetUrl(input.version, fileName),
+      sha256: expected,
+    });
   },
 );
+
+/** Whether `entryPath` is the executable this process already runs, so needs no download record. */
+const isRunningExecutable = (input: PinnedRuntimeInstallInput, entryPath: string) =>
+  input.runningExecutable === undefined
+    ? Effect.succeed(false)
+    : Effect.all([input.fs.realPath(entryPath), input.fs.realPath(input.runningExecutable)]).pipe(
+        Effect.map(([entry, running]) => entry === running),
+        Effect.orElseSucceed(() => false),
+      );
+
+/**
+ * Moves a validated staging tree to `paths.versionDir` under a lock shared with other processes.
+ * Whatever was there is moved aside first and restored if the swap fails, so a runtime in use is
+ * never missing. Returns false when another process already published this very archive.
+ */
+const publishStagedRuntime = Effect.fn("cloud.pinned_runtime.publish")(function* (
+  input: PinnedRuntimeInstallInput,
+  paths: PinnedRuntimePaths,
+  stagingDir: string,
+  provenance: PinnedRuntimeProvenanceRecord,
+) {
+  const { fs, path } = input;
+  const versionsDir = path.dirname(paths.versionDir);
+  const failed = (step: string) => (cause: unknown) =>
+    new PinnedRuntimeInstallError({ step, cause });
+  const swap = Effect.gen(function* () {
+    const [entryExists, sentinel, sameArchive] = yield* Effect.all([
+      fs.exists(paths.entryPath),
+      fs.readFileString(paths.sentinelPath).pipe(Effect.option),
+      recordsProvenance(input, paths.versionDir, provenance),
+    ]).pipe(Effect.mapError(failed("checking a concurrently published pinned runtime")));
+    if (
+      entryExists &&
+      Option.isSome(sentinel) &&
+      sentinel.value.trim() === input.version &&
+      sameArchive
+    ) {
+      return false;
+    }
+    const occupied = yield* fs.lstat(paths.versionDir).pipe(Effect.isSuccess);
+    if (!occupied) {
+      yield* fs
+        .rename(stagingDir, paths.versionDir)
+        .pipe(Effect.mapError(failed("publishing the pinned runtime")));
+      return true;
+    }
+    // A staging-named holder: if this process dies mid-swap, prune collects it after its grace.
+    const aside = yield* fs
+      .makeTempDirectory({ directory: versionsDir, prefix: PINNED_RUNTIME_STAGING_PREFIX })
+      .pipe(Effect.mapError(failed("preparing the pinned runtime directory")));
+    const previous = path.join(aside, path.basename(paths.versionDir));
+    yield* Effect.uninterruptible(
+      fs
+        .rename(paths.versionDir, previous)
+        .pipe(
+          Effect.andThen(
+            fs
+              .rename(stagingDir, paths.versionDir)
+              .pipe(
+                Effect.tapError(() => fs.rename(previous, paths.versionDir).pipe(Effect.ignore)),
+              ),
+          ),
+        ),
+    ).pipe(
+      Effect.mapError(failed("publishing the pinned runtime")),
+      // A failed restore leaves the old runtime in its holder rather than deleting it.
+      Effect.tapError(() =>
+        fs.exists(previous).pipe(
+          Effect.flatMap((kept) =>
+            kept ? Effect.void : fs.remove(aside, { recursive: true, force: true }),
+          ),
+          Effect.ignore,
+        ),
+      ),
+    );
+    yield* fs.remove(aside, { recursive: true, force: true }).pipe(Effect.ignore);
+    return true;
+  });
+  return yield* Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: () => acquireServiceSelectionLock(versionsDir),
+      catch: failed("locking the pinned runtime directory"),
+    }),
+    () => swap,
+    (release) =>
+      Effect.try({ try: release, catch: failed("unlocking the pinned runtime directory") }).pipe(
+        Effect.ignore,
+      ),
+  );
+});
 
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
-  const [versionDirExists, entryExists, sentinel] = yield* Effect.all([
-    fs.exists(paths.versionDir),
+  const [entryExists, sentinel] = yield* Effect.all([
     fs.exists(paths.entryPath),
     fs.readFileString(paths.sentinelPath).pipe(Effect.option),
   ]).pipe(
@@ -529,22 +716,12 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     entryExists &&
     Option.isSome(sentinel) &&
     sentinel.value.trim() === input.version &&
-    (input.requireProvenance !== true || (yield* hasPublishedProvenance(input, paths.versionDir)));
+    ((yield* isRunningExecutable(input, paths.entryPath)) ||
+      (yield* hasPublishedProvenance(input, paths.versionDir)));
   if (alreadyPinned) {
     input.onProgress?.({ stage: "cached" });
     yield* input.validate(paths);
     return paths;
-  }
-  if (versionDirExists) {
-    yield* fs.remove(paths.versionDir, { recursive: true, force: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PinnedRuntimeInstallError({
-            step: "removing an incomplete pinned runtime",
-            cause,
-          }),
-      ),
-    );
   }
 
   const versionsDir = input.path.dirname(paths.versionDir);
@@ -595,35 +772,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
           new PinnedRuntimeInstallError({ step: "recording the completed install", cause }),
       ),
     );
-    const published = yield* fs.rename(stagingDir, paths.versionDir).pipe(
-      Effect.as(true),
-      Effect.catch((cause) =>
-        Effect.all([
-          fs.exists(paths.entryPath),
-          fs.readFileString(paths.sentinelPath).pipe(Effect.option),
-        ]).pipe(
-          Effect.mapError(
-            (checkCause) =>
-              new PinnedRuntimeInstallError({
-                step: "checking a concurrently published pinned runtime",
-                cause: checkCause,
-              }),
-          ),
-          Effect.flatMap(([publishedEntryExists, publishedSentinel]) =>
-            publishedEntryExists &&
-            Option.isSome(publishedSentinel) &&
-            publishedSentinel.value.trim() === input.version
-              ? Effect.succeed(false)
-              : Effect.fail(
-                  new PinnedRuntimeInstallError({
-                    step: "publishing the pinned runtime",
-                    cause,
-                  }),
-                ),
-          ),
-        ),
-      ),
-    );
+    const published = yield* publishStagedRuntime(input, paths, stagingDir, provenance);
     if (!published) yield* input.validate(paths);
     return paths;
   }).pipe(
