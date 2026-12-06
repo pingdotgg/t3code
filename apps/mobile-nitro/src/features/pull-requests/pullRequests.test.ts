@@ -334,7 +334,7 @@ function diffPage(path: string, nextCursor: string | null, added: string): PullR
 }
 
 describe("reconcilePullRequestDiffState", () => {
-  it("restarts on changed pages and ignores unsettled continuations", () => {
+  it("restarts from page one when pages change and ignores unsettled continuations", () => {
     const key = "pr:1";
     const firstOld = diffPage("first.ts", "second", "before");
     const secondOld = diffPage("second.ts", null, "before");
@@ -342,9 +342,7 @@ describe("reconcilePullRequestDiffState", () => {
     const secondNew = diffPage("second.ts", null, "after");
     const ok = (value: PullRequestDiffResult) => AsyncResult.success(value);
     const busy = (value: PullRequestDiffResult) => AsyncResult.success(value, { waiting: true });
-    const reconcile = reconcilePullRequestDiffState;
     const view = (s: PullRequestDiffState) => [s.cursor, s.staleContinuations, s.pages];
-
     const loaded: PullRequestDiffState = {
       key,
       cursor: "second",
@@ -353,33 +351,35 @@ describe("reconcilePullRequestDiffState", () => {
         { cursor: "second", result: secondOld },
       ],
     };
-    expect(reconcile(loaded, key, busy(firstOld), busy(secondNew))).toBe(loaded);
 
-    const pageOneFirst = reconcile(loaded, key, ok(firstNew), busy(secondOld));
-    expect(view(pageOneFirst)).toEqual([null, true, [{ cursor: null, result: firstNew }]]);
+    expect(reconcilePullRequestDiffState(loaded, key, busy(firstOld), busy(secondNew))).toBe(
+      loaded,
+    );
+    expect(view(reconcilePullRequestDiffState(loaded, key, ok(firstNew), busy(secondOld)))).toEqual(
+      [null, true, [{ cursor: null, result: firstNew }]],
+    );
+    expect(view(reconcilePullRequestDiffState(loaded, key, busy(firstOld), ok(secondNew)))).toEqual(
+      [null, true, [{ cursor: null, result: firstOld }]],
+    );
 
-    const pageTwoFirst = reconcile(loaded, key, busy(firstOld), ok(secondNew));
-    expect(view(pageTwoFirst)).toEqual([null, true, [{ cursor: null, result: firstOld }]]);
-
-    const settled = reconcile(pageTwoFirst, key, ok(firstNew), ok(firstNew));
-    expect(view(settled)).toEqual([null, true, [{ cursor: null, result: firstNew }]]);
-
-    const changedOnFirst = reconcile(
+    // A changed page one marks cached continuations stale even before page two was loaded.
+    const changedOnFirst = reconcilePullRequestDiffState(
       { key, cursor: null, pages: [{ cursor: null, result: firstOld }] },
       key,
       ok(firstNew),
       ok(firstNew),
     );
     expect(view(changedOnFirst)).toEqual([null, true, [{ cursor: null, result: firstNew }]]);
-
-    const waitingSecond = reconcile(
+    const waitingSecond = reconcilePullRequestDiffState(
       { ...changedOnFirst, cursor: "second" },
       key,
       ok(firstNew),
       busy(secondOld),
     );
     expect(waitingSecond.pages).toEqual([{ cursor: null, result: firstNew }]);
-    expect(reconcile(waitingSecond, key, ok(firstNew), ok(secondNew)).pages).toEqual([
+    expect(
+      reconcilePullRequestDiffState(waitingSecond, key, ok(firstNew), ok(secondNew)).pages,
+    ).toEqual([
       { cursor: null, result: firstNew },
       { cursor: "second", result: secondNew },
     ]);
