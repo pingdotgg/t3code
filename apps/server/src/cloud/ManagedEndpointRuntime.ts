@@ -123,8 +123,11 @@ const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d
 const RELAY_CLIENT_PROTOCOL = /\bprotocol=(\w+)/u;
 // cloudflared's metrics server: `/ready` answers 200 or 503 with this body, and
 // `/config` holds the ingress rules the edge pushed after the first connection.
+// Before that push it reports version -1 and cloudflared's local config, which can be
+// the user's own ~/.cloudflared/config.yml for another tunnel.
 const ConnectorReadyBody = Schema.Struct({ readyConnections: Schema.Number });
 const ConnectorConfigBody = Schema.Struct({
+  version: Schema.optional(Schema.Number),
   config: Schema.Struct({
     ingress: Schema.optional(
       Schema.NullOr(
@@ -1003,7 +1006,8 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-    const hostnameRule = config?.config.ingress?.find((rule) => rule.hostname);
+    const ingress = (config?.version ?? 0) < 0 ? null : config?.config.ingress;
+    const hostnameRule = ingress?.find((rule) => rule.hostname);
     return {
       pid,
       readyConnections: ready?.readyConnections ?? null,
