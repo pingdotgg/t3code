@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
@@ -101,7 +101,7 @@ export function ThreadHeader(props: {
       percent={usage.percent}
       windowLabel={usage.windowLabel}
       driver={usage.driver}
-      onPress={() => navigation.dispatch(StackActions.push("SettingsUsage", { tab: "limits" }))}
+      onPress={() => navigation.navigate("ThreadUsageLimits")}
     />
   ) : null;
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);

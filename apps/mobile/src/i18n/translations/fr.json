@@ -12332,6 +12332,22 @@
     " % du quota"
   ],
   "427c46cf712e8cb6": "Crédits de réinitialisation",
+  "46a70a34d0d8bae7": "Toutes les limites sont masquées. Réactivez des lignes dans « Personnaliser les limites », sur la page d’utilisation complète.",
+  "25db7c13962ada6f": "Vérification des limites…",
+  "793e2afb3bdb6fc3": "Aucun fournisseur connecté ne signale de limites d’abonnement.",
+  "adcb9fe3c6d2a7ee": "Ouvre la page d’utilisation du fournisseur",
+  "56d3f4a265db57b9": "Actualisation…",
+  "b8333405fdc131fb": "Utilisation complète",
+  "26696f72b840be7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " crédit de réinitialisation"],
+        "other": [["count"], " crédits de réinitialisation"]
+      }
+    ]
+  ],
   "3511278d5dd9baa7": "en avance",
   "0917c826a5fdee5a": "au rythme",
   "6cd96f5df77bdddd": "en dessous du rythme",

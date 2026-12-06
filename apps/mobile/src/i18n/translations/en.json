@@ -12084,6 +12084,22 @@
     "% of the pool"
   ],
   "427c46cf712e8cb6": "Reset credits",
+  "46a70a34d0d8bae7": "All limits are hidden. Turn rows back on in Customize on the full usage page.",
+  "25db7c13962ada6f": "Checking limits…",
+  "793e2afb3bdb6fc3": "No connected provider reports subscription limits.",
+  "adcb9fe3c6d2a7ee": "Opens the provider's usage page",
+  "56d3f4a265db57b9": "Refreshing…",
+  "b8333405fdc131fb": "Full usage",
+  "26696f72b840be7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reset credit"],
+        "other": [["count"], " reset credits"]
+      }
+    ]
+  ],
   "3511278d5dd9baa7": "ahead of pace",
   "0917c826a5fdee5a": "on pace",
   "6cd96f5df77bdddd": "under pace",

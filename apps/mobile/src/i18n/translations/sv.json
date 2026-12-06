@@ -12185,6 +12185,22 @@
     " % av poolen"
   ],
   "427c46cf712e8cb6": "Återställningskrediter",
+  "46a70a34d0d8bae7": "Alla gränser är dolda. Slå på rader igen under ”Anpassa gränser” på sidan med all användning.",
+  "25db7c13962ada6f": "Kontrollerar gränser…",
+  "793e2afb3bdb6fc3": "Ingen ansluten leverantör rapporterar abonnemangsgränser.",
+  "adcb9fe3c6d2a7ee": "Öppnar leverantörens användningssida",
+  "56d3f4a265db57b9": "Uppdaterar…",
+  "b8333405fdc131fb": "All användning",
+  "26696f72b840be7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " återställningskredit"],
+        "other": [["count"], " återställningskrediter"]
+      }
+    ]
+  ],
   "3511278d5dd9baa7": "före takten",
   "0917c826a5fdee5a": "i takt",
   "6cd96f5df77bdddd": "under takten",
