@@ -4,6 +4,8 @@ import {
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
+  setThreadDetailsItem,
+  THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
 describe("thread details items", () => {
@@ -33,6 +35,21 @@ describe("thread details items", () => {
     expect(visibility.gitActions).toBe(row.gitActions);
     expect(visibility.repositories).toBe(false);
   });
+
+  it.each([{}, { gitActions: false }])(
+    "keeps Repositories where it was when Git actions changes: %o",
+    (items) => {
+      const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
+      const before = resolveThreadDetailsVisibility(settings);
+      const gitActions = THREAD_DETAILS_ITEMS.find((item) => item.id === "gitActions")!;
+      const after = resolveThreadDetailsVisibility({
+        ...settings,
+        threadDetailsItems: setThreadDetailsItem(settings, gitActions, !before.gitActions),
+      });
+      expect(after.gitActions).toBe(!before.gitActions);
+      expect(after.repositories).toBe(before.repositories);
+    },
+  );
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
     expect(
