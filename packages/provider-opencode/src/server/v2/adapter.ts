@@ -1043,13 +1043,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const requestTurn = (sessionId: string) => {
       const state = ownerOf(sessionId);
       if (state === undefined) return undefined;
-      const background = callsAbove(sessionId).findLast((call) => call.background);
+      const calls = callsAbove(sessionId);
+      const background = calls.findLast((call) => call.background);
       if (background !== undefined) {
-        return isOrchestrationV2WorkActive(background.status)
-          ? { state, turn: background.turn }
-          : undefined;
+        if (isOrchestrationV2WorkActive(background.status)) {
+          return { state, turn: background.turn, detached: false };
+        }
+        // A finished background subagent can start turns of its own (a shell's end note), even
+        // one whose start a stream gap hid. No run owns them, so its requests go to the root
+        // thread outside any run.
+        return { state, turn: calls.at(-1)!.turn, detached: true };
       }
-      return state.active === undefined ? undefined : { state, turn: state.active };
+      return state.active === undefined
+        ? undefined
+        : { state, turn: state.active, detached: false };
     };
 
     const shellInfo = new Map<string, Shell.Info>();
@@ -2103,7 +2110,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               state.sessionScopedBackground = true;
               delete state.publishedBackgroundWork;
             }
-            const target = requestTurn(owner.sessionId);
+            const request = requestTurn(owner.sessionId);
+            const target = request?.detached === false ? request : undefined;
             shells.set(info.id, {
               state: owner,
               ...(target === undefined
@@ -2619,6 +2627,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return true;
     });
 
+    // No run is left to carry a detached request, so the session persists its item.
+    const sessionScopedOf = (request: OrchestrationV2RuntimeRequest) =>
+      request.providerTurnId === null ? { sessionScoped: true } : {};
+
     // The orchestrator already recorded T3-owned answers; only forget them here.
     const settleRequest = Effect.fnUntraced(function* (
       entry: PendingRequest,
@@ -2642,6 +2654,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         type: "turn_item.updated",
         driver,
         turnItem: { ...entry.item, status: itemStatus, completedAt: now, updatedAt: now },
+        ...sessionScopedOf(entry.request),
       });
     });
 
@@ -2715,6 +2728,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (target === undefined) return;
       const { state, turn } = target;
       if ([...pending.values()].some((entry) => entry.native.id === native.id)) return;
+      const providerTurnId = target.detached ? null : turn.providerTurn.id;
+      const runId = target.detached ? null : turn.input.runId;
+      // A runless item sorts before every run, so a detached one joins the thread's latest run.
+      const lastRun = state.providerThread.lastRunOrdinal;
+      const itemRunId =
+        !target.detached || lastRun === null
+          ? runId
+          : idAllocator.derive.run({ threadId: turn.input.threadId, ordinal: lastRun });
       const now = yield* DateTime.now;
       const requestId = yield* idAllocator.allocate.runtimeRequest({
         driver,
@@ -2725,7 +2746,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const request: OrchestrationV2RuntimeRequest = {
         id: requestId,
         nodeId,
-        providerTurnId: turn.providerTurn.id,
+        providerTurnId,
         nativeRequestRef: ref(native.id),
         kind: body.type === "approval_request" ? body.requestKind : "user_input",
         status: "pending",
@@ -2736,14 +2757,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const node: OrchestrationV2ExecutionNode = {
         id: nodeId,
         threadId: turn.input.threadId,
-        runId: turn.input.runId,
+        runId,
         parentNodeId: turn.input.rootNodeId,
         rootNodeId: turn.input.rootNodeId,
         kind: body.type,
         status: "waiting",
         countsForRun: false,
         providerThreadId: state.providerThread.id,
-        providerTurnId: turn.providerTurn.id,
+        providerTurnId,
         nativeItemRef: ref(native.id),
         runtimeRequestId: requestId,
         checkpointScopeId: null,
@@ -2753,10 +2774,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const base = {
         id: idAllocator.derive.approvalTurnItem({ requestId }),
         threadId: turn.input.threadId,
-        runId: turn.input.runId,
+        runId: itemRunId,
         nodeId,
         providerThreadId: state.providerThread.id,
-        providerTurnId: turn.providerTurn.id,
+        providerTurnId,
         nativeItemRef: ref(native.id),
         parentItemId: null,
         ordinal: ordinalOf(turn, native.id),
@@ -2794,7 +2815,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         native,
       });
       yield* emit({ type: "node.updated", driver, node });
-      yield* emit({ type: "turn_item.updated", driver, turnItem: item });
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        turnItem: item,
+        ...sessionScopedOf(request),
+      });
       // A response can commit as soon as the actionable request is published.
       yield* emit({
         type: "runtime_request.updated",
