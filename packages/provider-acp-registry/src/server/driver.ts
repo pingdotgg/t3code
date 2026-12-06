@@ -893,7 +893,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           yield* PubSub.publish(accessChanges.value, {
             instanceId,
             nativeId: session.nativeId,
-            denied: !readable,
+            deniedAt: readable ? null : yield* DateTime.now,
             isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
           });
         }
@@ -992,7 +992,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                           yield* PubSub.publish(accessChanges.value, {
                             instanceId,
                             nativeId: existingSessionId,
-                            denied: !readable,
+                            deniedAt: readable ? null : yield* DateTime.now,
                             isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
                           });
                       } else if (

@@ -94,7 +94,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
     nativeId: string,
     currentDenial: Effect.Effect<boolean | undefined>,
-    observedDenial = false,
+    deniedAt: DateTime.Utc | null = null,
   ) {
     for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
       instanceId,
@@ -111,14 +111,19 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           const statusChanged =
             isDenied !== undefined &&
             isDenied !== (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE);
-          if (!statusChanged && !observedDenial) return;
+          if (!statusChanged && !deniedAt) return;
           const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
           const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
             runStatuses: ["queued"],
           });
           const now = yield* DateTime.now;
           const held = yield* Effect.forEach(
-            runs.filter((run) => run.queueHoldReason !== "session_access_denied"),
+            runs.filter(
+              (run) =>
+                run.queueHoldReason !== "session_access_denied" &&
+                (isDenied === true ||
+                  (deniedAt ? DateTime.isLessThanOrEqualTo(run.requestedAt, deniedAt) : !_denial)),
+            ),
             (run) =>
               Effect.gen(function* () {
                 return {
@@ -194,7 +199,7 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
     yield* Stream.fromSubscription(changes).pipe(
-      Stream.runForEach(({ instanceId, nativeId, denied, isSessionAccessDenied }) =>
+      Stream.runForEach(({ instanceId, nativeId, deniedAt, isSessionAccessDenied }) =>
         record(
           instanceId,
           nativeId,
@@ -207,7 +212,7 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
                   : undefined,
               ),
             ),
-          denied,
+          deniedAt,
         ).pipe(
           Effect.catch((cause) =>
             Effect.logError("Could not update disconnected conversation", cause),

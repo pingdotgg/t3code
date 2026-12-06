@@ -837,7 +837,8 @@ describe("orchestration v2 provider switching", () => {
           yield* Deferred.await(started);
           yield* send("Queued", true);
           const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
-          denied = true;
+          const deniedAt = yield* DateTime.now;
+          yield* send("Queued after recovery", true);
           const record = yield* ProviderAuthService.makeRecordSessionRead;
           const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
           const delayed = yield* commands.withLock(
@@ -848,7 +849,7 @@ describe("orchestration v2 provider switching", () => {
                 CLAUDE_MODEL_SELECTION.instanceId,
                 "original",
                 Effect.sync(() => (adapters[0] === issuingAdapter ? denied : undefined)),
-                true,
+                deniedAt,
               ).pipe(Effect.forkScoped({ startImmediately: true }));
               denied = false;
               if (fresh) adapters[0] = { ...issuingAdapter };
@@ -856,6 +857,9 @@ describe("orchestration v2 provider switching", () => {
             }),
           );
           yield* Fiber.join(delayed);
+          assert.isUndefined(
+            (yield* orchestrator.getThreadProjection(threadId)).runs[2]?.queueHoldReason,
+          );
           assert.equal(
             (yield* orchestrator.getThreadProjection(threadId)).runs[1]?.queueHoldReason,
             "session_access_denied",
@@ -904,6 +908,22 @@ describe("orchestration v2 provider switching", () => {
             ),
           );
           assert.lengthOf(yield* Ref.get(turns), 1);
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            threadId,
+            runId: queued.id,
+            commandId: CommandId.make("edit-held"),
+            text: "Edited reply",
+          });
+          const edited = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(
+            edited.messages.find((message) => message.id === queued.userMessageId)?.text,
+            "Edited reply",
+          );
+          assert.equal(
+            edited.runs.find((run) => run.id === queued.id)?.queueHoldReason,
+            "session_access_denied",
+          );
           denied = false;
           yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(false));
           yield* Deferred.succeed(release, undefined);
@@ -926,14 +946,14 @@ describe("orchestration v2 provider switching", () => {
             )?.queueHoldReason,
             "session_access_denied",
           );
-          assert.isFalse((yield* Ref.get(turns)).some((turn) => turn.text === "Queued"));
+          assert.isFalse((yield* Ref.get(turns)).some((turn) => turn.text === "Edited reply"));
           yield* orchestrator.dispatch({
             type: "queue.resume",
             threadId,
             commandId: CommandId.make("retry"),
           });
           yield* waitForIdle(threadId);
-          assert.isTrue((yield* Ref.get(turns)).some((turn) => turn.text === "Queued"));
+          assert.isTrue((yield* Ref.get(turns)).some((turn) => turn.text === "Edited reply"));
         }).pipe(
           Effect.provide(
             Layer.mergeAll(

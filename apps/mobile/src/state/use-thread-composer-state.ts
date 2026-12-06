@@ -640,7 +640,7 @@ export function useThreadComposerState(input: {
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
     )
       return null;
-    if (!selectedThreadShell || isProviderSessionDisconnected(selectedThreadShell.runtime)) {
+    if (!selectedThreadShell) {
       return null;
     }
     // Before thread creation succeeds, follow-ups could become orphaned and be dropped by the drain.
@@ -653,7 +653,8 @@ export function useThreadComposerState(input: {
       await saveQueuedRunEdit();
       return null;
     }
-    if (input.workspaceMissing) return null;
+    if (input.workspaceMissing || isProviderSessionDisconnected(selectedThreadShell.runtime))
+      return null;
 
     // Until a side chat start settles, its draft may be only partly back in the composer.
     if (startingSideChatRef.current) return null;

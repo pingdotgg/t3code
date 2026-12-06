@@ -659,7 +659,7 @@ export function Composer(props: {
     !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
-    disconnectedReason === null &&
+    (queuedEdit !== null || disconnectedReason === null) &&
     !modelUnavailable &&
     !capturing &&
     !transcribing &&

@@ -4148,7 +4148,8 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : isProviderSessionDisconnected(
+                                    : !queuedRunEdit.isEditing &&
+                                        isProviderSessionDisconnected(
                                           activeThreadShell?.runtime ?? null,
                                         )
                                       ? gt`Reconnect`

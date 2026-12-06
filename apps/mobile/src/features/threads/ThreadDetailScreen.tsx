@@ -2039,7 +2039,8 @@ function ThreadDetailBody(
                         sendBlockedReason={
                           props.draftMode
                             ? props.draftMode.sendBlockedReason
-                            : isProviderSessionDisconnected(props.selectedThread.runtime)
+                            : props.queuedRunEdit === null &&
+                                isProviderSessionDisconnected(props.selectedThread.runtime)
                               ? gt`Reconnect`
                               : props.missingWorkspace && props.queuedRunEdit === null
                                 ? gt`Workspace folder missing`
