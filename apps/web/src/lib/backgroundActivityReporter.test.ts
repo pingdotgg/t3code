@@ -6,6 +6,7 @@ import {
 import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -333,6 +334,109 @@ describe("layer", () => {
         yield* SubscriptionRef.set(connectionState, reconnectedState);
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(2);
+      }),
+  );
+
+  it.effect(
+    "re-reports foreground immediately after a hidden report times out and re-asserts if a slow hidden report settles late",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("environment-timeout-restore");
+        const entries = yield* SubscriptionRef.make(new Map([[environmentId, { enabled: true }]]));
+        let hiddenMode: "normal" | "timeout" | "late-ack" = "timeout";
+        const serverApplied: Array<{
+          readonly atMs: number;
+          readonly visible: boolean;
+        }> = [];
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: () => {
+            const payload = reports.at(-1)!;
+            const mode = !payload.visible ? hiddenMode : "normal";
+            if (!payload.visible && hiddenMode !== "normal") {
+              hiddenMode = "normal";
+            }
+            return Effect.gen(function* () {
+              if (mode === "timeout") {
+                // Server applies the hidden report immediately, but its ack never returns (times out at 15s).
+                serverApplied.push({
+                  atMs: yield* Clock.currentTimeMillis,
+                  visible: payload.visible,
+                });
+                return yield* Effect.never;
+              }
+              if (mode === "late-ack") {
+                yield* Effect.sleep("3 seconds");
+              }
+              serverApplied.push({
+                atMs: yield* Clock.currentTimeMillis,
+                visible: payload.visible,
+              });
+            });
+          },
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+
+        // t = 0.25s: initial foreground report completes.
+        yield* TestClock.adjust("1 second");
+        expect(serverApplied).toEqual([{ atMs: 250, visible: true }]);
+
+        // t = 1.00s: hide window; hidden report sends at t = 1.25s, server applies it, ack times out at t = 16.25s.
+        visibilityState = "hidden";
+        focused = false;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("15500 millis");
+        expect(serverApplied).toEqual([
+          { atMs: 250, visible: true },
+          { atMs: 1250, visible: false },
+        ]);
+
+        // t = 16.50s (inside the 25s unchanged-skip window from t = 0.25s): restore window.
+        // Deduplication must not skip the foreground report until the 75s heartbeat.
+        visibilityState = "visible";
+        focused = true;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("1 second");
+        expect(serverApplied).toEqual([
+          { atMs: 250, visible: true },
+          { atMs: 1250, visible: false },
+          { atMs: 16750, visible: true },
+        ]);
+
+        // t = 17.50s: hide again with a 3s delayed hidden report (settles at t = 20.75s),
+        // then restore at t = 18.00s while it is still in flight.
+        hiddenMode = "late-ack";
+        visibilityState = "hidden";
+        focused = false;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("500 millis");
+
+        visibilityState = "visible";
+        focused = true;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("500 millis");
+        expect(serverApplied).toEqual([
+          { atMs: 250, visible: true },
+          { atMs: 1250, visible: false },
+          { atMs: 16750, visible: true },
+          { atMs: 18250, visible: true },
+        ]);
+
+        // t = 20.75s: slow hidden report settles late; client must re-assert foreground promptly.
+        yield* TestClock.adjust("3 seconds");
+        expect(serverApplied).toEqual([
+          { atMs: 250, visible: true },
+          { atMs: 1250, visible: false },
+          { atMs: 16750, visible: true },
+          { atMs: 18250, visible: true },
+          { atMs: 20750, visible: false },
+          { atMs: 21000, visible: true },
+        ]);
       }),
   );
 });

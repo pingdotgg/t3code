@@ -25,10 +25,9 @@ interface VisitedShell {
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
   /**
-   * When a scheduled wake the user is looking at took effect. A wake later
-   * than `updatedAt` is an update the server never sent, so the watermark
-   * advances to it, and at once: leaving within the throttle would cancel
-   * the dispatch and keep the thread marked Woke.
+   * When a wake the user is looking at took effect. Any wake newer than
+   * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
+   * when later than `updatedAt`) so leaving clears Woke cleanly.
    */
   readonly wokeAt?: string | null | undefined;
 }
@@ -281,10 +280,12 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const hasUnseenCompletion =
           !Number.isNaN(completedAtMs) &&
           (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
+        const hasUnseenWake =
+          !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || wokeAtMs > lastVisitedAtMs);
         if (
           retryPending ||
           hasUnseenCompletion ||
-          wakeIsLatest ||
+          hasUnseenWake ||
           elapsed >= VISIT_DISPATCH_THROTTLE_MS
         ) {
           dispatch(shell, visitedAt, false);

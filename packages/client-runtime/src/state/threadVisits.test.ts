@@ -267,3 +267,78 @@ it("retries a failed non-open visit after the 10s retry cooldown without waiting
   await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS - VISIT_RETRY_THROTTLE_MS);
   expect(t.visits.slice(3)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(40) }]);
 });
+
+it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, and re-throttles once visited", () => {
+  // Repro: new question wakes a snoozed thread with wokeAt === updatedAt; leaving after 20s must still clear Woke.
+  {
+    using t = setup("thread-wake-equal-updated", {
+      updatedAt: at(10),
+      lastVisitedAt: at(10),
+      latestRun: null,
+    });
+    const unmount = t.mount();
+    expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    vi.advanceTimersByTime(20_000);
+    unmount();
+
+    expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
+  }
+
+  // Subsequent streaming updates after the wake is visited must remain throttled to 60s.
+  {
+    using t = setup("thread-wake-rethrottle", {
+      updatedAt: at(10),
+      lastVisitedAt: at(10),
+      latestRun: null,
+    });
+    t.mount();
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
+
+    t.update({ lastVisitedAt: at(15) });
+    vi.advanceTimersByTime(10_000);
+    t.update({ updatedAt: at(25), wokeAt: at(15) });
+    expect(t.visits).toHaveLength(2);
+
+    vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS - 10_000);
+    expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(25) }]);
+  }
+
+  // Edge cases: null lastVisitedAt and wokeAt < updatedAt both bypass throttling; scheduled wake > updatedAt advances to wokeAt.
+  {
+    using t = setup("thread-wake-null-visited", {
+      updatedAt: at(10),
+      lastVisitedAt: null,
+      latestRun: null,
+    });
+    t.mount();
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
+
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(20), wokeAt: at(18), lastVisitedAt: at(15) });
+    expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+
+    vi.advanceTimersByTime(5_000);
+    t.update({ updatedAt: at(20), wokeAt: at(25), lastVisitedAt: at(20) });
+    expect(t.visits.slice(3)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(25) }]);
+  }
+
+  // Legacy servers (lastVisitedAt === undefined) still record local visits with max(updatedAt, wokeAt).
+  {
+    using t = setup("thread-wake-local", {
+      updatedAt: at(10),
+      latestRun: null,
+    });
+    t.mount();
+    t.update({ updatedAt: at(15), wokeAt: at(15) });
+    t.update({ updatedAt: at(15), wokeAt: at(20) });
+    expect(t.visits).toEqual([]);
+    expect(t.localVisits).toEqual([at(10), at(15), at(20)]);
+  }
+});

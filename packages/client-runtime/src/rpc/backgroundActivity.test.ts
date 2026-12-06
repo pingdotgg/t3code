@@ -489,4 +489,138 @@ describe("mobile background activity", () => {
         yield* releaseEnvBScope;
       }),
   );
+
+  it.effect(
+    "does not stall foreground resume or rapid oscillations behind a slow background reconnect report and still re-asserts on late ack",
+    () =>
+      Effect.gen(function* () {
+        reports.length = 0;
+        const appState = makeAppState();
+        const activity = makeActivity(appState);
+        const environmentId = EnvironmentId.make("mobile-bg-reconnect-env");
+        const entries = yield* SubscriptionRef.make(new Map([[environmentId, { enabled: true }]]));
+        const connectionState = yield* SubscriptionRef.make<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          phase: "connected",
+          generation: 1,
+        });
+        let backgroundDelay: "none" | "timeout" | "late-ack" = "none";
+        const delivered: Array<{
+          readonly atMs: number;
+          readonly payload: ClientActivityReportInput;
+        }> = [];
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          state: () => SubscriptionRef.get(connectionState),
+          stateChanges: () => SubscriptionRef.changes(connectionState),
+          run: () => {
+            const payload = reports.at(-1)!;
+            const mode = !payload.visible ? backgroundDelay : "none";
+            if (!payload.visible && backgroundDelay !== "none") {
+              backgroundDelay = "none";
+            }
+            return Effect.gen(function* () {
+              if (mode === "timeout") {
+                return yield* Effect.never;
+              }
+              if (mode === "late-ack") {
+                yield* Effect.sleep("3 seconds");
+              }
+              const atMs = yield* Clock.currentTimeMillis;
+              delivered.push({ atMs, payload });
+            });
+          },
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+        yield* Layer.build(
+          activity.layerReporter.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+
+        // t = 0.25s: initial foreground report on generation 1.
+        yield* TestClock.adjust("1 second");
+        expect(delivered.map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+        ]);
+
+        // t = 1.00s: app backgrounds normally.
+        appState.change("background");
+        yield* TestClock.adjust("400 millis");
+        expect(delivered.map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+          [1000, false],
+        ]);
+
+        const setConnectionState = (
+          phase: SupervisorConnectionState["phase"],
+          generation: number,
+        ) => {
+          const nextState: SupervisorConnectionState = {
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            phase,
+            generation,
+          };
+          return SubscriptionRef.set(connectionState, nextState);
+        };
+
+        // t = 1.40s: reconnect while backgrounded with a stalled (never-settling) background RPC.
+        backgroundDelay = "timeout";
+        yield* setConnectionState("backoff", 1);
+        yield* setConnectionState("connected", 2);
+        yield* TestClock.adjust("250 millis");
+
+        // t = 1.65s: user resumes; foreground report must go out promptly (not after the 15s timeout).
+        appState.change("active");
+        yield* TestClock.adjust("500 millis");
+        expect(delivered.map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+          [1000, false],
+          [1900, true],
+        ]);
+
+        // t = 2.15s: rapid oscillation back to background while the generation-2 reconnect RPC is
+        // still stalled must also deliver immediately without waiting on the stalled attempt.
+        appState.change("background");
+        yield* TestClock.adjust("100 millis");
+        expect(delivered.map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+          [1000, false],
+          [1900, true],
+          [2150, false],
+        ]);
+
+        // t = 2.25s: reconnect again while backgrounded, this time with a 3s delayed background RPC
+        // (settles at t = 5.25s), then resume at t = 2.50s.
+        backgroundDelay = "late-ack";
+        yield* setConnectionState("backoff", 2);
+        yield* setConnectionState("connected", 3);
+        yield* TestClock.adjust("250 millis");
+
+        appState.change("active");
+        yield* TestClock.adjust("500 millis");
+        expect(delivered.map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+          [1000, false],
+          [1900, true],
+          [2150, false],
+          [2750, true],
+        ]);
+
+        // t = 5.25s: delayed reconnect background RPC settles late; client must re-assert foreground
+        // promptly at t = 5.50s without waiting for the 75s heartbeat.
+        yield* TestClock.adjust("3 seconds");
+        expect(delivered.map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+          [1000, false],
+          [1900, true],
+          [2150, false],
+          [2750, true],
+          [5250, false],
+          [5500, true],
+        ]);
+      }),
+  );
 });

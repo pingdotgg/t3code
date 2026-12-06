@@ -7,6 +7,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -30,13 +31,20 @@ const LEASE_TTL_MS = 120_000;
 const UNCHANGED_SKIP_WINDOW_MS = 25_000;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
-interface LastSentReport {
+interface ReportStateKey {
   readonly entry: unknown;
   readonly generation: number | undefined;
   readonly lifecycleVersion: number;
   readonly reassertEpoch: number;
   readonly fingerprint: string;
+}
+
+interface LastSentReport extends ReportStateKey {
   readonly sentAtMs: number;
+}
+
+interface InFlightReport extends ReportStateKey {
+  readonly attemptSeq: number;
 }
 
 function reportFingerprint(report: ClientActivityReportInput): string {
@@ -189,6 +197,7 @@ export function makeBackgroundActivity<R>(options: {
       // next foreground, and hosts would keep treating this device as visible until its lease ends.
       const backgroundReports = yield* Queue.sliding<void>(1);
       const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
+      const inFlightByEnvironment = new Map<EnvironmentId, InFlightReport>();
       const latestAttemptSeqByEnvironment = new Map<EnvironmentId, number>();
       const reassertEpochByEnvironment = new Map<EnvironmentId, number>();
       const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
@@ -198,12 +207,18 @@ export function makeBackgroundActivity<R>(options: {
 
       const resetEnvironmentTracking = (environmentId: EnvironmentId) => {
         lastSentByEnvironment.delete(environmentId);
+        inFlightByEnvironment.delete(environmentId);
         latestAttemptSeqByEnvironment.delete(environmentId);
         reassertEpochByEnvironment.delete(environmentId);
       };
 
       const pruneDisabledEnvironments = (enabledIds: ReadonlySet<EnvironmentId>) => {
         for (const environmentId of lastSentByEnvironment.keys()) {
+          if (!enabledIds.has(environmentId)) {
+            resetEnvironmentTracking(environmentId);
+          }
+        }
+        for (const environmentId of inFlightByEnvironment.keys()) {
           if (!enabledIds.has(environmentId)) {
             resetEnvironmentTracking(environmentId);
           }
@@ -216,7 +231,7 @@ export function makeBackgroundActivity<R>(options: {
       };
 
       const scheduleCurrentStateReport = () => {
-        if (appState === "background") {
+        if (!isForeground(appState)) {
           Queue.offerUnsafe(backgroundReports, undefined);
         } else {
           requestReport();
@@ -256,7 +271,7 @@ export function makeBackgroundActivity<R>(options: {
                 if (state.phase === "connected") {
                   if (lastSentByEnvironment.get(environmentId)?.generation !== state.generation) {
                     lastSentByEnvironment.delete(environmentId);
-                    requestReport();
+                    scheduleCurrentStateReport();
                   }
                 } else {
                   resetEnvironmentTracking(environmentId);
@@ -314,51 +329,85 @@ export function makeBackgroundActivity<R>(options: {
               ) {
                 return;
               }
+              const inFlight = inFlightByEnvironment.get(environmentId);
+              const sameInFlight =
+                inFlight !== undefined &&
+                inFlight.entry === entry &&
+                inFlight.generation === generation &&
+                inFlight.lifecycleVersion === attemptLifecycleVersion &&
+                inFlight.reassertEpoch === attemptReassertEpoch &&
+                inFlight.fingerprint === fingerprint;
+              if (sameInFlight) {
+                return;
+              }
               const attemptSeq = ++nextAttemptSeq;
               latestAttemptSeqByEnvironment.set(environmentId, attemptSeq);
-              yield* (
-                registry
-                  .run(environmentId, request(WS_METHODS.serverReportClientActivity, payload))
-                  // Not `ignore`: tearing down an environment mid-request interrupts its report,
-                  // and an interrupt leaking out here would end the reporting loop for good.
-                  // The timeout covers a live connection that never answers, which would stall it.
-                  .pipe(
-                    Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        const latestSeq = latestAttemptSeqByEnvironment.get(environmentId);
-                        if (latestSeq === undefined) return;
-                        const currentReassertEpoch =
-                          reassertEpochByEnvironment.get(environmentId) ?? 0;
-                        if (
-                          latestSeq === attemptSeq &&
-                          lifecycleVersion === attemptLifecycleVersion &&
-                          currentReassertEpoch === attemptReassertEpoch
-                        ) {
-                          lastSentByEnvironment.set(environmentId, {
-                            entry,
-                            generation,
-                            lifecycleVersion: attemptLifecycleVersion,
-                            reassertEpoch: attemptReassertEpoch,
-                            fingerprint,
-                            sentAtMs: observedAtMs,
-                          });
-                          return;
-                        }
-                        // A superseded report settled after a newer one started; re-assert current
-                        // state so a late out-of-order server write cannot stick until the next heartbeat.
-                        if (
-                          latestSeq !== attemptSeq &&
-                          (lifecycleVersion !== attemptLifecycleVersion ||
-                            lastSentByEnvironment.get(environmentId)?.fingerprint !== fingerprint)
-                        ) {
-                          reassertEpochByEnvironment.set(environmentId, currentReassertEpoch + 1);
-                          scheduleCurrentStateReport();
-                        }
-                      }),
-                    ),
-                    Effect.ignoreCause,
-                  )
+              lastSentByEnvironment.delete(environmentId);
+              inFlightByEnvironment.set(environmentId, {
+                attemptSeq,
+                entry,
+                generation,
+                lifecycleVersion: attemptLifecycleVersion,
+                reassertEpoch: attemptReassertEpoch,
+                fingerprint,
+              });
+              yield* Effect.suspend(() =>
+                registry.run(
+                  environmentId,
+                  request(WS_METHODS.serverReportClientActivity, payload),
+                ),
+              ).pipe(
+                // Not `ignore`: tearing down an environment mid-request interrupts its report,
+                // and an interrupt leaking out here would end the reporting loop for good.
+                // The timeout covers a live connection that never answers, which would stall it.
+                Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    if (inFlightByEnvironment.get(environmentId)?.attemptSeq === attemptSeq) {
+                      inFlightByEnvironment.delete(environmentId);
+                    }
+                    if (Exit.isFailure(exit)) {
+                      if (latestAttemptSeqByEnvironment.get(environmentId) === attemptSeq) {
+                        lastSentByEnvironment.delete(environmentId);
+                      }
+                      return;
+                    }
+                    const latestSeq = latestAttemptSeqByEnvironment.get(environmentId);
+                    if (latestSeq === undefined) return;
+                    const currentReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
+                    if (
+                      latestSeq === attemptSeq &&
+                      lifecycleVersion === attemptLifecycleVersion &&
+                      currentReassertEpoch === attemptReassertEpoch
+                    ) {
+                      lastSentByEnvironment.set(environmentId, {
+                        entry,
+                        generation,
+                        lifecycleVersion: attemptLifecycleVersion,
+                        reassertEpoch: attemptReassertEpoch,
+                        fingerprint,
+                        sentAtMs: observedAtMs,
+                      });
+                      return;
+                    }
+                    // A superseded report settled after a newer one started; re-assert current
+                    // state so a late out-of-order server write cannot stick until the next heartbeat.
+                    const latestSent = lastSentByEnvironment.get(environmentId);
+                    const alreadyConfirmedCurrent =
+                      latestSent !== undefined &&
+                      latestSent.entry === entry &&
+                      latestSent.generation === generation &&
+                      latestSent.lifecycleVersion === lifecycleVersion &&
+                      latestSent.reassertEpoch === currentReassertEpoch &&
+                      latestSent.fingerprint === fingerprint;
+                    if (latestSeq !== attemptSeq && !alreadyConfirmedCurrent) {
+                      reassertEpochByEnvironment.set(environmentId, currentReassertEpoch + 1);
+                      scheduleCurrentStateReport();
+                    }
+                  }),
+                ),
+                Effect.ignoreCause,
+                Effect.forkIn(layerScope),
               );
             }),
           { concurrency: "unbounded", discard: true },
@@ -367,7 +416,7 @@ export function makeBackgroundActivity<R>(options: {
 
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const removeScopeListener = onRetainedScopesChange(requestReport);
+          const removeScopeListener = onRetainedScopesChange(scheduleCurrentStateReport);
           const removeAppStateListener = options.appState.onChange((nextState) => {
             const changed = isForeground(appState) !== isForeground(nextState);
             appState = nextState;
@@ -385,17 +434,17 @@ export function makeBackgroundActivity<R>(options: {
       yield* syncStateWatchers(yield* SubscriptionRef.get(registry.entries));
       yield* SubscriptionRef.changes(registry.entries).pipe(
         Stream.runForEach((entries) =>
-          syncStateWatchers(entries).pipe(Effect.andThen(Effect.sync(requestReport))),
+          syncStateWatchers(entries).pipe(Effect.andThen(Effect.sync(scheduleCurrentStateReport))),
         ),
         Effect.forkScoped,
       );
       yield* Stream.fromQueue(reportRequests).pipe(
         Stream.debounce("250 millis"),
-        Stream.runForEach(() => report),
+        Stream.runForEach(() => (isForeground(appState) ? report : Effect.void)),
         Effect.forkScoped,
       );
       yield* Stream.fromQueue(backgroundReports).pipe(
-        Stream.runForEach(() => report),
+        Stream.runForEach(() => (!isForeground(appState) ? report : Effect.void)),
         Effect.forkScoped,
       );
       yield* Effect.sync(() => {

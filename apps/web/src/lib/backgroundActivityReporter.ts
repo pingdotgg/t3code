@@ -13,6 +13,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -33,11 +34,19 @@ const UNCHANGED_SKIP_WINDOW_MS = 25_000;
 const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
-interface LastSentReport {
+interface ReportStateKey {
   readonly entry: unknown;
   readonly generation: number | undefined;
+  readonly reassertEpoch: number;
   readonly fingerprint: string;
+}
+
+interface LastSentReport extends ReportStateKey {
   readonly sentAtMs: number;
+}
+
+interface InFlightReport extends ReportStateKey {
+  readonly attemptSeq: number;
 }
 
 interface RetainedScope {
@@ -215,7 +224,37 @@ export const layer = Layer.effectDiscard(
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
     const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
+    const inFlightByEnvironment = new Map<EnvironmentId, InFlightReport>();
+    const latestAttemptSeqByEnvironment = new Map<EnvironmentId, number>();
+    const reassertEpochByEnvironment = new Map<EnvironmentId, number>();
     const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
+    let nextAttemptSeq = 0;
+
+    const resetEnvironmentTracking = (environmentId: EnvironmentId) => {
+      lastSentByEnvironment.delete(environmentId);
+      inFlightByEnvironment.delete(environmentId);
+      latestAttemptSeqByEnvironment.delete(environmentId);
+      reassertEpochByEnvironment.delete(environmentId);
+    };
+
+    const pruneDisabledEnvironments = (enabledIds: ReadonlySet<EnvironmentId>) => {
+      for (const environmentId of lastSentByEnvironment.keys()) {
+        if (!enabledIds.has(environmentId)) {
+          resetEnvironmentTracking(environmentId);
+        }
+      }
+      for (const environmentId of inFlightByEnvironment.keys()) {
+        if (!enabledIds.has(environmentId)) {
+          resetEnvironmentTracking(environmentId);
+        }
+      }
+      for (const environmentId of latestAttemptSeqByEnvironment.keys()) {
+        if (!enabledIds.has(environmentId)) {
+          resetEnvironmentTracking(environmentId);
+        }
+      }
+    };
+
     const readGeneration = (environmentId: EnvironmentId): Effect.Effect<number | undefined> =>
       typeof registry.state === "function"
         ? registry.state(environmentId).pipe(
@@ -225,6 +264,7 @@ export const layer = Layer.effectDiscard(
         : Effect.undefined;
     const handleOnline = () => {
       lastSentByEnvironment.clear();
+      inFlightByEnvironment.clear();
       requestReport();
     };
     let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
@@ -246,10 +286,11 @@ export const layer = Layer.effectDiscard(
           .filter(([, entry]) => entry.enabled)
           .map(([environmentId]) => environmentId),
       );
+      pruneDisabledEnvironments(enabledIds);
       for (const [environmentId, fiber] of stateWatchers) {
         if (!enabledIds.has(environmentId)) {
           stateWatchers.delete(environmentId);
-          lastSentByEnvironment.delete(environmentId);
+          resetEnvironmentTracking(environmentId);
           yield* Fiber.interrupt(fiber);
         }
       }
@@ -265,7 +306,7 @@ export const layer = Layer.effectDiscard(
                   requestReport();
                 }
               } else {
-                lastSentByEnvironment.delete(environmentId);
+                resetEnvironmentTracking(environmentId);
               }
             }),
           ),
@@ -281,17 +322,14 @@ export const layer = Layer.effectDiscard(
       const entries = yield* SubscriptionRef.get(registry.entries);
       const enabledEntries = [...entries.entries()].filter(([, entry]) => entry.enabled);
       const enabledIds = new Set(enabledEntries.map(([environmentId]) => environmentId));
-      for (const environmentId of lastSentByEnvironment.keys()) {
-        if (!enabledIds.has(environmentId)) {
-          lastSentByEnvironment.delete(environmentId);
-        }
-      }
+      pruneDisabledEnvironments(enabledIds);
       if (enabledEntries.length === 0) return;
       yield* Effect.forEach(
         enabledEntries,
         ([environmentId, entry]) =>
           Effect.gen(function* () {
             const generation = yield* readGeneration(environmentId);
+            const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
             const payload = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs);
             const fingerprint = reportFingerprint(payload);
             const previous = lastSentByEnvironment.get(environmentId);
@@ -299,30 +337,81 @@ export const layer = Layer.effectDiscard(
               previous !== undefined &&
               previous.entry === entry &&
               previous.generation === generation &&
+              previous.reassertEpoch === attemptReassertEpoch &&
               previous.fingerprint === fingerprint;
             if (unchanged && observedAtMs - previous.sentAtMs < UNCHANGED_SKIP_WINDOW_MS) {
               return;
             }
-            yield* (
-              registry
-                .run(environmentId, request(WS_METHODS.serverReportClientActivity, payload))
-                // Not `ignore`: tearing down an environment mid-request interrupts its report,
-                // and an interrupt leaking out here would end the reporting loop for good.
-                // The timeout covers a live connection that never answers, which would stall it.
-                .pipe(
-                  Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      lastSentByEnvironment.set(environmentId, {
-                        entry,
-                        generation,
-                        fingerprint,
-                        sentAtMs: observedAtMs,
-                      });
-                    }),
-                  ),
-                  Effect.ignoreCause,
-                )
+            const inFlight = inFlightByEnvironment.get(environmentId);
+            const sameInFlight =
+              inFlight !== undefined &&
+              inFlight.entry === entry &&
+              inFlight.generation === generation &&
+              inFlight.reassertEpoch === attemptReassertEpoch &&
+              inFlight.fingerprint === fingerprint;
+            if (sameInFlight) {
+              return;
+            }
+            const attemptSeq = ++nextAttemptSeq;
+            latestAttemptSeqByEnvironment.set(environmentId, attemptSeq);
+            // Invalidate the cached fingerprint as soon as a new report goes on the wire so a
+            // failed, timed-out, or superseded attempt cannot suppress a quick state restore.
+            lastSentByEnvironment.delete(environmentId);
+            inFlightByEnvironment.set(environmentId, {
+              attemptSeq,
+              entry,
+              generation,
+              reassertEpoch: attemptReassertEpoch,
+              fingerprint,
+            });
+            yield* Effect.suspend(() =>
+              registry.run(environmentId, request(WS_METHODS.serverReportClientActivity, payload)),
+            ).pipe(
+              // Not `ignore`: tearing down an environment mid-request interrupts its report,
+              // and an interrupt leaking out here would end the reporting loop for good.
+              // The timeout covers a live connection that never answers, which would stall it.
+              Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  if (inFlightByEnvironment.get(environmentId)?.attemptSeq === attemptSeq) {
+                    inFlightByEnvironment.delete(environmentId);
+                  }
+                  if (Exit.isFailure(exit)) {
+                    if (latestAttemptSeqByEnvironment.get(environmentId) === attemptSeq) {
+                      lastSentByEnvironment.delete(environmentId);
+                    }
+                    return;
+                  }
+                  const latestSeq = latestAttemptSeqByEnvironment.get(environmentId);
+                  if (latestSeq === undefined) return;
+                  const currentReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
+                  if (latestSeq === attemptSeq && currentReassertEpoch === attemptReassertEpoch) {
+                    lastSentByEnvironment.set(environmentId, {
+                      entry,
+                      generation,
+                      reassertEpoch: attemptReassertEpoch,
+                      fingerprint,
+                      sentAtMs: observedAtMs,
+                    });
+                    return;
+                  }
+                  // A superseded report settled after a newer one started; re-assert current
+                  // state so a late out-of-order server write cannot stick until the next heartbeat.
+                  const latestSent = lastSentByEnvironment.get(environmentId);
+                  const alreadyConfirmedCurrent =
+                    latestSent !== undefined &&
+                    latestSent.entry === entry &&
+                    latestSent.generation === generation &&
+                    latestSent.reassertEpoch === currentReassertEpoch &&
+                    latestSent.fingerprint === fingerprint;
+                  if (latestSeq !== attemptSeq && !alreadyConfirmedCurrent) {
+                    reassertEpochByEnvironment.set(environmentId, currentReassertEpoch + 1);
+                    requestReport();
+                  }
+                }),
+              ),
+              Effect.ignoreCause,
+              Effect.forkIn(layerScope),
             );
           }),
         { concurrency: "unbounded", discard: true },
