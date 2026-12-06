@@ -13396,5 +13396,30 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
+  ],
+  "c3a48b9bbe9004ae": "Visa förbrukad användning",
+  "9fb5b0ab2b41bf4d": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
+  "c63e9a5eafa16acb": "användning gränser staplar riktning använt återstående kvot procent",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "använt"
+  ],
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% använt"
   ]
 }

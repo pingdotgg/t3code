@@ -1,3 +1,4 @@
+import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -136,6 +138,7 @@ function AccountSegment({
   readonly color: string;
   readonly refillPercent: number;
 }) {
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom);
   const patternId = useId().replace(/:/g, "");
   const [size, setSize] = useState({ width: 0, height: 0 });
   return (
@@ -157,15 +160,20 @@ function AccountSegment({
               <Path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke={color} strokeWidth={1} opacity={0.22} />
             </Pattern>
           </Defs>
+          <Rect
+            width={`${usageLimitDisplayPercent(remaining, showUsed)}%`}
+            height="100%"
+            fill={color}
+            opacity={0.35}
+          />
           {refillPercent > 0 ? (
             <Rect
-              x={`${100 - Math.min(100 - remaining, refillPercent)}%`}
+              x={`${showUsed ? Math.max(0, 100 - remaining - refillPercent) : 100 - Math.min(100 - remaining, refillPercent)}%`}
               width={`${Math.min(100 - remaining, refillPercent)}%`}
               height="100%"
               fill={`url(#${patternId})`}
             />
           ) : null}
-          <Rect width={`${remaining}%`} height="100%" fill={color} opacity={0.35} />
         </Svg>
       ) : null}
     </View>
@@ -189,6 +197,7 @@ function PoolWindowCard({
   readonly description?: string;
   readonly wide: boolean;
 }) {
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom);
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
@@ -215,12 +224,21 @@ function PoolWindowCard({
           ) : null}
           <View className="flex-row items-baseline gap-1.5">
             <Text className="text-sm leading-(--text-3xl--line-height) text-foreground-muted">
-              <T>
-                <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                  <Var>{pool.remainingPercent}</Var>%
-                </Text>{" "}
-                left
-              </T>
+              {showUsed ? (
+                <T>
+                  <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
+                    <Var>{usageLimitDisplayPercent(pool.remainingPercent, true)}</Var>%
+                  </Text>{" "}
+                  used
+                </T>
+              ) : (
+                <T>
+                  <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
+                    <Var>{pool.remainingPercent}</Var>%
+                  </Text>{" "}
+                  left
+                </T>
+              )}
             </Text>
           </View>
         </View>
@@ -266,7 +284,9 @@ function PoolWindowCard({
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
           >
-            <PaceGap timeLeft={timeLeft}>
+            <PaceGap
+              timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+            >
               <View className="absolute inset-0 rounded-md bg-subtle" />
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment
@@ -292,7 +312,7 @@ function PoolWindowCard({
                     </Text>
                   )}
                   <Text className="text-sm font-t3-bold tabular-nums text-foreground">
-                    {remainingPercent(window)}%
+                    {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
                   </Text>
                 </View>
                 {inlineReset && (resetsIn || credits) ? (
@@ -392,7 +412,7 @@ function PoolWindowCard({
               {accountName(account, m)}
             </Text>
             <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-              {remainingPercent(window)}%
+              {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
             </Text>
             <View className="flex-row items-center gap-1">
               {resetsIn ? (

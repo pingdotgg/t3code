@@ -24369,5 +24369,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "c3a48b9bbe9004ae": "Pokaż wykorzystane limity",
+  "3c6389b97a0c96f7": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
+  "c63e9a5eafa16acb": "użycie limity paski kierunek wykorzystane pozostałe limit procent",
+  "8df7cab528d61531": "wykorzystano"
 }

@@ -22587,5 +22587,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "c3a48b9bbe9004ae": "Visa förbrukad användning",
+  "3c6389b97a0c96f7": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
+  "c63e9a5eafa16acb": "användning gränser staplar riktning använt återstående kvot procent",
+  "8df7cab528d61531": "använt"
 }
