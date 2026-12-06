@@ -3828,15 +3828,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      const firstSteer = Option.getOrUndefined(
-        yield* effectOutbox.firstSteer(threadId, message.id),
-      );
-      if (
-        firstSteer?.status === "running" ||
-        firstSteer?.lastError === EffectOutbox.UNCONFIRMED_STEER_DELIVERY
-      ) {
-        continue;
-      }
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
         const now = yield* DateTime.now;
@@ -3884,8 +3875,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
       // queued message that was promoted also stays behind only the runs queued before its own.
-      const steer =
-        firstSteer?.request.type === "provider-turn.steer" ? firstSteer.request : undefined;
+      const firstSteer = Option.getOrUndefined(
+        yield* effectOutbox.firstSteer(threadId, message.id),
+      )?.request;
+      const steer = firstSteer?.type === "provider-turn.steer" ? firstSteer : undefined;
       const afterRunOrdinal = Math.max(
         0,
         Math.min(

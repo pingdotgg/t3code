@@ -46,9 +46,6 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 ) {}
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
-const isSteerBookkeeping = (effect: EffectOutbox.OrchestrationEffectV2) =>
-  effect.request.type === "provider-turn.steer" &&
-  effect.lastError === EffectOutbox.UNCONFIRMED_STEER_DELIVERY;
 
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
@@ -368,23 +365,6 @@ export const layerExecutor: Layer.Layer<
               );
           }
           case "provider-turn.steer":
-            if (isSteerBookkeeping(effect)) {
-              return providerTurnControl
-                .recordUnconfirmedSteer({
-                  threadId: effect.threadId,
-                  ...effect.request,
-                })
-                .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new OrchestrationEffectExecutionError({
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                        cause,
-                      }),
-                  ),
-                );
-            }
             return providerTurnControl
               .steer({
                 threadId: effect.threadId,
@@ -420,7 +400,6 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      error.outcomeUnknown ||
                       (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
@@ -833,15 +812,6 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
-const steerSettlementRetrySchedule = Schedule.exponential("100 millis").pipe(
-  Schedule.modifyDelay(({ duration }) =>
-    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
-  ),
-);
-// Only this worker knows the steer may have been delivered until the marker is saved.
-const retrySteerSettlement = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOutboxError>) =>
-  Effect.interruptible(Effect.retry(settlement, { schedule: steerSettlementRetrySchedule }));
-
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
 
 export interface OrchestrationEffectWorkerV2Shape {
@@ -892,40 +862,37 @@ export const layerWithOptions = (
       const requeueClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
-      ) => {
-        if (Cause.hasInterruptsOnly(cause)) return Effect.void;
-        const steerBookkeeping = isSteerBookkeeping(effect);
-        return outbox
-          .retry({
-            effectId: effect.id,
-            workerId,
-            error: steerBookkeeping
-              ? EffectOutbox.UNCONFIRMED_STEER_DELIVERY
-              : `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
-            delayMs: 0,
-          })
-          .pipe(
-            steerBookkeeping ? retrySteerSettlement : retryWhileLocked,
-            Effect.flatMap((requeued) =>
-              requeued
-                ? Effect.logWarning("Requeued effect after unexpected worker failure", {
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                  })
-                : Effect.logWarning("Could not requeue effect after worker lost its lease", {
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                  }),
-            ),
-            Effect.catchCause((requeueCause) =>
-              Effect.logError("Failed to requeue effect after unexpected worker failure", {
+      ) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : outbox
+              .retry({
                 effectId: effect.id,
-                effectType: effect.request.type,
-                error: Cause.pretty(requeueCause),
-              }),
-            ),
-          );
-      };
+                workerId,
+                error: `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
+                delayMs: 0,
+              })
+              .pipe(
+                retryWhileLocked,
+                Effect.flatMap((requeued) =>
+                  requeued
+                    ? Effect.logWarning("Requeued effect after unexpected worker failure", {
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                      })
+                    : Effect.logWarning("Could not requeue effect after worker lost its lease", {
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                      }),
+                ),
+                Effect.catchCause((requeueCause) =>
+                  Effect.logError("Failed to requeue effect after unexpected worker failure", {
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    error: Cause.pretty(requeueCause),
+                  }),
+                ),
+              );
       const terminalizeClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
@@ -1027,18 +994,9 @@ export const layerWithOptions = (
           if (Exit.isSuccess(exit) && exit.value === "cancelled") {
             return true;
           }
-          const steerBookkeeping = isSteerBookkeeping(effect);
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
-              const completed = yield* steerBookkeeping
-                ? retrySteerSettlement(
-                    outbox.fail({
-                      effectId: effect.id,
-                      workerId,
-                      error: EffectOutbox.UNCONFIRMED_STEER_DELIVERY,
-                    }),
-                  )
-                : outbox.succeed({ effectId: effect.id, workerId });
+              const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
@@ -1048,23 +1006,11 @@ export const layerWithOptions = (
                 });
               }
               return true;
-            }).pipe(
-              Effect.onError((cause) =>
-                steerBookkeeping ? Effect.void : recoverPostSuccessSettlement(effect, cause),
-              ),
-            );
+            }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          const uncertainSteer =
-            effect.request.type === "provider-turn.steer" &&
-            Cause.findErrorOption(exit.cause).pipe(
-              Option.exists(
-                ({ cause }) => isProviderTurnControlError(cause) && cause.outcomeUnknown === true,
-              ),
-            );
-          const retryDelayMs = Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1));
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
@@ -1072,33 +1018,23 @@ export const layerWithOptions = (
             nonRetryable,
             error,
           });
-          const updated =
-            uncertainSteer || steerBookkeeping
-              ? yield* retrySteerSettlement(
-                  outbox.retry({
+          const updated = nonRetryable
+            ? yield* outbox
+                .succeed({ effectId: effect.id, workerId })
+                .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
+            : effect.attemptCount >= maxAttempts &&
+                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+              ? yield* outbox
+                  .fail({ effectId: effect.id, workerId, error })
+                  .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
+              : yield* outbox
+                  .retry({
                     effectId: effect.id,
                     workerId,
-                    error: EffectOutbox.UNCONFIRMED_STEER_DELIVERY,
-                    delayMs: uncertainSteer ? 0 : retryDelayMs,
-                  }),
-                )
-              : nonRetryable
-                ? yield* outbox
-                    .succeed({ effectId: effect.id, workerId })
-                    .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-                : effect.attemptCount >= maxAttempts &&
-                    (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
-                  ? yield* outbox
-                      .fail({ effectId: effect.id, workerId, error })
-                      .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-                  : yield* outbox
-                      .retry({
-                        effectId: effect.id,
-                        workerId,
-                        error,
-                        delayMs: retryDelayMs,
-                      })
-                      .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+                    error,
+                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                  })
+                  .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
             if (yield* wasCancelled(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({

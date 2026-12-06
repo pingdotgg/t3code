@@ -277,9 +277,6 @@ export interface CheckpointServiceV2Shape {
     readonly rootScope: OrchestrationV2CheckpointScope;
     readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
     readonly ordinals: ReadonlyArray<number>;
-    readonly preserve?: ReadonlyArray<
-      Pick<OrchestrationV2Checkpoint, "scopeId" | "ordinalWithinScope">
-    >;
   }) => Effect.Effect<void>;
 }
 
@@ -1180,18 +1177,9 @@ export const layer: Layer.Layer<
               scope.cwd,
               Effect.gen(function* () {
                 repositoryStates.delete(scope.id);
-                const ordinals = input.ordinals.filter(
-                  (ordinal) =>
-                    !input.preserve?.some(
-                      (checkpoint) =>
-                        checkpoint.scopeId === scope.id &&
-                        checkpoint.ordinalWithinScope === ordinal,
-                    ),
-                );
-                if (ordinals.length === 0) return;
                 yield* checkpointStore.deleteCheckpointRefs({
                   cwd: scope.cwd,
-                  checkpointRefs: yield* Effect.forEach(ordinals, (ordinalWithinScope) =>
+                  checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
                     checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
                   ),
                 });

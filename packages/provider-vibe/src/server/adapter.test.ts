@@ -2264,17 +2264,26 @@ describe("Vibe adapter against an in-memory app-server", () => {
             },
           ],
         });
+        // A steer Vibe may have taken is not retried: the adapter says so and settles it.
+        const takeSteerNotice = Effect.gen(function* () {
+          while (true) {
+            const { turnItem } = yield* takeEvent("turn_item.updated");
+            if (turnItem.type === "system_notice") return turnItem;
+          }
+        });
+        const unconfirmedSteer = (messageId: string) => ({
+          title: "Steer delivery not confirmed",
+          runId: steer.runId,
+          parentItemId: `turn-item:message:${messageId}`,
+        });
         steerReply = "malformed";
-        expect(
-          yield* Effect.flip(
-            runtime.steerTurn({
-              ...steer,
-              providerTurnId: second.id,
-              message: { ...steer.message, messageId: MessageId.make("malformed-steer") },
-            }),
-          ),
-        ).toMatchObject({ outcomeUnknown: true });
+        yield* runtime.steerTurn({
+          ...steer,
+          providerTurnId: second.id,
+          message: { ...steer.message, messageId: MessageId.make("malformed-steer") },
+        });
         yield* takeRequest("turn/steer");
+        expect(yield* takeSteerNotice).toMatchObject(unconfirmedSteer("malformed-steer"));
         steerReply = "stalled";
         const steering = yield* runtime
           .steerTurn({
@@ -2282,11 +2291,13 @@ describe("Vibe adapter against an in-memory app-server", () => {
             providerTurnId: second.id,
             message: { ...steer.message, messageId: MessageId.make("unconfirmed-steer") },
           })
-          .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+          .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* takeRequest("turn/steer");
-        yield* TestClock.adjust("10 seconds");
-        expect(yield* Fiber.join(steering)).toMatchObject({ outcomeUnknown: true });
+        // The turn ends while the steer is in flight; its notice still lands before the terminal.
         yield* notify("turn/completed", { turn: { id: "turn-2" } });
+        yield* TestClock.adjust("10 seconds");
+        yield* Fiber.join(steering);
+        expect(yield* takeSteerNotice).toMatchObject(unconfirmedSteer("unconfirmed-steer"));
         yield* takeEvent("turn.terminal");
         for (const interactionMode of ["plan", "default"] as const) {
           yield* runtime.resumeThread({

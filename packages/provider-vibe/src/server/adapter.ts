@@ -333,6 +333,7 @@ interface AdapterState {
   historyEventIds: Map<string, number>;
   settledEntries: Set<string>;
   deferredTerminal: { readonly method: string; readonly params: unknown } | undefined;
+  steering: number;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
   instructionsDelivered: { orchestration: boolean; device: boolean };
   /** Maps a T3 runtime-request id to the native callback id answered via `callback/result`. */
@@ -608,6 +609,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       historyEventIds: new Map(),
       settledEntries: new Set(),
       deferredTerminal: undefined,
+      steering: 0,
       callbackByRequest: new Map(),
       instructionsDelivered: { orchestration: false, device: false },
     };
@@ -772,12 +774,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const { providerTurn, runOrdinal, run } = tracked;
         const providerTurnId = providerTurn.id;
         if (
+          state.steering > 0 ||
           [...state.callbackByRequest.values()].some(
             (pending) =>
               pending.responding && pending.runtimeRequest.providerTurnId === providerTurnId,
           )
         ) {
-          // The reader must keep running to receive the in-flight callback result.
+          // The reader must keep running to receive the in-flight reply, which belongs to this turn.
           state.deferredTerminal = { method, params };
           return;
         }
@@ -856,6 +859,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         return;
       }
     }, notificationProjectionLock.withPermits(1));
+    const flushDeferredTerminal = Effect.suspend(() => {
+      const deferred = state.deferredTerminal;
+      state.deferredTerminal = undefined;
+      return deferred ? onNotification(deferred.method, deferred.params) : Effect.void;
+    });
+
     const recoverNotification = Effect.fnUntraced(function* (
       sessionId: string,
       method: string,
@@ -1875,24 +1884,57 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         steerInput.message.text,
         steerInput.message.attachments,
       );
-      const unconfirmedSteer = (cause?: unknown) =>
-        unconfirmed("Vibe did not confirm the steering message.", cause);
-      yield* connection.client
-        .turnSteer({
-          sessionId: nativeSessionId,
-          clientUserMessageId: steerInput.message.messageId,
-          expectedTurnId: activeTurn.nativeTurnId,
-          message: [{ type: "text", text: message.text }, ...message.images],
-        })
-        .pipe(
-          Effect.mapError((cause) =>
-            unconfirmedRequest(cause) ? unconfirmedSteer(cause) : protocolError(cause),
-          ),
-          Effect.timeoutOrElse({
-            duration: "10 seconds",
-            orElse: () => Effect.fail(unconfirmedSteer()),
+      state.steering += 1;
+      yield* Effect.gen(function* () {
+        const delivery = yield* connection.client
+          .turnSteer({
+            sessionId: nativeSessionId,
+            clientUserMessageId: steerInput.message.messageId,
+            expectedTurnId: activeTurn.nativeTurnId,
+            message: [{ type: "text", text: message.text }, ...message.images],
+          })
+          .pipe(Effect.timeoutOption("10 seconds"), Effect.result);
+        if (delivery._tag === "Failure" && !unconfirmedRequest(delivery.failure)) {
+          return yield* protocolError(delivery.failure);
+        }
+        if (delivery._tag === "Success" && Option.isSome(delivery.success)) return;
+        // Vibe may have taken the steer, so sending it again could deliver it twice.
+        const now = yield* DateTime.now;
+        const { messageId } = steerInput.message;
+        yield* emit({
+          type: "turn_item.updated",
+          driver: VIBE_PROVIDER,
+          turnItem: {
+            id: idAllocator.derive.runSignalTurnItem({
+              runId: steerInput.runId,
+              signal: `unconfirmed-steer:${messageId}`,
+            }),
+            threadId: steerInput.threadId,
+            runId: steerInput.runId,
+            nodeId: activeTurn.providerTurn.nodeId,
+            providerThreadId: steerInput.providerThread.id,
+            providerTurnId: steerInput.providerTurnId,
+            nativeItemRef: null,
+            parentItemId: idAllocator.derive.userTurnItem({ messageId }),
+            ordinal: 0,
+            type: "system_notice",
+            status: "completed",
+            title: "Steer delivery not confirmed",
+            message:
+              "The provider did not confirm receipt. It may still have received your message.",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            state.steering -= 1;
+            return flushDeferredTerminal;
           }),
-        );
+        ),
+      );
     });
 
     const interruptTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["interruptTurn"] =
@@ -2065,9 +2107,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               if (state.childSessions.get(sessionId) === false) {
                 yield* cancelCallback(responseInput.requestId, yield* DateTime.now);
               }
-              const deferred = state.deferredTerminal;
-              state.deferredTerminal = undefined;
-              if (deferred) yield* onNotification(deferred.method, deferred.params);
+              yield* flushDeferredTerminal;
             }),
           ),
         );
@@ -2318,7 +2358,6 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       backgroundTasksEndWithProcess: true,
       respondToRuntimeRequest,
       readThreadSnapshot,
-      rollbackMutatesNativeThreadInPlace: true,
       rollbackThread,
       forkThread,
     } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
