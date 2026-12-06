@@ -30,6 +30,7 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 
 export function ThreadContextDivider(props: {
   readonly label: string;
+  readonly detail?: string | undefined;
   readonly icon?: string;
   readonly failed?: boolean;
   readonly active?: boolean;
@@ -37,11 +38,12 @@ export function ThreadContextDivider(props: {
 }) {
   const theme = useTheme();
   const color = props.failed ? theme.danger : props.active ? theme.working : theme.muted;
+  const hasDetail = Boolean(props.detail);
   return (
     <View
       layout={{
         flexDirection: "row",
-        alignItems: "center",
+        alignItems: hasDetail ? "flex-start" : "center",
         gap: 6,
         paddingLeft: 20,
         paddingRight: 16,
@@ -50,7 +52,7 @@ export function ThreadContextDivider(props: {
       }}
     >
       {props.icon === undefined ? null : (
-        <View layout={{ width: 20 }}>
+        <View layout={{ width: 20, ...(hasDetail ? { paddingTop: 2 } : {}) }}>
           <Icon
             name={props.icon}
             size={13}
@@ -58,20 +60,45 @@ export function ThreadContextDivider(props: {
           />
         </View>
       )}
-      <View
-        layout={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
-      >
-        <Text
-          fontSize={12}
-          fontWeight="medium"
-          color={color}
-          numberOfLines={props.failed ? 0 : 2}
-          layout={{ flexShrink: 1 }}
+      {hasDetail ? (
+        <View layout={{ flex: 1, minWidth: 0, flexDirection: "column", gap: 2 }}>
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={color}
+            numberOfLines={0}
+            layout={{ flexShrink: 1 }}
+          >
+            {props.label}
+          </Text>
+          <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flexShrink: 1 }}>
+            {props.detail}
+          </Text>
+          {props.children}
+        </View>
+      ) : (
+        <View
+          layout={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 6,
+          }}
         >
-          {props.label}
-        </Text>
-        {props.children}
-      </View>
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={color}
+            numberOfLines={props.failed ? 0 : 2}
+            layout={{ flexShrink: 1 }}
+          >
+            {props.label}
+          </Text>
+          {props.children}
+        </View>
+      )}
     </View>
   );
 }

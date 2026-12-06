@@ -8,22 +8,32 @@ import { ShimmeringWorkContent } from "./thread-work-log";
 
 export function ThreadContextDivider(props: {
   label: string;
+  detail?: string | undefined;
   icon?: AppSymbolName;
   iconColor: ColorValue;
   active?: boolean;
   failed?: boolean;
   children?: ReactNode;
 }) {
+  const hasDetail = Boolean(props.detail);
   return (
-    <View className="mb-3 flex-row items-center gap-1.5 px-1 py-1">
+    <View
+      className={
+        hasDetail
+          ? "mb-3 flex-row items-start gap-1.5 px-1 py-1"
+          : "mb-3 flex-row items-center gap-1.5 px-1 py-1"
+      }
+    >
       {props.icon ? (
-        <SymbolView
-          name={props.icon}
-          size={13}
-          tintColor={props.failed ? undefined : props.iconColor}
-          tintColorClassName={props.failed ? "accent-danger-foreground" : undefined}
-          type="monochrome"
-        />
+        <View className={hasDetail ? "mt-0.5 shrink-0" : "shrink-0"}>
+          <SymbolView
+            name={props.icon}
+            size={13}
+            tintColor={props.failed ? undefined : props.iconColor}
+            tintColorClassName={props.failed ? "accent-danger-foreground" : undefined}
+            type="monochrome"
+          />
+        </View>
       ) : null}
       <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
         {props.active ? (
@@ -36,6 +46,19 @@ export function ThreadContextDivider(props: {
             label={props.label}
             showIcon={false}
           />
+        ) : hasDetail ? (
+          <Text className="min-w-0 flex-1 shrink text-xs text-foreground-muted">
+            <Text
+              className={
+                props.failed
+                  ? "font-t3-medium text-xs text-danger-foreground"
+                  : "font-t3-medium text-xs text-foreground-muted"
+              }
+            >
+              {props.label}
+            </Text>{" "}
+            {props.detail}
+          </Text>
         ) : (
           <Text
             className={

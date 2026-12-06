@@ -69,7 +69,10 @@ export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
 ): { readonly before: string; readonly after: string } | null {
   if (
-    item.status === "running" ||
+    isOrchestrationV2WorkActive(item.status) ||
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "interrupted" ||
     item.beforeTokenCount === undefined ||
     item.afterTokenCount === undefined
   ) {

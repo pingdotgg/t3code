@@ -46,12 +46,14 @@ export function TimelineSystemDivider(props: {
   const hasInlineDetail = props.detail != null && typeof props.detail !== "string";
   const wrapLabel = props.wrapDetail === true || hasInlineDetail;
   const label = props.wrapDetail ? (
-    <span className="wrap-break-word">
+    <span className="block min-w-0 wrap-break-word">
       {verb}
       {props.detail ? (
         <>
           {" "}
-          <span className="text-body whitespace-pre-wrap text-dim-foreground">{props.detail}</span>
+          <span className="text-body whitespace-pre-wrap wrap-break-word text-dim-foreground">
+            {props.detail}
+          </span>
         </>
       ) : null}
     </span>

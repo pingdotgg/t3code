@@ -1876,8 +1876,10 @@ function compactionLabel(
   title: string | undefined,
   item: OrchestrationV2ProjectedTurnItem["item"],
   m: ReturnType<typeof useMessages>,
+  stopped = false,
 ) {
   const compacted =
+    !stopped &&
     item.type === "compaction" &&
     item.status !== "failed" &&
     item.status !== "cancelled" &&
@@ -2292,9 +2294,12 @@ function renderFeedEntry(
   }
 
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
-    const label = entry.activities[0]!.summary;
-    const item = entry.activities[0]!.projectedItem.item;
+    const activity = entry.activities[0]!;
+    const label = activity.summary;
+    const item = activity.projectedItem.item;
+    const stopped = activity.lifecycleStatus === "stopped";
     const active =
+      !stopped &&
       props.unsettledTurnId !== null &&
       entry.runId === props.unsettledTurnId &&
       item.status === "running";
@@ -2304,12 +2309,11 @@ function renderFeedEntry(
     return (
       <ThreadContextDivider
         label={
-          failure
-            ? `${label} · ${failure}`
-            : active && labels
-              ? labels.compacting
-              : compactionLabel(label, labels?.title, item, m)
+          active && labels
+            ? labels.compacting
+            : compactionLabel(label, labels?.title, item, m, stopped)
         }
+        detail={failure}
         icon={
           item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
         }
@@ -2375,16 +2379,21 @@ function renderFeedEntry(
     }
     if (isCompactionCommandFeedEntry(entry)) {
       // Stands in for the compaction item until the provider reports it.
-      const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
+      const active =
+        !message.compactionStopped &&
+        props.unsettledTurnId !== null &&
+        message.runId === props.unsettledTurnId;
       const reason = idleCompactionOf(message);
       return (
         <ThreadContextDivider
           label={
-            !active
-              ? m(msg("Context compaction"))
-              : reason === undefined
+            active
+              ? reason === undefined
                 ? m(msg("Compacting context"))
                 : props.m(IDLE_COMPACTING_LABELS[reason])
+              : message.compactionStopped
+                ? m(msg("Context compaction stopped"))
+                : m(msg("Context compaction"))
           }
           icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}

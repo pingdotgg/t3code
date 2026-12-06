@@ -366,20 +366,23 @@ it("shows a skipped compaction as one stopped row, without a separate interrupte
   ).toEqual(["compaction"]);
 });
 
-it("keeps the interrupted row for a compaction stopped before its provider started", () => {
-  const rows = deriveThreadFeedPresentation(
-    buildThreadFeed([
-      projected({ ...userMessage(), text: "/compact" }, 0),
-      projected(
-        {
-          ...base("interrupt-result", "2026-06-20T00:00:03.000Z", 1),
-          type: "run_interrupt_result",
-          status: "interrupted",
-          message: "Run interrupted before provider start",
-        },
-        1,
-      ),
-    ]),
+it("collapses a compaction stopped before its provider started into one stopped row without a fold or interrupt row", () => {
+  const nextRunId = RunId.make("run-2");
+  const compactPrompt = projected(
+    { ...userMessage(), text: "/compact", idleCompaction: "onReturn" },
+    0,
+  );
+  const interruptResult = projected(
+    {
+      ...base("interrupt-result", "2026-06-20T00:00:03.000Z", 1),
+      type: "run_interrupt_result",
+      status: "interrupted",
+      message: "Run interrupted before provider start",
+    },
+    1,
+  );
+  const settledRows = deriveThreadFeedPresentation(
+    buildThreadFeed([compactPrompt, interruptResult]),
     {
       runId,
       status: "interrupted",
@@ -389,13 +392,110 @@ it("keeps the interrupted row for a compaction stopped before its provider start
     new Set(),
   );
 
+  expect(settledRows.map((entry) => entry.type)).toEqual(["message"]);
+  expect(settledRows[0]?.type === "message" ? settledRows[0].message.compactionStopped : null).toBe(
+    true,
+  );
+
+  // Even after a newer run starts, no redundant run-fold appears for the stopped compaction.
+  const followUpRows = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      compactPrompt,
+      interruptResult,
+      projected(
+        {
+          ...userMessage("2026-06-20T00:00:10.000Z"),
+          runId: nextRunId,
+          id: TurnItemId.make("item-user-2"),
+          messageId: MessageId.make("message-user-2"),
+          text: "continue",
+        },
+        2,
+      ),
+    ]),
+    {
+      runId: nextRunId,
+      status: "completed",
+      startedAt: "2026-06-20T00:00:10.000Z",
+      completedAt: "2026-06-20T00:00:12.000Z",
+    },
+    new Set(),
+  );
+  expect(followUpRows.map((entry) => entry.type)).toEqual(["message", "message"]);
   expect(
-    rows.flatMap((entry) =>
-      entry.type === "activity-group"
-        ? entry.activities.map((activity) => activity.projectedItem.item.type)
-        : [],
-    ),
-  ).toContain("run_interrupt_result");
+    followUpRows[0]?.type === "message" ? followUpRows[0].message.compactionStopped : null,
+  ).toBe(true);
+});
+
+it("marks an interrupted compaction with a still-running compaction item as stopped in one row", () => {
+  const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
+  const runningCompaction = projected(
+    {
+      ...base("compaction-running", "2026-06-20T00:00:02.000Z", 1),
+      type: "compaction",
+      driver: ProviderDriverKind.make("claude"),
+      status: "running",
+      beforeTokenCount: 100_000,
+    },
+    1,
+  );
+  const interrupted = projected(
+    {
+      ...base("interrupt-result", "2026-06-20T00:00:03.000Z", 2),
+      type: "run_interrupt_result",
+      status: "interrupted",
+      message: "Stopped by user",
+    },
+    2,
+  );
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed([prompt, runningCompaction, interrupted]),
+    {
+      runId,
+      status: "interrupted",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: "2026-06-20T00:00:03.000Z",
+    },
+    new Set(),
+  );
+
+  expect(rows.map((entry) => entry.type)).toEqual(["activity-group"]);
+  expect(rows[0]?.type === "activity-group" ? rows[0].activities[0] : null).toMatchObject({
+    summary: "Context compaction stopped",
+    lifecycleStatus: "stopped",
+  });
+});
+
+it("keeps a failed compaction summary on its single compaction row", () => {
+  const summary =
+    "All credentials for model claude-fable-5-2 are cooling down (last error: rate_limit_error: rate limit exceeded).";
+  const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
+  const failedCompaction = projected(
+    {
+      ...base("compaction-failed", "2026-06-20T00:00:02.000Z", 1),
+      type: "compaction",
+      driver: ProviderDriverKind.make("claude"),
+      status: "failed",
+      summary,
+    },
+    1,
+  );
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed([prompt, failedCompaction]),
+    {
+      runId,
+      status: "completed",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: "2026-06-20T00:00:02.000Z",
+    },
+    new Set(),
+  );
+
+  expect(rows.map((entry) => entry.type)).toEqual(["activity-group"]);
+  expect(rows[0]?.type === "activity-group" ? rows[0].activities[0] : null).toMatchObject({
+    summary: "Context compaction failed",
+    projectedItem: { item: { type: "compaction", status: "failed", summary } },
+  });
 });
 
 it("folds a stopped run once a newer run has finished after it", () => {

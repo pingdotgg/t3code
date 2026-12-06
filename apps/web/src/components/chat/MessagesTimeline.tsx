@@ -2406,7 +2406,11 @@ function ContextCompactionTimelineRow({
         : row.title
       : row.label;
   return (
-    <div role="separator" aria-label={row.failure ? `${label}: ${row.failure}` : label}>
+    <div
+      role="separator"
+      aria-label={row.failure ? `${label}: ${row.failure}` : label}
+      className="min-w-0"
+    >
       <TimelineSystemDivider
         label={label}
         icon={row.failed ? CircleAlertIcon : Minimize2Icon}

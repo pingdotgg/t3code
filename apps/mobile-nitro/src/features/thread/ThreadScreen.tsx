@@ -28,6 +28,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
+  isCompactionCommandMessage,
   isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
@@ -1070,11 +1071,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         !(unsettledRunId !== null && message.runId === unsettledRunId) &&
         !(message.runId !== null && failedRunIds.has(message.runId));
       const compactionActive =
-        entry.type === "activity-group" &&
-        isContextCompactionActivityGroup(entry) &&
         unsettledRunId !== null &&
-        entry.runId === unsettledRunId &&
-        entry.activities[0]?.projectedItem.item.status === "running";
+        ((entry.type === "activity-group" &&
+          isContextCompactionActivityGroup(entry) &&
+          entry.runId === unsettledRunId &&
+          entry.activities[0]?.projectedItem.item.status === "running" &&
+          entry.activities[0]?.lifecycleStatus !== "stopped") ||
+          (entry.type === "message" &&
+            isCompactionCommandMessage(entry.message) &&
+            !entry.message.compactionStopped &&
+            entry.message.runId === unsettledRunId));
       return {
         type: entryCellType(entry),
         key: entry.id,

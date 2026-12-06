@@ -5585,7 +5585,11 @@ describe("slash command prompts", () => {
     updatedAt: at,
     status: "completed" as const,
   };
-  const prompt = (text: string, id = "prompt", ordinal = 0): OrchestrationV2TurnItem => ({
+  const prompt = (
+    text: string,
+    id = "prompt",
+    ordinal = 0,
+  ): Extract<OrchestrationV2TurnItem, { type: "user_message" }> => ({
     ...base,
     id: TurnItemId.make(id),
     ordinal,
@@ -5658,6 +5662,146 @@ describe("slash command prompts", () => {
     ]);
     expect(withNext[0]).toMatchObject({ kind: "message", precedesPrompt: true });
     expect(rows[0]?.precedesPrompt).toBeFalsy();
+  });
+
+  it("collapses a stopped compaction run into one quiet stopped row without duplicate folds or interrupt rows", () => {
+    const nextRunId = RunId.make("run-after-stopped-compaction");
+    const interruptItem: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("interrupt-compaction"),
+      ordinal: 2,
+      type: "run_interrupt_result",
+      status: "interrupted",
+      message: "Stopped by user",
+    };
+    const nextPrompt: OrchestrationV2TurnItem = {
+      ...prompt("continue where fable left off", "prompt-next", 3),
+      runId: nextRunId,
+    };
+    const derive = (
+      items: ReadonlyArray<OrchestrationV2TurnItem>,
+      latestRunStatus: "interrupted" | "cancelled" | "completed" = "interrupted",
+      latestRunId: RunId = runId,
+      turnWorkFold = true,
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item, position) => ({
+            position,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          })),
+          optimisticMessages: [],
+        }),
+        isWorking: false,
+        latestRun: {
+          runId: latestRunId,
+          status: latestRunStatus,
+          startedAt: "2026-09-20T12:00:00Z",
+          completedAt: "2026-09-20T12:00:03Z",
+        },
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        turnWorkFold,
+        slashCommands: {
+          commands: [{ name: "doctor" }],
+          skills: [{ name: "file-pr" }, { name: "compact" }],
+        },
+      });
+
+    // Idle compaction stopped before the provider emitted a compaction item (including after a follow-up turn starts).
+    const idlePrompt: OrchestrationV2TurnItem = {
+      ...prompt("/compact", "idle-compact", 0),
+      idleCompaction: "onReturn",
+    };
+    for (const turnWorkFold of [true, false] as const) {
+      const stoppedRows = derive(
+        [idlePrompt, interruptItem, nextPrompt],
+        "completed",
+        nextRunId,
+        turnWorkFold,
+      );
+      expect(stoppedRows.map((row) => row.kind)).toEqual(["context-compaction", "message"]);
+      expect(stoppedRows[0]).toMatchObject({
+        kind: "context-compaction",
+        label: "Context compaction stopped",
+        active: false,
+        tokenCounts: null,
+      });
+      expect(stoppedRows[0]?.kind === "context-compaction" ? stoppedRows[0].compacted : null).toBe(
+        undefined,
+      );
+    }
+
+    // Idle compaction stopped with a compaction item (interrupted, cancelled, or still running when run settled).
+    for (const status of ["interrupted", "cancelled", "running"] as const) {
+      const stoppedCompaction: OrchestrationV2TurnItem = {
+        ...compaction,
+        status,
+        completedAt: status === "running" ? null : base.completedAt,
+      };
+      const rows = derive([idlePrompt, stoppedCompaction, interruptItem], "interrupted", runId);
+      expect(rows.map((row) => row.kind)).toEqual(["context-compaction"]);
+      expect(rows[0]).toMatchObject({
+        kind: "context-compaction",
+        label: "Context compaction stopped",
+        active: false,
+        tokenCounts: null,
+      });
+      expect(rows[0]?.kind === "context-compaction" ? rows[0].compacted : null).toBe(undefined);
+    }
+
+    // Standalone manual `/compact` stopped before a compaction item arrives keeps one stopped command row.
+    const manualStopped = derive(
+      [prompt("/compact"), interruptItem, nextPrompt],
+      "completed",
+      nextRunId,
+    );
+    expect(manualStopped.map((row) => row.kind)).toEqual(["message", "message"]);
+    expect(commandOf(manualStopped)).toMatchObject({
+      name: "compact",
+      standalone: true,
+      state: "stopped",
+      result: null,
+    });
+  });
+
+  it("preserves failed context compaction details for both idle and standalone /compact runs", () => {
+    const failureText =
+      "All credentials for model claude-fable-5-2 are cooling down (last error: rate_limit_error: This request would exceed the rate limit for your organization).";
+    const failedCompaction: OrchestrationV2TurnItem = {
+      ...compaction,
+      status: "failed",
+      summary: failureText,
+    };
+    const idlePrompt: OrchestrationV2TurnItem = {
+      ...prompt("/compact", "idle-compact-fail", 0),
+      idleCompaction: "onReturn",
+    };
+    const idleRows = rowsFor([idlePrompt, failedCompaction], "completed");
+    expect(idleRows.map((row) => row.kind)).toEqual(["context-compaction"]);
+    expect(idleRows[0]).toMatchObject({
+      kind: "context-compaction",
+      label: "Context compaction failed",
+      failed: true,
+      failure: failureText,
+      tokenCounts: null,
+      active: false,
+    });
+    expect(idleRows[0]?.kind === "context-compaction" ? idleRows[0].compacted : null).toBe(
+      undefined,
+    );
+
+    const manualRows = rowsFor([prompt("/compact"), failedCompaction], "completed");
+    expect(manualRows.some((row) => row.kind === "context-compaction")).toBe(false);
+    expect(commandOf(manualRows)).toMatchObject({
+      name: "compact",
+      standalone: true,
+      state: "failed",
+      result: failureText,
+    });
   });
 
   it("keeps a running /compact's compaction out of the working window", () => {

@@ -10,7 +10,10 @@ import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients"
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  IDLE_COMPACTING_LABELS,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
   toolCallLines,
@@ -34,6 +37,8 @@ import {
   type AssistantCitation,
   type ChatAttachment,
   type EnvironmentId,
+  idleCompactionOf,
+  isCompactionCommandMessage,
   isThreadMoveMessage,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
@@ -473,6 +478,7 @@ function isImage(attachment: ChatAttachment): boolean {
 
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
+  readonly compactionActive?: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
@@ -484,6 +490,25 @@ const UserMessage = memo(function UserMessage(props: {
       <ThreadMovedDivider
         fromEnvironmentId={message.linkedSender?.environmentId}
         toEnvironmentId={threadRef.environmentId}
+      />
+    );
+  }
+  if (isCompactionCommandMessage(message)) {
+    const active = props.compactionActive === true && !message.compactionStopped;
+    const reason = idleCompactionOf(message);
+    return (
+      <ThreadContextDivider
+        label={
+          active
+            ? reason === undefined
+              ? m(msg("Compacting context"))
+              : m(IDLE_COMPACTING_LABELS[reason])
+            : message.compactionStopped
+              ? m(msg("Context compaction stopped"))
+              : m(msg("Context compaction"))
+        }
+        icon="arrow.down.right.and.arrow.up.left"
+        active={active}
       />
     );
   }
@@ -1539,22 +1564,19 @@ const ActivityGroup = memo(function ActivityGroup(props: {
     );
   }
   if (isContextCompactionActivityGroup(entry)) {
+    const stopped = first.lifecycleStatus === "stopped";
+    const active = props.row.compactionActive && !stopped;
     const failure =
       item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
     return (
       <ThreadContextDivider
-        label={
-          failure
-            ? `${first.summary} · ${failure}`
-            : props.row.compactionActive
-              ? m(msg("Compacting context"))
-              : first.summary
-        }
+        label={active ? m(msg("Compacting context")) : first.summary}
+        detail={failure}
         icon={
           item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
         }
         failed={item.status === "failed"}
-        active={props.row.compactionActive}
+        active={active}
       />
     );
   }
@@ -1573,7 +1595,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
   switch (entry.type) {
     case "message":
       return entry.message.role === "user" ? (
-        <UserMessage entry={entry} />
+        <UserMessage entry={entry} compactionActive={props.row.compactionActive} />
       ) : (
         <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />
       );
