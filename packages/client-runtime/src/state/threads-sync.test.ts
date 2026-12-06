@@ -4137,6 +4137,214 @@ describe("EnvironmentThreads", () => {
         expect(sharedDisk.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
           "completed",
         );
+
+        // Scenario 3: after previous owner's in-flight Stop repair succeeds, remount must NOT
+        // autosave a duplicate copy over another tab's subsequent repair of B.
+        let disk3: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeProj("running", "running"),
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const resumeCache3: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const save3Started = yield* Deferred.make<void>();
+        const releaseSave3 = yield* Deferred.make<void>();
+        const scope5 = yield* Scope.make();
+        const harness5 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk3)),
+          resumeCache: resumeCache3,
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdAId ? makeCmd(cmdAId, 1, "completed") : makeCmd(cmdBId, 2, "running"),
+            }),
+          saveThread: (_env, snapshot) =>
+            Deferred.succeed(save3Started, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSave3)),
+              Effect.andThen(
+                Effect.sync(() => {
+                  disk3 = snapshot;
+                }),
+              ),
+            ),
+        }).pipe(Effect.provideService(Scope.Scope, scope5));
+
+        yield* awaitThreadState(harness5.observed, (value) => value.status === "live");
+        expect(yield* harness5.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* harness5.reconcilePendingWork;
+
+        const closing5 = yield* Scope.close(scope5, Exit.void).pipe(Effect.forkChild);
+        yield* Deferred.await(save3Started);
+
+        const scope6 = yield* Scope.make();
+        const harness6 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk3)),
+          resumeCache: resumeCache3,
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              disk3 = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope6));
+
+        yield* Deferred.succeed(releaseSave3, undefined);
+        yield* Fiber.join(closing5);
+        yield* awaitThreadState(harness6.observed, (value) => value.status === "live");
+
+        // Another tab repairs B on disk after scope5's save finishes.
+        disk3 = { ...disk3, projection: makeProj("completed", "completed") };
+
+        yield* TestClock.adjust("500 millis");
+        yield* TestClock.adjust("5 seconds");
+        yield* Scope.close(scope6, Exit.void);
+
+        expect(yield* Ref.get(harness6.savedThreads)).toEqual([]);
+        expect(disk3.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe("completed");
+        expect(disk3.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe("completed");
+      }),
+  );
+
+  it.effect(
+    "does not roll back a newer running-thread finalizer save with an older ordinary autosave on quick remount",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const runId = RunId.make("run-quick-remount");
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: BASE_PROJECTION,
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const finalizerSaveStarted = yield* Deferred.make<void>();
+        const releaseFinalizerSave = yield* Deferred.make<void>();
+
+        const scope1 = yield* Scope.make();
+        const harness1 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          resumeCache,
+          saveThread: (_env, snapshot) =>
+            snapshot.snapshotSequence === 9
+              ? Deferred.succeed(finalizerSaveStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseFinalizerSave)),
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      diskSnapshot = snapshot;
+                    }),
+                  ),
+                )
+              : Effect.sync(() => {
+                  diskSnapshot = snapshot;
+                }),
+        }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+        yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+        // Sequence 8 metadata update queues an ordinary autosave (delayed 500ms).
+        yield* Queue.offer(harness1.inputs, {
+          kind: "event",
+          sequence: 8,
+          event: {
+            id: EventId.make("event-meta-8"),
+            type: "thread.metadata-updated",
+            threadId: THREAD_ID,
+            occurredAt: at,
+            payload: { ...BASE_PROJECTION.thread, title: "Updated at 8", updatedAt: at },
+          },
+        });
+        yield* awaitThreadState(harness1.observed, (value) => value.sequence === 8);
+
+        // Sequence 9 starts a running run (suppresses regular autosave).
+        yield* Queue.offer(harness1.inputs, {
+          kind: "event",
+          sequence: 9,
+          event: {
+            id: EventId.make("event-run-9"),
+            type: "run.updated",
+            threadId: THREAD_ID,
+            runId,
+            occurredAt: at,
+            payload: {
+              id: runId,
+              threadId: THREAD_ID,
+              ordinal: 1,
+              providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+              modelSelection: BASE_PROJECTION.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message-run-9"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: at,
+              startedAt: at,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        });
+        yield* awaitThreadState(harness1.observed, (value) => value.sequence === 9);
+
+        // Unmount triggers finalizer save of sequence 9.
+        const closing1 = yield* Scope.close(scope1, Exit.void).pipe(Effect.forkChild);
+        yield* Deferred.await(finalizerSaveStarted);
+
+        // Remount while finalizer save of 9 is in flight.
+        const scope2 = yield* Scope.make();
+        const harness2 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          resumeCache,
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: 9,
+                  items: [],
+                  subagents: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+        yield* Deferred.succeed(releaseFinalizerSave, undefined);
+        yield* Fiber.join(closing1);
+        yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+
+        expect(yield* harness2.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* TestClock.adjust("500 millis");
+        yield* TestClock.adjust("5 seconds");
+        yield* Scope.close(scope2, Exit.void);
+
+        expect(yield* Ref.get(harness2.savedThreads)).toEqual([]);
+        expect(diskSnapshot.snapshotSequence).toBe(9);
+        expect(diskSnapshot.projection.runs).toHaveLength(1);
       }),
   );
 });

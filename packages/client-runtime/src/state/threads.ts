@@ -17,7 +17,9 @@ import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2Pendi
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
@@ -191,12 +193,19 @@ function settleTurnItems(
   return changed ? { ...projection, turnItems, visibleTurnItems } : projection;
 }
 
+interface PendingStopRepair {
+  readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+  readonly settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>;
+  saved: boolean;
+  inFlight: Deferred.Deferred<boolean> | undefined;
+}
+
 interface ThreadResumeSnapshot {
   readonly state: EnvironmentThreadState;
   readonly sequence: number;
   readonly persisted: boolean;
   readonly acceptsBoundedSnapshots?: boolean;
-  readonly pendingRepair?: OrchestrationV2ThreadDetailSnapshot;
+  readonly pendingRepair?: PendingStopRepair;
   readonly repairBaseline?: OrchestrationV2ThreadDetailSnapshot;
   readonly diskSuperseded?: boolean;
 }
@@ -320,12 +329,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
+  const inheritedRepair =
+    retained?.pendingRepair !== undefined && !retained.pendingRepair.saved
+      ? retained.pendingRepair
+      : undefined;
   let committed: ThreadResumeSnapshot = {
     state: initialState,
     sequence: initialSequence,
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
-    ...(retained?.pendingRepair === undefined ? {} : { pendingRepair: retained.pendingRepair }),
+    ...(inheritedRepair === undefined ? {} : { pendingRepair: inheritedRepair }),
     ...(retained?.repairBaseline === undefined ? {} : { repairBaseline: retained.repairBaseline }),
     ...(retained?.diskSuperseded === true ? { diskSuperseded: true } : {}),
   };
@@ -340,8 +353,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const pendingRepair =
       queuedPersist !== undefined &&
       queuedPersist.generation === persistGeneration &&
-      queuedPersist.snapshot !== savedSnapshot
-        ? queuedPersist.snapshot
+      queuedPersist.repair !== undefined &&
+      !queuedPersist.repair.saved
+        ? queuedPersist.repair
         : undefined;
     const retainedRepairBaseline =
       !diskSuperseded || pendingRepair !== undefined
@@ -393,25 +407,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   interface PendingPersist {
     readonly generation: number;
     readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+    readonly repair?: PendingStopRepair;
   }
   let deletionGeneration = 0;
   let persistGeneration = 0;
   let diskSuperseded = retained?.diskSuperseded === true;
   const persistence = yield* Queue.sliding<PendingPersist>(1);
   let queuedPersist: PendingPersist | undefined =
-    retained?.pendingRepair !== undefined
-      ? { generation: persistGeneration, snapshot: retained.pendingRepair }
+    inheritedRepair !== undefined
+      ? {
+          generation: persistGeneration,
+          snapshot: inheritedRepair.snapshot,
+          repair: inheritedRepair,
+        }
       : Option.match(cached, {
           onNone: () => undefined,
           onSome: (snapshot) => ({ generation: persistGeneration, snapshot }),
         });
   let repairBaseline: PendingPersist | undefined =
-    retained?.pendingRepair !== undefined ||
+    inheritedRepair !== undefined ||
     retained?.diskSuperseded !== true ||
     retained.repairBaseline === undefined
       ? undefined
       : { generation: persistGeneration, snapshot: retained.repairBaseline };
-  let savedSnapshot = retained?.pendingRepair !== undefined ? undefined : queuedPersist?.snapshot;
+  let savedSnapshot = inheritedRepair !== undefined ? undefined : queuedPersist?.snapshot;
   const invalidatePendingPersistence = Effect.sync(() => {
     persistGeneration += 1;
     diskSuperseded = true;
@@ -422,10 +441,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const queuePersist = (
     snapshot: OrchestrationV2ThreadDetailSnapshot,
     generation = persistGeneration,
+    repair?: PendingStopRepair,
   ) =>
     Effect.suspend(() => {
       if (generation !== persistGeneration) return Effect.void;
-      const pending: PendingPersist = { generation, snapshot };
+      const pending: PendingPersist =
+        repair === undefined ? { generation, snapshot } : { generation, snapshot, repair };
       queuedPersist = pending;
       repairBaseline = undefined;
       syncRetainedPersistence();
@@ -435,10 +456,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
     snapshot: OrchestrationV2ThreadDetailSnapshot,
     generation = persistGeneration,
+    repair?: PendingStopRepair,
   ) {
     if (generation !== persistGeneration) return;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (committed.state.status === "deleted") return;
+    if (repair?.saved === true) return;
     if (
       committed.persisted &&
       matchesThreadSnapshot(
@@ -449,39 +472,59 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       )
     )
       return;
+    const inFlight = repair === undefined ? undefined : yield* Deferred.make<boolean>();
+    if (repair !== undefined && inFlight !== undefined) {
+      repair.inFlight = inFlight;
+    }
     yield* cache.saveThread(environmentId, snapshot).pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          if (generation !== persistGeneration) return;
-          if (resumeCache !== undefined && resumeCache.owner !== owner) return;
-          const matchesCommitted = matchesThreadSnapshot(
-            committed,
-            snapshot.projection,
-            snapshot.snapshotSequence,
-            historyMetaFromSnapshot(snapshot),
-          );
-          if (
-            queuedPersist !== undefined &&
-            queuedPersist.snapshot !== snapshot &&
-            !matchesCommitted
-          ) {
+      Effect.onExit((exit) =>
+        Effect.gen(function* () {
+          if (Exit.isSuccess(exit)) {
+            if (repair !== undefined) {
+              repair.saved = true;
+              if (repair.inFlight === inFlight) repair.inFlight = undefined;
+            }
+            if (inFlight !== undefined) {
+              yield* Deferred.succeed(inFlight, true);
+            }
+            if (generation !== persistGeneration) return;
+            if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+            const matchesCommitted = matchesThreadSnapshot(
+              committed,
+              snapshot.projection,
+              snapshot.snapshotSequence,
+              historyMetaFromSnapshot(snapshot),
+            );
+            if (
+              queuedPersist !== undefined &&
+              queuedPersist.snapshot !== snapshot &&
+              !matchesCommitted
+            ) {
+              return;
+            }
+            savedSnapshot = snapshot;
+            diskSuperseded = false;
+            if (matchesCommitted) {
+              committed = {
+                state: committed.state,
+                sequence: committed.sequence,
+                persisted: true,
+                ...(committed.acceptsBoundedSnapshots === undefined
+                  ? {}
+                  : { acceptsBoundedSnapshots: committed.acceptsBoundedSnapshots }),
+              };
+              if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+              return;
+            }
+            syncRetainedPersistence();
             return;
           }
-          savedSnapshot = snapshot;
-          diskSuperseded = false;
-          if (matchesCommitted) {
-            committed = {
-              state: committed.state,
-              sequence: committed.sequence,
-              persisted: true,
-              ...(committed.acceptsBoundedSnapshots === undefined
-                ? {}
-                : { acceptsBoundedSnapshots: committed.acceptsBoundedSnapshots }),
-            };
-            if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
-            return;
+          if (repair !== undefined && repair.inFlight === inFlight) {
+            repair.inFlight = undefined;
           }
-          syncRetainedPersistence();
+          if (inFlight !== undefined) {
+            yield* Deferred.succeed(inFlight, false);
+          }
         }),
       ),
       Effect.catch((error) =>
@@ -500,37 +543,73 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Effect.suspend(() => {
       const generation = persistGeneration;
       const { state: current, sequence: snapshotSequence } = committed;
-      return Option.match(current.data, {
-        onNone: () => Effect.void,
-        onSome: (projection) =>
-          !current.history.expanded
-            ? persist(
-                snapshotToPersist(
-                  snapshotSequence,
-                  projection,
-                  current.history,
-                  committed.acceptsBoundedSnapshots === true,
-                ),
-                generation,
-              )
-            : // The consumer may still be waiting out its delay; an expanded thread queues
-              // only cache repairs, which must survive leaving the thread.
-              queuedPersist !== undefined &&
-                queuedPersist.generation === generation &&
-                queuedPersist.snapshot !== savedSnapshot
-              ? persist(queuedPersist.snapshot, queuedPersist.generation)
-              : Effect.void,
-      });
+      if (Option.isNone(current.data)) return Effect.void;
+      const projection = current.data.value;
+      if (!current.history.expanded) {
+        queuedPersist = undefined;
+        syncRetainedPersistence();
+        return persist(
+          snapshotToPersist(
+            snapshotSequence,
+            projection,
+            current.history,
+            committed.acceptsBoundedSnapshots === true,
+          ),
+          generation,
+        );
+      }
+      // The consumer may still be waiting out its delay; an expanded thread queues
+      // only cache repairs, which must survive leaving the thread.
+      const pending = queuedPersist;
+      if (pending === undefined || pending.generation !== generation) return Effect.void;
+      const repair = pending.repair;
+      if (repair === undefined) {
+        return pending.snapshot !== savedSnapshot
+          ? persist(pending.snapshot, pending.generation)
+          : Effect.void;
+      }
+      if (repair.saved) return Effect.void;
+      if (repair.inFlight !== undefined) {
+        return Deferred.await(repair.inFlight).pipe(
+          Effect.flatMap((succeeded) =>
+            succeeded ? Effect.void : persist(pending.snapshot, pending.generation, repair),
+          ),
+        );
+      }
+      return persist(pending.snapshot, pending.generation, repair);
     }),
   );
 
   yield* runCachePersistence(
     persistence,
-    ({ generation, snapshot }) => persist(snapshot, generation),
-    { isCurrent: ({ generation }) => generation === persistGeneration },
+    ({ generation, snapshot, repair }) => persist(snapshot, generation, repair),
+    {
+      isCurrent: ({ generation, repair }) =>
+        generation === persistGeneration && repair?.saved !== true,
+    },
   ).pipe(Effect.forkScoped);
-  if (retained?.pendingRepair !== undefined && queuedPersist !== undefined) {
-    yield* Queue.offer(persistence, queuedPersist);
+  if (inheritedRepair !== undefined && queuedPersist !== undefined) {
+    const initialRepairPending = queuedPersist;
+    if (inheritedRepair.inFlight !== undefined) {
+      yield* Deferred.await(inheritedRepair.inFlight).pipe(
+        Effect.flatMap((succeeded) => {
+          if (persistGeneration !== 0 || queuedPersist !== initialRepairPending) {
+            return Effect.void;
+          }
+          if (succeeded) {
+            queuedPersist = undefined;
+            savedSnapshot = inheritedRepair.snapshot;
+            diskSuperseded = false;
+            syncRetainedPersistence();
+            return Effect.void;
+          }
+          return Queue.offer(persistence, initialRepairPending).pipe(Effect.asVoid);
+        }),
+        Effect.forkScoped,
+      );
+    } else if (!inheritedRepair.saved) {
+      yield* Queue.offer(persistence, initialRepairPending);
+    }
   }
 
   const setConnecting = SubscriptionRef.update(state, (current) =>
@@ -1323,27 +1402,55 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
           if (latestItems.size === 0) return;
           const repairGeneration = persistGeneration;
-          const saved =
-            queuedPersist?.generation === repairGeneration
-              ? queuedPersist.snapshot
-              : repairBaseline?.generation === repairGeneration
-                ? repairBaseline.snapshot
-                : !diskSuperseded
-                  ? Option.getOrUndefined(
-                      yield* cache
-                        .loadThread(environmentId, threadId)
-                        .pipe(Effect.orElseSucceed(() => Option.none())),
-                    )
-                  : undefined;
+          const activeRepair =
+            queuedPersist?.generation === repairGeneration &&
+            queuedPersist.repair !== undefined &&
+            !queuedPersist.repair.saved
+              ? queuedPersist.repair
+              : undefined;
+          const itemsToSettle =
+            activeRepair === undefined
+              ? latestItems
+              : new Map([...activeRepair.settledItems, ...latestItems]);
+          let saved: OrchestrationV2ThreadDetailSnapshot | undefined;
+          if (!diskSuperseded && activeRepair?.inFlight !== undefined) {
+            saved =
+              Option.getOrUndefined(
+                yield* cache
+                  .loadThread(environmentId, threadId)
+                  .pipe(Effect.orElseSucceed(() => Option.none())),
+              ) ?? activeRepair.snapshot;
+          } else if (activeRepair !== undefined) {
+            saved = activeRepair.snapshot;
+          } else if (
+            queuedPersist?.generation === repairGeneration &&
+            !(queuedPersist.repair !== undefined && queuedPersist.repair === inheritedRepair)
+          ) {
+            saved = queuedPersist.snapshot;
+          } else if (repairBaseline?.generation === repairGeneration) {
+            saved = repairBaseline.snapshot;
+          } else if (!diskSuperseded) {
+            saved = Option.getOrUndefined(
+              yield* cache
+                .loadThread(environmentId, threadId)
+                .pipe(Effect.orElseSucceed(() => Option.none())),
+            );
+          }
           if (
             saved === undefined ||
             startDeletionGeneration !== deletionGeneration ||
             repairGeneration !== persistGeneration
           )
             return;
-          const projection = settleTurnItems(threadId, saved.projection, latestItems);
+          const projection = settleTurnItems(threadId, saved.projection, itemsToSettle);
           if (projection !== saved.projection) {
-            yield* queuePersist({ ...saved, projection }, repairGeneration);
+            const repairedSnapshot = { ...saved, projection };
+            yield* queuePersist(repairedSnapshot, repairGeneration, {
+              snapshot: repairedSnapshot,
+              settledItems: itemsToSettle,
+              saved: false,
+              inFlight: undefined,
+            });
           }
         }),
       );
