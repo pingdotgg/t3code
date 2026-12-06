@@ -40,6 +40,7 @@ export function AssistantCitationSheet(props: {
   const insets = useSafeAreaInsets();
   const citation = props.citation;
   const [comment, setComment] = useState(citation.comment ?? "");
+  const [copied, setCopied] = useState(false);
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
   const close = () => {
@@ -86,13 +87,33 @@ export function AssistantCitationSheet(props: {
               className="min-h-24 px-4 py-3 text-base text-foreground"
               style={{ textAlignVertical: "top" }}
             />
-            {commentTooLong ? (
-              <Text textRole="body" className="px-4 pb-3 text-foreground-muted">
-                <T>
-                  This comment makes the message too long to send. Shorten it to save and close.
-                </T>
+            <View className="flex-row items-center justify-between gap-2 px-4 pb-3">
+              {commentTooLong ? (
+                <Text
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                  textRole="footnote"
+                  className="min-w-0 flex-1 text-danger-foreground"
+                >
+                  <T>
+                    This comment makes the message too long to send. Shorten it or discard your
+                    changes.
+                  </T>
+                </Text>
+              ) : (
+                <View className="flex-1" />
+              )}
+              <Text
+                textRole="caption"
+                className={
+                  commentTooLong
+                    ? "tabular-nums text-danger-foreground"
+                    : "tabular-nums text-foreground-muted"
+                }
+              >
+                {`${comment.length}/${ASSISTANT_CITATION_MAX_COMMENT_LENGTH}`}
               </Text>
-            ) : null}
+            </View>
           </ListSection>
         ) : citation.comment ? (
           <ListSection title={gt({ context: "noun" })`Comment`}>
@@ -102,9 +123,18 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : null}
         <ListSection>
+          {commentTooLong ? (
+            <ListActionRow
+              icon="arrow.uturn.backward"
+              label={gt`Discard changes`}
+              tone="danger"
+              onPress={props.onClose}
+            />
+          ) : null}
           <ListActionRow
             icon="arrow.up.right"
             label={gt`Go to message`}
+            disabled={commentTooLong}
             onPress={() => {
               if (commentTooLong) return;
               close();
@@ -113,9 +143,12 @@ export function AssistantCitationSheet(props: {
             }}
           />
           <ListActionRow
-            icon="doc.on.doc"
-            label={gt`Copy quote`}
-            onPress={() => copyTextWithHaptic(citation.text)}
+            icon={copied ? "checkmark" : "doc.on.doc"}
+            label={copied ? gt`Copied quote` : gt`Copy quote`}
+            onPress={() => {
+              copyTextWithHaptic(citation.text);
+              setCopied(true);
+            }}
           />
           {props.onRemove ? (
             <ListActionRow

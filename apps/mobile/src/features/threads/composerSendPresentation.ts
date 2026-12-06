@@ -34,6 +34,7 @@ export function resolveComposerSendPresentation(
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
+    readonly redirectsApproval?: boolean;
   },
   resolve: MessageResolver = m,
 ): ComposerSendPresentation {
@@ -41,6 +42,15 @@ export function resolveComposerSendPresentation(
     return {
       label: resolve(msg("Update queued message")),
       icon: "checkmark",
+      action: null,
+      alternate: null,
+      offersFollowUpChoice: false,
+    };
+  }
+  if (input.redirectsApproval) {
+    return {
+      label: resolve(msg({ context: "verb, sends the message" })`Send`),
+      icon: "arrow.up",
       action: null,
       alternate: null,
       offersFollowUpChoice: false,

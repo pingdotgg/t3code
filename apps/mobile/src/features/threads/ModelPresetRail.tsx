@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useLayoutEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import {
   GestureDetector,
   useCompetingGestures,
@@ -118,6 +118,7 @@ export function ModelPresetRail(props: {
   readonly stops: ReadonlyArray<ModelPresetStop>;
   readonly onApply: (choice: ModelPresetChoice) => void;
   readonly onDismiss: () => void;
+  readonly onOpenSettings?: () => void;
 }) {
   const gt = useGT();
   const { stops } = props;
@@ -413,6 +414,31 @@ export function ModelPresetRail(props: {
             </View>
           </View>
         </GestureDetector>
+      ) : null}
+
+      {props.onOpenSettings ? (
+        <View className="flex-row items-center justify-center gap-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`All models`}
+            onPress={props.onOpenSettings}
+            className="min-h-[44px] items-center justify-center rounded-full border border-composer-border bg-composer-surface px-4 active:opacity-70"
+          >
+            <Text textRole="footnote" className="font-t3-medium text-foreground">
+              {gt`All models`}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt({ context: "verb, confirms model selection" })`Done`}
+            onPress={confirm}
+            className="min-h-[44px] items-center justify-center rounded-full bg-primary px-4 active:opacity-70"
+          >
+            <Text textRole="footnote" className="font-t3-semibold text-primary-foreground">
+              {gt({ context: "verb, confirms model selection" })`Done`}
+            </Text>
+          </Pressable>
+        </View>
       ) : null}
     </Animated.View>
   );

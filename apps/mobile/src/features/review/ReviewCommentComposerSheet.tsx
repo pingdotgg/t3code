@@ -17,7 +17,6 @@ import type { DraftComposerImageAttachment } from "../../lib/composerImages";
 import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
 import { useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
-import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
 import {
   clearReviewCommentTarget,
@@ -139,7 +138,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     const result = await pickComposerImages({ existingCount: attachmentsRef.current.length });
     appendImages(result.images);
     if (result.error && isMountedRef.current) {
-      setPendingConnectionError(result.error);
+      Dialog.alert(gt`Could not attach image`, result.error);
     }
   }
 
@@ -232,14 +231,14 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                       return (
                         <View
                           key={line.id}
-                          className={cn("flex-row items-start", changeTone(line.change))}
+                          className={cn("flex-row items-center", changeTone(line.change))}
                           style={{ height: codeSurface.rowHeight }}
                         >
                           <ReviewChangeBar change={line.change} height={codeSurface.rowHeight} />
-                          <Text className="w-9 py-1 pr-1 text-right text-2xs font-mono text-foreground-muted">
+                          <Text className="w-9 pr-1 text-right text-2xs font-mono text-foreground-muted">
                             {lineNumber ?? ""}
                           </Text>
-                          <View className="min-w-0 flex-1 shrink-0 px-1 py-1">
+                          <View className="min-w-0 flex-1 shrink-0 px-1">
                             <DiffTokenText
                               fallback={line.content}
                               tokens={highlightedLinesById[line.id] ?? null}

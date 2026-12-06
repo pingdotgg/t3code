@@ -22,7 +22,9 @@ import { cn } from "../../lib/cn";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -152,37 +154,7 @@ function PairingForm({
     );
   };
 
-  const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
-      return;
-    }
-
-    setScannerLocked(true);
-
-    try {
-      const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
-      onChangeConnectionPairingUrl(pairingUrl);
-      setScanComplete(true);
-      setScannerLocked(false);
-    } catch (error) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Dialog.alert(
-        gt`Invalid QR code`,
-        error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
-          : gt`Scanned QR code was not recognized.`,
-      );
-      setTimeout(() => {
-        setScannerLocked(false);
-      }, 600);
-    }
-  };
-
-  const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+  const submitPairing = async (pairingUrl: string) => {
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
@@ -206,6 +178,48 @@ function PairingForm({
         leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
       }
     }
+  };
+
+  const handleQrScan = ({ data }: { readonly data: string }) => {
+    if (scannerLocked) {
+      return;
+    }
+
+    setScannerLocked(true);
+
+    let scanned: { readonly pairingUrl: string; readonly host: string; readonly code: string };
+    try {
+      const pairingUrl = extractPairingUrlFromQrPayload(data);
+      const { host, code } = parsePairingUrl(pairingUrl);
+      scanned = { pairingUrl, host, code };
+    } catch (error) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Dialog.alert(
+        gt`Invalid QR code`,
+        error instanceof Error
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : gt`Scanned QR code was not recognized.`,
+      );
+      setTimeout(() => {
+        setScannerLocked(false);
+      }, 600);
+      return;
+    }
+
+    setHostInput(scanned.host);
+    setCodeInput(scanned.code);
+    onChangeConnectionPairingUrl(scanned.pairingUrl);
+    setScanComplete(true);
+    setScannerLocked(false);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    if (scanned.host.trim().length > 0 && scanned.code.trim().length > 0 && !isSubmitting) {
+      void submitPairing(scanned.pairingUrl);
+    }
+  };
+
+  const handleSubmit = async () => {
+    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    await submitPairing(pairingUrl);
   };
 
   return (
@@ -242,6 +256,7 @@ function PairingForm({
         <View collapsable={false} className="gap-6.5">
           <PairingScanCard
             cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
+            connecting={connecting}
             onScan={handleQrScan}
             onScanPress={() => {
               void handleScanPress();
@@ -290,6 +305,18 @@ function PairingForm({
                   ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
+            <View className="pt-2">
+              <Button
+                label={connecting ? gt({ context: "connection status" })`Connecting…` : gt`Connect`}
+                tone="primary"
+                fullWidth
+                loading={connecting}
+                disabled={connectDisabled}
+                onPress={() => {
+                  void handleSubmit();
+                }}
+              />
+            </View>
           </View>
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
@@ -306,6 +333,7 @@ const SCAN_RETICLE_RADIUS = 28;
 
 function PairingScanCard(props: {
   readonly cameraActive: boolean;
+  readonly connecting?: boolean;
   readonly onScan: (result: { readonly data: string }) => void;
   readonly onScanPress: () => void;
 }) {
@@ -367,7 +395,16 @@ function PairingScanCard(props: {
             width: SCAN_RETICLE_SIZE,
           }}
         >
-          {props.cameraActive ? null : (
+          {props.cameraActive ? null : props.connecting ? (
+            <>
+              <AppActivityIndicator />
+              <Text
+                className={cn("font-t3-medium text-sm", light ? "text-black/70" : "text-white/80")}
+              >
+                {gt({ context: "connection status" })`Connecting…`}
+              </Text>
+            </>
+          ) : (
             <>
               <SymbolView
                 name="qrcode.viewfinder"

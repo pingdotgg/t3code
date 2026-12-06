@@ -1,4 +1,5 @@
-import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -27,7 +28,10 @@ import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useNavigation } from "@react-navigation/native";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { openSettings } from "../settings/settings-navigation";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import {
@@ -175,6 +179,7 @@ export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
 
 function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
+  const navigation = useNavigation();
   const locale = useLocale();
   const searchHistory = useThreadSearchHistory(props.onSearchQueryChange);
   const rowLayout = useThreadRowLayout();
@@ -457,6 +462,33 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       })
     : [];
   const drawerScopeByKey = new Map(drawerScopes.map((scope) => [scope.key, scope]));
+  const drawerProjectCounts = (() => {
+    if (!showProjects || drawerScopes.length === 0) return undefined;
+    const scopeByProject = new Map(
+      drawerScopes.flatMap((scope) =>
+        scope.projectRefs.map(
+          (ref) => [scopedProjectKey(ref.environmentId, ref.projectId), scope.key] as const,
+        ),
+      ),
+    );
+    const counts = new Map<string, number>();
+    for (const thread of filterVisibleThreadListThreads(launchingThreads, {
+      environmentId: options.selectedEnvironmentId,
+    })) {
+      const scope = scopeByProject.get(scopedProjectKey(thread.environmentId, thread.projectId));
+      if (scope) counts.set(scope, (counts.get(scope) ?? 0) + 1);
+    }
+    for (const task of pendingTasks) {
+      if (
+        options.selectedEnvironmentId !== null &&
+        task.environmentId !== options.selectedEnvironmentId
+      )
+        continue;
+      const scope = scopeByProject.get(scopedProjectKey(task.environmentId, task.projectId));
+      if (scope) counts.set(scope, (counts.get(scope) ?? 0) + 1);
+    }
+    return counts;
+  })();
   const projectRows = showProjects
     ? drawerProjectItems(
         drawerScopes,
@@ -467,6 +499,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           item.type === "v2-thread" &&
           scopedThreadKey(item.item.thread.environmentId, item.item.thread.id) ===
             selectedThreadKey,
+        drawerProjectCounts,
       )
     : [];
   const drawerItems: readonly SidebarListItem[] = !showProjects
@@ -615,7 +648,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }
     if (
       (previous.type === "drawer-section-label" && item.type === "drawer-section-label") ||
-      (previous.type === "drawer-date-label" && item.type === "drawer-date-label")
+      (previous.type === "drawer-date-label" && item.type === "drawer-date-label") ||
+      (previous.type === "drawer-project-empty" && item.type === "drawer-project-empty")
     )
       return previous.key === item.key;
     if (previous.type === "drawer-project-more" && item.type === "drawer-project-more") {
@@ -696,12 +730,30 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: item.expanded }}
-                accessibilityLabel={item.title}
+                accessibilityLabel={
+                  item.pinned
+                    ? gt`${{ project: item.title }}, pinned, ${plural(
+                        { count: item.count },
+                        {
+                          "=0": "no chats",
+                          one: part`${{ count: item.count }} chat`,
+                          other: part`${{ count: item.count }} chats`,
+                        },
+                      )}`
+                    : gt`${{ project: item.title }}, ${plural(
+                        { count: item.count },
+                        {
+                          "=0": "no chats",
+                          one: part`${{ count: item.count }} chat`,
+                          other: part`${{ count: item.count }} chats`,
+                        },
+                      )}`
+                }
                 accessibilityHint={gt`Shows this project's chats. Touch and hold for more.`}
                 onPress={() => toggleProject(item.projectKey)}
                 className={cn(
                   phoneDrawer ? "min-h-[52px]" : "min-h-11",
-                  "flex-row items-center pl-3",
+                  "flex-row items-center pl-3 active:opacity-60",
                 )}
               >
                 <SymbolView
@@ -715,13 +767,30 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 >
                   {item.title}
                 </Text>
-                {item.pinned ? (
+                <View className="ml-2 flex-row items-center gap-1.5">
+                  {item.pinned ? (
+                    <SymbolView
+                      name="pin"
+                      size={phoneDrawer ? 14 : 11}
+                      tintColorClassName="accent-drawer-foreground-muted"
+                    />
+                  ) : null}
+                  {item.count > 0 ? (
+                    <Text
+                      className={cn(
+                        "tabular-nums text-drawer-foreground-muted",
+                        phoneDrawer ? "text-sm" : "text-xs",
+                      )}
+                    >
+                      {item.count}
+                    </Text>
+                  ) : null}
                   <SymbolView
-                    name="pin"
-                    size={phoneDrawer ? 14 : 11}
+                    name={item.expanded ? "chevron.down" : "chevron.right"}
+                    size={phoneDrawer ? 12 : 10}
                     tintColorClassName="accent-drawer-foreground-muted"
                   />
-                ) : null}
+                </View>
               </Pressable>
             </Menu>
             {props.onNewChatInProject && scope ? (
@@ -747,6 +816,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }
       case "drawer-project-thread":
         return <View testID={item.key}>{renderListItem({ item: item.item }, "project")}</View>;
+      case "drawer-project-empty":
+        return (
+          <View
+            testID={item.key}
+            className={cn(phoneDrawer ? "min-h-[44px]" : "min-h-10", "justify-center pl-10 pr-3")}
+          >
+            <Text
+              className={cn(phoneDrawer ? "text-base" : "text-sm", "text-drawer-foreground-muted")}
+            >
+              {gt`No chats yet`}
+            </Text>
+          </View>
+        );
       case "drawer-chrono-thread":
         return <View testID={item.key}>{renderListItem({ item: item.item })}</View>;
       case "drawer-project-more":
@@ -993,29 +1075,44 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
     !catalogState.hasConnectingEnvironment;
+  const sidebarEmptyLoading =
+    catalogState.isLoadingConnections ||
+    (props.searchQuery.trim().length > 0 && threadSearch.isPending);
+  const showClearSidebarSearch =
+    !showAddEnvironment && props.searchQuery.trim().length > 0 && !threadSearch.isPending;
   const listEmpty = (
     <View>
-      <Text
-        className={
-          Platform.OS === "android"
-            ? "px-4 py-4 text-center text-sm text-drawer-foreground-muted"
-            : "px-2 py-4 text-sm text-drawer-foreground-muted"
-        }
+      <View
+        className={cn(
+          "flex-row items-center gap-2 py-4",
+          Platform.OS === "android" ? "justify-center px-4" : "px-2",
+        )}
       >
-        {catalogState.isLoadingConnections
-          ? gt`Loading threads…`
-          : showAddEnvironment
-            ? gt`No environments connected`
-            : props.searchQuery.trim().length > 0
-              ? threadSearch.isPending
-                ? gt`Searching thread messages…`
-                : threadSearch.failed
-                  ? gt`Couldn't search thread messages`
-                  : gt`No matching threads`
-              : selectedProjectScope !== null
-                ? gt`No threads in ${{ project: selectedProjectScope.title }}`
-                : gt`No threads yet`}
-      </Text>
+        {sidebarEmptyLoading ? (
+          <AppActivityIndicator size="small" colorClassName="accent-drawer-foreground-muted" />
+        ) : null}
+        <Text
+          className={
+            Platform.OS === "android"
+              ? "text-center text-sm text-drawer-foreground-muted"
+              : "text-sm text-drawer-foreground-muted"
+          }
+        >
+          {catalogState.isLoadingConnections
+            ? gt`Loading threads…`
+            : showAddEnvironment
+              ? gt`No environments connected`
+              : props.searchQuery.trim().length > 0
+                ? threadSearch.isPending
+                  ? gt`Searching thread messages…`
+                  : threadSearch.failed
+                    ? gt`Couldn't search thread messages`
+                    : gt`No matching threads`
+                : selectedProjectScope !== null
+                  ? gt`No threads in ${{ project: selectedProjectScope.title }}`
+                  : gt`No threads yet`}
+        </Text>
+      </View>
       {showAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
           <Button
@@ -1023,7 +1120,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             size="compact"
             icon="plus"
             label={gt`Add environment`}
-            onPress={props.onOpenEnvironmentSettings}
+            onPress={() => openSettings(navigation, "SettingsEnvironmentNew")}
+          />
+        </View>
+      ) : showClearSidebarSearch ? (
+        <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
+          <Button
+            tone="secondary"
+            size="compact"
+            label={gt`Clear search`}
+            onPress={() => props.onSearchQueryChange("")}
           />
         </View>
       ) : null}

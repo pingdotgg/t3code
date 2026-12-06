@@ -151,10 +151,13 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
     getSaveImageSignal: props.getSaveImageSignal,
   });
+  const total = props.source.images.length;
+  const baseTitle = source?.name ?? gt`Image`;
+  const title = total > 1 ? `${baseTitle} (${header.imageIndex + 1}/${total})` : baseTitle;
   return (
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
       <MediaPreviewHeader
-        title={source?.name ?? gt`Image`}
+        title={title}
         media={mediaActions}
         closeAccessibilityLabel={gt`Close image`}
         onClose={props.onRequestClose}
@@ -211,17 +214,7 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const selected = source.images[source.selectedIndex]!;
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
-  if (selected.actionsSource)
-    return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
-  return (
-    <ImageViewing
-      {...imageViewingProps(gallery)}
-      visible
-      onRequestClose={props.onRequestClose}
-      swipeToCloseEnabled={false}
-      doubleTapToZoomEnabled
-    />
-  );
+  return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
 }
 
 /** Shows images, PDFs and documents full screen. */

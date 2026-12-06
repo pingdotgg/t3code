@@ -5,11 +5,17 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
+import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
-import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import Reanimated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  withTiming,
+} from "react-native-reanimated";
 import { threadDragGapOffset } from "./threadDragGap";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -336,12 +342,16 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       current.destination?.section !== destination?.section ||
       current.destination?.placement !== destination?.placement
     ) {
+      if (current.destination !== null || destination !== null) {
+        void Haptics.selectionAsync();
+      }
       current.destination = destination;
       setPreview({ ...current });
     }
   }
   function start(row: Row) {
     if (!row.thread || preview !== null) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     drag.current = {
       orderVersion,
       sourceSection: row.section,
@@ -396,10 +406,11 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     ? targetRow.offset +
       (!targetRow.thread || destination?.placement === "after" ? targetRow.height : 0)
     : sourceRow?.offset;
+  const reducedMotion = useReducedMotion();
   return (
     <Modal
       visible
-      animationType="slide"
+      animationType={reducedMotion ? "none" : "slide"}
       presentationStyle="fullScreen"
       onRequestClose={props.onClose}
     >
@@ -543,8 +554,23 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           </>
                         ) : item.more ? (
                           <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                              olderSettledShelf.loading
+                                ? gt({ context: "older threads are loading" })`Loading`
+                                : olderSettledShelf.failed
+                                  ? gt`Could not load older threads. Retry`
+                                  : gt`${plural(
+                                      { count: settledCount - visibleSettled.length },
+                                      {
+                                        one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                        other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                      },
+                                    )}`
+                            }
+                            accessibilityState={{ busy: olderSettledShelf.loading }}
                             disabled={olderSettledShelf.loading}
-                            className="flex-1 justify-center self-stretch"
+                            className="flex-1 justify-center self-stretch active:opacity-60"
                             onPress={() =>
                               showMoreOlderSettled(olderSettledShelf, () =>
                                 setSettledVisibleCount(
@@ -569,8 +595,18 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           </Pressable>
                         ) : (
                           <Pressable
+                            accessibilityRole={
+                              item.section === "snoozed" || item.section === "settled"
+                                ? "button"
+                                : "header"
+                            }
+                            accessibilityState={
+                              item.section === "snoozed" || item.section === "settled"
+                                ? { expanded: expanded[item.section] }
+                                : undefined
+                            }
                             disabled={item.section === "pinned" || item.section === "active"}
-                            className="flex-1 justify-center self-stretch"
+                            className="flex-1 flex-row items-center justify-between self-stretch active:opacity-60"
                             onPress={() => {
                               const section = item.section;
                               if (section === "snoozed" || section === "settled")
@@ -585,6 +621,19 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                     : sections[item.section].length,
                               }})`}
                             </Text>
+                            {item.section === "snoozed" || item.section === "settled" ? (
+                              <SymbolView
+                                name="chevron.down"
+                                size={12}
+                                tintColorClassName="accent-foreground-muted"
+                                type="monochrome"
+                                style={{
+                                  transform: [
+                                    { rotate: expanded[item.section] ? "0deg" : "-90deg" },
+                                  ],
+                                }}
+                              />
+                            ) : null}
                           </Pressable>
                         )}
                       </ArrangementRow>

@@ -500,10 +500,11 @@ function ThreadListV2ShelfHeader(
         expanded: props.expanded,
       }}
       className={cn(
-        phoneDrawer ? "mt-2 min-h-10" : "min-h-8",
+        phoneDrawer ? "mt-2 min-h-11" : "min-h-11",
         "flex-row items-center gap-2",
         sidebarPane ? "px-3" : "px-5",
       )}
+      hitSlop={{ top: 4, bottom: 4 }}
       disabled={props.disabled}
       onPress={props.onToggle}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -581,8 +582,9 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
           : label
       }
       disabled={props.state === "loading"}
+      hitSlop={{ top: 4, bottom: 4 }}
       onPress={props.onPress}
-      className={cn("min-h-9 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
+      className={cn("min-h-11 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <SymbolView
@@ -891,6 +893,17 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               accessibilityLabel={pendingTask.title}
               accessibilityRole="button"
               accessibilityState={{ selected: props.selected ?? false }}
+              accessibilityActions={[
+                {
+                  name: "delete",
+                  label: isDraft ? gt`Discard draft` : gt`Delete queued task`,
+                },
+              ]}
+              onAccessibilityAction={(event) => {
+                if (event.nativeEvent.actionName === "delete") {
+                  onDeletePendingTask(pendingTask);
+                }
+              }}
               key={pendingTask.key}
               className={rowAppearance.className}
               interactionClassName={rowAppearance.interactionClassName}
@@ -1890,6 +1903,35 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     </View>
   ) : null;
 
+  const triageAccessibilityActions = useMemo(
+    () =>
+      !props.preview && canOperateThread
+        ? [
+            { name: "primaryTriage", label: primaryAction.accessibilityLabel },
+            { name: "delete", label: gt`Delete ${{ title: thread.title }}` },
+          ]
+        : [],
+    [canOperateThread, gt, primaryAction.accessibilityLabel, props.preview, thread.title],
+  );
+  const fullRowAccessibilityActions = useMemo(
+    () => [...rowAccessibilityActions, ...triageAccessibilityActions],
+    [rowAccessibilityActions, triageAccessibilityActions],
+  );
+  const fullSlimAccessibilityActions = useMemo(
+    () => [...slimAccessibilityActions, ...triageAccessibilityActions],
+    [slimAccessibilityActions, triageAccessibilityActions],
+  );
+  const handleRowAccessibilityAction = (actionName: string) => {
+    if (actionName === "openPullRequests") handleOpenPullRequests();
+    if (actionName === "openIssues") handleOpenIssues();
+    if (actionName === "dismissWoke") handleAcknowledgeWoke();
+    if (actionName === "hostPressure" && hostPressure) {
+      showThreadHostPressureNote(hostPressure);
+    }
+    if (actionName === "primaryTriage") primaryAction.onPress();
+    if (actionName === "delete") handleDelete();
+  };
+
   const rowContent = (close: () => void) =>
     compactContent ? (
       <RowPressable
@@ -1900,11 +1942,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole="button"
         accessibilityState={{ selected }}
-        accessibilityActions={rowAccessibilityActions}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
-          if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-        }}
+        accessibilityActions={fullRowAccessibilityActions}
+        onAccessibilityAction={(event) =>
+          handleRowAccessibilityAction(event.nativeEvent.actionName)
+        }
         className={rowAppearance.className}
         onPressIn={preloadThread}
         onPress={() => {
@@ -1925,15 +1966,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole="button"
         accessibilityState={{ selected }}
-        accessibilityActions={rowAccessibilityActions}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
-          if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
-          if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-          if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-            showThreadHostPressureNote(hostPressure);
-          }
-        }}
+        accessibilityActions={fullRowAccessibilityActions}
+        onAccessibilityAction={(event) =>
+          handleRowAccessibilityAction(event.nativeEvent.actionName)
+        }
         onPressIn={preloadThread}
         onPress={() => {
           close();
@@ -1961,13 +1997,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole="button"
         accessibilityState={{ selected }}
-        accessibilityActions={slimAccessibilityActions}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
-          if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-            showThreadHostPressureNote(hostPressure);
-          }
-        }}
+        accessibilityActions={fullSlimAccessibilityActions}
+        onAccessibilityAction={(event) =>
+          handleRowAccessibilityAction(event.nativeEvent.actionName)
+        }
         className={rowAppearance.className}
         onPressIn={preloadThread}
         onPress={() => {

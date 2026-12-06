@@ -36,7 +36,7 @@ import {
   PR_ACTION_ICONS,
   pullRequestActionLabel,
 } from "./pullRequestActions";
-import * as Clipboard from "expo-clipboard";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { Button } from "../../components/ui/Button";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
@@ -280,7 +280,7 @@ function PullRequestIdentity(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Copy base branch ${{ branch: pr.baseBranch }}`}
-          onPress={() => void Clipboard.setStringAsync(pr.baseBranch)}
+          onPress={() => copyTextWithHaptic(pr.baseBranch)}
           className="min-w-0 shrink active:opacity-70"
           hitSlop={8}
         >
@@ -292,7 +292,7 @@ function PullRequestIdentity(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Copy head branch ${{ branch: pr.headBranch }}`}
-          onPress={() => void Clipboard.setStringAsync(pr.headBranch)}
+          onPress={() => copyTextWithHaptic(pr.headBranch)}
           className="min-w-0 shrink active:opacity-70"
           hitSlop={8}
         >
@@ -1380,12 +1380,13 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
               id: "copy",
               title: gt`Copy line`,
               icon: "document.on.document",
-              onPress: () => void Clipboard.setStringAsync(selectedRow.content ?? ""),
+              onPress: () => copyTextWithHaptic(selectedRow.content ?? ""),
             },
           ]
         : []),
     ],
   };
+  const hasTopBanner = Boolean(replacingDraftId || viewed.error || staleDiff);
   return (
     <View className="flex-1 android:bg-header ios:bg-screen">
       <AppBar
@@ -1420,39 +1421,40 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         onBack={() => navigation.goBack()}
         menus={verticalControls ? undefined : [diffMenu]}
       />
-      {replacingDraftId ? (
-        <Text className="px-4 py-2 text-xs text-foreground-muted">
-          <T>Select a current line, then choose “Move draft to this line” from its menu.</T>
-        </Text>
-      ) : null}
-      {viewed.error ? (
-        <Text className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</Text>
-      ) : null}
-      {staleDiff ? (
-        <View
-          className="flex-row items-center gap-2 px-4 py-2"
-          style={{ paddingTop: contentTopInset + 8 }}
-        >
-          <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-            <T>The branch changed. Reload before adding line comments.</T>
-          </Text>
-          <Button
-            label={gt`Reload changes`}
-            onPress={() => {
-              if (resetOnReload) navigation.setParams(resetOnReload);
-              result.refresh();
-              setDiffHead({ scopeKey, sha: detail.data?.headSha ?? null });
-              jumpedUnder.current = null;
-              setSelectedRowId(null);
-              setFoldChoices(new Map());
-            }}
-          />
+      {hasTopBanner ? (
+        <View style={{ paddingTop: contentTopInset }}>
+          {replacingDraftId ? (
+            <Text className="px-4 py-2 text-xs text-foreground-muted">
+              <T>Tap a current line to move your draft comment there.</T>
+            </Text>
+          ) : null}
+          {viewed.error ? (
+            <Text className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</Text>
+          ) : null}
+          {staleDiff ? (
+            <View className="flex-row items-center gap-2 px-4 py-2">
+              <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
+                <T>The branch changed. Reload before adding line comments.</T>
+              </Text>
+              <Button
+                label={gt`Reload changes`}
+                onPress={() => {
+                  if (resetOnReload) navigation.setParams(resetOnReload);
+                  result.refresh();
+                  setDiffHead({ scopeKey, sha: detail.data?.headSha ?? null });
+                  jumpedUnder.current = null;
+                  setSelectedRowId(null);
+                  setFoldChoices(new Map());
+                }}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
       <ScreenContent>
         <View className="flex-1" collapsable={false}>
           {loadingDiff || result.error ? (
-            <View style={{ paddingTop: staleDiff ? 0 : contentTopInset }}>
+            <View style={{ paddingTop: hasTopBanner ? 0 : contentTopInset }}>
               <PullRequestReadStatus
                 pending={loadingDiff}
                 error={result.error}
@@ -1526,7 +1528,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 appearanceScheme={themeAppearance}
                 rowHeight={nativeReviewDiffStyle.rowHeight}
                 contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
-                contentInsetTop={staleDiff ? 0 : contentTopInset}
+                contentInsetTop={hasTopBanner ? 0 : contentTopInset}
                 contentInsetBottom={Platform.OS === "android" ? toolbarHeight : insets.bottom}
                 contentResetKey={`pull-request:${route.params.environmentId}:${route.params.repository}:${route.params.number}:${commit ?? "all"}`}
               />

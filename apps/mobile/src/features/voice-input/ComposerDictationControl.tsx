@@ -408,15 +408,52 @@ function VoiceActionButton({
 
 export function ComposerDictationError(props: {
   readonly error: string | null;
+  readonly errorAction?: VoiceInputState["errorAction"];
+  readonly onRetry?: () => void;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const openSettings = props.errorAction === "settings";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces dictation errors to VoiceOver on iOS
+  useEffect(() => {
+    if (Platform.OS === "ios" && props.error) {
+      AccessibilityInfo.announceForAccessibility(props.error);
+    }
+  }, [props.error]);
   if (!props.error) return null;
   return (
     <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
-      <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm text-danger-foreground">
+      <Text
+        accessibilityRole="alert"
+        accessibilityLiveRegion="assertive"
+        className="min-w-0 flex-1 text-sm text-danger-foreground"
+      >
         {props.error}
       </Text>
+      {openSettings ? (
+        <Pressable
+          accessibilityLabel={gt`Open microphone settings`}
+          accessibilityRole="button"
+          className="min-h-8 shrink-0 items-center justify-center rounded-full bg-subtle px-3 active:opacity-70"
+          hitSlop={6}
+          onPress={() => {
+            props.onDismiss();
+            void Linking.openSettings();
+          }}
+        >
+          <Text className="text-xs font-t3-semibold text-foreground">{gt`Open Settings`}</Text>
+        </Pressable>
+      ) : props.onRetry ? (
+        <Pressable
+          accessibilityLabel={gt`Retry dictation`}
+          accessibilityRole="button"
+          className="min-h-8 shrink-0 items-center justify-center rounded-full bg-subtle px-3 active:opacity-70"
+          hitSlop={6}
+          onPress={props.onRetry}
+        >
+          <Text className="text-xs font-t3-semibold text-foreground">{gt`Retry`}</Text>
+        </Pressable>
+      ) : null}
       <Pressable
         accessibilityLabel={gt`Dismiss voice input error`}
         accessibilityRole="button"
@@ -550,7 +587,7 @@ export function ComposerDictationStartAction({
       size={props.size}
       accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
       disabled={props.disabled}
-      icon="mic"
+      icon={openSettings ? "gearshape" : "mic"}
       onPress={
         openSettings
           ? () => {

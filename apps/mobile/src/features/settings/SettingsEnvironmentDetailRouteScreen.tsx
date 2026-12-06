@@ -84,7 +84,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
-  const [connectionExpanded, setConnectionExpanded] = useState(false);
+  const hasConnectionProblem =
+    Boolean(environment?.connectionError) ||
+    presentation?.connection.phase === "error" ||
+    presentation?.connection.phase === "offline";
+  const [connectionExpanded, setConnectionExpanded] = useState(hasConnectionProblem);
   const [pending, setPending] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const [updatingProviders, setUpdatingProviders] = useState<
@@ -537,6 +541,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 </SettingsSection>
               </>
             ) : null}
+            <SettingsSection>
+              <SettingsActionRow
+                icon="trash"
+                tone="danger"
+                label={gt`Remove environment`}
+                onPress={() => connections.onRemoveEnvironmentPress(environmentId)}
+              />
+            </SettingsSection>
           </>
         )}
       </ScreenScrollView>

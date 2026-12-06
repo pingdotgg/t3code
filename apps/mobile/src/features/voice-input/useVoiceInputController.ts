@@ -62,6 +62,9 @@ export function useVoiceInputController(input: {
       label: captured.label,
     });
   }, [session]);
+  const retry = useCallback(() => {
+    void session.retry();
+  }, [session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   return {
@@ -73,6 +76,7 @@ export function useVoiceInputController(input: {
     freezesEditor: isBusy,
     blocksSubmission: isBusy,
     start,
+    retry,
     stop: global.stop,
     cancel: global.cancel,
   };

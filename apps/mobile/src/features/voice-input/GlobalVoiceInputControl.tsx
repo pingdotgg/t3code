@@ -161,6 +161,7 @@ function EdgeDictationPill(props: {
               accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
               accessibilityRole="button"
               className="size-[30px] items-center justify-center active:opacity-70"
+              hitSlop={8}
               onPress={voice.cancel}
             >
               <SymbolView
@@ -198,6 +199,7 @@ function EdgeDictationPill(props: {
                   accessibilityLabel={gt`Finish dictation`}
                   accessibilityRole="button"
                   className="size-[30px] items-center justify-center active:opacity-70"
+                  hitSlop={8}
                   onPress={voice.stop}
                 >
                   <View className="size-[24px] items-center justify-center rounded-full bg-primary">
@@ -219,6 +221,7 @@ function EdgeDictationPill(props: {
                   }
                   accessibilityRole="button"
                   className="size-[30px] items-center justify-center active:opacity-70"
+                  hitSlop={8}
                   onPress={() => {
                     if (!openSettings) {
                       void voice.session.retry();
@@ -228,7 +231,11 @@ function EdgeDictationPill(props: {
                     void Linking.openSettings();
                   }}
                 >
-                  <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
+                  <SymbolView
+                    name={openSettings ? "gearshape" : "mic"}
+                    size={16}
+                    tintColorClassName="accent-icon"
+                  />
                 </Pressable>
               ) : null
             ) : (

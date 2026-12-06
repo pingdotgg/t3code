@@ -120,6 +120,8 @@ function FileHeader(props: {
   readonly subtitle: string;
   readonly activeMode: string;
   readonly fileInspectorSupported: boolean;
+  readonly selectingText?: boolean;
+  readonly onDoneSelecting?: () => void;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
   readonly actions: ReadonlyArray<{
@@ -134,6 +136,30 @@ function FileHeader(props: {
   const gt = useGT();
   const { panes } = useWorkspacePaneState();
   const modes = props.actions.filter(({ inline }) => inline);
+  const headerActions = [
+    ...(props.selectingText && props.onDoneSelecting
+      ? [
+          {
+            accessibilityLabel: gt`Done selecting`,
+            icon: "checkmark" as const,
+            selected: true,
+            onPress: props.onDoneSelecting,
+          },
+        ]
+      : []),
+    ...(props.fileInspectorSupported
+      ? [
+          {
+            accessibilityLabel: panes.auxiliaryPaneVisible
+              ? gt`Hide file navigator`
+              : gt`Show file navigator`,
+            icon: "sidebar.right" as const,
+            selected: panes.auxiliaryPaneVisible,
+            onPress: toggleAuxiliaryPane,
+          },
+        ]
+      : []),
+  ];
   return (
     <AppBar
       title={props.title}
@@ -149,20 +175,7 @@ function FileHeader(props: {
             }
           : undefined
       }
-      actions={
-        props.fileInspectorSupported
-          ? [
-              {
-                accessibilityLabel: panes.auxiliaryPaneVisible
-                  ? gt`Hide file navigator`
-                  : gt`Show file navigator`,
-                icon: "sidebar.right",
-                selected: panes.auxiliaryPaneVisible,
-                onPress: toggleAuxiliaryPane,
-              },
-            ]
-          : undefined
-      }
+      actions={headerActions.length > 0 ? headerActions : undefined}
       menus={[
         {
           title: gt`File actions`,
@@ -1154,6 +1167,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         subtitle={headerSubtitle}
         activeMode={resolvedActiveMode}
         fileInspectorSupported={fileInspector.supported}
+        selectingText={selectingText}
+        onDoneSelecting={() => setTextSelectionPath(null)}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
         actions={fileMenuActions}
