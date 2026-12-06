@@ -13565,5 +13565,7 @@
   "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
   "53d86c6c1d6bd54c": "Adicione-a apenas se a máquina mostrar este código.",
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
-  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a."
+  "60886391b6fa0380": "A chave desta solicitação não corresponde. Rejeite-a.",
+  "601dfaa7c397cef6": "Nenhuma beta para testar",
+  "6db733883d9545a8": "Seus ambientes conectados não têm betas no momento. Atualizar o T3 Code em uma máquina pode adicionar novas."
 }

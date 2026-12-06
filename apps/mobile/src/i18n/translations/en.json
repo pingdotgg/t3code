@@ -13362,5 +13362,7 @@
   "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
   "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
   "ed5a32eddd489a9d": "Waiting for the machine to connect",
-  "60886391b6fa0380": "This request's key does not match. Reject it."
+  "60886391b6fa0380": "This request's key does not match. Reject it.",
+  "601dfaa7c397cef6": "No betas to try",
+  "6db733883d9545a8": "Your connected environments have no betas right now. Updating T3 Code on a machine can add new ones."
 }

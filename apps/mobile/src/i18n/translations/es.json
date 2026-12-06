@@ -13577,5 +13577,7 @@
   "92ec6fee3f2afee1": "Inicia sesión en T3 Connect antes de añadir o rechazar un equipo.",
   "53d86c6c1d6bd54c": "Añádelo solo si el equipo muestra este código.",
   "ed5a32eddd489a9d": "Esperando a que el equipo se conecte",
-  "60886391b6fa0380": "La clave de esta solicitud no coincide. Recházala."
+  "60886391b6fa0380": "La clave de esta solicitud no coincide. Recházala.",
+  "601dfaa7c397cef6": "No hay betas para probar",
+  "6db733883d9545a8": "Tus entornos conectados no tienen betas ahora mismo. Actualizar T3 Code en una máquina puede añadir nuevas."
 }
