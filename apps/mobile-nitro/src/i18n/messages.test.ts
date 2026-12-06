@@ -1,3 +1,4 @@
+import { APPROVAL_REQUEST_KIND_LABELS } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, part, plural, select } from "gt-i18n";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
@@ -33,8 +34,10 @@ describe("mobile-nitro i18n (GT v12)", () => {
     expect(m(msg("Cancel"))).toBe("Abbrechen");
     // Second call exercises the plain-string cache path.
     expect(m(msg("Cancel"))).toBe("Abbrechen");
+    expect(m(APPROVAL_REQUEST_KIND_LABELS.command)).toBe("Befehlsgenehmigung");
     expect(m(msg`#${{ number: 42 }} changes`)).not.toBe("#42 changes");
     await applyLanguage("en", []);
     expect(m(msg("Cancel"))).toBe("Cancel");
+    expect(m(APPROVAL_REQUEST_KIND_LABELS.command)).toBe("Command approval");
   });
 });
