@@ -7,6 +7,7 @@ import type {
   FileItem,
   FileFinder as FileFinderType,
   GrepCursor,
+  GrepMatch,
   MixedItem,
   Result,
   WatchEvent,
@@ -373,14 +374,70 @@ function findWordRanges(
 function mapContentMatchRanges(
   line: string,
   byteRanges: ReadonlyArray<readonly [number, number]>,
+  rawLine?: Buffer,
 ): Array<{ readonly start: number; readonly end: number }> {
-  const lineBytes = Buffer.from(line);
-  const toStringIndex = (byteOffset: number) => lineBytes.subarray(0, byteOffset).toString().length;
+  const lineBytes = rawLine ?? Buffer.from(line);
+  const toStringIndex = (byteOffset: number) =>
+    Math.min(
+      line.length,
+      lineBytes.subarray(0, Math.max(0, Math.min(lineBytes.length, byteOffset))).toString().length,
+    );
   return byteRanges.map(([startByte, endByte]) => ({
     start: toStringIndex(startByte),
     end: toStringIndex(endByte),
   }));
 }
+
+// fff reports raw file byte offsets in matchRanges, while invalid UTF-8 expands to 3-byte U+FFFD in lineContent.
+const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMatches")(function* (
+  cwd: string,
+  path: Path.Path,
+  items: ReadonlyArray<GrepMatch>,
+) {
+  return yield* Effect.promise(async (signal) => {
+    const rawLines = new Map<GrepMatch, Buffer>();
+    const buffer = Buffer.allocUnsafe(CONTENT_LINE_MAX_LENGTH);
+    for (const [relativePath, fileMatches] of Map.groupBy(items, (match) => match.relativePath)) {
+      if (signal.aborted) break;
+      try {
+        const handle = await NodeFSP.open(path.join(cwd, relativePath), "r");
+        try {
+          for (const match of fileMatches) {
+            let read = 0;
+            while (read < buffer.length && !signal.aborted) {
+              const { bytesRead } = await handle.read(
+                buffer,
+                read,
+                buffer.length - read,
+                match.byteOffset + read,
+              );
+              if (bytesRead === 0) break;
+              read += bytesRead;
+            }
+            if (signal.aborted) break;
+            const slice = buffer.subarray(0, read);
+            const lf = slice.indexOf(0x0a);
+            const atLineEnd = lf !== -1 || read < buffer.length;
+            let raw = lf === -1 ? slice : slice.subarray(0, lf);
+            if (atLineEnd) while (raw.at(-1) === 0x0d) raw = raw.subarray(0, -1);
+            const decoded = raw.toString("utf8");
+            if (
+              (atLineEnd ? decoded === match.lineContent : decoded.startsWith(match.lineContent)) &&
+              match.matchRanges.every(([, end]) => end <= raw.length)
+            ) {
+              rawLines.set(match, Buffer.from(raw));
+            }
+          }
+        } finally {
+          await handle.close();
+        }
+      } catch {
+        // Missing or unreadable files fall back to Buffer.from(match.lineContent).
+      }
+    }
+    return rawLines;
+  });
+});
 
 function escapeRegExp(input: string): string {
   return input.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
@@ -568,6 +625,168 @@ function decideByIgnoreFiles(
   return undefined;
 }
 
+const GLOB_WORD = /[*?]|\{[^}]*,/;
+const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
+
+/**
+ * Reads filter words out of a query the way fff does: bare `*.ext` words are case-insensitive
+ * extensions ORed together, other globs must each match the whole path, and a leading `!`
+ * excludes paths matching the rest of the word.
+ */
+function parseGlobQuery(query: string) {
+  const extensions: string[] = [];
+  const filters: Array<(path: string) => boolean> = [];
+  const fuzzy: string[] = [];
+  for (const word of query.split(/\s+/).filter(Boolean)) {
+    // fff reads `!` plus fewer than three characters as ordinary text, not an exclusion.
+    if (word.startsWith("!") && word.length > 3) {
+      const excluded = exclusionMatcher(word.slice(1));
+      filters.push((path) => !excluded(path));
+      continue;
+    }
+    const extension = EXTENSION_GLOB.exec(word)?.[1];
+    if (extension) extensions.push(`.${extension.toLowerCase()}`);
+    else if (GLOB_WORD.test(word)) filters.push(globMatcher(word));
+    else fuzzy.push(word);
+  }
+  return {
+    fuzzy: fuzzy.join(" "),
+    matches: (path: string) =>
+      (extensions.length === 0 ||
+        extensions.some((extension) => path.toLowerCase().endsWith(extension))) &&
+      filters.every((filter) => filter(path)),
+  };
+}
+
+function exclusionMatcher(word: string): (path: string) => boolean {
+  const extension = EXTENSION_GLOB.exec(word)?.[1]?.toLowerCase();
+  if (extension) return (path) => path.toLowerCase().endsWith(`.${extension}`);
+  if (GLOB_WORD.test(word)) return globMatcher(word);
+  const needle = word.toLowerCase();
+  // fff reads a word with a leading or trailing slash as whole folder names.
+  if (needle.startsWith("/") || needle.endsWith("/")) {
+    const folders = `/${needle.replace(/^\/+|\/+$/g, "")}/`;
+    return (path) => `/${path.toLowerCase()}`.includes(folders);
+  }
+  return (path) => path.toLowerCase().includes(needle);
+}
+
+type GlobToken =
+  | { readonly kind: "char"; readonly char: string }
+  | { readonly kind: "any" }
+  | { readonly kind: "star" }
+  | { readonly kind: "alternatives"; readonly options: ReadonlyArray<ReadonlyArray<GlobToken>> };
+
+// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
+// typed glob costs its length times the path length, however many wildcards or braces it has.
+function globMatcher(glob: string): (path: string) => boolean {
+  const tokens = parseGlob(glob, 0, glob.length, 0);
+  return (path) => {
+    const start = new Uint8Array(path.length + 1);
+    start[0] = 1;
+    return matchGlobTokens(tokens, path, start)[path.length] === 1;
+  };
+}
+
+// Deeper braces read as literal text, which bounds parse and match recursion on hostile queries.
+const GLOB_BRACE_DEPTH_MAX = 8;
+
+function parseGlob(glob: string, start: number, end: number, braceDepth: number): GlobToken[] {
+  const tokens: GlobToken[] = [];
+  let index = start;
+  while (index < end) {
+    const char = glob[index]!;
+    // `**/` is zero or more folders.
+    if (glob.startsWith("**/", index) && (index === start || glob[index - 1] === "/")) {
+      tokens.push({
+        kind: "alternatives",
+        options: [[], [{ kind: "star" }, { kind: "char", char: "/" }]],
+      });
+      index += 3;
+    } else if (char === "*") {
+      tokens.push({ kind: "star" });
+      index += 1;
+    } else if (char === "?") {
+      tokens.push({ kind: "any" });
+      index += 1;
+    } else if (char === "{") {
+      const close = braceDepth < GLOB_BRACE_DEPTH_MAX ? closingBrace(glob, index, end) : undefined;
+      if (close === undefined) {
+        tokens.push({ kind: "char", char });
+        index += 1;
+        continue;
+      }
+      const options: GlobToken[][] = [];
+      let optionStart = index + 1;
+      let depth = 0;
+      for (let cursor = index + 1; cursor < close; cursor += 1) {
+        if (glob[cursor] === "{") depth += 1;
+        else if (glob[cursor] === "}") depth -= 1;
+        else if (glob[cursor] === "," && depth === 0) {
+          options.push(parseGlob(glob, optionStart, cursor, braceDepth + 1));
+          optionStart = cursor + 1;
+        }
+      }
+      options.push(parseGlob(glob, optionStart, close, braceDepth + 1));
+      tokens.push({ kind: "alternatives", options });
+      index = close + 1;
+    } else {
+      tokens.push({ kind: "char", char });
+      index += 1;
+    }
+  }
+  return tokens;
+}
+
+function closingBrace(glob: string, open: number, end: number): number | undefined {
+  let depth = 0;
+  for (let index = open + 1; index < end; index += 1) {
+    if (glob[index] === "{") depth += 1;
+    else if (glob[index] === "}") {
+      if (depth === 0) return index;
+      depth -= 1;
+    }
+  }
+  return undefined;
+}
+
+// `reach[offset]` is 1 when the tokens so far can end at that path offset.
+function matchGlobTokens(
+  tokens: ReadonlyArray<GlobToken>,
+  path: string,
+  start: Uint8Array,
+): Uint8Array {
+  let reach = start;
+  for (const token of tokens) {
+    const next = new Uint8Array(path.length + 1);
+    let reachable = false;
+    if (token.kind === "alternatives") {
+      for (const option of token.options) {
+        const optionReach = matchGlobTokens(option, path, reach);
+        for (let offset = 0; offset < optionReach.length; offset += 1) {
+          if (optionReach[offset] === 1) next[offset] = 1;
+        }
+      }
+      reachable = next.includes(1);
+    } else if (token.kind === "star") {
+      for (let offset = 0; offset <= path.length; offset += 1) {
+        reachable ||= reach[offset] === 1;
+        if (reachable) next[offset] = 1;
+      }
+    } else {
+      for (let offset = 0; offset < path.length; offset += 1) {
+        if (reach[offset] === 1 && (token.kind === "any" || path[offset] === token.char)) {
+          next[offset + 1] = 1;
+          reachable = true;
+        }
+      }
+    }
+    if (!reachable) return next;
+    reach = next;
+  }
+  return reach;
+}
+
 /** Places each symlink before the first index result that matches the query less closely. */
 function mergeSymlinkMatches(
   indexed: ProjectSearchEntriesResult,
@@ -580,8 +799,10 @@ function mergeSymlinkMatches(
   // fff's watcher indexes links created after its scan, under a kind of its own choosing, so a
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
+  const { fuzzy, matches } = parseGlobQuery(query);
   const score = (entry: ProjectEntry) =>
-    scoreSubsequenceMatch(entry.path.toLowerCase(), query) ?? Number.POSITIVE_INFINITY;
+    (matches(entry.path) ? scoreSubsequenceMatch(entry.path.toLowerCase(), fuzzy) : null) ??
+    Number.POSITIVE_INFINITY;
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
   const pending = symlinks
     .flatMap((entry) => {
@@ -935,7 +1156,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
     const options = {
       ignoreCase: !input.caseSensitive,
-      maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE,
+      maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE + 1,
       onlyMatching: false,
       // As with fff, git drops substring hits itself, so they do not use up `-m` on a file. Git's
       // word bytes are ASCII: a hit the JS word check accepts always passes `-w`, and so does a
@@ -988,6 +1209,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
     const isExcludedByIgnoreFiles = makeIgnoreFileFilter();
     const matches: Array<ProjectSearchContentsResult["matches"][number]> = [];
+    const matchesPerFile = new Map<string, number>();
+    let fileCapped = false;
     let rangesCutOff = false;
     for (const record of parseGitGrepRecords(
       result.value.stdout,
@@ -1021,6 +1244,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             )
       ).filter((range) => !input.wholeWord || isWholeWordRange(line, range));
       if (input.wholeWord && ranges.length === 0) continue;
+      const fileMatches = matchesPerFile.get(relativePath) ?? 0;
+      if (fileMatches >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) {
+        fileCapped = true;
+        continue;
+      }
+      matchesPerFile.set(relativePath, fileMatches + 1);
       matches.push({
         path: relativePath,
         lineNumber: Number(lineNumber),
@@ -1032,7 +1261,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
     return Option.some({
       matches: matches.slice(0, input.limit),
-      truncated: matches.length > input.limit || result.value.stdoutTruncated || rangesCutOff,
+      truncated:
+        matches.length > input.limit || fileCapped || result.value.stdoutTruncated || rangesCutOff,
       ...(regexFallbackError !== undefined ? { regexFallbackError } : {}),
     });
   });
@@ -1524,6 +1754,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       ? Math.max(input.limit, CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
       : input.limit;
     const matches: Array<ProjectSearchContentsResult["matches"][number]> = [];
+    const matchesPerFile = new Map<string, number>();
+    let fileCapped = false;
     let nextCursor: GrepCursor | null = null;
     let regexFallbackError: string | undefined;
     let retryLiterally = false;
@@ -1534,7 +1766,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         finder.grepAsync(searchQuery, {
           mode: regexMode ? "regex" : "plain",
           smartCase: !input.caseSensitive && !regexMode,
-          maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize),
+          maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
           pageSize: rawPageSize,
           cursor: nextCursor,
           timeBudgetMs: remainingTimeBudgetMs,
@@ -1548,17 +1780,36 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         continue;
       }
 
-      for (const match of result.items) {
-        if (isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows)) continue;
+      const visibleItems = result.items.filter(
+        (match) => !isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows),
+      );
+      const rawLineMatches = wholeWordPrefilter
+        ? []
+        : visibleItems.filter(
+            (match) => match.matchRanges.length > 0 && match.lineContent.includes("\uFFFD"),
+          );
+      const rawLines =
+        rawLineMatches.length > 0
+          ? yield* readRawLinesForMatches(cwd, path, rawLineMatches)
+          : undefined;
+
+      for (const match of visibleItems) {
         const matchRanges = (
           wholeWordPrefilter
             ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
-            : mapContentMatchRanges(match.lineContent, match.matchRanges)
+            : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
         ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range));
         // fff reports hits past its 512-char lineContent cap with no ranges, so whole words can't be verified there.
         if (input.wholeWord && matchRanges.length === 0) continue;
+        const matchPath = toPosixPath(match.relativePath, hostIsWindows);
+        const fileMatches = matchesPerFile.get(matchPath) ?? 0;
+        if (fileMatches >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) {
+          fileCapped = true;
+          continue;
+        }
+        matchesPerFile.set(matchPath, fileMatches + 1);
         matches.push({
-          path: toPosixPath(match.relativePath, hostIsWindows),
+          path: matchPath,
           lineNumber: match.lineNumber,
           lineContent: match.lineContent,
           matchRanges,
@@ -1573,7 +1824,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
     return {
       matches: matches.slice(0, input.limit),
-      truncated: matches.length > input.limit || nextCursor !== null,
+      truncated: matches.length > input.limit || fileCapped || nextCursor !== null,
       ...(regexFallbackError !== undefined ? { regexFallbackError } : {}),
     };
   });
