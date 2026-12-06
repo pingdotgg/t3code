@@ -1456,6 +1456,58 @@ describe("pullCurrentBranch", () => {
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  // Windows can refuse to replace an index another process holds open; the old index must then
+  // still describe HEAD and the files.
+  it.effect("puts the branch and files back when the index cannot be replaced", () =>
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin"]);
+      const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      const indexPath = NodePath.join(cwd, ".git", "index");
+      const savedIndex = NodeFS.readFileSync(indexPath);
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const handle = yield* delegate.spawn(command);
+          if (
+            !ChildProcess.isStandardCommand(command) ||
+            command.args[0] !== "update-ref" ||
+            command.args.at(-2) !== remoteHead
+          ) {
+            return handle;
+          }
+          return ChildProcessSpawner.makeHandle({
+            ...handle,
+            // A directory in the index's place makes the rename fail, like a held file on Windows.
+            exitCode: handle.exitCode.pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  NodeFS.rmSync(indexPath);
+                  NodeFS.mkdirSync(indexPath);
+                }),
+              ),
+            ),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
+      const exit = yield* Effect.exit(
+        driver.refreshCheckedOutBranch({ cwd, branch: initialBranch, targetCommit: remoteHead }),
+      );
+      NodeFS.rmdirSync(indexPath);
+      NodeFS.writeFileSync(indexPath, savedIndex);
+
+      assert.isTrue(Exit.isFailure(exit));
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), originalHead);
+      assert.isFalse(NodeFS.existsSync(NodePath.join(cwd, "remote.txt")));
+      assert.isFalse(NodeFS.existsSync(`${indexPath}.lock`));
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 it.effect("finds a Greek branch when the uppercase query prefix ends in sigma", () =>
