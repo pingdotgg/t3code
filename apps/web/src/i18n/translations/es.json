@@ -1706,6 +1706,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Revisó los servidores MCP ", ["count"], " vez"],
+        "other": ["Revisó los servidores MCP ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó revisar los servidores MCP ", ["count"], " vez"],
+        "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Configuró ", ["count"], " servidor MCP"],
+        "other": ["Configuró ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó configurar ", ["count"], " servidor MCP"],
+        "other": ["Intentó configurar ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Quitó ", ["count"], " servidor MCP"],
+        "other": ["Quitó ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó quitar ", ["count"], " servidor MCP"],
+        "other": ["Intentó quitar ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -5310,6 +5370,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listó los servidores MCP",
+        "declined": "Se rechazó listar los servidores MCP",
+        "failed": "No se pudieron listar los servidores MCP",
+        "inProgress": "Listando servidores MCP",
+        "other": "Listando servidores MCP",
+        "stopped": "Se detuvo el listado de servidores MCP"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Configuró un servidor MCP",
+        "declined": "Se rechazó configurar un servidor MCP",
+        "failed": "No se pudo configurar un servidor MCP",
+        "inProgress": "Configurando un servidor MCP",
+        "other": "Configurando un servidor MCP",
+        "stopped": "Se detuvo la configuración de un servidor MCP"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Quitó un servidor MCP",
+        "declined": "Se rechazó quitar un servidor MCP",
+        "failed": "No se pudo quitar un servidor MCP",
+        "inProgress": "Quitando un servidor MCP",
+        "other": "Quitando un servidor MCP",
+        "stopped": "Se detuvo la eliminación de un servidor MCP"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -5739,6 +5841,9 @@
   "4dd1e2dd1d52ded5": "Actualizar las preferencias del entorno",
   "ed540e076c53684e": "Leer los temas",
   "d2adc348f98c2ee6": "Cambiar el tema",
+  "97c5edf5963a188d": "Listar servidores MCP",
+  "eb9a5eca00ab1289": "Configurar un servidor MCP",
+  "8c543c73a3b7c3f5": "Quitar un servidor MCP",
   "5d0073f8f89c6872": "Abrir un hilo de proyecto",
   "4409a4deca3eda41": "Listar proyectos",
   "f9e808763f69d497": "Leer un proyecto",
@@ -6491,6 +6596,7 @@
   "04c97ae61f290b83": "Los chats laterales empiezan después del primer mensaje.",
   "48b6684ebd5e0190": "Disponible cuando el worktree del hilo esté configurado.",
   "f8abce94738017ae": "No se pudo compactar el contexto.",
+  "b5c3bd0f05b3cde3": "El chat no está listo para aceptar entradas ahora mismo.",
   "a4207f6bc2774754": [
     [
       "count",
@@ -9671,6 +9777,8 @@
   "ddb7e6f8ce99e657": "Solo quien pueda ejecutar agentes en esta máquina puede enviarlo o rechazarlo.",
   "03c1eb603c112f47": "No enviar",
   "653405e4ed498d9f": "Enviar",
+  "a2d36524ccd2b5fb": ["Líneas ", ["lineStart"], "–", ["lineEnd"]],
+  "f63fb71a692af97e": "Contenido del archivo",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -9898,8 +10006,10 @@
       "v": "v"
     }
   ],
-  "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
+  "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
+  "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
+  "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
   "8aecbd38f1facf71": "Aprueba el acceso en tu navegador. Después abrirá una página que puede no cargar: copia la dirección de esa página y pégala aquí.",
   "2281dc87b05d4a4c": "Iniciando sesión…",
   "f91296e641fed934": "Abrir la página de inicio de sesión",
@@ -10225,7 +10335,6 @@
   "80c1884a08d542b2": "interrumpido",
   "a004925201ea5f96": ["Fragmento de terminal, ", ["label"]],
   "f983c86e40757526": ["Línea ", ["lineStart"]],
-  "a2d36524ccd2b5fb": ["Líneas ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Salida de terminal capturada",
   "557a3ede45db441c": ["Fragmento de terminal, ", ["label"], ", caducado"],
   "ebd68575d384a0ee": [
@@ -12069,7 +12178,6 @@
   "6c987c36a20ce867": "Vuelve a intentarlo.",
   "e274c08be3f8a92b": "No se puede cargar el audio.",
   "54e576947cb7f528": "No se puede cargar el vídeo.",
-  "cc9dd50b81f36873": "No se puede cargar la imagen.",
   "516b62bc2668a2d5": "Adjunto",
   "2986641f41a54a69": "Desactivar ajuste de palabras",
   "cd5b9b44450869c0": "Activar ajuste de palabras",
@@ -12192,7 +12300,6 @@
   "9b06e8601b5b3727": "Copiar mención",
   "b0e67819483ba238": "No se pudo copiar la mención",
   "95acc5776c80a51d": "Abre un chat para este proyecto y vuelve a intentarlo.",
-  "b5c3bd0f05b3cde3": "El chat no está listo para aceptar entradas ahora mismo.",
   "da538f16f19de0d3": "Cargando…",
   "4a60f865b23293c1": ["Buscar archivos de ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Haz clic para reintentarlo."],
@@ -12204,6 +12311,7 @@
   "6e121d73fc197357": "Cambiar el tamaño del explorador de archivos",
   "d4f11bddd5433567": "Contraseña del archivo",
   "51cbb1c3dc221ce0": "Desbloquear",
+  "d3712f31ab236465": "Este archivo no está disponible.",
   "7cf00bd57f039338": "Archivo",
   "d78cfeb7477ba03b": "Esta conexión no puede leer archivos del host.",
   "9fff0b93f46f5dc7": "Abrir el archivo en el navegador de vista previa",
@@ -12219,7 +12327,6 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "Contenido del archivo",
   "ae286e68c57057fb": "No se pudo leer el archivo",
   "ef170ae189520528": "No se puede cargar la vista previa del archivo.",
   "bc03e11dd5872fd5": "No se puede cargar la imagen del espacio de trabajo.",
@@ -12303,7 +12410,6 @@
   ],
   "d999fe8cc29e31e4": "Solo las salidas guardadas. El código nunca se ejecuta.",
   "c0dcfa827c8c6fc1": "Este notebook está vacío.",
-  "f1437ead1647b865": "No se pudo cargar el archivo. Ciérralo y vuelve a intentarlo.",
   "a58519defb2dad1b": "La vista previa de este documento tardó demasiado. Ábrelo en otra app.",
   "5ae735fc2dd948da": "No se pudo cargar el visor de Office. Cierra el archivo y vuelve a intentarlo.",
   "59328be299fd24dc": [["error"], " Guárdalo o ábrelo en otra app."],
@@ -12373,6 +12479,7 @@
   "d97b3b273277772c": "Ajustar imagen",
   "ad44ecf88755e999": "Tamaño real de la imagen",
   "e45372c7581bd054": ["Zoom de ", ["name"]],
+  "cc9dd50b81f36873": "No se puede cargar la imagen.",
   "7d1e0ed3a3316d2c": "Buscando archivos del espacio de trabajo…",
   "a0badd802045c16c": "Indexando archivos del espacio de trabajo…",
   "496930dfc50ced50": "No hay archivos que coincidan.",
@@ -12393,8 +12500,8 @@
   "18f26fa9b4f77e2a": "No se pudo acceder a la carpeta del espacio de trabajo.",
   "623482ca8f86ccef": "No se pudo acceder al archivo ni leerlo. Puede que falte o que no sea accesible.",
   "ae5369a4ed8ad286": "Cargando el archivo",
-  "d3712f31ab236465": "Este archivo no está disponible.",
   "e94ce5cca0d498b3": "Cargar de todos modos",
+  "f1437ead1647b865": "No se pudo cargar el archivo. Ciérralo y vuelve a intentarlo.",
   "ff043b6f11a3c75e": "Este archivo es demasiado grande para previsualizarlo.",
   "f4e1658ddcf4dca4": "No se pudo previsualizar este archivo.",
   "cdf83c4264ef2b11": "No se pudo analizar este archivo.",
@@ -17125,6 +17232,7 @@
   "4a8e8711b4bc9801": "Cuadro de mensaje: acción contraria a poner en cola o redirigir",
   "e576e5296c0e150a": "Cuadro de mensaje: iniciar en segundo plano",
   "306462f7543ee037": "Cuadro de mensaje: enviar e iniciar un hilo nuevo",
+  "bc2de252931791fe": "Cuadro de mensaje: enviar e ir al hilo siguiente",
   "b5bff551bd7a6858": "Cuadro de mensaje: iniciar o terminar dictado",
   "2f33fd4ba878579a": "Cola: enviar el primer mensaje en cola",
   "f86dc7ceaa1160a9": "Cola: editar el último mensaje en cola",
@@ -17266,6 +17374,8 @@
   "bb45f1f3e73b1a88": "Mixto",
   "1fdf38562bbcf86e": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno de Claude o Codex. Tab lo usa. Cada uno es una solicitud extra en caché de tu plan. Requiere Codex 0.165+. Los hilos de Claude se actualizan al reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
+  "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
+  "889c35cc22f62748": "Pasarela MCP",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
@@ -17462,6 +17572,60 @@
   "e23483a27292247a": "T3 Code se reiniciará y volverá a ejecutar un servidor en este equipo.",
   "ad4c0dc7cb149010": "Reiniciar y desactivar",
   "6cf55bab5d92fa90": "Reiniciar y activar",
+  "46d479d1b152442f": [["server"], " guardado"],
+  "d4a54e392cc7b9aa": [["server"], " añadido"],
+  "f59c4eab59b5c8dd": "Añadir un servidor MCP",
+  "d3262164682ff1f5": ["Editar ", ["server"]],
+  "66436082d2f0231b": ["Añadir ", ["server"], " a T3 Code"],
+  "8c7e8e15a62e2dea": "Cómo lo alcanza T3 Code",
+  "b9c4c7d3dfe7987e": "Registro del cliente",
+  "e97d4e7821636f8b": "Guardado. Escribe para reemplazarlo.",
+  "29dd981bf838aad1": "Solo si el cliente tiene uno",
+  "a09e9567c6f08d66": ["T3 Code no conserva estos ajustes: ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Nombre del encabezado",
+  "1894118c5ac15892": "Nombre de la variable",
+  "3bcdb4aa83c99ebf": "Valor",
+  "427ae6ae4b00ea39": ["Valor del encabezado ", ["name"]],
+  "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
+  "305dbd9eab931373": "Quitar encabezado",
+  "a8f1086a51ee475d": "Quitar variable",
+  "6c0859dc1af3b156": "Todos los agentes lo reciben de T3 Code. La configuración propia del agente no cambia.",
+  "c6441dec648218e1": "Todos los agentes de este entorno lo reciben.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Argumentos, uno por línea",
+  "6447d18e36447191": "Encabezados",
+  "9cdd790f59a62a8e": "Variables de entorno",
+  "c9ecf66bcd100d79": "Añadir encabezado",
+  "68a76cecbc1e0b6d": "Añadir variable",
+  "51084dc8b78ed141": [
+    "Escribe ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    " para leer un valor de las variables del entorno en lugar de guardarlo aquí."
+  ],
+  "8bc4b2121710b2ea": "Registro del cliente",
+  "5f35cdb6701a255d": "Automático",
+  "503855211a14e0ae": "Manual",
+  "f119b08bc6441449": "Usa un cliente que registraste con el servidor, para servidores como los de Google que no permiten que T3 Code registre uno.",
+  "86e96d05466345ab": "T3 Code registra un cliente por sí mismo cuando el servidor inicia sesión con OAuth y lo permite.",
+  "43c1f0f9ff920a00": "ID de cliente",
+  "c684ff9c409fc8c0": "Secreto de cliente",
+  "2645be659a9140fb": "Emisor, si no es el del servidor",
+  "7cdd2d273988c65d": "Endpoint de token, si no está en la dirección del emisor",
+  "27b44316eab62b46": "Añadir servidor",
+  "47ad995f980033f7": "T3 Code ya tiene un servidor con este nombre.",
+  "d5ae1220fef464ca": "Usa letras minúsculas, dígitos, - y _, empezando por una letra.",
+  "b8f689eb90bde889": "Escribe el comando que inicia el servidor.",
+  "5997d8db800cf069": "Escribe la URL del servidor.",
+  "eed34bc76fe74838": "Escribe una URL http:// o https://.",
+  "7c9b0b2119661b39": "Escribe el ID de cliente que registraste.",
+  "c2ac0eee8da337ef": "Ponle un nombre sin espacios.",
+  "25a4a012dd886310": "Este nombre ya se usa arriba.",
+  "00d8e3b4b0df9b81": "Escribe un valor o quítalo.",
+  "5528dc2da8d80128": "Secreto",
   "cf6dd5eb5d624b4b": "Micrófonos, el preferido primero",
   "77ed3a8ee4c895f3": ["Subir ", ["name"]],
   "efea9381e4240de0": ["Bajar ", ["name"]],
@@ -17851,7 +18015,6 @@
   "35ec87449559ba42": "Configuración",
   "7785b9c923092c58": "Entorno de ejecución",
   "245c4473a9c5c88f": "Modelos",
-  "68a76cecbc1e0b6d": "Añadir variable",
   "e141c49816ed7a1f": "Anulado para este proyecto",
   "efdd729d1ffcfa07": [
     "Autenticado como",
@@ -19134,7 +19297,20 @@
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
   "be82bbfef472ab44": "No se encontraron ajustes",
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
   "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " activados"
+  ],
   "f9f538bd9cc68303": "Elige qué muestran las tarjetas de hilos de la barra lateral y dónde.",
   "333f3ccf5decfe2b": "Restablecer las filas de hilos de la barra lateral",
   "5493cf82a84deb83": ["Se quitó ", ["item"], "."],
@@ -20307,21 +20483,66 @@
   "fa7d4ad3c25e571f": "Elige qué muestra la tarjeta de detalles del hilo. En la tarjeta, haz clic derecho para ver esta lista o arrastra un elemento para moverlo.",
   "924e03e2b25540c1": "Restablecer los detalles del hilo al valor predeterminado",
   "6376ba05eace0f70": ["Detalles del hilo: ", ["enabled"], " de ", ["total"], " activados"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " activados"
-  ],
   "101fae6e491fcc9e": "Se añade al prompt de los títulos de hilos nuevos y regenerados.",
   "c8d5543577ecec87": "Restablecer las instrucciones de títulos de hilos al valor predeterminado",
   "4a1a459e284d0d3e": "Limita los títulos a unas pocas palabras. Empieza por el tema principal.",
+  "66029954dc3532cb": "Servidores MCP",
+  "c5f83d20a9dc96d6": "Los servidores MCP se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
+  "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
+  "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
+  "e63d54d19bfab6c5": [["server"], " quitado"],
+  "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
+  "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
+  "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
+  "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
+  "ed16b7112186fcee": "Encontrados en tus agentes",
+  "ac0e43322ffe0fa7": "Mostrar servidores de",
+  "79a8700babd53540": "Ya está en T3 Code.",
+  "4d1ac47e59ac5c68": "Usa SSE, que T3 Code no admite.",
+  "62f675cebd956a18": "Desactivado",
+  "e2ee6e4a9f2bcaaa": "Desactivado en la configuración. T3 Code mantiene su inicio de sesión.",
+  "0462bb0803bc46c8": "Local",
+  "cc1a9b02fe13c9a9": "Se ejecuta en esta máquina. T3 Code mantiene su inicio de sesión.",
+  "4fb23f60717d69d3": "HTTP sin cifrar",
+  "507dc2d8e54de112": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión. T3 Code mantiene su inicio de sesión.",
+  "eb18941d08cbd941": "Inaccesible",
+  "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
+  "6e26e63dc5feafca": "Usa encabezados",
+  "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
+  "599789f783e8fee1": "Sin inicio de sesión",
+  "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
+  "df44fd2648fe2216": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
+  "9707bea3eb79cb1a": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión.",
+  "87f474254f5564fe": "Desactivado en la configuración.",
+  "d7bf7c4fdd617190": "Comprobando tus servidores MCP…",
+  "0b5843cf39b250c2": "No se pudieron comprobar tus servidores MCP",
+  "91024f68f8908901": "No hay servidores MCP",
+  "cdbde8a55afbeccc": "Añade uno aquí o desde los servidores que usan tus agentes, más abajo.",
+  "dd2e77252c30ab9d": "No hay servidores MCP configurados en este entorno.",
+  "d2186474e9a34805": "Servidor",
+  "e0f1789c4964d62c": "Dirección o comando",
+  "27e7ad8e58037a82": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
+  "19eb5d33bba23381": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
+  "412211be51fc42c1": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
+  "96a93da2b0cbb58c": "Abrir Experimentos",
+  "1513719fec2eab1c": "Con sesión iniciada",
+  "09699211838572a5": "Requiere inicio de sesión",
+  "4cfc9c05b5b568d7": "Otros servidores",
+  "ce3e67b64d87bb9c": "Cerrando sesión…",
+  "b8754f7527d78d38": "Los agentes dejan de recibirlo de T3 Code, y T3 Code cierra su sesión en él.",
+  "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
+  "871c4d2ef9412bb1": "Servidores de la configuración propia de tus agentes. Añadir uno lo copia a T3 Code sin cambiar sus archivos.",
+  "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
+  "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",
+  "afa0931235ed3081": "No se encontraron servidores MCP",
+  "4002187b09b9de57": "Ni Claude, Codex, Grok Build, Kiro, Antigravity ni fx nombran ninguno en su configuración.",
+  "3a47c1420ef44a91": "Todos los agentes",
+  "e9f4c03a60bb16e0": "Origen",
+  "1c5d25b5c3efcf91": "Transporte SSE",
+  "21e94917129d1ec8": "Añadido",
+  "3b7f35692d960ae2": "No compatible",
+  "954a6cf2ca4a8afd": "Añadir",
   "885c3f0f158e54e3": "Monoespaciada del sistema",
   "fcb3d30a4941a9ff": "Restablecer la fuente de la interfaz al valor predeterminado",
   "cd06083d34011f56": "Todo lo que está fuera de los bloques de código y la terminal.",
@@ -20700,6 +20921,7 @@
   "057b5e3a90013be0": "Diffs y pull requests",
   "6cc80e231e32f6d3": "Atajos de teclado",
   "c1d65ff684515b18": "Tareas programadas",
+  "6d094f19f872ffda": "Herramientas",
   "d539069ef50b4453": "Control de versiones e issues",
   "e3c934558953f8ae": "Compartir y acceso",
   "cb42df13dee0dc91": "Secretos",
@@ -20766,6 +20988,7 @@
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "ad9c3407cab83d7a": "workflow flujo historial retención eliminar antiguas ejecuciones omitidas webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autocompletar predecir siguiente mensaje claude codex texto fantasma",
+  "68cb5aca87d53d1d": "beta mcp servidor pasarela gateway iniciar sesión oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack simulador emulador ios android grupo préstamo gateway",
   "53893f6abff70b43": "beta worktree rápido checkout clonar apfs copy-on-write caché macos velocidad",
@@ -20852,6 +21075,8 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
+  "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
+  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
   "9218dce2812c9f0d": "permitir desactivar activar abrir controlar herramientas de vista previa sesiones proyecto anulación",
   "81aca3de1b2118ca": "hosts de dispositivos ssh remoto mac mini identidad clave conexión eas expo nube simlock grupo gateway simuladores locales",
   "13af20be1cca2a7e": "Los agentes pueden usar dispositivos",
@@ -22524,211 +22749,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
-  "889c35cc22f62748": "Pasarela MCP",
-  "68cb5aca87d53d1d": "beta mcp servidor pasarela gateway iniciar sesión oauth token claude codex conector proxy",
-  "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
-  "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
-  "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
-  "d7bf7c4fdd617190": "Comprobando tus servidores MCP…",
-  "0b5843cf39b250c2": "No se pudieron comprobar tus servidores MCP",
-  "91024f68f8908901": "No hay servidores MCP",
-  "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "17362e8085667426": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
-  "03e5beb5c9f04c32": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión.",
-  "473f599abfbde3ca": "Sesión iniciada. Activa Labs → Pasarela MCP para que los agentes lo usen.",
-  "541922f7002fad01": "Activa Labs → Pasarela MCP para iniciar sesión aquí.",
-  "6d094f19f872ffda": "Herramientas",
-  "e9527838e38b52d1": "Desactivado en la configuración. T3 Code mantiene su inicio de sesión.",
-  "3c68f10b11e4853c": "Desactivado en la configuración.",
-  "46d479d1b152442f": [["server"], " guardado"],
-  "d4a54e392cc7b9aa": [["server"], " añadido"],
-  "f59c4eab59b5c8dd": "Añadir un servidor MCP",
-  "d3262164682ff1f5": ["Editar ", ["server"]],
-  "66436082d2f0231b": ["Añadir ", ["server"], " a T3 Code"],
-  "8c7e8e15a62e2dea": "Cómo lo alcanza T3 Code",
-  "a09e9567c6f08d66": ["T3 Code no conserva estos ajustes: ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Nombre del encabezado",
-  "1894118c5ac15892": "Nombre de la variable",
-  "e97d4e7821636f8b": "Guardado. Escribe para reemplazarlo.",
-  "3bcdb4aa83c99ebf": "Valor",
-  "427ae6ae4b00ea39": ["Valor del encabezado ", ["name"]],
-  "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
-  "305dbd9eab931373": "Quitar encabezado",
-  "a8f1086a51ee475d": "Quitar variable",
-  "6c0859dc1af3b156": "Todos los agentes lo reciben de T3 Code. La configuración propia del agente no cambia.",
-  "c6441dec648218e1": "Todos los agentes de este entorno lo reciben.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Argumentos, uno por línea",
-  "6447d18e36447191": "Encabezados",
-  "9cdd790f59a62a8e": "Variables de entorno",
-  "c9ecf66bcd100d79": "Añadir encabezado",
-  "51084dc8b78ed141": [
-    "Escribe ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    " para leer un valor de las variables del entorno en lugar de guardarlo aquí."
-  ],
-  "27b44316eab62b46": "Añadir servidor",
-  "47ad995f980033f7": "T3 Code ya tiene un servidor con este nombre.",
-  "d5ae1220fef464ca": "Usa letras minúsculas, dígitos, - y _, empezando por una letra.",
-  "b8f689eb90bde889": "Escribe el comando que inicia el servidor.",
-  "5997d8db800cf069": "Escribe la URL del servidor.",
-  "eed34bc76fe74838": "Escribe una URL http:// o https://.",
-  "c2ac0eee8da337ef": "Ponle un nombre sin espacios.",
-  "25a4a012dd886310": "Este nombre ya se usa arriba.",
-  "00d8e3b4b0df9b81": "Escribe un valor o quítalo.",
-  "5528dc2da8d80128": "Secreto",
-  "66029954dc3532cb": "Servidores MCP",
-  "ed16b7112186fcee": "Encontrados en tus agentes",
-  "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
-  "e63d54d19bfab6c5": [["server"], " quitado"],
-  "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
-  "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
-  "7146ffd6532f52e0": ["Ya está en T3 Code. De ", ["agents"], "."],
-  "2df577e0378886e8": ["Usa SSE, que T3 Code no admite. De ", ["agents"], "."],
-  "79f1be4f3baf28e9": ["De ", ["agents"], "."],
-  "cdbde8a55afbeccc": "Añade uno aquí o desde los servidores que usan tus agentes, más abajo.",
-  "b8754f7527d78d38": "Los agentes dejan de recibirlo de T3 Code, y T3 Code cierra su sesión en él.",
-  "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
-  "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
-  "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",
-  "afa0931235ed3081": "No se encontraron servidores MCP",
-  "4002187b09b9de57": "Ni Claude, Codex, Grok Build, Kiro, Antigravity ni fx nombran ninguno en su configuración.",
-  "11d647aba8edc375": "Añadir a T3 Code",
-  "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
-  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
-  "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
-  "3813b5c58b2276b0": "Sesión iniciada. Todos los agentes lo alcanzan a través de T3 Code.",
-  "b693502ec1a40dde": "Inicia sesión con OAuth. Inicia sesión una vez y todos los agentes podrán usarlo.",
-  "42c76af5160f47ba": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
-  "eda816c2b93ad4bc": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
-  "881e38e7ede78c94": "No necesita iniciar sesión. Todos los agentes lo reciben.",
-  "29dd981bf838aad1": "Solo si el cliente tiene uno",
-  "43c1f0f9ff920a00": "ID de cliente",
-  "c684ff9c409fc8c0": "Secreto de cliente",
-  "2645be659a9140fb": "Emisor, si no es el del servidor",
-  "7cdd2d273988c65d": "Endpoint de token, si no está en la dirección del emisor",
-  "7c9b0b2119661b39": "Escribe el ID de cliente que registraste.",
-  "b9c4c7d3dfe7987e": "Registro del cliente",
-  "8bc4b2121710b2ea": "Registro del cliente",
-  "5f35cdb6701a255d": "Automático",
-  "503855211a14e0ae": "Manual",
-  "f119b08bc6441449": "Usa un cliente que registraste con el servidor, para servidores como los de Google que no permiten que T3 Code registre uno.",
-  "86e96d05466345ab": "T3 Code registra un cliente por sí mismo cuando el servidor inicia sesión con OAuth y lo permite.",
-  "ac0e43322ffe0fa7": "Mostrar servidores de",
-  "a50daba49bf3deeb": "Servidores que tus agentes cargan desde su propia configuración. Añade uno a T3 Code y todos los agentes lo reciben, con un único inicio de sesión que guarda T3 Code. La configuración propia del agente no cambia.",
-  "3a47c1420ef44a91": "Todos los agentes",
-  "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
-  "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
-  "8c543c73a3b7c3f5": "Quitar un servidor MCP",
-  "97c5edf5963a188d": "Listar servidores MCP",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Revisó los servidores MCP ", ["count"], " vez"],
-        "other": ["Revisó los servidores MCP ", ["count"], " veces"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listó los servidores MCP",
-        "declined": "Se rechazó listar los servidores MCP",
-        "failed": "No se pudieron listar los servidores MCP",
-        "inProgress": "Listando servidores MCP",
-        "other": "Listando servidores MCP",
-        "stopped": "Se detuvo el listado de servidores MCP"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Quitó ", ["count"], " servidor MCP"],
-        "other": ["Quitó ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Configurar un servidor MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Configuró un servidor MCP",
-        "declined": "Se rechazó configurar un servidor MCP",
-        "failed": "No se pudo configurar un servidor MCP",
-        "inProgress": "Configurando un servidor MCP",
-        "other": "Configurando un servidor MCP",
-        "stopped": "Se detuvo la configuración de un servidor MCP"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Configuró ", ["count"], " servidor MCP"],
-        "other": ["Configuró ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Quitó un servidor MCP",
-        "declined": "Se rechazó quitar un servidor MCP",
-        "failed": "No se pudo quitar un servidor MCP",
-        "inProgress": "Quitando un servidor MCP",
-        "other": "Quitando un servidor MCP",
-        "stopped": "Se detuvo la eliminación de un servidor MCP"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Intentó configurar ", ["count"], " servidor MCP"],
-        "other": ["Intentó configurar ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Intentó quitar ", ["count"], " servidor MCP"],
-        "other": ["Intentó quitar ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Intentó revisar los servidores MCP ", ["count"], " vez"],
-        "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
-      }
-    ]
-  ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

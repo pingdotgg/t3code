@@ -108,6 +108,13 @@ private constructor(
   // The text view already measures to its content when offered more width than it needs.
   override var hugsContent: Boolean = false
 
+  override var preserveSoftBreaks: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      dirty = true
+    }
+
   override var blockSlotsJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) {
@@ -141,7 +148,7 @@ private constructor(
     val density = AndroidHost.context.resources.displayMetrics.density
     val style = parseStyle(styleJson)
     val links = parseLinkVariants(linksJson)
-    renderCached(markdown, styleJson, linksJson, style, links, density, null)
+    renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
   }
 
   override fun afterUpdate() {
@@ -205,7 +212,7 @@ private constructor(
     textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
     textView.setLinkTextColor(style.linkColor)
     val selfRef = WeakReference(this)
-    val rendered = renderCached(markdown, styleJson, linksJson, style, links, density) {
+    val rendered = renderCached(markdown, styleJson, linksJson, style, links, density, preserveSoftBreaks) {
       mainHandler.post {
         val host = selfRef.get() ?: return@post
         host.onImageBitmapLoaded()
@@ -219,7 +226,7 @@ private constructor(
   private fun onImageBitmapLoaded() {
     // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap.
     val density = textView.resources.displayMetrics.density
-    val key = cacheKey(styleJson, linksJson, density, markdown)
+    val key = cacheKey(styleJson, linksJson, density, preserveSoftBreaks, markdown)
     renderedCache.remove(key)
     applyRenderedMarkdown()
     onLayoutInvalidatedListener?.callAndForget()
@@ -254,8 +261,15 @@ private constructor(
       return HybridT3MarkdownView(textView, ViewState(textView, measure))
     }
 
-    private fun cacheKey(styleJson: String, linksJson: String, density: Float, markdown: String): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:$markdown"
+    // The same text renders differently with its soft breaks kept, so that is part of the key.
+    private fun cacheKey(
+      styleJson: String,
+      linksJson: String,
+      density: Float,
+      softBreaks: Boolean,
+      markdown: String,
+    ): String =
+      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:$markdown"
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
@@ -461,12 +475,13 @@ private constructor(
       style: MarkdownStyle,
       links: DocumentLinks,
       density: Float,
+      softBreaks: Boolean,
       onImageLoaded: (() -> Unit)?,
     ): CharSequence {
       if (markdown.isEmpty()) return ""
-      val key = cacheKey(styleJson, linksJson, density, markdown)
+      val key = cacheKey(styleJson, linksJson, density, softBreaks, markdown)
       renderedCache.get(key)?.let { return it }
-      val built = renderMarkdown(markdown, style, links, density, onImageLoaded)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, onImageLoaded)
       renderedCache.put(key, built)
       return built
     }
@@ -599,6 +614,8 @@ private constructor(
       val style: MarkdownStyle,
       val links: DocumentLinks,
       val density: Float,
+      /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
+      val softBreaks: Boolean,
       val onImageLoaded: (() -> Unit)?,
     ) {
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
@@ -620,10 +637,11 @@ private constructor(
       style: MarkdownStyle,
       links: DocumentLinks,
       density: Float,
+      softBreaks: Boolean,
       onImageLoaded: (() -> Unit)?,
     ): SpannableStringBuilder {
       val sb = SpannableStringBuilder()
-      val context = RenderContext(style, links, density, onImageLoaded)
+      val context = RenderContext(style, links, density, softBreaks, onImageLoaded)
       renderBlocks(sb, raw.replace("\r\n", "\n").split("\n"), context, 0)
       return sb
     }
@@ -930,7 +948,7 @@ private constructor(
           if (curTrim.isEmpty() || startsBlock(curTrim) || UL_RE.matches(cur) || OL_RE.matches(cur)) {
             break
           }
-          if (sb.length > paraStart) sb.append(if (hardBreak) '\n' else ' ')
+          if (sb.length > paraStart) sb.append(if (hardBreak || context.softBreaks) '\n' else ' ')
           val continues = i + 1 < lines.size && lines[i + 1].isNotBlank()
           val backslash = continues && curTrim.endsWith("\\") && !curTrim.endsWith("\\\\")
           hardBreak = backslash || cur.endsWith("  ")

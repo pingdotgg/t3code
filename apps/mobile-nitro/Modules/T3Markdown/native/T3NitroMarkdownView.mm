@@ -548,6 +548,9 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 static void *kT3MarkdownGeometryContext = &kT3MarkdownGeometryContext;
 static CGFloat sLastMeasuredWidth = 0;
 
+/** In front of the cache key of a document rendered with its soft breaks kept. */
+static NSString *const kT3SoftBreaksKeyMarker = @"\x1E";
+
 static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 {
   if (linksJSON.length == 0) {
@@ -1430,6 +1433,20 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   [self setNeedsRender];
 }
 
+- (void)setPreserveSoftBreaks:(BOOL)preserveSoftBreaks
+{
+  if (_preserveSoftBreaks == preserveSoftBreaks) {
+    return;
+  }
+  _preserveSoftBreaks = preserveSoftBreaks;
+  _flags.hardSoftBreaks = preserveSoftBreaks;
+  _recreateSegments = YES;
+  [self setNeedsRender];
+  if (self.onContentSizeInvalidated) {
+    self.onContentSizeInvalidated();
+  }
+}
+
 - (void)setStreaming:(BOOL)streaming
 {
   if (_streaming == streaming) {
@@ -1572,6 +1589,15 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   NSString *docKey = (!_streaming && _pacedMarkdown == nil && _activeBlockSlotIds.count == 0)
                          ? T3DocumentCacheKey(sourceMarkdown, _linksJSON)
                          : nil;
+  // The same text parses differently with soft breaks kept, so it is cached apart, under a marker
+  // no other key starts with: a document that itself starts with it is not cached.
+  if (docKey != nil) {
+    if (_preserveSoftBreaks) {
+      docKey = [kT3SoftBreaksKeyMarker stringByAppendingString:docKey];
+    } else if ([docKey hasPrefix:kT3SoftBreaksKeyMarker]) {
+      docKey = nil;
+    }
+  }
 
   // Fast path 1: same document already rendered in this view.
   if (docKey != nil && !_recreateSegments && !_renderedWasStreaming &&
@@ -2122,7 +2148,7 @@ static void T3RunIdleWarmStep(void)
   }
   NSString *safeLinks = linksJSON ?: @"";
   NSString *docKey = T3DocumentCacheKey(markdown, safeLinks);
-  if ([style hasWarmEntryForKey:docKey]) {
+  if ([docKey hasPrefix:kT3SoftBreaksKeyMarker] || [style hasWarmEntryForKey:docKey]) {
     return;
   }
 
