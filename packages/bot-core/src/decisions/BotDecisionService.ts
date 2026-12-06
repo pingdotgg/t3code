@@ -243,6 +243,7 @@ const isoFromMillis = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe
 const currentIso = Effect.map(Clock.currentTimeMillis, isoFromMillis);
 const decodeStringArray = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeStringArray = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
+const decodeJsonUnknown = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const clampLimit = (limit: number | undefined, fallback: number) =>
   Math.min(Math.max(limit ?? fallback, 1), 200);
@@ -442,14 +443,11 @@ const make = Effect.gen(function* () {
         detail: "title must be a non-empty string.",
       });
     }
-    let proposed: unknown;
-    try {
-      proposed = JSON.parse(input.proposedActionJson);
-    } catch {
-      return yield* new BotDecisionValidationError({
-        detail: "proposedActionJson must be valid JSON.",
-      });
-    }
+    const proposed = yield* decodeJsonUnknown(input.proposedActionJson).pipe(
+      Effect.mapError(
+        () => new BotDecisionValidationError({ detail: "proposedActionJson must be valid JSON." }),
+      ),
+    );
     if (containsSecretKey(proposed)) {
       return yield* new BotDecisionValidationError({
         detail:
