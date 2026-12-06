@@ -1,5 +1,6 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
+import { disconnectedSessionMessage } from "@t3tools/shared/orchestrationV2ThreadError";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -195,6 +196,7 @@ import type {
 import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
+import { Notice } from "../../components/ui/Notice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
@@ -556,6 +558,7 @@ function ThreadDetailBody(
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
   const editingRunId = props.queuedRunEdit?.runId ?? null;
+  const disconnected = isProviderSessionDisconnected(props.selectedThread.runtime);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
     if (editingRunId === null) return;
@@ -1775,6 +1778,11 @@ function ThreadDetailBody(
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled
                   >
+                    {disconnected ? (
+                      <View className="px-4 pb-3">
+                        <Notice message={disconnectedSessionMessage} floating />
+                      </View>
+                    ) : null}
                     {props.queuedRunEdit !== null ? (
                       <Animated.View
                         className="shrink-0"
@@ -2039,8 +2047,7 @@ function ThreadDetailBody(
                         sendBlockedReason={
                           props.draftMode
                             ? props.draftMode.sendBlockedReason
-                            : props.queuedRunEdit === null &&
-                                isProviderSessionDisconnected(props.selectedThread.runtime)
+                            : props.queuedRunEdit === null && disconnected
                               ? gt`Reconnect`
                               : props.missingWorkspace && props.queuedRunEdit === null
                                 ? gt`Workspace folder missing`
