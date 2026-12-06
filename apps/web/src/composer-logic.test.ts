@@ -57,15 +57,17 @@ describe("composerSubmissionIntentForKey", () => {
 
   it("leaves the shortcut context unread for ordinary typing", () => {
     let contextReads = 0;
-    const typed = composerSubmissionIntentForKey({
-      ...input,
-      event: { ...enter, key: "a", code: "KeyA" },
-      getContext: () => {
-        contextReads += 1;
-        return {};
-      },
-    });
-    expect(typed).toBeNull();
+    for (const key of ["a", "c", "t", "l"]) {
+      const typed = composerSubmissionIntentForKey({
+        ...input,
+        event: { ...enter, key, code: `Key${key.toUpperCase()}` },
+        getContext: () => {
+          contextReads += 1;
+          return { usagePageOpen: false };
+        },
+      });
+      expect(typed).toBeNull();
+    }
     expect(contextReads).toBe(0);
   });
 

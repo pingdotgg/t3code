@@ -664,16 +664,18 @@ describe("composer and pull request shortcuts", () => {
     assert.strictEqual(matched, "usage.cost");
     assert.strictEqual(contextReads, 1);
 
-    const readContext = () => {
-      contextReads += 1;
-      return {};
-    };
-    assert.isFalse(
-      isSidebarToggleShortcut(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        getContext: readContext,
-      }),
-    );
+    // Prose letters with bindings for other commands (the Usage page's c/t/l) stay unread too.
+    for (const key of ["a", "c", "t", "l"]) {
+      assert.isFalse(
+        isSidebarToggleShortcut(event({ key }), DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          getContext: () => {
+            contextReads += 1;
+            return { usagePageOpen: false, editableFocus: true };
+          },
+        }),
+      );
+    }
     assert.strictEqual(contextReads, 1);
     // Primary and project-script configs share one context read.
     assert.isNull(

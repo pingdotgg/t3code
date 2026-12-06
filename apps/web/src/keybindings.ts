@@ -61,6 +61,8 @@ interface ShortcutMatchOptions {
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap;
   context?: Partial<ShortcutMatchContext>;
   getContext?: () => Partial<ShortcutMatchContext>;
+  /** Commands the caller acts on. Without a candidate for one, resolution stops before reading context. */
+  handles?: (command: KeybindingCommand) => boolean;
 }
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
@@ -219,7 +221,12 @@ function matchesCommandShortcut(
   command: KeybindingCommand,
   options?: ShortcutMatchOptions,
 ): boolean {
-  return resolveShortcutCommand(event, keybindings, options) === command;
+  return (
+    resolveShortcutCommand(event, keybindings, {
+      ...options,
+      handles: (candidate) => candidate === command,
+    }) === command
+  );
 }
 
 export function resolveShortcutCommand(
@@ -317,6 +324,18 @@ function matchShortcutCommand(
     if (list) candidates.push(list);
   }
   if (candidates.length === 0) return null;
+  const handles = options?.handles;
+  if (
+    handles &&
+    !candidates.some((list) =>
+      list.some((bindingIndex) => {
+        const binding = keybindings[bindingIndex];
+        return binding !== undefined && handles(binding.command);
+      }),
+    )
+  ) {
+    return null;
+  }
 
   // Context reads touch the DOM, so they wait until some binding could match this key.
   const providedContext = readProvidedContext(options);
