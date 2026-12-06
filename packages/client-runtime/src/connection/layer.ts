@@ -81,16 +81,22 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    let generation = yield* registry.relayGeneration;
+    let listingGeneration = yield* registry.relayGeneration;
     // Discovery lists only on request, and nothing else asks before a settings page opens.
     yield* discovery.refresh.pipe(Effect.forkScoped);
     yield* SubscriptionRef.changes(discovery.state).pipe(
-      Stream.runForEach(
+      // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
+      // generation it started in and a sign-out cleanup in between still rejects it.
+      Stream.mapEffect(
         Effect.fnUntraced(function* (current) {
-          if (!current.listed) {
-            generation = yield* registry.relayGeneration;
-            return;
-          }
+          if (!current.listed) listingGeneration = yield* registry.relayGeneration;
+          return { current, generation: listingGeneration };
+        }),
+      ),
+      Stream.buffer({ capacity: "unbounded" }),
+      Stream.runForEach(
+        Effect.fnUntraced(function* ({ current, generation }) {
+          if (!current.listed) return;
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
@@ -157,8 +163,8 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       // Platform environments are applied first, or this machine's own environment, which the
-      // account also lists, would be saved as a T3 Connect one. An empty scan is a local
-      // backend that has not answered yet; a client with no local backend ends the stream.
+      // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
+      // that has not answered yet. The wait is bounded so a dead one does not block the rest.
       const platformApplied = yield* Deferred.make<void>();
       const markPlatformApplied = Deferred.succeed(platformApplied, undefined);
       yield* platformSource.registrations.pipe(
@@ -171,6 +177,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
         Effect.forkScoped,
       );
       yield* Deferred.await(platformApplied).pipe(
+        Effect.timeoutOption("10 seconds"),
         Effect.andThen(adoptDiscoveredEnvironments()),
         Effect.forkScoped,
       );
