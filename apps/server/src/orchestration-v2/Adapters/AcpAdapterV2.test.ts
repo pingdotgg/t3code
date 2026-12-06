@@ -10614,9 +10614,13 @@ describe("AcpAdapterV2", () => {
     "deferred with usage_update",
     "wire settled without usage_update",
     "wire settled with usage_update",
+    "before wire settlement without usage_update",
+    "before wire settlement with usage_update",
   ] as const)("separates failed 404 text when a user steer races settlement (%s)", (mode) =>
     Effect.gen(function* () {
       const isWireSettledMode = mode.startsWith("wire settled");
+      const isBeforeWireSettlementMode = mode.startsWith("before wire settlement");
+      const isDeferredMode = mode.startsWith("deferred");
       const withUsageUpdate = mode.endsWith("with usage_update");
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -10631,7 +10635,7 @@ describe("AcpAdapterV2", () => {
       const wireSettledRelease = yield* Deferred.make<void>();
       const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
       const steerPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
-      let pendingReply = !isWireSettledMode;
+      let pendingReply = isDeferredMode;
       let wakeFailed = false;
       let watchCalls = 0;
       let firstWatchChecks = 0;
@@ -10649,7 +10653,7 @@ describe("AcpAdapterV2", () => {
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
-          deferFinalizeForBackgroundWork: !isWireSettledMode,
+          deferFinalizeForBackgroundWork: isDeferredMode,
           replyEndsWithUsageUpdate: true,
           steersWithPrompt: () => true,
           promptSteerBoundary: () => {
@@ -10699,7 +10703,7 @@ describe("AcpAdapterV2", () => {
                   threadDisposition: "reusable" as const,
                   resumeWith: "continue",
                 };
-                if (!isWireSettledMode && firstWatchChecks === 1) {
+                if (isDeferredMode && firstWatchChecks === 1) {
                   return Deferred.succeed(deferredCheckEntered, undefined).pipe(
                     Effect.andThen(Deferred.await(deferredCheckRelease)),
                     Effect.as(failure),
@@ -10727,7 +10731,7 @@ describe("AcpAdapterV2", () => {
                     yield* Deferred.succeed(promptOptions.dispatched, undefined);
                   }
                   if (promptCalls === 1) {
-                    return isWireSettledMode
+                    return isWireSettledMode || isBeforeWireSettlementMode
                       ? yield* Deferred.await(firstPromptGate)
                       : { stopReason: "end_turn" as const };
                   }
@@ -10789,7 +10793,7 @@ describe("AcpAdapterV2", () => {
           now: yield* DateTime.now,
         }),
       );
-      if (!isWireSettledMode) {
+      if (isDeferredMode) {
         yield* Deferred.await(deferredArmed);
       }
 
@@ -10810,7 +10814,7 @@ describe("AcpAdapterV2", () => {
       if (isWireSettledMode) {
         yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
         yield* Deferred.await(wireSettledEntered);
-      } else {
+      } else if (isDeferredMode) {
         yield* TestClock.adjust(withUsageUpdate ? "3 seconds" : "2 minutes");
         yield* Deferred.await(deferredCheckEntered);
       }
@@ -10834,6 +10838,8 @@ describe("AcpAdapterV2", () => {
       });
       if (isWireSettledMode) {
         yield* Deferred.succeed(wireSettledRelease, undefined);
+      } else if (isBeforeWireSettlementMode) {
+        yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
       } else {
         yield* Deferred.succeed(deferredCheckRelease, undefined);
       }
@@ -11130,7 +11136,10 @@ describe("AcpAdapterV2", () => {
 
   it.effect.each([
     "wake failure",
+    "wake failure during executedModel",
+    "same-shape wake failure with new evidenceId",
     "prior failure stays isolated",
+    "prior failure stays isolated on mid-precheck completion",
     "permission request wake",
   ] as const)("handles a wake arriving during a soft interrupt's baseline read (%s)", (mode) =>
     Effect.gen(function* () {
@@ -11147,10 +11156,15 @@ describe("AcpAdapterV2", () => {
       const continuationOffered = yield* Deferred.make<void>();
       const prompt1Gate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
       const promptSettledWithBg = yield* Deferred.make<void>();
-      const softBaselineEntered = yield* Deferred.make<void>();
-      const softBaselineRelease = yield* Deferred.make<void>();
+      const pauseEntered = yield* Deferred.make<void>();
+      const pauseRelease = yield* Deferred.make<void>();
       let watchCalls = 0;
-      let firstTurnFailed = mode === "prior failure stays isolated";
+      let firstWatchChecks = 0;
+      let executedModelCalls = 0;
+      let firstTurnFailed =
+        mode === "prior failure stays isolated" ||
+        mode === "prior failure stays isolated on mid-precheck completion" ||
+        mode === "same-shape wake failure with new evidenceId";
       let wakeFailed = false;
       const badGateway = {
         class: "provider_error",
@@ -11186,21 +11200,63 @@ describe("AcpAdapterV2", () => {
           wakeOnDetachedRequest: mode === "permission request wake",
           preserveRuntimeOnSettledInterrupt: true,
           toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-soft",
+          ...(mode === "wake failure during executedModel"
+            ? {
+                executedModel: () => {
+                  executedModelCalls += 1;
+                  return executedModelCalls === 1
+                    ? Deferred.succeed(pauseEntered, undefined).pipe(
+                        Effect.andThen(Deferred.await(pauseRelease)),
+                        Effect.as("default"),
+                      )
+                    : Effect.succeed("default");
+                },
+              }
+            : {}),
           watchPromptOutcome: () => {
             const id = ++watchCalls;
             if (id === 2) {
-              return Deferred.succeed(softBaselineEntered, undefined).pipe(
-                Effect.andThen(Deferred.await(softBaselineRelease)),
-                Effect.as(() => Effect.succeed("completed" as const)),
+              const checkAfterBaseline = () =>
+                Effect.succeed(
+                  mode === "wake failure during executedModel" && wakeFailed
+                    ? ({ failure: badGateway, threadDisposition: "reusable" } as const)
+                    : ("completed" as const),
+                );
+              if (
+                mode === "wake failure during executedModel" ||
+                mode === "prior failure stays isolated on mid-precheck completion"
+              ) {
+                return Effect.succeed(checkAfterBaseline);
+              }
+              return Deferred.succeed(pauseEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(pauseRelease)),
+                Effect.as(checkAfterBaseline),
               );
             }
-            return Effect.succeed(() =>
-              Effect.succeed(
+            return Effect.succeed(() => {
+              firstWatchChecks += 1;
+              const outcome =
                 id === 1 && (firstTurnFailed || wakeFailed)
-                  ? ({ failure: badGateway, threadDisposition: "reusable" } as const)
-                  : ("completed" as const),
-              ),
-            );
+                  ? ({
+                      failure: badGateway,
+                      threadDisposition: "reusable" as const,
+                      ...(mode === "same-shape wake failure with new evidenceId"
+                        ? { evidenceId: wakeFailed ? 5 : 3 }
+                        : {}),
+                    } as const)
+                  : ("completed" as const);
+              if (
+                id === 1 &&
+                mode === "prior failure stays isolated on mid-precheck completion" &&
+                firstWatchChecks === 2
+              ) {
+                return Deferred.succeed(pauseEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(pauseRelease)),
+                  Effect.as(outcome),
+                );
+              }
+              return Effect.succeed(outcome);
+            });
           },
           makeRuntime: (runtimeInput) => {
             capturedRuntimeInput = runtimeInput;
@@ -11286,7 +11342,7 @@ describe("AcpAdapterV2", () => {
           providerTurnId: turn1Id,
         })
         .pipe(Effect.forkScoped);
-      yield* Deferred.await(softBaselineEntered);
+      yield* Deferred.await(pauseEntered);
 
       let permissionFiber:
         | Fiber.Fiber<EffectAcpSchema.RequestPermissionResponse, EffectAcpErrors.AcpError>
@@ -11317,7 +11373,11 @@ describe("AcpAdapterV2", () => {
             status: "completed",
           },
         });
-        if (mode === "wake failure") {
+        if (
+          mode === "wake failure" ||
+          mode === "wake failure during executedModel" ||
+          mode === "same-shape wake failure with new evidenceId"
+        ) {
           wakeFailed = true;
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
@@ -11329,7 +11389,7 @@ describe("AcpAdapterV2", () => {
         }
       }
 
-      yield* Deferred.succeed(softBaselineRelease, undefined);
+      yield* Deferred.succeed(pauseRelease, undefined);
       yield* Fiber.join(softInterruptFiber);
       while (true) {
         const event = yield* Queue.take(events);
@@ -11399,7 +11459,10 @@ describe("AcpAdapterV2", () => {
         return;
       }
 
-      if (mode === "prior failure stays isolated") {
+      const isIsolatedPriorFailure =
+        mode === "prior failure stays isolated" ||
+        mode === "prior failure stays isolated on mid-precheck completion";
+      if (isIsolatedPriorFailure) {
         // A clean wake reply arrives after the soft interrupt and must complete without Turn 1's 502.
         yield* sessionUpdateHandler!({
           sessionId: "mock-session-1",
@@ -11423,7 +11486,7 @@ describe("AcpAdapterV2", () => {
           break;
         }
       }
-      if (mode === "prior failure stays isolated") {
+      if (isIsolatedPriorFailure) {
         assert.equal(turn2Terminal?.status, "completed");
         assert.isTrue(
           turn2Events.some(
@@ -11448,7 +11511,11 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["immediate retry baseline", "deferred outcome read"] as const)(
+  it.effect.each([
+    "immediate retry baseline",
+    "deferred outcome read",
+    "wire settlement with outliving tool",
+  ] as const)(
     "fails with transport_error without retrying when the runtime terminates during %s",
     (mode) =>
       Effect.gen(function* () {
@@ -11461,6 +11528,7 @@ describe("AcpAdapterV2", () => {
         const runtimeInputs: Array<AcpAdapterV2RuntimeInput> = [];
         const pauseEntered = yield* Deferred.make<void>();
         const pauseRelease = yield* Deferred.make<void>();
+        const promptCallbackDone = yield* Deferred.make<void>();
         const prompt1Gate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
         const promptSettledWithBg = yield* Deferred.make<void>();
         let watchCalls = 0;
@@ -11489,7 +11557,7 @@ describe("AcpAdapterV2", () => {
                 if (promptOptions?.dispatched !== undefined) {
                   yield* Deferred.succeed(promptOptions.dispatched, undefined);
                 }
-                return mode === "deferred outcome read" && promptCalls === 1
+                return mode !== "immediate retry baseline" && promptCalls === 1
                   ? yield* Deferred.await(prompt1Gate)
                   : { stopReason: "end_turn" as const };
               }),
@@ -11500,14 +11568,20 @@ describe("AcpAdapterV2", () => {
           flavor: {
             driver: ACP_TEST_DRIVER,
             capabilities: AcpProviderCapabilitiesV2,
-            deferFinalizeForBackgroundWork: mode === "deferred outcome read",
+            deferFinalizeForBackgroundWork: mode !== "immediate retry baseline",
             replyEndsWithUsageUpdate: mode === "deferred outcome read",
-            ...(mode === "deferred outcome read"
-              ? { toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-term" }
+            ...(mode !== "immediate retry baseline"
+              ? {
+                  toolOutlivesPrompt: (tool) =>
+                    tool.toolCallId === "cmd-term" || tool.title === "Run schedule",
+                }
               : {}),
             steersWithPrompt: () => true,
             watchPromptOutcome: () => {
               const id = ++watchCalls;
+              if (mode === "wire settlement with outliving tool") {
+                return Effect.succeed(() => Effect.succeed("completed" as const));
+              }
               if (mode === "immediate retry baseline") {
                 if (id === 1) {
                   return Effect.succeed(() =>
@@ -11545,6 +11619,16 @@ describe("AcpAdapterV2", () => {
           testHooks: {
             afterPromptSettledWithBackgroundWork: () =>
               Deferred.succeed(promptSettledWithBg, undefined).pipe(Effect.asVoid),
+            ...(mode === "wire settlement with outliving tool"
+              ? {
+                  afterPromptWireSettled: () =>
+                    Deferred.succeed(pauseEntered, undefined).pipe(
+                      Effect.andThen(Deferred.await(pauseRelease)),
+                    ),
+                  afterPromptCallback: () =>
+                    Deferred.succeed(promptCallbackDone, undefined).pipe(Effect.asVoid),
+                }
+              : {}),
           },
         });
         const threadId = ThreadId.make(`thread-acp-terminate-during-${mode.replaceAll(" ", "-")}`);
@@ -11581,7 +11665,19 @@ describe("AcpAdapterV2", () => {
             now: yield* DateTime.now,
           }),
         );
-        if (mode === "deferred outcome read") {
+        if (mode === "wire settlement with outliving tool") {
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "schedule-term",
+              title: "Run schedule",
+              kind: "other",
+              status: "in_progress",
+            },
+          });
+          yield* Deferred.succeed(prompt1Gate, { stopReason: "end_turn" });
+        } else if (mode === "deferred outcome read") {
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
             update: {
@@ -11617,7 +11713,7 @@ describe("AcpAdapterV2", () => {
         }
         yield* Deferred.await(pauseEntered);
 
-        // Terminate the runtime before the retry or deferred outcome read commits.
+        // Terminate the runtime before the retry, wire callback, or deferred outcome read commits.
         yield* runtimeInputs[0]!.onTermination!(
           new EffectAcpErrors.AcpTransportError({
             detail: `Injected runtime exit during ${mode}`,
@@ -11642,12 +11738,31 @@ describe("AcpAdapterV2", () => {
           }
         }
         yield* Deferred.succeed(pauseRelease, undefined);
+        if (mode === "wire settlement with outliving tool") {
+          yield* Deferred.await(promptCallbackDone);
+        }
         if (terminal === null || terminal.status !== "failed") {
           return assert.fail("expected failed turn.terminal");
         }
         assert.equal(terminal.failure.class, "transport_error");
         assert.isUndefined(terminal.retry);
         assert.equal(promptCalls, 1);
+        if (mode === "wire settlement with outliving tool") {
+          assert.isTrue(
+            seen.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "dynamic_tool" &&
+                event.turnItem.nativeItemRef?.nativeId?.endsWith("schedule-term") === true &&
+                event.turnItem.status === "failed",
+            ),
+            "runtime exit during wire settlement must fail the outliving tool",
+          );
+          assert.isFalse(
+            (yield* Queue.takeAll(events)).some((event) => event.type === "turn.terminal"),
+            "releasing prompt callback after termination must not emit a second terminal event",
+          );
+        }
         assert.isFalse(
           seen.some(
             (event) =>

@@ -79,6 +79,7 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
+  readonly index: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -128,17 +129,18 @@ const lastStepAfter =
       undefined;
     const row = database
       .prepare(
-        `SELECT step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
+        `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            substr(step_payload, 1, ?) AS payload
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+    if (typeof row?.idx !== "number" || typeof row?.type !== "number") return undefined;
     const reachedModel =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
+      index: row.idx,
       type: row.type,
       status: typeof row.status === "number" ? row.status : null,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
@@ -217,6 +219,7 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly evidenceId?: number;
     }
   | undefined {
   const errorText =
@@ -225,10 +228,11 @@ function turnFailure(
       : undefined;
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
+  const evidence = step?.type === ERROR_STEP_TYPE ? { evidenceId: step.index } : {};
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
-    ({ failure, threadDisposition: "reusable" }) as const;
+    ({ failure, threadDisposition: "reusable", ...evidence }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -250,6 +254,7 @@ function turnFailure(
         retryable: true,
       }),
       threadDisposition: "broken",
+      ...evidence,
     };
   }
   const verification = verificationErrorInfo(text);
@@ -284,7 +289,7 @@ function turnFailure(
     resetAt: resetAtFrom(text, now) ?? null,
   });
   return transientNotFound
-    ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
+    ? { failure, threadDisposition: "reusable", resumeWith: "continue", ...evidence }
     : reusable(failure);
 }
 

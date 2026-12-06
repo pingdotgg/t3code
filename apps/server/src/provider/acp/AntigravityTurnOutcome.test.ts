@@ -122,8 +122,14 @@ const QUOTED_NOTICE = Buffer.from(
 );
 const reusable = (failure: OrchestrationV2ProviderFailure) =>
   ({ failure, threadDisposition: "reusable" }) as const;
-const failureOf = <A>(outcome: A | "completed") =>
-  outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
+const failureOf = <A extends { readonly evidenceId?: number }>(
+  outcome: A | "completed" | undefined,
+) => {
+  if (outcome === "completed") return assert.fail("expected no completed outcome");
+  if (outcome === undefined) return undefined;
+  const { evidenceId: _evidenceId, ...rest } = outcome;
+  return rest;
+};
 
 describe("watchAntigravityPromptOutcome", () => {
   it.effect("fails only turns whose own steps end in an upstream error", () =>
@@ -147,7 +153,7 @@ describe("watchAntigravityPromptOutcome", () => {
           database.close();
         }
       };
-      const turn = (
+      const rawTurn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
         result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
         options?: { readonly retired?: boolean },
@@ -155,8 +161,14 @@ describe("watchAntigravityPromptOutcome", () => {
         Effect.gen(function* () {
           const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
           appendSteps(steps);
-          return failureOf(yield* check(result, options));
+          const outcome = yield* check(result, options);
+          return outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
         });
+      const turn = (
+        steps: ReadonlyArray<readonly [number, Uint8Array]>,
+        result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
+        options?: { readonly retired?: boolean },
+      ) => rawTurn(steps, result, options).pipe(Effect.map(failureOf));
       const input = Buffer.from("Run the fixture.");
       const reply = Buffer.from("FIXTURE_OK");
 
@@ -261,17 +273,22 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: false,
         }),
       );
-      assert.deepInclude(
-        (yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
-        ]))?.failure,
-        {
-          class: "provider_error",
-          message: "Bad Gateway: Failed to connect to backend API",
-          retryable: true,
-        },
-      );
+      const firstBadGateway = yield* rawTurn([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+      ]);
+      assert.deepInclude(firstBadGateway?.failure, {
+        class: "provider_error",
+        message: "Bad Gateway: Failed to connect to backend API",
+        retryable: true,
+      });
+      assert.equal(firstBadGateway?.evidenceId, nextIndex - 1);
+      const secondBadGateway = yield* rawTurn([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+      ]);
+      assert.equal(secondBadGateway?.evidenceId, nextIndex - 1);
+      assert.notEqual(secondBadGateway?.evidenceId, firstBadGateway?.evidenceId);
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
         (yield* turn(
@@ -442,8 +459,10 @@ describe("watchAntigravityPromptOutcome", () => {
         ]),
       );
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
+      const refusal = yield* rawTurn([], { stopReason: "refusal" });
+      assert.isUndefined(refusal?.evidenceId);
       assert.deepEqual(
-        yield* turn([], { stopReason: "refusal" }),
+        failureOf(refusal),
         reusable({
           class: "usage_limit",
           message: "You have reached your Antigravity quota for this period.",
