@@ -496,6 +496,8 @@ describe("AcpRegistryAdapterV2", () => {
             return send({id,error:{code:-32602,message:"Expected the original session"}});
           if (method === "session/${write}") {
             refused = true;
+            if (${access === "revoked" && write === "prompt"}) send({method:"session/update", params:{sessionId:params.sessionId,
+              update:{sessionUpdate:"agent_message_chunk", content:{type:"text",text:"Reply after external denial"}}}});
             return send({id, error: {code: -32000, message: "Write refused"}});
           }
           if (refused && method === "session/${method}") {
@@ -510,13 +512,21 @@ describe("AcpRegistryAdapterV2", () => {
         });`;
         let failReopen = method === "resume";
         const requests: string[] = [];
+        let externallyDenied = false;
         const adapter = yield* makeAcpRegistryAdapterV2({
           instanceId,
           environment: {},
+          isSessionAccessDenied: (id) => externallyDenied && id === "original",
           nativeLogging: () => ({
             requestLogger: (event) =>
               Effect.sync(() => {
                 if (event.status === "started") requests.push(event.method);
+                if (
+                  event.status === "started" &&
+                  event.method === "session/prompt" &&
+                  access === "revoked"
+                )
+                  externallyDenied = true;
               }),
           }),
           selfInvocation: yield* resolveSelfInvocation(),
@@ -586,6 +596,7 @@ describe("AcpRegistryAdapterV2", () => {
           Stream.runCollect,
         );
         assert.notInclude(JSON.stringify(events), "Previously imported reply");
+        assert.notInclude(JSON.stringify(events), "Reply after external denial");
         const terminal = events.find((event) => event.type === "turn.terminal");
         assert.equal(
           terminal?.failure?.code,

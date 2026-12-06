@@ -82,6 +82,7 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 export interface AcpRegistryAdapterV2Options {
   readonly guardSessionAccess?: ReturnType<typeof guardSessionAccess>;
+  readonly isSessionAccessDenied?: (id: string) => boolean;
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
@@ -192,6 +193,7 @@ function makeAcpRegistryRuntime(
           ...runtimeInput,
           spawn,
           verifyReadAccessOnPromptDenial: true,
+          isSessionAccessDenied: options.isSessionAccessDenied ?? ((id) => denied.has(id)),
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
@@ -521,7 +523,7 @@ export const AcpRegistryAdapterV2Driver = {
   create: Effect.fn("AcpRegistryAdapterV2Driver.create")(
     function* (
       input: ProviderAdapterDriverCreateInput<AcpRegistrySettings> &
-        Pick<AcpRegistryAdapterV2Options, "guardSessionAccess">,
+        Pick<AcpRegistryAdapterV2Options, "guardSessionAccess" | "isSessionAccessDenied">,
     ) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -531,6 +533,7 @@ export const AcpRegistryAdapterV2Driver = {
         ...(input.guardSessionAccess === undefined
           ? {}
           : { guardSessionAccess: input.guardSessionAccess }),
+        ...(input.isSessionAccessDenied && { isSessionAccessDenied: input.isSessionAccessDenied }),
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),

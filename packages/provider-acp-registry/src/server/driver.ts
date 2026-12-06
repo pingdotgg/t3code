@@ -757,6 +757,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       enabled,
       config,
       guardSessionAccess: confirmedAuthentication.guardSessionAccess,
+      isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
     }).pipe(
       Effect.map((adapter) => ({
         ...adapter,

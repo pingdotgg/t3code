@@ -167,6 +167,7 @@ export interface AcpSessionRuntimeOptions {
   /** Disable only for non-interactive discovery that must surface auth-required immediately. */
   readonly authenticateOnAuthRequired?: boolean;
   readonly verifyReadAccessOnPromptDenial?: boolean;
+  readonly isSessionAccessDenied?: (sessionId: string) => boolean;
   readonly onInitialized?: (
     result: EffectAcpSchema.InitializeResponse,
   ) => Effect.Effect<void, never>;
@@ -1839,7 +1840,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   let verifyingReadAccess: string | null = null;
   const registerSessionUpdate: typeof acp.handleSessionUpdate = (handler) =>
     acp.handleSessionUpdate((notification) =>
-      notification.sessionId === verifyingReadAccess ? Effect.void : handler(notification),
+      notification.sessionId === verifyingReadAccess ||
+      options.isSessionAccessDenied?.(notification.sessionId)
+        ? Effect.void
+        : handler(notification),
     );
   yield* registerSessionUpdate((notification) =>
     notificationSemaphore.withPermit(
