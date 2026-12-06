@@ -51,9 +51,10 @@ export function ThreadCommandSubtitle(props: {
     variant !== "favicon-workspace" && props.driverKind != null && props.providerDisplayName;
 
   const projectLabel = props.projectTitle?.trim() || null;
+  const environmentLabel = props.environmentLabel?.trim() || null;
   const branchLabel = props.branch?.trim() || null;
 
-  if (!projectLabel && !branchLabel && !props.isCurrent && !showHarness) {
+  if (!projectLabel && !environmentLabel && !branchLabel && !props.isCurrent && !showHarness) {
     return null;
   }
 
@@ -64,28 +65,28 @@ export function ThreadCommandSubtitle(props: {
         props.className,
       )}
     >
-      {projectLabel ? (
+      {projectLabel || environmentLabel ? (
         <span className="inline-flex min-w-0 items-center gap-1">
-          {props.project ? (
+          {projectLabel && props.project ? (
             <ProjectFavicon project={props.project} className="size-3 shrink-0" />
           ) : null}
-          <bdi className="min-w-0 truncate" dir={textDirection(projectLabel)}>
-            {projectLabel}
-          </bdi>
-          {props.environmentLabel ? (
-            <>
-              <CommandPaletteMetaDot />
-              <bdi className="shrink-0" dir={textDirection(props.environmentLabel)}>
-                {props.environmentLabel}
-              </bdi>
-            </>
+          {projectLabel ? (
+            <bdi className="min-w-0 truncate" dir={textDirection(projectLabel)}>
+              {projectLabel}
+            </bdi>
+          ) : null}
+          {projectLabel && environmentLabel ? <CommandPaletteMetaDot /> : null}
+          {environmentLabel ? (
+            <bdi className="shrink-0" dir={textDirection(environmentLabel)}>
+              {environmentLabel}
+            </bdi>
           ) : null}
         </span>
       ) : null}
 
       {branchLabel ? (
         <>
-          {projectLabel ? <CommandPaletteMetaDot /> : null}
+          {projectLabel || environmentLabel ? <CommandPaletteMetaDot /> : null}
           <span className="inline-flex min-w-0 items-center gap-1">
             <WorkspaceIcon variant={variant} isWorktree={isWorktree} />
             <MiddleTruncate value={branchLabel} />
@@ -95,7 +96,7 @@ export function ThreadCommandSubtitle(props: {
 
       {showHarness && props.driverKind ? (
         <>
-          {projectLabel || branchLabel ? <CommandPaletteMetaDot /> : null}
+          {projectLabel || environmentLabel || branchLabel ? <CommandPaletteMetaDot /> : null}
           <ProviderInstanceIcon
             driverKind={props.driverKind}
             displayName={props.providerDisplayName ?? props.driverKind}
@@ -108,7 +109,9 @@ export function ThreadCommandSubtitle(props: {
 
       {props.isCurrent ? (
         <>
-          {projectLabel || branchLabel || showHarness ? <CommandPaletteMetaDot /> : null}
+          {projectLabel || environmentLabel || branchLabel || showHarness ? (
+            <CommandPaletteMetaDot />
+          ) : null}
           <span className="shrink-0">
             <T>Current thread</T>
           </span>

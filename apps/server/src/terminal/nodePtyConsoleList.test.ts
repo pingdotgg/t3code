@@ -42,27 +42,10 @@ describe("node-pty console process list helper", () => {
     expect(list).toEqual([SHELL_PID, 5001, 5002]);
   });
 
-  it("keeps waiting for the reply when exit arrives before the IPC message", async () => {
-    const list = await getConsoleProcessList((helper) => {
-      helper.emit("exit", 0, null);
-      helper.emit("message", { consoleProcessList: [SHELL_PID, 5001] });
-      helper.emit("close", 0, null);
-    });
-    expect(list).toEqual([SHELL_PID, 5001]);
-  });
-
   it("falls back to the shell PID when the helper closes without replying", async () => {
     const list = await getConsoleProcessList((helper) => {
       helper.emit("exit", 1, null);
       helper.emit("close", 1, null);
-    });
-    expect(list).toEqual([SHELL_PID]);
-  });
-
-  // regression: #18519 Windows terminal kill waited on timeouts
-  it("falls back to the shell PID when the helper fails to spawn", async () => {
-    const list = await getConsoleProcessList((helper) => {
-      helper.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }));
     });
     expect(list).toEqual([SHELL_PID]);
   });

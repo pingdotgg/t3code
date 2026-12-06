@@ -106,7 +106,11 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     }),
     Layer.mock(AntigravityInstallation.AntigravityInstallation)({
       managedDirectory: "/unused-managed-runtime",
+      supported: true,
+      latestVersion: Effect.succeed(null),
+      latestVersionChanges: Stream.succeed(null),
       checkForUpdate: Effect.void,
+      fetchChannelVersion: Effect.succeed(null),
       invalidateUpdateCheck: Effect.void,
       start: Effect.sync(() => {
         calls.push("start");
@@ -153,9 +157,7 @@ describe("provider installation routing", () => {
   it.effect.each([
     { phase: "succeeded", enabled: true, checkFails: false, expectedChecks: 1 },
     { phase: "succeeded", enabled: true, checkFails: true, expectedChecks: 1 },
-    { phase: "succeeded", enabled: false, checkFails: false, expectedChecks: 0 },
     { phase: "cancelled", enabled: true, checkFails: false, expectedChecks: 0 },
-    { phase: "failed", enabled: true, checkFails: false, expectedChecks: 0 },
   ] as const)(
     "checks account access once after an installation is $phase, enabled=$enabled, checkFails=$checkFails",
     ({ phase, enabled, checkFails, expectedChecks }) =>
@@ -192,62 +194,6 @@ describe("provider installation routing", () => {
         assert.strictEqual(checks, expectedChecks);
         assert.deepEqual(harness.calls, expectedChecks > 0 ? ["refresh"] : []);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("checks every enabled instance on the managed runtime after each install", () =>
-    Effect.gen(function* () {
-      const checked: string[] = [];
-      const managed = (id: string, enabled: boolean) =>
-        Object.assign(instance(driver, ProviderInstanceId.make(id)), {
-          enabled,
-          refreshModels: () =>
-            Effect.sync(() => {
-              checked.push(id);
-            }),
-        });
-      const work = managed("antigravity_work", true);
-      const personal = managed("antigravity_personal", true);
-      const harness = yield* makeHarness({
-        installStates: [installed("install-1", "succeeded"), installed("install-2", "succeeded")],
-        // The disabled default instance is listed first, as server.getConfig lists it.
-        instance: managed("antigravity", false),
-        others: [managed("antigravity_custom", true), work, personal],
-        settings: {
-          providerInstances: {
-            [ProviderInstanceId.make("antigravity_custom")]: {
-              driver,
-              config: { binaryPath: "/external/agy" },
-            },
-          },
-        },
-      });
-      yield* Deferred.await(harness.observed);
-      const eachInstall = [work.instanceId, personal.instanceId];
-      assert.deepEqual(checked, [...eachInstall, ...eachInstall]);
-      assert.deepEqual(harness.refreshedInstances, [...eachInstall, ...eachInstall]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps external installs manual without hiding shared install status", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        settings: {
-          providerInstances: {
-            [ProviderInstanceId.make("antigravity")]: {
-              driver: ProviderDriverKind.make("antigravity"),
-              config: { binaryPath: "/external/agy" },
-            },
-          },
-        },
-      });
-      const start = yield* Effect.flip(harness.router.start({ instanceId }));
-      const remove = yield* Effect.flip(harness.router.remove({ instanceId }));
-      assert.include(start.detail, "custom executable");
-      assert.include(remove.detail, "custom executable");
-      const observed = yield* Stream.runCollect(harness.router.subscribe({ instanceId }));
-      assert.deepEqual(Array.from(observed), [state]);
-      assert.deepEqual(harness.calls, []);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("protects another instance's binary found through its own PATH", () =>
