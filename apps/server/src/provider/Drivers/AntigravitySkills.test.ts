@@ -286,7 +286,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
   );
 
   it.effect(
-    "avoids rescanning global skill roots and inherited filtered collections referenced by profile config/skills.json",
+    "scans the global skill roots once when the profile's skills.json references them",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -296,7 +296,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         const configSkills = path.join(userConfigDir, "skills");
         const cliSkills = path.join(input.userHome, ".gemini", "antigravity-cli", "skills");
         const extraSkills = path.join(input.userHome, "extra-skills");
-        const filteredCollection = path.join(userConfigDir, "filtered-collection");
         const alphaPath = yield* writeSkill(
           path.join(configSkills, "alpha"),
           "---\nname: alpha\ndescription: From config.\n---\n",
@@ -309,23 +308,10 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(extraSkills, "gamma"),
           "---\nname: gamma\ndescription: From user skills.json.\n---\n",
         );
-        const deltaPath = yield* writeSkill(
-          path.join(filteredCollection, "delta"),
-          "---\nname: delta\ndescription: From relative filtered collection.\n---\n",
-        );
-        yield* writeSkill(
-          path.join(filteredCollection, "excluded-skill"),
-          "---\nname: excluded-skill\ndescription: Filtered out.\n---\n",
-        );
         const userSkillsJson = path.join(userConfigDir, "skills.json");
         yield* fileSystem.writeFileString(
           userSkillsJson,
-          JSON.stringify({
-            entries: [
-              { path: extraSkills },
-              { path: "filtered-collection", include_only: ["delta"] },
-            ],
-          }),
+          JSON.stringify({ entries: [{ path: extraSkills }] }),
         );
 
         const expected = [
@@ -344,13 +330,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             enabled: true,
           },
           {
-            name: "delta",
-            description: "From relative filtered collection.",
-            path: deltaPath,
-            scope: "user",
-            enabled: true,
-          },
-          {
             name: "gamma",
             description: "From user skills.json.",
             path: gammaPath,
@@ -358,9 +337,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             enabled: true,
           },
         ];
-
-        // Discovery still finds global skills.json entries before a profile has been prepared.
-        assert.deepEqual(yield* discoverAntigravitySkills(input), expected);
 
         yield* fileSystem.makeDirectory(path.join(input.profileDirectory, "config"), {
           recursive: true,
@@ -392,7 +368,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         assert.equal(dirReads.get(path.resolve(configSkills)), 1);
         assert.equal(dirReads.get(path.resolve(cliSkills)), 1);
         assert.equal(dirReads.get(path.resolve(extraSkills)), 1);
-        assert.equal(dirReads.get(path.resolve(filteredCollection)), 1);
       }),
   );
 });

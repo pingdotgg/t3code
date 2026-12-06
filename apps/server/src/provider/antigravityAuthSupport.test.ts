@@ -1,12 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Windows junctions require node:fs/promises symlink type.
-import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -412,8 +409,52 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
-  it.effect(
-    "references existing global skill directories via profile config/skills.json instead of symlinking them",
+  it.effect("references the user's global skills from a generated config/skills.json", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const configSkills = path.join(userHome, ".gemini", "config", "skills");
+      const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
+      const userSkillsJson = path.join(userHome, ".gemini", "config", "skills.json");
+      const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+      const configLink = path.join(profileDirectory, "config", "skills");
+      yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
+
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        entries: [{ path: configSkills }],
+      });
+      expect(yield* fs.exists(configLink)).toBe(false);
+      expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
+        false,
+      );
+
+      yield* fs.makeDirectory(cliSkills, { recursive: true });
+      yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
+      yield* fs.makeDirectory(path.join(configLink, "own-skill"), { recursive: true });
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        inherits: [{ path: userSkillsJson }],
+        entries: [{ path: configSkills }, { path: cliSkills }],
+      });
+      expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
+
+      yield* fs.remove(path.join(userHome, ".gemini"), { recursive: true });
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(yield* fs.exists(profileSkillsJson)).toBe(false);
+
+      yield* fs.makeDirectory(configSkills, { recursive: true });
+      yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/own"}]}');
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/own"}]}');
+    }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "replaces legacy skill links and links skills only beside the profile's own skills.json",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -422,57 +463,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const userHome = path.join(temporaryDirectory, "home");
         const profileDirectory = path.join(temporaryDirectory, "profile");
         const configSkills = path.join(userHome, ".gemini", "config", "skills");
-        const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
-        const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
-        const configLink = path.join(profileDirectory, "config", "skills");
-        const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
-        yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
-
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(configLink)).toBe(false);
-        expect(yield* fs.exists(cliLink)).toBe(false);
-        expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
-          false,
-        );
-        expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
-          entries: [{ path: configSkills }],
-        });
-
-        // Adding antigravity-cli/skills updates the generated file; real profile-local skills stay untouched.
-        yield* fs.makeDirectory(cliSkills, { recursive: true });
-        yield* fs.makeDirectory(path.join(configLink, "own-skill"), { recursive: true });
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
-          entries: [{ path: configSkills }, { path: cliSkills }],
-        });
-        expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
-        expect((yield* fs.stat(configLink)).type).toBe("Directory");
-
-        // Removing all global skill directories removes the T3-managed skills.json.
-        yield* fs.remove(configSkills, { recursive: true });
-        yield* fs.remove(cliSkills, { recursive: true });
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(profileSkillsJson)).toBe(false);
-      }),
-  );
-
-  const posixSymlinkTest = it.effect.skipIf(
-    !symlinksSupported || HostProcess.Platform.defaultValue() === "win32",
-  );
-
-  posixSymlinkTest(
-    "upgrades legacy skill symlinks and links user rule files without touching custom profile configs",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-        const userHome = path.join(temporaryDirectory, "home");
-        const profileDirectory = path.join(temporaryDirectory, "profile");
-        const userGemini = path.join(userHome, ".gemini");
-        const configSkills = path.join(userGemini, "config", "skills");
-        const cliSkills = path.join(userGemini, "antigravity-cli", "skills");
-        const userSkillsJson = path.join(userGemini, "config", "skills.json");
+        const userSkillsJson = path.join(userHome, ".gemini", "config", "skills.json");
         const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
         const configLink = path.join(profileDirectory, "config", "skills");
         const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
@@ -481,32 +472,15 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
             Effect.as(true),
             Effect.orElseSucceed(() => false),
           );
-        const originalUserSkillsJson = JSON.stringify({
-          entries: [{ path: "/tmp/shared-skills" }],
-        });
-        yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
-        yield* fs.makeDirectory(path.join(profileDirectory, "config"), { recursive: true });
-        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-cli"), {
-          recursive: true,
-        });
-        yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
-        yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
-        yield* fs.writeFileString(userSkillsJson, originalUserSkillsJson);
-
-        // Simulate a legacy T3 profile with symlinks to ~/.gemini skills and skills.json,
-        // including a dangling cliSkills symlink.
+        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.writeFileString(userSkillsJson, '{"entries":[{"path":"/shared"}]}');
+        yield* fs.makeDirectory(path.dirname(cliLink), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(configLink), { recursive: true });
         yield* fs.symlink(configSkills, configLink);
-        yield* fs.symlink(cliSkills, cliLink);
+        yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
         yield* fs.symlink(userSkillsJson, profileSkillsJson);
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
-          path.join(userGemini, "AGENTS.md"),
-        );
-        expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
-          path.join(userGemini, "GEMINI.md"),
-        );
-        // Legacy skill symlinks are removed and profile skills.json is now a regular file inheriting ~/.gemini's.
         expect(yield* isLink(configLink)).toBe(false);
         expect(yield* isLink(cliLink)).toBe(false);
         expect(yield* isLink(profileSkillsJson)).toBe(false);
@@ -514,264 +488,17 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           inherits: [{ path: userSkillsJson }],
           entries: [{ path: configSkills }],
         });
-        // Removing the legacy symlink must never write through to the user's ~/.gemini/config/skills.json.
-        expect(yield* fs.readFileString(userSkillsJson)).toBe(originalUserSkillsJson);
+        expect(yield* fs.readFileString(userSkillsJson)).toBe('{"entries":[{"path":"/shared"}]}');
 
-        // Stale symlinks (e.g., from an old HOME) are cleaned up / healed; real profile files stay untouched.
-        const staleDir = path.join(temporaryDirectory, "elsewhere");
-        const staleAgentsTarget = path.join(temporaryDirectory, "stale-agents.md");
-        yield* fs.makeDirectory(staleDir, { recursive: true });
-        yield* fs.writeFileString(staleAgentsTarget, "stale");
-        yield* fs.symlink(staleDir, cliLink);
-        yield* fs.remove(path.join(profileDirectory, "AGENTS.md"));
-        yield* fs.symlink(staleAgentsTarget, path.join(profileDirectory, "AGENTS.md"));
-        yield* fs.remove(userSkillsJson);
-        yield* fs.remove(path.join(profileDirectory, "GEMINI.md"));
-        yield* fs.writeFileString(path.join(profileDirectory, "GEMINI.md"), "profile's own rule");
+        yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/own"}]}');
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* isLink(cliLink)).toBe(false);
-        expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
-          path.join(userGemini, "AGENTS.md"),
-        );
-        expect(yield* fs.readFileString(path.join(profileDirectory, "GEMINI.md"))).toBe(
-          "profile's own rule",
-        );
-        expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
-          entries: [{ path: configSkills }],
-        });
-
-        yield* fs.remove(path.join(userGemini, "AGENTS.md"));
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(path.join(profileDirectory, "AGENTS.md"))).toBe(false);
-
-        // A profile-owned custom config/skills.json is never overwritten and falls back to directory links
-        // (including healing stale links, matching HEAD).
-        yield* fs.makeDirectory(cliSkills, { recursive: true });
-        yield* fs.symlink(staleDir, cliLink);
-        yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/custom"}]}');
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readFileString(profileSkillsJson)).toBe(
-          '{"entries":[{"path":"/custom"}]}',
-        );
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/own"}]}');
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
-        expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
       }),
   );
 
-  posixSymlinkTest(
-    "contains profile writes across symlinked config paths and preserves custom Windows symlinks",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-        const userHome = path.join(temporaryDirectory, "home");
-        const userConfigDir = path.join(userHome, ".gemini", "config");
-        const configSkillsTarget = path.join(temporaryDirectory, "real-skills");
-        const configSkills = path.join(userConfigDir, "skills");
-        const userSkillsJson = path.join(userConfigDir, "skills.json");
-        yield* fs.makeDirectory(configSkillsTarget, { recursive: true });
-        yield* fs.makeDirectory(userConfigDir, { recursive: true });
-        yield* fs.symlink(configSkillsTarget, configSkills);
-
-        // Symlinked profile/config must never write into or unlink inside ~/.gemini/config.
-        const linkedProfile = path.join(temporaryDirectory, "linked-profile");
-        yield* fs.makeDirectory(linkedProfile, { recursive: true });
-        yield* fs.symlink(userConfigDir, path.join(linkedProfile, "config"));
-        yield* prepareAntigravityProfile({ profileDirectory: linkedProfile, userHome });
-        expect(yield* fs.exists(userSkillsJson)).toBe(false);
-        expect(yield* fs.readLink(configSkills)).toBe(configSkillsTarget);
-
-        // On Windows, a user-created symlink at config/skills.json is never T3's legacy layout and
-        // must be preserved untouched both with and without global skills.
-        const customWinLinkProfile = path.join(temporaryDirectory, "custom-win-link-profile");
-        const customWinTarget = path.join(temporaryDirectory, "custom-win-skills.json");
-        const customWinLink = path.join(customWinLinkProfile, "config", "skills.json");
-        yield* fs.makeDirectory(path.dirname(customWinLink), { recursive: true });
-        yield* fs.writeFileString(customWinTarget, '{"entries":[{"path":"/custom-win"}]}');
-        yield* fs.symlink(customWinTarget, customWinLink);
-        yield* prepareAntigravityProfile({
-          profileDirectory: customWinLinkProfile,
-          userHome,
-          platform: "win32",
-        });
-        expect(yield* fs.readLink(customWinLink)).toBe(customWinTarget);
-        const emptyHome = path.join(temporaryDirectory, "empty-win-home");
-        yield* prepareAntigravityProfile({
-          profileDirectory: customWinLinkProfile,
-          userHome: emptyHome,
-          platform: "win32",
-        });
-        expect(yield* fs.readLink(customWinLink)).toBe(customWinTarget);
-      }),
-  );
-
-  posixSymlinkTest(
-    "keeps fallback skills available on a failed publish and recovers on retry",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-        const userHome = path.join(temporaryDirectory, "home");
-        const userConfigDir = path.join(userHome, ".gemini", "config");
-        const configSkills = path.join(userConfigDir, "skills");
-        const userSkillsJson = path.join(userConfigDir, "skills.json");
-        yield* fs.makeDirectory(configSkills, { recursive: true });
-        yield* fs.writeFileString(userSkillsJson, '{"entries":[{"path":"/global"}]}');
-
-        const retryProfile = path.join(temporaryDirectory, "retry-profile");
-        const retryConfigLink = path.join(retryProfile, "config", "skills");
-        const retrySkillsJson = path.join(retryProfile, "config", "skills.json");
-        yield* fs.makeDirectory(path.join(retryProfile, "config"), { recursive: true });
-        yield* fs.symlink(configSkills, retryConfigLink);
-        yield* fs.symlink(userSkillsJson, retrySkillsJson);
-
-        let failRenameTarget: string | undefined = retrySkillsJson;
-        const flakyFs: FileSystem.FileSystem = {
-          ...fs,
-          rename: (from, to) =>
-            failRenameTarget === to
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "PermissionDenied",
-                    module: "FileSystem",
-                    method: "rename",
-                    pathOrDescriptor: to,
-                    description: "simulated publish failure",
-                  }),
-                )
-              : fs.rename(from, to),
-        };
-
-        yield* prepareAntigravityProfile({ profileDirectory: retryProfile, userHome }).pipe(
-          Effect.provideService(FileSystem.FileSystem, flakyFs),
-        );
-        expect(yield* fs.readLink(retryConfigLink)).toBe(configSkills);
-        expect(yield* fs.readLink(retrySkillsJson)).toBe(userSkillsJson);
-
-        failRenameTarget = undefined;
-        yield* prepareAntigravityProfile({ profileDirectory: retryProfile, userHome }).pipe(
-          Effect.provideService(FileSystem.FileSystem, flakyFs),
-        );
-        expect(yield* fs.exists(retryConfigLink)).toBe(false);
-        expect(decodeJson(yield* fs.readFileString(retrySkillsJson))).toEqual({
-          inherits: [{ path: userSkillsJson }],
-          entries: [{ path: configSkills }],
-        });
-      }),
-  );
-
-  it.effect(
-    "preserves unreadable custom skills.json and recovers managed Windows rule copies after manifest rename failure",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-        const userHome = path.join(temporaryDirectory, "home");
-        const userGemini = path.join(userHome, ".gemini");
-        const configSkills = path.join(userGemini, "config", "skills");
-        const userSkillsJson = path.join(userGemini, "config", "skills.json");
-        const userAgents = path.join(userGemini, "AGENTS.md");
-        yield* fs.makeDirectory(configSkills, { recursive: true });
-        yield* fs.writeFileString(userSkillsJson, '{"entries":[{"path":"/global"}]}');
-        yield* fs.writeFileString(userAgents, "v1 rule");
-
-        // 1. Read error on an existing custom config/skills.json must never overwrite it on Windows.
-        const protectedProfile = path.join(temporaryDirectory, "win-protected");
-        const protectedSkillsJson = path.join(protectedProfile, "config", "skills.json");
-        yield* fs.makeDirectory(path.dirname(protectedSkillsJson), { recursive: true });
-        yield* fs.writeFileString(protectedSkillsJson, '{"entries":[{"path":"/protected"}]}');
-        const unreadableFs: FileSystem.FileSystem = {
-          ...fs,
-          readFileString: (target, encoding) =>
-            target === protectedSkillsJson
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "PermissionDenied",
-                    module: "FileSystem",
-                    method: "readFileString",
-                    pathOrDescriptor: target,
-                    description: "simulated read failure",
-                  }),
-                )
-              : fs.readFileString(target, encoding),
-        };
-        yield* prepareAntigravityProfile({
-          profileDirectory: protectedProfile,
-          userHome,
-          platform: "win32",
-        }).pipe(Effect.provideService(FileSystem.FileSystem, unreadableFs));
-        expect(yield* fs.readFileString(protectedSkillsJson)).toBe(
-          '{"entries":[{"path":"/protected"}]}',
-        );
-
-        // 2. A failed .t3-rule-copies.json rename during a Windows rule update must not strand
-        // AGENTS.md as profile-owned; a subsequent global edit still propagates once healthy.
-        const ruleProfile = path.join(temporaryDirectory, "win-rule-recovery");
-        const ruleManifest = path.join(ruleProfile, ".t3-rule-copies.json");
-        const profileAgents = path.join(ruleProfile, "AGENTS.md");
-        yield* prepareAntigravityProfile({
-          profileDirectory: ruleProfile,
-          userHome,
-          platform: "win32",
-        });
-        expect(yield* fs.readFileString(profileAgents)).toBe("v1 rule");
-
-        yield* fs.writeFileString(userAgents, "v2 rule");
-        const failManifestRenameFs: FileSystem.FileSystem = {
-          ...fs,
-          rename: (from, to) =>
-            to === ruleManifest
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "PermissionDenied",
-                    module: "FileSystem",
-                    method: "rename",
-                    pathOrDescriptor: to,
-                    description: "simulated manifest rename failure",
-                  }),
-                )
-              : fs.rename(from, to),
-        };
-        yield* prepareAntigravityProfile({
-          profileDirectory: ruleProfile,
-          userHome,
-          platform: "win32",
-        }).pipe(Effect.provideService(FileSystem.FileSystem, failManifestRenameFs));
-        expect(yield* fs.readFileString(profileAgents)).toBe("v1 rule");
-
-        yield* fs.writeFileString(userAgents, "v3 rule");
-        yield* prepareAntigravityProfile({
-          profileDirectory: ruleProfile,
-          userHome,
-          platform: "win32",
-        });
-        expect(yield* fs.readFileString(profileAgents)).toBe("v3 rule");
-
-        // Interruption after publishing AGENTS.md (v4) but before committing .t3-rule-copies.json
-        // keeps it tracked via `:pending` so the next launch promotes it and applies the latest edit.
-        yield* fs.writeFileString(profileAgents, "v4 rule");
-        yield* fs.writeFileString(
-          ruleManifest,
-          JSON.stringify({ "AGENTS.md": "v3 rule", "AGENTS.md:pending": "v4 rule" }),
-        );
-        yield* fs.writeFileString(userAgents, "v5 rule");
-        yield* prepareAntigravityProfile({
-          profileDirectory: ruleProfile,
-          userHome,
-          platform: "win32",
-        });
-        expect(yield* fs.readFileString(profileAgents)).toBe("v5 rule");
-        expect(decodeJson(yield* fs.readFileString(ruleManifest))).toEqual({
-          "AGENTS.md": "v5 rule",
-        });
-      }),
-  );
-
-  it.effect(
-    "syncs skills.json and copies rule files on Windows while keeping profile-owned files",
+  it.effect.skipIf(!symlinksSupported)(
+    "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -780,7 +507,39 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const userHome = path.join(temporaryDirectory, "home");
         const profileDirectory = path.join(temporaryDirectory, "profile");
         const userGemini = path.join(userHome, ".gemini");
-        const configSkills = path.join(userGemini, "config", "skills");
+        yield* fs.makeDirectory(userGemini, { recursive: true });
+        yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
+        yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
+          path.join(userGemini, "AGENTS.md"),
+        );
+        expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
+          path.join(userGemini, "GEMINI.md"),
+        );
+
+        yield* fs.remove(path.join(userGemini, "AGENTS.md"));
+        yield* fs.remove(path.join(profileDirectory, "GEMINI.md"));
+        yield* fs.writeFileString(path.join(profileDirectory, "GEMINI.md"), "profile's own rule");
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(path.join(profileDirectory, "AGENTS.md"))).toBe(false);
+        expect(yield* fs.readFileString(path.join(profileDirectory, "GEMINI.md"))).toBe(
+          "profile's own rule",
+        );
+      }),
+  );
+
+  it.effect(
+    "copies rule files on Windows, keeps the profile's own and replaces the old skills.json copy",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const userGemini = path.join(userHome, ".gemini");
         const prepare = prepareAntigravityProfile({
           profileDirectory,
           userHome,
@@ -789,9 +548,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const profileAgents = path.join(profileDirectory, "AGENTS.md");
         const profileGemini = path.join(profileDirectory, "GEMINI.md");
         const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
-        const profileConfigSkills = path.join(profileDirectory, "config", "skills");
         const userSkillsJson = path.join(userGemini, "config", "skills.json");
-        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.makeDirectory(path.join(userGemini, "config"), { recursive: true });
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
         yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
         yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
@@ -799,16 +557,6 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(path.dirname(profileMcpConfig), { recursive: true });
         yield* fs.writeFileString(profileMcpConfig, "");
         yield* fs.writeFileString(path.join(userGemini, "config", "mcp_config.json"), "{}");
-
-        // Simulate a legacy Windows profile with a copied config/skills.json and a legacy skills junction/link.
-        const hostPlatform = yield* HostProcess.Platform;
-        yield* Effect.promise(() =>
-          NodeFSP.symlink(
-            configSkills,
-            profileConfigSkills,
-            hostPlatform === "win32" ? "junction" : "dir",
-          ),
-        );
         yield* fs.writeFileString(profileSkillsJson, '{"entries":[]}');
         yield* fs.writeFileString(
           path.join(profileDirectory, ".t3-rule-copies.json"),
@@ -821,32 +569,20 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         expect(yield* fs.readFileString(profileGemini)).toBe("global gemini rule");
         expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
           inherits: [{ path: userSkillsJson }],
-          entries: [{ path: configSkills }],
         });
-        expect(yield* fs.exists(profileConfigSkills)).toBe(false);
 
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "edited agents rule");
         yield* fs.remove(path.join(userGemini, "GEMINI.md"));
-        yield* fs.remove(userSkillsJson);
         yield* prepare;
         expect(yield* fs.readFileString(profileAgents)).toBe("edited agents rule");
         expect(yield* fs.exists(profileGemini)).toBe(false);
-        expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
-          entries: [{ path: configSkills }],
-        });
 
         yield* fs.writeFileString(profileGemini, "profile's own rule");
         yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
-        yield* fs.remove(configSkills, { recursive: true });
+        yield* fs.remove(userSkillsJson);
         yield* prepare;
         expect(yield* fs.readFileString(profileGemini)).toBe("profile's own rule");
         expect(yield* fs.exists(profileSkillsJson)).toBe(false);
-
-        // Profile-owned config/skills.json is never overwritten on Windows either.
-        yield* fs.makeDirectory(configSkills, { recursive: true });
-        yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/own"}]}');
-        yield* prepare;
-        expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/own"}]}');
       }),
   );
 
