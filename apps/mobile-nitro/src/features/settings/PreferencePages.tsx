@@ -7,7 +7,11 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { SUPPORTED_LOCALES, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
@@ -201,6 +205,7 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
 export function ChatScreen() {
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   return (
     <SettingsPage>
       <GroupedSection title={m(msg("While the agent is running"))}>
@@ -222,6 +227,7 @@ export function ChatScreen() {
           title={m(msg("Streaming haptics"))}
           description={m(msg("Vibrate while replies stream in."))}
           value={preferences.streamingHapticsEnabled}
+          disabled={!preferencesLoaded}
           onChange={(streamingHapticsEnabled) => void savePreferences({ streamingHapticsEnabled })}
         />
       </GroupedSection>
