@@ -58,8 +58,9 @@ active connections stay manageable without extending the credential's lifetime.
   machine that is often offline, such as a laptop. Clients read it from the cached server
   configuration, because the answer matters most while the machine does not answer.
 - Code that waits for every environment, or reports one that fails to connect, must skip an
-  `alwaysOn: false` machine that is not connected. Treat an absent value as always on. Blocked
-  connections (sign-in, version) and environments the user opened stay visible.
+  `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
+  connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
+  version), a device that is offline itself, and environments the user opened stay as they are.
 
 ## Subscriptions, caching, and mutations
 

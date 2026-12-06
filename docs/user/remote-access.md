@@ -42,7 +42,7 @@ On web and desktop with 2+ connected machines, enable **Settings → Environment
 
 ### Machines that are often offline
 
-T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. Mobile then loads your other machines without waiting for it and does not report it as failing to connect, and load balancing picks it only when no other machine can take the thread. Nothing changes while the machine is online, and there is no setting.
+T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. Mobile then loads your other machines without waiting for it and does not report it as failing to connect, and load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
 ## Desktop-managed SSH
 

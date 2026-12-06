@@ -78,9 +78,18 @@ function projectWorkspaceConnectionState(input: {
   readonly environments: ReadonlyArray<WorkspaceEnvironment>;
 }): WorkspaceConnectionState {
   const activeEnvironments = input.environments.filter((environment) => environment.isEnabled);
-  const answering = activeEnvironments.filter((environment) => !environment.isExpectedOffline);
-  // With nothing else to show, a machine that is often offline is still the user's workspace.
-  const reportedEnvironments = answering.length > 0 ? answering : activeEnvironments;
+  // A machine that is often offline is left out only while another machine is connected or
+  // can connect. Next to blocked machines alone it is still the user's workspace.
+  const hasAlternative = activeEnvironments.some(
+    (environment) =>
+      !environment.isExpectedOffline &&
+      (environment.connectionState === "connected" ||
+        environment.connectionState === "connecting" ||
+        environment.connectionState === "reconnecting"),
+  );
+  const reportedEnvironments = hasAlternative
+    ? activeEnvironments.filter((environment) => !environment.isExpectedOffline)
+    : activeEnvironments;
   const failedEnvironment = reportedEnvironments.find(
     (environment) => environment.connectionError !== null,
   );
