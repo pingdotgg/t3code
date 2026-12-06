@@ -14,6 +14,8 @@ final class FileCopyViewController: UITableViewController {
         title = String(localized: "Save a Copy")
         name.text = filename + ".copy.txt"
         name.accessibilityLabel = String(localized: "File name")
+        name.borderStyle = .roundedRect
+        name.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         name.addTarget(self, action: #selector(submit), for: .editingDidEndOnExit)
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Create"), style: .done,
                                                           target: self, action: #selector(submit))
@@ -43,7 +45,6 @@ final class FileCopyViewController: UITableViewController {
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
         }
-        name.borderStyle = .roundedRect
         let stack = UIStackView(arrangedSubviews: [name, problem, path, help])
         stack.axis = .vertical
         stack.spacing = 14
