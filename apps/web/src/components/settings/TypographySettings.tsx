@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
+  ChatLineSpacing,
+  ChatParagraphSpacing,
   DEFAULT_UNIFIED_SETTINGS,
-  type ChatLineSpacing,
-  type ChatParagraphSpacing,
   MAX_CODE_FONT_SIZE,
   MAX_INTERFACE_FONT_SIZE,
   MAX_PROMPT_FONT_SIZE,
@@ -265,11 +265,8 @@ const REPLY_SPACING_LABELS: Record<ChatLineSpacing & ChatParagraphSpacing, strin
   spacious: msg({ context: "reply spacing option" })`Spacious`,
 };
 
-const REPLY_SPACING_VALUES = ["default", "relaxed", "spacious"] as const;
-
-function isReplySpacingValue(value: unknown): value is ChatLineSpacing & ChatParagraphSpacing {
-  return value === "default" || value === "relaxed" || value === "spacious";
-}
+const isChatLineSpacing = Schema.is(ChatLineSpacing);
+const isChatParagraphSpacing = Schema.is(ChatParagraphSpacing);
 
 function ReplySpacingPreview() {
   const settings = useScopedSettings();
@@ -322,14 +319,14 @@ function ReplyLineSpacingRow() {
           <Select
             value={settings.chatLineSpacing}
             onValueChange={(value) => {
-              if (isReplySpacingValue(value)) updateSettings({ chatLineSpacing: value });
+              if (isChatLineSpacing(value)) updateSettings({ chatLineSpacing: value });
             }}
           >
             <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Line spacing`}>
               <SelectValue>{m(REPLY_SPACING_LABELS[settings.chatLineSpacing])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {REPLY_SPACING_VALUES.map((option) => (
+              {ChatLineSpacing.literals.map((option) => (
                 <SelectItem key={option} value={option}>
                   {m(REPLY_SPACING_LABELS[option])}
                 </SelectItem>
@@ -369,14 +366,14 @@ function ReplyParagraphSpacingRow({ preview }: { preview?: ReactNode }) {
           <Select
             value={settings.chatParagraphSpacing}
             onValueChange={(value) => {
-              if (isReplySpacingValue(value)) updateSettings({ chatParagraphSpacing: value });
+              if (isChatParagraphSpacing(value)) updateSettings({ chatParagraphSpacing: value });
             }}
           >
             <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Paragraph spacing`}>
               <SelectValue>{m(REPLY_SPACING_LABELS[settings.chatParagraphSpacing])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {REPLY_SPACING_VALUES.map((option) => (
+              {ChatParagraphSpacing.literals.map((option) => (
                 <SelectItem key={option} value={option}>
                   {m(REPLY_SPACING_LABELS[option])}
                 </SelectItem>

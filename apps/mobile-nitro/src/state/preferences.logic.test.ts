@@ -8,6 +8,7 @@ import {
   resolveAppearance,
   resolveCodeSurfaceMetrics,
   resolveMarkdownFontSizes,
+  resolveMarkdownReplySpacing,
   resolveMobileFontId,
 } from "./preferences.logic.ts";
 
@@ -27,6 +28,8 @@ describe("decodePreferences", () => {
           projectGroupingMode: "separate",
           toolCallVisibility: "zen",
           baseFontSize: 99,
+          chatLineSpacing: "relaxed",
+          chatParagraphSpacing: "huge",
           codeWordBreak: true,
         }),
       ),
@@ -37,6 +40,8 @@ describe("decodePreferences", () => {
       projectGroupingMode: "separate",
       toolCallVisibility: "zen",
       baseFontSize: 22,
+      chatLineSpacing: "relaxed",
+      chatParagraphSpacing: "default",
       codeWordBreak: true,
     });
   });
@@ -51,6 +56,8 @@ describe("decodePreferences", () => {
       fontId: "dm-sans",
       monoFontId: "meslo",
       baseFontSize: 18,
+      chatLineSpacing: "relaxed",
+      chatParagraphSpacing: "spacious",
       codeFontSize: 14,
       codeWordBreak: true,
       terminalFontSize: 12.5,
@@ -131,6 +138,8 @@ describe("appearance helpers", () => {
       }),
     ).toEqual({
       baseFontSize: 16,
+      chatLineSpacing: "default",
+      chatParagraphSpacing: "default",
       codeFontSize: 12,
       terminalFontSize: 10.5,
       codeWordBreak: false,
@@ -141,12 +150,16 @@ describe("appearance helpers", () => {
     expect(
       resolveAppearance({
         baseFontSize: 20,
+        chatLineSpacing: "spacious",
+        chatParagraphSpacing: "relaxed",
         codeFontSize: null,
         terminalFontSize: null,
         codeWordBreak: true,
       }),
     ).toEqual({
       baseFontSize: 20,
+      chatLineSpacing: "spacious",
+      chatParagraphSpacing: "relaxed",
       codeFontSize: 15,
       terminalFontSize: 13,
       codeWordBreak: true,
@@ -168,6 +181,24 @@ describe("appearance helpers", () => {
       fontSize: 15,
       lineNumberFontSize: 14,
       rowHeight: 25,
+    });
+    expect(resolveMarkdownReplySpacing(16)).toEqual({
+      lineHeight: 23,
+      paragraphSpacing: 8,
+      listItemSpacing: 0,
+      headingMarginTop: 8,
+      headingMarginBottom: 8,
+      blockMarginBottom: 12,
+    });
+    expect(
+      resolveMarkdownReplySpacing(16, { lineSpacing: "spacious", paragraphSpacing: "spacious" }),
+    ).toEqual({
+      lineHeight: 32,
+      paragraphSpacing: 28,
+      listItemSpacing: 10,
+      headingMarginTop: 12,
+      headingMarginBottom: 14,
+      blockMarginBottom: 28,
     });
   });
 

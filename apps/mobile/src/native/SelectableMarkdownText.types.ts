@@ -19,6 +19,7 @@ export interface NativeMarkdownTextStyle {
   readonly paragraphSpacing?: number;
   readonly listItemSpacing?: number;
   readonly headingMarginTop?: number;
+  readonly headingMarginBottom?: number;
   readonly blockMarginBottom?: number;
   readonly fontFamily: string;
   readonly headingFontFamily: string;

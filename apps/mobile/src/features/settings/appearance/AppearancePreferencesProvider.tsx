@@ -1,7 +1,12 @@
 import { createContext, startTransition, use, useMemo, type ReactNode } from "react";
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
-import type { ChatLineSpacing, ChatParagraphSpacing } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_CHAT_LINE_SPACING,
+  DEFAULT_CHAT_PARAGRAPH_SPACING,
+  type ChatLineSpacing,
+  type ChatParagraphSpacing,
+} from "@t3tools/contracts/settings";
 import { manufacturer } from "expo-device";
 import {
   resolveAndroidNavigationStyle,
@@ -80,6 +85,7 @@ interface AppearancePreferencesContextValue {
   readonly setBaseFontSize: (value: number) => void;
   readonly setChatLineSpacing: (value: ChatLineSpacing) => void;
   readonly setChatParagraphSpacing: (value: ChatParagraphSpacing) => void;
+  readonly resetChatReplySpacing: () => void;
   readonly fontId: MobileFontId;
   readonly fontFamilies: MobileFontFamilies;
   readonly setFontId: (value: MobileFontId) => void;
@@ -332,6 +338,13 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updatePreferences({ chatParagraphSpacing: value });
   };
 
+  const resetChatReplySpacing = () => {
+    updatePreferences({
+      chatLineSpacing: DEFAULT_CHAT_LINE_SPACING,
+      chatParagraphSpacing: DEFAULT_CHAT_PARAGRAPH_SPACING,
+    });
+  };
+
   const fontId = resolveMobileFontId(storedPreferences?.fontId);
   const setFontId = (value: MobileFontId) => {
     applyThemeRuntime({ ...currentRuntimeState(), fontId: value });
@@ -381,6 +394,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setBaseFontSize,
       setChatLineSpacing,
       setChatParagraphSpacing,
+      resetChatReplySpacing,
       fontId,
       fontFamilies: MOBILE_FONT_FAMILIES[fontId],
       setFontId,
@@ -412,6 +426,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setBaseFontSize,
       setChatLineSpacing,
       setChatParagraphSpacing,
+      resetChatReplySpacing,
       fontId,
       setFontId,
       monoFontId,

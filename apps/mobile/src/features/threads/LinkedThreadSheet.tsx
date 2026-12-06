@@ -152,7 +152,7 @@ function LinkedThreadEntry(props: {
   readonly target: LinkedThreadTarget;
 }) {
   const { entry } = props;
-  const styles = useMarkdownPreviewStyles();
+  const styles = useMarkdownPreviewStyles({ applyReplySpacing: true });
   if (entry.type === "activity-group") {
     return (
       <View className="gap-1.5">

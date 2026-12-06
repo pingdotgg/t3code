@@ -591,7 +591,12 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          text={text}
+          streaming={message.streaming}
+          variant="reply"
+        />
       ) : null}
       {attachments.map((attachment) =>
         isImage(attachment) ? (
@@ -1170,7 +1175,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
             </Pressable>
           ) : null}
         </View>
-        <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          text={stripDisplayedPlanMarkdown(props.markdown)}
+          variant="reply"
+        />
         <View layout={{ flexDirection: "row" }}>
           <Button
             label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
@@ -1442,7 +1451,7 @@ function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} text={props.text} />
+      <MessageMarkdown threadRef={threadRef} text={props.text} variant="reply" />
     </View>
   );
 }

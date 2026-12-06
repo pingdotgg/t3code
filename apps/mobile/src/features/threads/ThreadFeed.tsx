@@ -1692,6 +1692,7 @@ function useMarkdownStyles(): MarkdownStyleSets {
           ? { listItemSpacing: assistantMarkdownTypography.listItemSpacing }
           : {}),
         headingMarginTop: assistantMarkdownTypography.headingMarginTop,
+        headingMarginBottom: assistantMarkdownTypography.headingMarginBottom,
         blockMarginBottom: assistantMarkdownTypography.blockMarginBottom,
         headingFontSizes: assistantMarkdownTypography.headingFontSizes,
         fontFamily: regularFontFamily,

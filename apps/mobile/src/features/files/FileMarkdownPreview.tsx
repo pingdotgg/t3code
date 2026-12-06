@@ -51,9 +51,20 @@ interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
 }
 
-export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
+export function useMarkdownPreviewStyles(options?: {
+  readonly applyReplySpacing?: boolean;
+}): MarkdownPreviewStyles {
   const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
-  const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
+  const applyReplySpacing = options?.applyReplySpacing === true;
+  const nativeMarkdownTypography = resolveNativeMarkdownTypography(
+    appearance.baseFontSize,
+    applyReplySpacing
+      ? {
+          lineSpacing: appearance.chatLineSpacing,
+          paragraphSpacing: appearance.chatParagraphSpacing,
+        }
+      : undefined,
+  );
   const theme = useUniwindTheme();
   const body = theme["--color-md-body"];
   const strong = theme["--color-md-strong"];
@@ -80,6 +91,18 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
       dividerColor: horizontalRule,
       fontSize: nativeMarkdownTypography.fontSize,
       lineHeight: nativeMarkdownTypography.lineHeight,
+      codeLineHeight: nativeMarkdownTypography.codeLineHeight,
+      ...(applyReplySpacing
+        ? {
+            paragraphSpacing: nativeMarkdownTypography.paragraphSpacing,
+            ...(nativeMarkdownTypography.listItemSpacing !== undefined
+              ? { listItemSpacing: nativeMarkdownTypography.listItemSpacing }
+              : {}),
+            headingMarginTop: nativeMarkdownTypography.headingMarginTop,
+            headingMarginBottom: nativeMarkdownTypography.headingMarginBottom,
+            blockMarginBottom: nativeMarkdownTypography.blockMarginBottom,
+          }
+        : {}),
       headingFontSizes: nativeMarkdownTypography.headingFontSizes,
       fontFamily: regularFontFamily,
       headingFontFamily: boldFontFamily,

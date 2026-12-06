@@ -1,9 +1,10 @@
 import {
+  ChatLineSpacing,
+  ChatParagraphSpacing,
   DEFAULT_CHAT_LINE_SPACING,
   DEFAULT_CHAT_PARAGRAPH_SPACING,
-  type ChatLineSpacing,
-  type ChatParagraphSpacing,
 } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { MOBILE_CODE_SURFACE, MOBILE_TYPOGRAPHY } from "./typography";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
@@ -73,6 +74,7 @@ export interface NativeMarkdownTypography {
   readonly paragraphSpacing: number;
   readonly listItemSpacing?: number;
   readonly headingMarginTop: number;
+  readonly headingMarginBottom: number;
   readonly blockMarginBottom: number;
   readonly headingFontSizes: readonly [number, number, number, number, number, number];
 }
@@ -93,14 +95,17 @@ function normalizeCodeFontSize(value: number | null | undefined): number {
   return Math.min(MAX_CODE_FONT_SIZE, Math.max(MIN_CODE_FONT_SIZE, Math.round(value)));
 }
 
+const isChatLineSpacing = Schema.is(ChatLineSpacing);
+const isChatParagraphSpacing = Schema.is(ChatParagraphSpacing);
+
 function normalizeChatLineSpacing(value: ChatLineSpacing | null | undefined): ChatLineSpacing {
-  return value === "relaxed" || value === "spacious" ? value : DEFAULT_CHAT_LINE_SPACING;
+  return isChatLineSpacing(value) ? value : DEFAULT_CHAT_LINE_SPACING;
 }
 
 function normalizeChatParagraphSpacing(
   value: ChatParagraphSpacing | null | undefined,
 ): ChatParagraphSpacing {
-  return value === "relaxed" || value === "spacious" ? value : DEFAULT_CHAT_PARAGRAPH_SPACING;
+  return isChatParagraphSpacing(value) ? value : DEFAULT_CHAT_PARAGRAPH_SPACING;
 }
 
 function normalizeCodeWordBreak(value: boolean | null | undefined): boolean {
@@ -265,7 +270,7 @@ export function resolveNativeMarkdownTypography(
         : fontSizes.bodyLineHeight;
   const resolvedParagraphSpacing =
     paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 2)
+      ? Math.round(fontSizes.m * 1.75)
       : paragraphSpacing === "relaxed"
         ? Math.round(fontSizes.m * 1.15)
         : 8;
@@ -275,15 +280,24 @@ export function resolveNativeMarkdownTypography(
       : paragraphSpacing === "relaxed"
         ? Math.round(fontSizes.m * 0.4)
         : undefined;
+  // Native markdown renderers add adjacent margins instead of collapsing them and insert
+  // marginTop above a leading heading, so keep headingMarginTop modest while keeping
+  // headingMarginBottom tighter than paragraphSpacing.
   const headingMarginTop =
     paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 2.25)
+      ? Math.round(fontSizes.m * 0.75)
       : paragraphSpacing === "relaxed"
-        ? Math.round(fontSizes.m * 1.35)
+        ? Math.round(fontSizes.m * 0.65)
+        : 8;
+  const headingMarginBottom =
+    paragraphSpacing === "spacious"
+      ? Math.round(fontSizes.m * 0.85)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(fontSizes.m * 0.65)
         : 8;
   const blockMarginBottom =
     paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 2)
+      ? Math.round(fontSizes.m * 1.75)
       : paragraphSpacing === "relaxed"
         ? Math.round(fontSizes.m * 1.15)
         : 12;
@@ -295,6 +309,7 @@ export function resolveNativeMarkdownTypography(
     paragraphSpacing: resolvedParagraphSpacing,
     ...(listItemSpacing !== undefined ? { listItemSpacing } : {}),
     headingMarginTop,
+    headingMarginBottom,
     blockMarginBottom,
     headingFontSizes: [
       fontSizes.h1,

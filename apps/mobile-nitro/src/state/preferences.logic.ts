@@ -13,7 +13,13 @@ import {
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  ChatLineSpacing,
+  ChatParagraphSpacing,
+  DEFAULT_CHAT_LINE_SPACING,
+  DEFAULT_CHAT_PARAGRAPH_SPACING,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -65,8 +71,25 @@ export function deriveTerminalFontSize(baseFontSize: number): number {
   return normalizeTerminalFontSize(Math.round(DEFAULT_TERMINAL_FONT_SIZE * scale * 2) / 2);
 }
 
+const isChatLineSpacing = Schema.is(ChatLineSpacing);
+const isChatParagraphSpacing = Schema.is(ChatParagraphSpacing);
+
+export function normalizeChatLineSpacing(
+  value: ChatLineSpacing | null | undefined,
+): ChatLineSpacing {
+  return isChatLineSpacing(value) ? value : DEFAULT_CHAT_LINE_SPACING;
+}
+
+export function normalizeChatParagraphSpacing(
+  value: ChatParagraphSpacing | null | undefined,
+): ChatParagraphSpacing {
+  return isChatParagraphSpacing(value) ? value : DEFAULT_CHAT_PARAGRAPH_SPACING;
+}
+
 export interface ResolvedAppearance {
   readonly baseFontSize: number;
+  readonly chatLineSpacing: ChatLineSpacing;
+  readonly chatParagraphSpacing: ChatParagraphSpacing;
   readonly codeFontSize: number;
   readonly terminalFontSize: number;
   readonly codeWordBreak: boolean;
@@ -76,6 +99,8 @@ export interface ResolvedAppearance {
 
 export function resolveAppearance(preferences: {
   readonly baseFontSize: number;
+  readonly chatLineSpacing?: ChatLineSpacing | null | undefined;
+  readonly chatParagraphSpacing?: ChatParagraphSpacing | null | undefined;
   readonly codeFontSize: number | null;
   readonly terminalFontSize: number | null;
   readonly codeWordBreak: boolean;
@@ -83,6 +108,8 @@ export function resolveAppearance(preferences: {
   const baseFontSize = normalizeBaseFontSize(preferences.baseFontSize);
   return {
     baseFontSize,
+    chatLineSpacing: normalizeChatLineSpacing(preferences.chatLineSpacing),
+    chatParagraphSpacing: normalizeChatParagraphSpacing(preferences.chatParagraphSpacing),
     codeFontSize:
       preferences.codeFontSize === null
         ? deriveCodeFontSize(baseFontSize)
@@ -130,6 +157,72 @@ export function resolveMarkdownFontSizes(
     inlineCode: Math.max(9, Math.round(body * 0.9)),
     codeBlock,
     codeBlockLineHeight: codeBlock + 6,
+  };
+}
+
+export interface ResolvedMarkdownReplySpacing {
+  readonly lineHeight: number;
+  readonly paragraphSpacing: number;
+  readonly listItemSpacing: number;
+  readonly headingMarginTop: number;
+  readonly headingMarginBottom: number;
+  readonly blockMarginBottom: number;
+}
+
+export function resolveMarkdownReplySpacing(
+  baseFontSize: number,
+  spacing?: {
+    readonly lineSpacing?: ChatLineSpacing | null | undefined;
+    readonly paragraphSpacing?: ChatParagraphSpacing | null | undefined;
+  },
+): ResolvedMarkdownReplySpacing {
+  const sizes = resolveMarkdownFontSizes(baseFontSize);
+  const lineSpacing = normalizeChatLineSpacing(spacing?.lineSpacing);
+  const paragraphSpacing = normalizeChatParagraphSpacing(spacing?.paragraphSpacing);
+  const lineHeight =
+    lineSpacing === "spacious"
+      ? Math.round(sizes.body * 2)
+      : lineSpacing === "relaxed"
+        ? Math.round(sizes.body * 1.75)
+        : sizes.bodyLineHeight;
+  const resolvedParagraphSpacing =
+    paragraphSpacing === "spacious"
+      ? Math.round(sizes.body * 1.75)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(sizes.body * 1.15)
+        : 8;
+  const listItemSpacing =
+    paragraphSpacing === "spacious"
+      ? Math.round(sizes.body * 0.65)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(sizes.body * 0.4)
+        : 0;
+  const headingMarginTop =
+    paragraphSpacing === "spacious"
+      ? Math.round(sizes.body * 0.75)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(sizes.body * 0.65)
+        : 8;
+  const headingMarginBottom =
+    paragraphSpacing === "spacious"
+      ? Math.round(sizes.body * 0.85)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(sizes.body * 0.65)
+        : 8;
+  const blockMarginBottom =
+    paragraphSpacing === "spacious"
+      ? Math.round(sizes.body * 1.75)
+      : paragraphSpacing === "relaxed"
+        ? Math.round(sizes.body * 1.15)
+        : 12;
+
+  return {
+    lineHeight,
+    paragraphSpacing: resolvedParagraphSpacing,
+    listItemSpacing,
+    headingMarginTop,
+    headingMarginBottom,
+    blockMarginBottom,
   };
 }
 
@@ -247,6 +340,8 @@ const Preferences = Schema.Struct({
   fontId: Schema.NullOr(MobileFontId),
   monoFontId: MobileMonoFontId,
   baseFontSize: Schema.Number,
+  chatLineSpacing: ChatLineSpacing,
+  chatParagraphSpacing: ChatParagraphSpacing,
   /** `null` derives from `baseFontSize`. */
   codeFontSize: Schema.NullOr(Schema.Number),
   codeWordBreak: Schema.Boolean,
@@ -299,6 +394,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
+  chatLineSpacing: DEFAULT_CHAT_LINE_SPACING,
+  chatParagraphSpacing: DEFAULT_CHAT_PARAGRAPH_SPACING,
   codeFontSize: null,
   codeWordBreak: false,
   terminalFontSize: null,
@@ -381,6 +478,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),
     baseFontSize: normalizeBaseFontSize(
       typeof record.baseFontSize === "number" ? record.baseFontSize : undefined,
+    ),
+    chatLineSpacing: fieldOr(
+      ChatLineSpacing,
+      record.chatLineSpacing,
+      DEFAULT_PREFERENCES.chatLineSpacing,
+    ),
+    chatParagraphSpacing: fieldOr(
+      ChatParagraphSpacing,
+      record.chatParagraphSpacing,
+      DEFAULT_PREFERENCES.chatParagraphSpacing,
     ),
     codeFontSize,
     codeWordBreak: fieldOr(Schema.Boolean, record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),

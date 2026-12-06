@@ -2482,6 +2482,17 @@ code {
 
 /* Reply line and paragraph spacing settings. Preview elements carry the same attributes
    so the Typography preview reflects changes without touching the document root. */
+.chat-reply-spacing-preview[data-chat-line-spacing="default"] {
+  --chat-reply-line-height: initial;
+}
+
+.chat-reply-spacing-preview[data-chat-paragraph-spacing="default"] {
+  --chat-reply-paragraph-spacing: initial;
+  --chat-reply-list-item-spacing: initial;
+  --chat-reply-heading-margin-top: initial;
+  --chat-reply-heading-margin-bottom: initial;
+}
+
 :is(:root, .chat-reply-spacing-preview)[data-chat-line-spacing="relaxed"] {
   --chat-reply-line-height: 1.85;
 }

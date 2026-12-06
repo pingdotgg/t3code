@@ -13,7 +13,11 @@ import {
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
-import { DEFAULT_BASE_FONT_SIZE, resolveMarkdownFontSizes } from "../../state/preferences.logic.ts";
+import {
+  DEFAULT_BASE_FONT_SIZE,
+  resolveMarkdownFontSizes,
+  resolveMarkdownReplySpacing,
+} from "../../state/preferences.logic.ts";
 import type { AppearanceTypography } from "../../ui/fonts.ts";
 import type { Theme } from "../../ui/theme.ts";
 
@@ -88,8 +92,11 @@ function hostLinkVariants(linkColor: string) {
   });
 }
 
-/** `userBubble` is apps/mobile's user message style: every text role in the bubble's foreground. */
-export type MarkdownStyleVariant = "userBubble";
+/**
+ * `reply` applies the thread reply line and paragraph spacing settings.
+ * `userBubble` is apps/mobile's user message style: every text role in the bubble's foreground.
+ */
+export type MarkdownStyleVariant = "reply" | "userBubble";
 
 // Keyed by theme, resolver, and typography key so mounting a row costs no serialization.
 const styleJsons = new WeakMap<Theme, WeakMap<MessageResolver, Map<string, string>>>();
@@ -131,10 +138,18 @@ function buildStyleJson(
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
 ): string {
+  const baseFontSize = typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE;
   const sizes = resolveMarkdownFontSizes(
-    typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
+    baseFontSize,
     typography?.appearance.isCodeFontSizeCustom ? typography.appearance.codeFontSize : null,
   );
+  const replySpacing =
+    variant === "reply"
+      ? resolveMarkdownReplySpacing(baseFontSize, {
+          lineSpacing: typography?.appearance.chatLineSpacing,
+          paragraphSpacing: typography?.appearance.chatParagraphSpacing,
+        })
+      : resolveMarkdownReplySpacing(baseFontSize);
   const uiFamily = typography?.nativeUiFonts.regular ?? SYSTEM;
   const uiBoldFamily = typography?.nativeUiFonts.bold ?? "";
   const monoFamily = typography?.nativeMonoFont ?? MONOSPACE;
@@ -157,12 +172,12 @@ function buildStyleJson(
     FontWeight: "",
     Color: bodyColor,
     MarginTop: 0,
-    MarginBottom: 8,
-    LineHeight: bubble ? 22 : sizes.bodyLineHeight,
+    MarginBottom: bubble ? 8 : replySpacing.paragraphSpacing,
+    LineHeight: bubble ? 22 : replySpacing.lineHeight,
   };
   const block = {
     MarginTop: 4,
-    MarginBottom: 12,
+    MarginBottom: bubble ? 12 : replySpacing.blockMarginBottom,
     BorderRadius: 8,
     BorderWidth: HAIRLINE,
     BorderColor: dividerColor,
@@ -176,7 +191,8 @@ function buildStyleJson(
       FontWeight: "bold",
       FontSize: fontSize,
       LineHeight: fontSize * 1.35,
-      MarginTop: 8,
+      MarginTop: bubble ? 8 : replySpacing.headingMarginTop,
+      MarginBottom: bubble ? 8 : replySpacing.headingMarginBottom,
     };
   };
   const groups: Record<string, Record<string, string | number | boolean>> = {
@@ -230,7 +246,7 @@ function buildStyleJson(
       MarkerFontWeight: "500",
       GapWidth: 12,
       MarginLeft: 24,
-      ItemSpacing: 0,
+      ItemSpacing: bubble ? 0 : replySpacing.listItemSpacing,
     },
     thematicBreak: { Color: dividerColor, Height: 1, MarginTop: 8, MarginBottom: 8 },
     table: {
@@ -264,12 +280,12 @@ function buildStyleJson(
       ResizeMode: "contain",
       BorderRadius: 8,
       MarginTop: 0,
-      MarginBottom: 12,
+      MarginBottom: bubble ? 12 : replySpacing.blockMarginBottom,
     },
     inlineImage: { Size: 20 },
     video: {
       MarginTop: 4,
-      MarginBottom: 12,
+      MarginBottom: bubble ? 12 : replySpacing.blockMarginBottom,
       BorderRadius: 10,
       AspectRatio: 16 / 9,
       BackgroundColor: codeBackground,
@@ -280,7 +296,7 @@ function buildStyleJson(
       BackgroundColor: codeBackground,
       Padding: 12,
       MarginTop: 4,
-      MarginBottom: 12,
+      MarginBottom: bubble ? 12 : replySpacing.blockMarginBottom,
       TextAlign: "center",
     },
     inlineMath: { Color: bodyColor },

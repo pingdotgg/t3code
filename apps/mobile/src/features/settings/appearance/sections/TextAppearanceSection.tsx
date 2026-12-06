@@ -1,8 +1,14 @@
-import type { ChatLineSpacing, ChatParagraphSpacing } from "@t3tools/contracts/settings";
+import {
+  ChatLineSpacing,
+  ChatParagraphSpacing,
+  DEFAULT_CHAT_LINE_SPACING,
+  DEFAULT_CHAT_PARAGRAPH_SPACING,
+} from "@t3tools/contracts/settings";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ComponentProps } from "react";
 import { Platform } from "react-native";
 
+import { ListActionRow } from "../../../../components/ui/ListActionRow";
 import { Menu } from "../../../../components/ui/Menu";
 import type { MobileFontId, MobileMonoFontId } from "../../../../lib/fontFamilies";
 import {
@@ -52,11 +58,17 @@ const MONO_FONT_CHOICES: ReadonlyArray<ChoiceOption<MobileMonoFontId>> = [
   },
 ];
 
-const REPLY_SPACING_CHOICES: ReadonlyArray<ChoiceOption<ChatLineSpacing & ChatParagraphSpacing>> = [
-  { id: "default", label: msg({ context: "reply spacing option" })`Default` },
-  { id: "relaxed", label: msg({ context: "reply spacing option" })`Relaxed` },
-  { id: "spacious", label: msg({ context: "reply spacing option" })`Spacious` },
-];
+const REPLY_SPACING_LABELS: Record<ChatLineSpacing & ChatParagraphSpacing, string | Msg> = {
+  default: msg({ context: "reply spacing option" })`Default`,
+  relaxed: msg({ context: "reply spacing option" })`Relaxed`,
+  spacious: msg({ context: "reply spacing option" })`Spacious`,
+};
+
+const LINE_SPACING_CHOICES: ReadonlyArray<ChoiceOption<ChatLineSpacing>> =
+  ChatLineSpacing.literals.map((id) => ({ id, label: REPLY_SPACING_LABELS[id] }));
+
+const PARAGRAPH_SPACING_CHOICES: ReadonlyArray<ChoiceOption<ChatParagraphSpacing>> =
+  ChatParagraphSpacing.literals.map((id) => ({ id, label: REPLY_SPACING_LABELS[id] }));
 
 function ChoiceMenuRow<Id extends string>(props: {
   readonly disabled: boolean;
@@ -101,6 +113,7 @@ export function TextAppearanceSection() {
     setBaseFontSize,
     setChatLineSpacing,
     setChatParagraphSpacing,
+    resetChatReplySpacing,
     fontId,
     setFontId,
     monoFontId,
@@ -108,6 +121,10 @@ export function TextAppearanceSection() {
     mathRenderingEnabled,
     setMathRenderingEnabled,
   } = useAppearancePreferences();
+
+  const hasCustomReplySpacing =
+    appearance.chatLineSpacing !== DEFAULT_CHAT_LINE_SPACING ||
+    appearance.chatParagraphSpacing !== DEFAULT_CHAT_PARAGRAPH_SPACING;
 
   return (
     <SettingsSection title={gt({ context: "settings section for text size" })`Text`}>
@@ -132,7 +149,7 @@ export function TextAppearanceSection() {
         disabled={!isReady}
         icon="arrow.up.and.down.text.horizontal"
         label={gt`Line spacing`}
-        choices={REPLY_SPACING_CHOICES}
+        choices={LINE_SPACING_CHOICES}
         selected={appearance.chatLineSpacing}
         onSelect={setChatLineSpacing}
       />
@@ -140,19 +157,18 @@ export function TextAppearanceSection() {
         disabled={!isReady}
         icon="paragraphsign"
         label={gt`Paragraph spacing`}
-        choices={REPLY_SPACING_CHOICES}
+        choices={PARAGRAPH_SPACING_CHOICES}
         selected={appearance.chatParagraphSpacing}
         onSelect={setChatParagraphSpacing}
       />
-      <SettingsRow
-        disabled={!isReady}
-        icon="arrow.uturn.backward"
-        label={gt`Reset reply spacing`}
-        onPress={() => {
-          setChatLineSpacing("default");
-          setChatParagraphSpacing("default");
-        }}
-      />
+      {hasCustomReplySpacing ? (
+        <ListActionRow
+          disabled={!isReady}
+          icon="arrow.uturn.backward"
+          label={gt`Reset reply spacing`}
+          onPress={resetChatReplySpacing}
+        />
+      ) : null}
       <ChoiceMenuRow
         disabled={!isReady}
         icon="textformat"

@@ -78,6 +78,7 @@ function enrichedStyle(
       fontSize,
       lineHeight: fontSize * 1.35,
       marginTop: style.headingMarginTop ?? 8,
+      marginBottom: style.headingMarginBottom ?? 8,
     };
   };
   return {

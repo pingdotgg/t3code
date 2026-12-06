@@ -161,5 +161,20 @@ describe("TypographySection", () => {
     expect(Number.parseFloat(getComputedStyle(secondParagraph).marginTop)).toBe(
       defaultParagraphMargin,
     );
+
+    // A default-scoped preview must not inherit spacious reply spacing from :root.
+    document.documentElement.dataset.chatLineSpacing = "spacious";
+    document.documentElement.dataset.chatParagraphSpacing = "spacious";
+    try {
+      expect(Number.parseFloat(getComputedStyle(secondParagraph).lineHeight)).toBe(
+        defaultLineHeight,
+      );
+      expect(Number.parseFloat(getComputedStyle(secondParagraph).marginTop)).toBe(
+        defaultParagraphMargin,
+      );
+    } finally {
+      delete document.documentElement.dataset.chatLineSpacing;
+      delete document.documentElement.dataset.chatParagraphSpacing;
+    }
   });
 });
