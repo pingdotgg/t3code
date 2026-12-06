@@ -106,7 +106,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
       disposed = true;
     });
     get.subscribe(listAtom, (result) => {
-      if (!AsyncResult.isSuccess(result)) return;
+      if (result.waiting || !AsyncResult.isSuccess(result)) return;
       sawLiveList = true;
       const next = applyList(result.value);
       if (next) publish(next);
