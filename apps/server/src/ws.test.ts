@@ -2015,6 +2015,7 @@ it.effect.each([
       const snapshot = yield* Queue.take(responses);
       assert.equal(snapshot.type, "snapshot");
       if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.isTrue(snapshot.config.usageBoundedDay);
       assert.deepEqual(snapshot.config.availableEditors, []);
       assert.deepEqual(
         snapshot.config.remoteOpenTargets,
