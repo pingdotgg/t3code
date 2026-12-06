@@ -5,13 +5,20 @@ import type { DatabaseMigrationProgress } from "@l3tools/contracts";
 export const DATABASE_MIGRATIONS_STARTED_MESSAGE = "Running database migrations";
 export const DATABASE_MIGRATION_PROGRESS_MESSAGE = "Upgrading database";
 export const DATABASE_MIGRATIONS_FINISHED_MESSAGE = "Migrations ran successfully";
+export const DATABASE_MIGRATIONS_FAILED_MESSAGE = "Database migrations failed";
+
+const lastEnd = (output: string) =>
+  Math.max(
+    output.lastIndexOf(DATABASE_MIGRATIONS_FINISHED_MESSAGE),
+    output.lastIndexOf(DATABASE_MIGRATIONS_FAILED_MESSAGE),
+  );
 
 export function isRunningDatabaseMigrations(output: string): boolean {
   return (
     Math.max(
       output.lastIndexOf(DATABASE_MIGRATIONS_STARTED_MESSAGE),
       output.lastIndexOf(DATABASE_MIGRATION_PROGRESS_MESSAGE),
-    ) > output.lastIndexOf(DATABASE_MIGRATIONS_FINISHED_MESSAGE)
+    ) > lastEnd(output)
   );
 }
 
@@ -20,7 +27,7 @@ export function databaseMigrationProgress(
   previous: DatabaseMigrationProgress | null = null,
 ): DatabaseMigrationProgress | null {
   if (!isRunningDatabaseMigrations(output)) {
-    return output.includes(DATABASE_MIGRATIONS_FINISHED_MESSAGE) ? null : previous;
+    return lastEnd(output) === -1 ? previous : null;
   }
   const start = output.lastIndexOf(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const step = output.lastIndexOf(DATABASE_MIGRATION_PROGRESS_MESSAGE);

@@ -46,6 +46,9 @@ import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { resolveProviderInstanceTerminalEnvironment } from "./terminal/Manager.ts";
 
+const encodeModelSelection = Schema.encodeSync(ModelSelection);
+const decodeModelSelection = Schema.decodeUnknownOption(ModelSelection);
+
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
 const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
@@ -1195,6 +1198,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* serverSettings.updateSettings({ observability: { otlpTracesUrl: "" } });
       const cleared = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
       assert.deepEqual(cleared.observability, { upstreamSampler: "always" });
+
+      // A default-valued selection is written whole, so its upstream field keeps it decodable.
+      const selection = encodeModelSelection(DEFAULT_SERVER_SETTINGS.textGenerationModelSelection);
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({ textGenerationModelSelection: { ...selection, upstreamFlag: true } }),
+      );
+      yield* serverSettings.updateSettings({ enablePreviewTunnel: true });
+      const withSelection = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.deepEqual(withSelection.textGenerationModelSelection, {
+        ...selection,
+        upstreamFlag: true,
+      });
+      assert.isTrue(
+        Option.isSome(decodeModelSelection(withSelection.textGenerationModelSelection)),
+      );
     }).pipe(
       Effect.provide(
         ServerSettingsModule.layer.pipe(

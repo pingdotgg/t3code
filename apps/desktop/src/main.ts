@@ -23,7 +23,7 @@ import * as Electron from "electron";
 
 import * as NetService from "@l3tools/shared/Net";
 import * as HostProcess from "@l3tools/shared/HostProcess";
-import { settleDataHome } from "@l3tools/shared/dataHome";
+import { type DataHome, settleDataHome } from "@l3tools/shared/dataHome";
 import { LEGACY_HOME_ENV } from "@l3tools/shared/legacyT3";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
@@ -269,12 +269,22 @@ const dataHomeInput = {
   homeDirectory: NodeOS.homedir(),
   development: Boolean(process.env.VITE_DEV_SERVER_URL?.trim()),
 };
-const dataHome = settleDataHome(dataHomeInput);
+const showStartupError = (error: unknown) => {
+  Electron.dialog.showErrorBox("L3 Code", error instanceof Error ? error.message : String(error));
+  Electron.app.quit();
+};
+let dataHome: DataHome | undefined;
+try {
+  dataHome = settleDataHome(dataHomeInput);
+} catch (error) {
+  // Another process is still applying a data-home choice.
+  showStartupError(error);
+}
 
 // The upstream app's data needs a choice before any layer reads the data home. Dialogs need a
 // ready app, and ready needs our userData and instance lock first; DesktopLaunch takes both
 // again with the same values.
-const chooseDataHomeThenRun = async () => {
+const chooseDataHomeThenRun = async (dataHome: DataHome) => {
   Electron.app.setPath(
     "userData",
     NodePath.join(Electron.app.getPath("appData"), userDataDirectoryName(false)),
@@ -292,11 +302,8 @@ const chooseDataHomeThenRun = async () => {
   runDesktop();
 };
 
-if (dataHome.needsChoice) {
-  chooseDataHomeThenRun().catch((error: unknown) => {
-    Electron.dialog.showErrorBox("L3 Code", error instanceof Error ? error.message : String(error));
-    Electron.app.quit();
-  });
-} else {
+if (dataHome?.needsChoice) {
+  chooseDataHomeThenRun(dataHome).catch(showStartupError);
+} else if (dataHome !== undefined) {
   runDesktop();
 }

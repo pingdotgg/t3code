@@ -322,6 +322,7 @@ describe("copy", () => {
         INSERT INTO auth_sessions VALUES ('paired-device');
       `);
     }
+    write(NodePath.join(state, "server-owner.sqlite"), "");
     const before = NodeFS.readFileSync(sourcePath);
     await copyLegacyHome(input);
 
@@ -512,7 +513,20 @@ describe("copy", () => {
       NodePath.join(legacyState, "server-runtime.json"),
       JSON.stringify({ version: 1, pid: process.pid, ownerId: "x", startedAt: "" }),
     );
+    // Without the lock file nothing would keep a server from starting during the copy.
+    await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
+    assert.deepEqual(l3Entries(l3Home), []);
+    write(NodePath.join(legacyState, "server-owner.sqlite"), "");
     await copyLegacyHome(input);
+  });
+
+  it("refuses a database with a hot rollback journal", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    write(NodePath.join(legacyHome, "userdata", "state.sqlite-journal"), "interrupted");
+    await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
+    assert.deepEqual(l3Entries(l3Home), []);
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
   });
 
   it("refuses when an upstream server creates database files during the copy", async () => {
@@ -627,14 +641,28 @@ describe("concurrent choices", () => {
     assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
   });
 
-  it("does not record a choice at startup while another process holds the lock", () => {
+  it("fails startup while another process keeps holding the lock", async () => {
     const { input, l3Home, homeDirectory } = makeHome();
     const release = holdChoiceLock(l3Home);
     try {
-      assert.deepInclude(settleDataHome(input), { home: l3Home, needsChoice: false });
+      await expectDataHomeError(() => settleDataHome(input), "choice-in-progress");
     } finally {
       release();
     }
     assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+  });
+
+  it("keeps a choice another process recorded while the first-launch prompt was open", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    useLegacyInPlace(input);
+    const firstLaunch = { firstLaunch: true };
+    useOwnHome(input, firstLaunch);
+    await copyLegacyHome(input, firstLaunch);
+    assert.equal(readPointer(homeDirectory).mode, IN_PLACE_MODE);
+    assert.isFalse(NodeFS.existsSync(NodePath.join(l3Home, "userdata")));
+    // An explicit `l3 data` switch still changes it.
+    useOwnHome(input);
+    assert.equal(readPointer(homeDirectory).mode, "l3");
   });
 });

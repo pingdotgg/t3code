@@ -19,6 +19,7 @@ export type ShowMessageBox = (
 
 const product = LEGACY_PRODUCT_NAME;
 const isDataHomeError = Schema.is(DataHomeError);
+const firstLaunch = { firstLaunch: true } as const;
 
 /**
  * The first-launch choice for the upstream app's data. Runs after Electron is ready and before
@@ -32,9 +33,9 @@ export async function chooseDesktopDataHome(input: {
 }): Promise<boolean> {
   const { legacyHome, l3Home } = input.dataHome;
   const actions = [
-    () => useLegacyInPlace(input.dataHomeInput),
-    () => copyLegacyHome(input.dataHomeInput),
-    () => useOwnHome(input.dataHomeInput),
+    () => useLegacyInPlace(input.dataHomeInput, firstLaunch),
+    () => copyLegacyHome(input.dataHomeInput, firstLaunch),
+    () => useOwnHome(input.dataHomeInput, firstLaunch),
   ] as const;
   for (;;) {
     const { response } = await input.showMessageBox({

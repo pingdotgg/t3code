@@ -14,6 +14,7 @@ import type { DatabaseMigrationProgress as Progress } from "@l3tools/contracts";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
+  DATABASE_MIGRATIONS_FAILED_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@l3tools/shared/databaseMigrationLog";
@@ -80,10 +81,14 @@ describe("runMigrations", () => {
       const before = yield* history;
 
       assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 54 }), []);
-      const exit = yield* Effect.exit(runMigrations());
+      const lines: Array<string> = [];
+      const exit = yield* Effect.exit(runMigrations().pipe(captureLogs(lines)));
 
       assert.isTrue(Exit.isFailure(exit));
       assert.include(String(exit), "55_OrchestrationV2 (recorded: FutureMainMigration)");
+      // The desktop stops waiting for the upgrade once it fails.
+      assert.include(lines, DATABASE_MIGRATIONS_STARTED_MESSAGE);
+      assert.include(lines, DATABASE_MIGRATIONS_FAILED_MESSAGE);
       assert.deepStrictEqual(yield* history, before);
       assert.strictEqual(yield* v2TableCount, 0);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -348,6 +353,22 @@ describe("runMigrations", () => {
       // Without the table there is no evidence either.
       yield* sql`DROP TABLE mobile_push_devices`;
       assert.deepStrictEqual(yield* runMigrations(), []);
+
+      // Nor with a generated column the fork's table never had.
+      yield* sql`
+        CREATE TABLE mobile_push_devices (
+          device_id TEXT PRIMARY KEY,
+          push_token TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          registered_at TEXT NOT NULL,
+          token_length INTEGER GENERATED ALWAYS AS (length(push_token)) VIRTUAL
+        )
+      `;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.lengthOf(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'mobile_push_devices'`,
+        1,
+      );
       assert.deepStrictEqual(yield* history, [...migrationManifest, [130, "MobilePushDevices"]]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

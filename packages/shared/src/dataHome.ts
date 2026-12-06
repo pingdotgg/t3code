@@ -221,24 +221,45 @@ export const writeDataSource = (homeDirectory: string, mode: DataMode, legacyHom
   }
 };
 
-/** Startup: records L3's own home when there is nothing to choose. */
+/** How long startup waits for another process's data-home choice before failing. */
+const STARTUP_LOCK_WAIT_MS = 1_000;
+
+/**
+ * Startup: records L3's own home when there is nothing to choose. Throws `choice-in-progress`
+ * when another process still holds the choice lock after a short wait.
+ */
 export const settleDataHome = (input: DataHomeInput): DataHome => {
   const dataHome = resolveDataHome(input);
   if (dataHome.source !== "detected" || dataHome.needsChoice) return dataHome;
   try {
-    return withChoiceLock(input.homeDirectory, () => {
-      // Another process may have recorded a choice since the first look.
-      const current = resolveDataHome(input);
-      if (current.source === "detected" && !current.needsChoice) {
-        writeDataSource(input.homeDirectory, "l3", current.legacyHome);
-      }
-      return current;
-    });
-  } catch {
-    // Best effort: without a pointer the next start detects the same answer.
+    return withChoiceLock(
+      input.homeDirectory,
+      () => {
+        // Another process may have recorded a choice since the first look.
+        const current = resolveDataHome(input);
+        if (current.source === "detected" && !current.needsChoice) {
+          writeDataSource(input.homeDirectory, "l3", current.legacyHome);
+        }
+        return current;
+      },
+      STARTUP_LOCK_WAIT_MS,
+    );
+  } catch (error) {
+    // The holder may be changing the answer, so the pre-lock decision cannot be trusted.
+    if (isDataHomeError(error) && isSqliteBusy(error.cause)) throw error;
+    // Best effort otherwise: without a pointer the next start detects the same answer.
     return dataHome;
   }
 };
+
+export interface ChoiceOptions {
+  /** A first-launch answer: keep a choice another process recorded since the prompt opened. */
+  readonly firstLaunch?: boolean;
+}
+
+/** Called under the choice lock. */
+const alreadyChosen = (input: DataHomeInput, options: ChoiceOptions | undefined) =>
+  options?.firstLaunch === true && !resolveDataHome(input).needsChoice;
 
 const isSqliteBusy = (cause: unknown) =>
   cause instanceof Error &&
@@ -297,12 +318,12 @@ export const isLegacyServerRunning = (legacyHome: string) => {
  * Runs one data-home choice at a time across processes: an exclusive SQLite transaction on a
  * lock file in `~/.l3`, which the OS releases if the holder dies, so a crash leaves no stale lock.
  */
-function withChoiceLock<A>(homeDirectory: string, run: () => A): A {
+function withChoiceLock<A>(homeDirectory: string, run: () => A, waitMs = 0): A {
   const l3Home = defaultL3Home(homeDirectory);
   NodeFS.mkdirSync(l3Home, { recursive: true });
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
-    db = new NodeSqlite.DatabaseSync(NodePath.join(l3Home, CHOICE_LOCK), { timeout: 0 });
+    db = new NodeSqlite.DatabaseSync(NodePath.join(l3Home, CHOICE_LOCK), { timeout: waitMs });
     db.exec("BEGIN EXCLUSIVE");
   } catch (cause) {
     db?.close();
@@ -339,32 +360,45 @@ const legacyRunningError = (legacyHome: string) =>
 /**
  * Keeps an upstream server from starting until the returned release runs: a read transaction on
  * its ownership lock blocks the exclusive one a server takes at startup, and reading never
- * writes the lock file. Without a lock file an older server could still start; the copy's
- * change check catches that.
+ * writes the lock file. Without a lock file nothing would stop a server, so the copy refuses.
  */
 const holdLegacyHome = (legacyHome: string) => {
+  if (isPreLockServerRunning(legacyHome)) throw legacyRunningError(legacyHome);
   const lockPath = NodePath.join(legacyHome, STATE_DIR, OWNERSHIP_LOCK);
+  if (!NodeFS.existsSync(lockPath)) {
+    throw new DataHomeError({
+      code: "copy-failed",
+      detail: `${LEGACY_PRODUCT_NAME} in ${legacyHome} has no ${OWNERSHIP_LOCK}, so L3 Code cannot keep it from changing the data during a copy. Update ${LEGACY_PRODUCT_NAME}, start it once and quit it, then retry. Or use its data in place or start fresh. Nothing was copied.`,
+    });
+  }
   let db: NodeSqlite.DatabaseSync | undefined;
-  if (NodeFS.existsSync(lockPath)) {
-    try {
-      db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true, timeout: 0 });
-      db.exec("BEGIN");
-      db.prepare("SELECT 1 FROM sqlite_schema").get();
-    } catch (cause) {
-      db?.close();
-      if (isSqliteBusy(cause)) throw legacyRunningError(legacyHome);
+  try {
+    db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true, timeout: 0 });
+    db.exec("BEGIN");
+    db.prepare("SELECT 1 FROM sqlite_schema").get();
+  } catch (cause) {
+    db?.close();
+    if (isSqliteBusy(cause)) throw legacyRunningError(legacyHome);
+    throw new DataHomeError({
+      code: "copy-failed",
+      detail: `Could not check whether ${LEGACY_PRODUCT_NAME} is running: ${cause instanceof Error ? cause.message : String(cause)}. Nothing was copied.`,
+      cause,
+    });
+  }
+  const lock = db;
+  return () => lock.close();
+};
+
+/** A hot rollback journal means an interrupted write that only opening the database recovers. */
+const refuseHotJournal = async (stateDir: string) => {
+  for (const name of [DATABASE, LEGACY_DATABASE]) {
+    if (await exists(NodePath.join(stateDir, `${name}-journal`))) {
       throw new DataHomeError({
         code: "copy-failed",
-        detail: `Could not check whether ${LEGACY_PRODUCT_NAME} is running: ${cause instanceof Error ? cause.message : String(cause)}. Nothing was copied.`,
-        cause,
+        detail: `${NodePath.join(stateDir, name)} has an unfinished write. Start ${LEGACY_PRODUCT_NAME} once and quit it, then retry. Nothing was copied.`,
       });
     }
   }
-  if (isPreLockServerRunning(legacyHome)) {
-    db?.close();
-    throw legacyRunningError(legacyHome);
-  }
-  return () => db?.close();
 };
 
 const requireLegacyHome = (legacyHome: string) => {
@@ -378,16 +412,18 @@ const requireLegacyHome = (legacyHome: string) => {
 };
 
 /** Points L3 at the upstream home. The server's ownership lock keeps the two apps apart after this. */
-export const useLegacyInPlace = (input: DataHomeInput) =>
+export const useLegacyInPlace = (input: DataHomeInput, options?: ChoiceOptions) =>
   withChoiceLock(input.homeDirectory, () => {
+    if (alreadyChosen(input, options)) return;
     const legacyHome = resolveLegacyHome(input);
     requireLegacyHome(legacyHome);
     writeDataSource(input.homeDirectory, IN_PLACE_MODE, legacyHome);
   });
 
 /** Points L3 at its own home, keeping whatever it already holds except an unfinished copy. */
-export const useOwnHome = (input: DataHomeInput) =>
+export const useOwnHome = (input: DataHomeInput, options?: ChoiceOptions) =>
   withChoiceLock(input.homeDirectory, () => {
+    if (alreadyChosen(input, options)) return;
     // Under the lock an incomplete marker can only be a crashed copy's, never a live one's.
     discardIncompleteImport(defaultL3Home(input.homeDirectory));
     writeDataSource(input.homeDirectory, "l3", resolveLegacyHome(input));
@@ -521,8 +557,13 @@ const settleCopiedDatabase = (databasePath: string) => {
  * only while its server cannot start. Publishes under an incomplete-import marker, so a failed
  * or interrupted copy is never adopted. Skips runtime state and repository-registered worktrees.
  */
-export const copyLegacyHome = async (input: DataHomeInput): Promise<void> =>
-  withChoiceLock(input.homeDirectory, () => copyLegacyHomeLocked(input));
+export const copyLegacyHome = async (
+  input: DataHomeInput,
+  options?: ChoiceOptions,
+): Promise<void> =>
+  withChoiceLock(input.homeDirectory, () =>
+    alreadyChosen(input, options) ? undefined : copyLegacyHomeLocked(input),
+  );
 
 const copyLegacyHomeLocked = async (input: DataHomeInput) => {
   const legacyHome = resolveLegacyHome(input);
@@ -554,6 +595,7 @@ const copyLegacyHomeLocked = async (input: DataHomeInput) => {
     await removeAbandonedImports(l3Home);
     staging = await NodeFSP.mkdtemp(NodePath.join(l3Home, `${IMPORT_PREFIX}${process.pid}-`));
     const source = NodePath.join(legacyHome, STATE_DIR);
+    await refuseHotJournal(source);
     const root = await NodeFSP.realpath(source);
     const copied: Array<CopiedFile> = [];
     const entriesBefore = await sqliteEntries(source);

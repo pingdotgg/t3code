@@ -1,4 +1,5 @@
 import {
+  type ChoiceOptions,
   type DataHome,
   type DataHomeInput,
   DataHomeError,
@@ -42,11 +43,12 @@ const toDataHomeError = (cause: unknown) =>
         cause,
       });
 
-const applyChoice = (choice: DataChoice, input: DataHomeInput) =>
+const applyChoice = (choice: DataChoice, input: DataHomeInput, options?: ChoiceOptions) =>
   choice === "copy"
-    ? Effect.tryPromise({ try: () => copyLegacyHome(input), catch: toDataHomeError })
+    ? Effect.tryPromise({ try: () => copyLegacyHome(input, options), catch: toDataHomeError })
     : Effect.try({
-        try: () => (choice === "in-place" ? useLegacyInPlace(input) : useOwnHome(input)),
+        try: () =>
+          choice === "in-place" ? useLegacyInPlace(input, options) : useOwnHome(input, options),
         catch: toDataHomeError,
       });
 
@@ -109,7 +111,10 @@ export const settleServerDataHome = Effect.fn("cli.data.settleServerDataHome")(f
     return;
   }
   const input = yield* dataHomeInput();
-  const dataHome = yield* Effect.sync(() => settleDataHome(input));
+  const dataHome = yield* Effect.try({
+    try: () => settleDataHome(input),
+    catch: (cause) => toUserError(toDataHomeError(cause)),
+  });
   if (!dataHome.needsChoice) return;
   if (!(options?.interactive ?? interactiveTerminal())) {
     return yield* new CliError.UserError({
@@ -122,7 +127,7 @@ export const settleServerDataHome = Effect.fn("cli.data.settleServerDataHome")(f
     if (choice === undefined) {
       return yield* new CliError.UserError({ cause: "No data home chosen. Nothing changed." });
     }
-    const applied = yield* applyChoice(choice, input).pipe(
+    const applied = yield* applyChoice(choice, input, { firstLaunch: true }).pipe(
       Effect.as(true),
       Effect.catchIf(
         (error) => error.code === "legacy-running",

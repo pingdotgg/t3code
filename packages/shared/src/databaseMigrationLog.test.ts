@@ -5,6 +5,8 @@ import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE as STEP,
   DATABASE_MIGRATIONS_STARTED_MESSAGE as START,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE as FINISH,
+  DATABASE_MIGRATIONS_FAILED_MESSAGE as FAIL,
+  isRunningDatabaseMigrations,
 } from "./databaseMigrationLog.ts";
 
 describe("databaseMigrationProgress", () => {
@@ -39,5 +41,11 @@ describe("databaseMigrationProgress", () => {
       total: 7,
     });
     expect(databaseMigrationProgress(START, previous)).toBeNull();
+  });
+
+  it("ends the upgrade on a failure as on a finish", () => {
+    const output = `${START}\n${STEP} (2 of 7)\nERROR ${FAIL}\n`;
+    expect(isRunningDatabaseMigrations(output)).toBe(false);
+    expect(databaseMigrationProgress(output, { current: 2, total: 7 })).toBeNull();
   });
 });
