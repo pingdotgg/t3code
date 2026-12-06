@@ -24518,5 +24518,17 @@
   "4e35f20768655e8d": "Sesja środowiska wygasła.",
   "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
   "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
-  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp."
+  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
+  "34bb5bc6948a02bf": [
+    "Nie udało się wczytać aktywności ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
+    ]
+  ]
 }

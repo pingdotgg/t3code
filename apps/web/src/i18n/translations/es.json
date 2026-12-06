@@ -22889,5 +22889,17 @@
   "4e35f20768655e8d": "La sesión del entorno ha caducado.",
   "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
   "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
-  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso."
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
+  "34bb5bc6948a02bf": [
+    "No se pudo cargar la actividad de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ]
 }
