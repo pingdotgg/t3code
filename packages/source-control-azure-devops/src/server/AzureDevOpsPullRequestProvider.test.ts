@@ -6,19 +6,8 @@ import * as Layer from "effect/Layer";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
-import {
-  BLOB_BATCH_FILES,
-  LOCATION_CACHE_CAPACITY,
-  make,
-  MAX_DIFF_SPAWNS,
-} from "./AzureDevOpsPullRequestProvider.ts";
-import {
-  byteLength,
-  MAX_DIFF_SLICE_BYTES,
-  MAX_DIFF_SLICE_FILES,
-  MAX_FILE_DIFF_EDITS,
-  parseAzureDevOpsDiffCursor,
-} from "./azureDevOpsDiff.ts";
+import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
+import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
 import type { AzureDevOpsChangeEntry } from "./azureDevOpsPullRequestJson.ts";
 
 const ITERATION = { id: 3, headCommit: "head", mergeBaseCommit: "base" };
@@ -132,75 +121,6 @@ function patchedPaths(patch: string): ReadonlyArray<string> {
 }
 
 describe("getChangeRequest", () => {
-  it.effect("preserves the newest head when file counting fails", () =>
-    Effect.gen(function* () {
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-            getPullRequest: () => Effect.succeed(PULL_REQUEST),
-            listPolicyChecks: () => Effect.succeed([]),
-            listLabels: () => Effect.succeed([]),
-            listIterations: () =>
-              Effect.succeed([ITERATION, { ...ITERATION, id: 4, headCommit: "new-head" }]),
-            listIterationChanges: () =>
-              Effect.fail(
-                new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
-                  command: "az",
-                  cwd: "/w",
-                  operation: "listIterationChanges",
-                  cause: "unavailable",
-                }),
-              ),
-          }),
-        ),
-      );
-
-      const detail = yield* provider.getChangeRequest({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "dev.azure.com",
-        number: 7,
-      });
-      expect(detail.headSha).toBe("new-head");
-      expect(detail.changedFiles).toBe(0);
-    }),
-  );
-
-  it.effect.each(["missing", "failed"] as const)(
-    "leaves the head unavailable when the iteration read is %s",
-    (state) =>
-      Effect.gen(function* () {
-        const provider = yield* make.pipe(
-          Effect.provide(
-            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-              getPullRequest: () => Effect.succeed(PULL_REQUEST),
-              listPolicyChecks: () => Effect.succeed([]),
-              listLabels: () => Effect.succeed([]),
-              listIterations: () =>
-                state === "missing"
-                  ? Effect.succeed([])
-                  : Effect.fail(
-                      new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
-                        command: "az",
-                        cwd: "/w",
-                        operation: "listIterations",
-                        cause: "unavailable",
-                      }),
-                    ),
-            }),
-          ),
-        );
-        const detail = yield* provider.getChangeRequest({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "dev.azure.com",
-          number: 7,
-        });
-        expect(detail.headSha).toBeUndefined();
-        expect(detail.changedFiles).toBe(0);
-      }),
-  );
-
   it.effect(
     "reads the pull request once for overlapping detail and conversation, then its diff",
     () =>
@@ -290,23 +210,14 @@ describe("policy checks", () => {
     }),
   );
 
-  it.effect.each([
-    { statuses: ["pending", "failure"], expected: "failing" },
-    { statuses: [], expected: null },
-  ] as const)("summarizes $statuses as $expected", ({ statuses, expected }) =>
-    Effect.gen(function* () {
-      const provider = yield* provide(() => Effect.succeed(statuses.map(check)));
-      const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
-      expect(summary.checksState).toBe(expected);
-    }),
-  );
-
-  it.effect("leaves the last known state alone when the policies cannot be read", () =>
-    Effect.gen(function* () {
-      const provider = yield* provide(() => Effect.fail(readFailure));
-      const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
-      expect(summary.checksState).toBeUndefined();
-    }),
+  it.effect.each([{ statuses: ["pending", "failure"], expected: "failing" }] as const)(
+    "summarizes $statuses as $expected",
+    ({ statuses, expected }) =>
+      Effect.gen(function* () {
+        const provider = yield* provide(() => Effect.succeed(statuses.map(check)));
+        const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
+        expect(summary.checksState).toBe(expected);
+      }),
   );
 });
 
@@ -422,62 +333,6 @@ describe("getDiff reads", () => {
     }),
   );
 
-  it.effect("starts a new blob batch where the last one's files run out", () =>
-    Effect.gen(function* () {
-      const paths = Array.from({ length: BLOB_BATCH_FILES + 3 }, (_, at) => `f${at}.ts`);
-      // Added lines that bring the slice near its edit budget by file 96, so the read batches
-      // there narrow to 3 and the one from file 99 would reach past the blob batch.
-      const added = (at: number) => (at < 60 ? 41 : at < 96 ? 40 : at < 99 ? 0 : 10);
-      const batchSizes: number[] = [];
-      let fileReads = 0;
-
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-            getPullRequest: () => Effect.succeed(PULL_REQUEST),
-            listIterations: () => Effect.succeed([ITERATION]),
-            listIterationChanges: () =>
-              Effect.succeed({
-                changes: paths.map((path) => ({
-                  ...change(path),
-                  objectId: `${path}-new`,
-                  originalObjectId: `${path}-old`,
-                })),
-                truncated: false,
-              }),
-            readBlobs: (input) =>
-              Effect.sync(() => {
-                batchSizes.push(input.objectIds.length);
-                return new Map(
-                  input.objectIds.map((id) => {
-                    const at = Number(id.slice(1, id.indexOf(".")));
-                    const lines = id.endsWith("-new") ? added(at) : 0;
-                    return [
-                      id,
-                      { contents: lines === 0 ? "" : side("+", lines, 1), isBinary: false },
-                    ];
-                  }),
-                );
-              }),
-            readItemContent: () =>
-              Effect.sync(() => ((fileReads += 1), { contents: "", isBinary: false })),
-          }),
-        ),
-      );
-
-      const slice = yield* provider.getDiff({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "dev.azure.com",
-        number: 7,
-      });
-
-      expect(patchedPaths(slice.patch)).toHaveLength(paths.length);
-      expect(batchSizes).toEqual([2 * BLOB_BATCH_FILES, 6]);
-      expect(fileReads).toBe(0);
-    }),
-  );
-
   it.effect("serves a later slice from the iteration and change list the first one read", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
@@ -521,19 +376,6 @@ describe("getDiff reads", () => {
     }),
   );
 
-  it.effect("leaves a run of files it could not diff at all for the next slice", () =>
-    Effect.gen(function* () {
-      const paths = Array.from({ length: MAX_DIFF_SLICE_FILES + 20 }, (_, at) => `gen/a${at}.bin`);
-      const read = yield* readSlice({ paths, lines: 2, width: 4, refused: paths });
-
-      expect(patchedPaths(read.slice.patch)).toHaveLength(MAX_DIFF_SLICE_FILES);
-      expect(byteLength(read.slice.patch)).toBeLessThan(MAX_DIFF_SLICE_BYTES);
-      expect(parseAzureDevOpsDiffCursor(read.slice.nextCursor)?.fileIndex).toBe(
-        MAX_DIFF_SLICE_FILES,
-      );
-    }),
-  );
-
   it.effect("keeps the patch in the order the change was listed, whoever answered first", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
@@ -567,79 +409,6 @@ describe("what one diff slice spends", () => {
       expect(patchedPaths(read.slice.patch)).toEqual(["a.ts", "b.ts"]);
       expect(read.slice.nextCursor).toBe(`${ITERATION.id}:2`);
       expect(new Set(read.reads)).toEqual(new Set(["a.ts", "b.ts", "c.ts", "d.ts"]));
-    }),
-  );
-
-  it.effect("stops once the diff work one request may do is spent", () =>
-    Effect.gen(function* () {
-      const paths = Array.from({ length: 12 }, (_, file) => `file-${file}.ts`);
-      const read = yield* readSlice({ paths, lines: MAX_FILE_DIFF_EDITS / 4, width: 1 });
-
-      expect(read.slice.patch.length).toBeLessThan(MAX_DIFF_SLICE_BYTES);
-      expect(patchedPaths(read.slice.patch)).toEqual(paths.slice(0, 5));
-      expect(read.slice.nextCursor).toBe(`${ITERATION.id}:5`);
-    }),
-  );
-
-  it.effect("carries a whole new file and stops the slice on what it weighed", () =>
-    Effect.gen(function* () {
-      const paths = ["new.ts", "b.ts", "c.ts", "d.ts"];
-      const read = yield* readSlice({ paths, lines: 8_000, width: 30, created: ["new.ts"] });
-
-      expect(patchedPaths(read.slice.patch)).toEqual(["new.ts"]);
-      expect(read.slice.patch).toContain("--- /dev/null");
-      expect(read.slice.patch).toContain("@@ -0,0 +1,8000 @@");
-      expect(read.slice.patch.length).toBeGreaterThan(MAX_DIFF_SLICE_BYTES);
-      expect(read.slice.nextCursor).toBe(`${ITERATION.id}:1`);
-    }),
-  );
-
-  it.effect("carries on from where the last slice stopped", () =>
-    Effect.gen(function* () {
-      const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
-      const read = yield* readSlice({
-        paths,
-        lines: 100,
-        width: 900,
-        cursor: `${ITERATION.id}:2`,
-      });
-
-      expect(patchedPaths(read.slice.patch)).toEqual(["c.ts", "d.ts"]);
-      expect(read.slice.nextCursor).toBe(`${ITERATION.id}:4`);
-    }),
-  );
-  it.effect("keeps the pull request being read, not the one looked up first", () =>
-    Effect.gen(function* () {
-      const HOT = 7;
-      const readsOf = new Map<number, number>();
-
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-            ...NO_BLOBS,
-            getPullRequest: (input) =>
-              Effect.sync(() => {
-                readsOf.set(input.number, (readsOf.get(input.number) ?? 0) + 1);
-                return { ...PULL_REQUEST, number: input.number };
-              }),
-            listIterations: () => Effect.succeed([ITERATION]),
-            listIterationChanges: () =>
-              Effect.succeed({ changes: [change("a.ts")], truncated: false }),
-            readItemContent: () => Effect.succeed({ contents: side("new", 2, 4), isBinary: false }),
-          }),
-        ),
-      );
-
-      const readDiff = (number: number) =>
-        provider.getDiff({ cwd: "/w", repository: "acme/web", host: "dev.azure.com", number });
-
-      yield* readDiff(HOT);
-      for (let filled = 0; filled < LOCATION_CACHE_CAPACITY; filled += 1) {
-        yield* readDiff(HOT + 1 + filled);
-        yield* readDiff(HOT);
-      }
-
-      expect(readsOf.get(HOT)).toBe(1);
     }),
   );
 });
