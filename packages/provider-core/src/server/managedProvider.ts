@@ -64,7 +64,7 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
     : probed;
 }
 
-const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
+const FAILED_CHECK_RECHECK_DELAY = Duration.seconds(30);
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 
@@ -126,7 +126,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
-  /** A published check this accepts is retried after 30 seconds instead of the full interval. */
+  /** Overrides the default one-shot retry after a failed first check; accepted snapshots retry after at most 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
 }): Effect.fn.Return<
   ManagedServerProvider,
@@ -151,7 +151,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
-  const recheckPendingRef = yield* Ref.make(false);
+  const recheckPendingRef = yield* Ref.make<symbol | null>(null);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
@@ -275,6 +275,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
+  const needsProviderRefresh = (snapshot: ServerProvider) =>
+    input.refreshOnInterval !== false &&
+    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
+
   const applySnapshotBase = Effect.fn("applySnapshot")(function* (
     nextSettings: Settings,
     options?: {
@@ -331,7 +335,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ) {
       const { snapshot } = yield* Ref.get(snapshotStateRef);
       if (snapshot.enabled && snapshot.status === "ready") {
-        yield* Ref.set(recheckPendingRef, true);
+        yield* Ref.set(recheckPendingRef, Symbol());
         return snapshot;
       }
     }
@@ -341,7 +345,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       probedSnapshot.enabled;
     const nextSnapshot = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const { snapshot, generation } = yield* Ref.modify(snapshotStateRef, (state) => {
+        const updated = yield* Ref.modify(snapshotStateRef, (state) => {
           const nextGeneration = input.enrichSnapshot
             ? state.enrichmentGeneration + 1
             : state.enrichmentGeneration;
@@ -387,7 +391,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
             : usageSnapshot;
           return [
-            { snapshot: next, generation: nextGeneration },
+            {
+              snapshot: next,
+              generation: nextGeneration,
+              firstEnabledCheck: !state.checked || !state.snapshot.enabled,
+            },
             {
               snapshot: next,
               enrichmentGeneration: nextGeneration,
@@ -397,13 +405,23 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             },
           ] as const;
         });
+        const { snapshot, generation, firstEnabledCheck } = updated;
         yield* Ref.set(settingsRef, nextSettings);
-        if (input.retryCheckSoon !== undefined) {
-          const retry = input.retryCheckSoon(snapshot);
-          // Wake the interval loop so its next sleep matches this check, wherever the check ran.
-          if ((yield* Ref.getAndSet(recheckPendingRef, retry)) !== retry) {
-            yield* Queue.offer(refreshIntervalChanges, undefined);
-          }
+        // Startup checks run concurrently across providers and can transiently time out;
+        // retry once after 30s without putting a broken install into a 30s spawn loop.
+        const retry =
+          input.retryCheckSoon !== undefined
+            ? input.retryCheckSoon(snapshot)
+            : firstEnabledCheck &&
+              snapshot.enabled &&
+              snapshot.installed &&
+              snapshot.status === "error" &&
+              snapshot.auth.status !== "unauthenticated" &&
+              needsProviderRefresh(snapshot);
+        // Wake the interval loop so its next sleep matches this check, wherever the check ran.
+        const nextRecheck = retry ? Symbol() : null;
+        if ((yield* Ref.getAndSet(recheckPendingRef, nextRecheck)) !== nextRecheck) {
+          yield* Queue.offer(refreshIntervalChanges, undefined);
         }
         if (!deferPublish) {
           yield* PubSub.publish(changesPubSub, snapshot);
@@ -622,10 +640,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     snapshot.auth.status === "authenticated" &&
     snapshot.usageLimits?.unavailable?.reason === "probeFailed";
 
-  const needsProviderRefresh = (snapshot: ServerProvider) =>
-    input.refreshOnInterval !== false &&
-    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
-
   const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
     deferFailure: boolean,
   ) {
@@ -691,29 +705,35 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   yield* Effect.forever(
     Effect.all([getRefreshInterval, Ref.get(recheckPendingRef)]).pipe(
-      Effect.flatMap(([configuredInterval, recheckPending]) => {
+      Effect.flatMap(([configuredInterval, recheckToken]) => {
+        const configuredMs = Duration.toMillis(Duration.fromInputUnsafe(configuredInterval));
         const refreshInterval =
-          recheckPending && Duration.toMillis(Duration.fromInputUnsafe(configuredInterval)) > 0
-            ? FAILED_CHECK_RECHECK_DELAY
+          recheckToken !== null && configuredMs > 0
+            ? Duration.millis(Math.min(configuredMs, Duration.toMillis(FAILED_CHECK_RECHECK_DELAY)))
             : configuredInterval;
         // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races the interval against a settings-change signal, not a timeout
         return Effect.raceFirst(
-          Effect.sleep(
-            Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) <= 0
-              ? "60 seconds"
-              : refreshInterval,
-          ).pipe(Effect.as(true)),
+          Effect.sleep(configuredMs <= 0 ? "60 seconds" : refreshInterval).pipe(Effect.as(true)),
           Queue.take(refreshIntervalChanges).pipe(Effect.as(false)),
         ).pipe(
           Effect.flatMap((intervalElapsed) =>
-            intervalElapsed && Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) > 0
+            intervalElapsed && configuredMs > 0
               ? shouldRefreshOnInterval.pipe(
                   Effect.flatMap((shouldRefresh) =>
                     shouldRefresh
-                      ? Ref.set(recheckPendingRef, false).pipe(
-                          Effect.andThen(
-                            refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
-                          ),
+                      ? refreshSemaphore.withPermits(1)(
+                          Effect.gen(function* () {
+                            if (recheckToken !== null) {
+                              // Skip if another check already cleared or replaced this retry while waiting for the permit.
+                              const stillPending = yield* Ref.modify(recheckPendingRef, (current) =>
+                                current === recheckToken
+                                  ? ([true, null] as const)
+                                  : ([false, current] as const),
+                              );
+                              if (!stillPending) return;
+                            }
+                            yield* refreshOnInterval(recheckToken === null);
+                          }),
                         )
                       : Effect.void,
                   ),
