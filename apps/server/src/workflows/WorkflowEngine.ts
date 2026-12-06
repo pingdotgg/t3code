@@ -302,8 +302,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   // A cancel's interrupt finds nothing the engine has not got yet, so a cancel waits for a
   // hand-off in flight, and a run being cancelled or ended since its row was read is not handed
   // over. Checked and marked with no yield between, as `cancelRun` marks and checks.
-  const handOver = <E, R>(runId: string, execute: Effect.Effect<unknown, E, R>) =>
-    Effect.uninterruptibleMask((restore) => {
+  const handOver = Effect.fn("WorkflowEngine.handOver")(function* <E, R>(
+    runId: string,
+    execute: Effect.Effect<unknown, E, R>,
+  ) {
+    return yield* Effect.uninterruptibleMask((restore) => {
       if (cancelling.has(runId) || handingOver.has(runId)) return Effect.succeed(false);
       const handedOver = Deferred.makeUnsafe<void>();
       handingOver.set(runId, handedOver);
@@ -323,6 +326,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ),
       );
     });
+  });
 
   const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
