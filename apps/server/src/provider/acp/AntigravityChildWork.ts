@@ -1622,7 +1622,14 @@ async function isStoppedAndIdle(
     stepAt !== undefined &&
     DateTime.toEpochMillis(stepAt) < restartedAt;
   if (!cutOff && !parkedThroughRestart) return false;
-  return (await unreadWakingInboxMessage(profileRoot, childId)) === false;
+  if ((await unreadWakingInboxMessage(profileRoot, childId)) !== false) return false;
+  // A wake dequeued between the two reads leaves no unread message but appends a step.
+  const stepAfterInbox = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  return (
+    stepAfterInbox?.step_index === lastStep.step_index &&
+    stepAfterInbox.type === lastStep.type &&
+    stepAfterInbox.status === lastStep.status
+  );
 }
 
 /**
