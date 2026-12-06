@@ -4,12 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const mocks = vi.hoisted(() => ({
   appState: "background" as string | null,
   nativeCheckSupported: true,
-  nativeSyncAvailable: undefined as boolean | undefined,
   platform: "ios",
   subscribed: Promise.withResolvers<void>(),
   listeners: new Set<(state: string) => void>(),
   isProtectedDataAvailable: vi.fn<() => Promise<boolean>>(),
-  isProtectedDataAvailableSync: vi.fn<() => boolean>(),
   readStorage: vi.fn<() => Promise<void>>(),
 }));
 
@@ -17,9 +15,6 @@ vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({
     ...(mocks.nativeCheckSupported && {
       isProtectedDataAvailable: mocks.isProtectedDataAvailable,
-    }),
-    ...(mocks.nativeSyncAvailable !== undefined && {
-      isProtectedDataAvailableSync: mocks.isProtectedDataAvailableSync,
     }),
   }),
 }));
@@ -70,14 +65,10 @@ beforeEach(() => {
   vi.resetModules();
   mocks.appState = "background";
   mocks.nativeCheckSupported = true;
-  mocks.nativeSyncAvailable = undefined;
   mocks.platform = "ios";
   mocks.subscribed = Promise.withResolvers<void>();
   mocks.listeners.clear();
   mocks.isProtectedDataAvailable.mockReset();
-  mocks.isProtectedDataAvailableSync
-    .mockReset()
-    .mockImplementation(() => Boolean(mocks.nativeSyncAvailable));
   mocks.readStorage.mockReset().mockResolvedValue(undefined);
 });
 
@@ -127,24 +118,4 @@ describe("protected storage startup", () => {
       );
     },
   );
-
-  it("bypasses async protected-data checks when foreground or sync native check reports available", async () => {
-    mocks.appState = "background";
-    mocks.nativeSyncAvailable = true;
-    const { isProtectedDataAvailableNow, whenProtectedDataAvailable } =
-      await import("./protectedData");
-    expect(isProtectedDataAvailableNow()).toBe(true);
-    await whenProtectedDataAvailable();
-    expect(mocks.isProtectedDataAvailableSync).toHaveBeenCalledOnce();
-    expect(mocks.isProtectedDataAvailable).not.toHaveBeenCalled();
-    expect(mocks.listeners.size).toBe(0);
-  });
-
-  it("reports available synchronously when AppState is already active", async () => {
-    mocks.appState = "active";
-    const { isProtectedDataAvailableNow } = await import("./protectedData");
-    expect(isProtectedDataAvailableNow()).toBe(true);
-    expect(mocks.isProtectedDataAvailable).not.toHaveBeenCalled();
-    expect(mocks.listeners.size).toBe(0);
-  });
 });

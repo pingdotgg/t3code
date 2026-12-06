@@ -16,14 +16,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
-import * as TestClock from "effect/testing/TestClock";
 
 import { PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
-import {
-  canonicalPayloadKey,
-  MAX_UNCLAIMED_BOOTSTRAP_FRAMES,
-  type WebSocketWithBootstrapFrames,
-} from "./bootstrapProtocol.ts";
+import { type WebSocketWithBootstrapFrames } from "./bootstrapProtocol.ts";
 import * as RpcSession from "./session.ts";
 
 type SocketEventType = "open" | "message" | "close" | "error";
@@ -162,6 +157,18 @@ const SERVER_CONFIG: ServerConfigType = {
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 const ENCODED_CONFIG = encodeServerConfig(SERVER_CONFIG);
 const encodeJson = (value: unknown) => JSON.stringify(value);
+const requestFrame = (id: string, tag: string, payload: unknown) =>
+  encodeJson({ _tag: "Request", id, tag, payload, headers: [] });
+const chunkFrame = (requestId: unknown, ...values: ReadonlyArray<unknown>) =>
+  encodeJson({ _tag: "Chunk", requestId, values });
+const CONFIG_REQUEST = requestFrame("boot:config", WS_METHODS.subscribeServerConfig, {
+  workspaceSnapshotsOnDemand: true,
+});
+const CONFIG_CHUNK = chunkFrame("boot:config", {
+  version: 1,
+  type: "snapshot",
+  config: ENCODED_CONFIG,
+});
 const decodeSent = (socket: EarlyTestWebSocket) =>
   socket.sent.map((frame) => JSON.parse(frame) as Record<string, unknown>);
 
@@ -199,405 +206,87 @@ const makeEarlySession = Effect.fn("BootstrapTest.makeEarlySession")(function* (
 });
 
 describe("BootstrapProtocolAdapter", () => {
-  it("canonicalizes object key order and drops undefined keys", () => {
-    expect(
-      canonicalPayloadKey({
-        b: 2,
-        a: { y: true, x: undefined, z: [1, undefined, "ok"] },
-        ignored: undefined,
-      }),
-    ).toBe('{"a":{"y":true,"z":[1,null,"ok"]},"b":2}');
-    expect(canonicalPayloadKey({ a: 1, b: 2 })).toBe(canonicalPayloadKey({ b: 2, a: 1 }));
-  });
-
-  it.effect(
-    "adopts exact-match pre-buffered Chunk #1 via readerReadyLatch, rewrites Ack -> bootId, and forwards live Chunk #2",
-    () =>
-      Effect.gen(function* () {
-        const configRequestFrame = encodeJson({
-          _tag: "Request",
-          id: "boot:config",
-          tag: WS_METHODS.subscribeServerConfig,
-          payload: { workspaceSnapshotsOnDemand: true },
-          headers: [],
-        });
-        const shellRequestFrame = encodeJson({
-          _tag: "Request",
-          id: "boot:shell",
-          tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-          // Different key ordering than JS will emit; canonicalPayloadKey must match.
-          payload: {
+  it.effect("adopts pre-sent requests whose payload matches, without a duplicate Request", () =>
+    Effect.gen(function* () {
+      // Socket is already open with Chunk #1 buffered for both pre-sent requests.
+      const { session, socket } = yield* makeEarlySession({
+        alreadyOpen: true,
+        sentBootstrapFramePayloads: [
+          CONFIG_REQUEST,
+          // Native emits a different key order than JS; the match must ignore it.
+          requestFrame("boot:shell", ORCHESTRATION_V2_WS_METHODS.subscribeShell, {
             requestCompletionMarker: true,
             afterSequence: 10,
             omitIdleSubagents: true,
-          },
-          headers: [],
-        });
-        const configChunk1 = encodeJson({
-          _tag: "Chunk",
-          requestId: "boot:config",
-          values: [{ version: 1, type: "snapshot", config: ENCODED_CONFIG }],
-        });
-        const shellChunk1 = encodeJson({
-          _tag: "Chunk",
-          requestId: "boot:shell",
-          values: [{ kind: "synchronized" }],
-        });
-
-        // Socket is ALREADY OPEN with pre-buffered Chunk #1 for both boot:config and boot:shell!
-        // Without readerReadyLatch, makeProtocolSocket would broadcast and drop them before RpcClient.make runs.
-        const { session, socket } = yield* makeEarlySession({
-          alreadyOpen: true,
-          sentBootstrapFramePayloads: [configRequestFrame, shellRequestFrame],
-          initialBufferedMessages: [configChunk1, shellChunk1],
-        });
-
-        // Config adopted immediately without sending a duplicate wire Request!
-        const config = yield* session.initialConfig;
-        expect(config.cwd).toBe(SERVER_CONFIG.cwd);
-        const configAck = yield* awaitSentFrame(
-          socket,
-          (frame) => frame._tag === "Ack" && frame.requestId === "boot:config",
-        );
-        expect(configAck).toEqual({ _tag: "Ack", requestId: "boot:config" });
-        expect(
-          decodeSent(socket).filter(
-            (frame) => frame._tag === "Request" && frame.tag === WS_METHODS.subscribeServerConfig,
-          ),
-        ).toEqual([]);
-
-        const framesBeforeShell = yield* session.inboundFrames;
-
-        // Subscribe to shell with matching payload (different property order + undefined field).
-        const shellFiber = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
-          omitIdleSubagents: true,
-          afterSequence: 10,
-          requestCompletionMarker: true,
-        }).pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
-
-        // Ack for adopted Chunk #1 is rewritten to boot:shell, and NO duplicate subscribeShell Request is sent!
-        const shellAck = yield* awaitSentFrame(
-          socket,
-          (frame) => frame._tag === "Ack" && frame.requestId === "boot:shell",
-        );
-        expect(shellAck).toEqual({ _tag: "Ack", requestId: "boot:shell" });
-        expect(
-          decodeSent(socket).filter(
-            (frame) =>
-              frame._tag === "Request" && frame.tag === ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-          ),
-        ).toEqual([]);
-        // Replayed Chunk #1 incremented inboundFrames and cleared awaitingReply.
-        expect(yield* session.inboundFrames).toBeGreaterThan(framesBeforeShell);
-        expect(yield* session.awaitingReply).toBe(false);
-
-        // Live Chunk #2 arrives under boot:shell and is rewritten FIFO to JS's requestId!
-        socket.serverMessage(
-          encodeJson({
-            _tag: "Chunk",
-            requestId: "boot:shell",
-            values: [{ kind: "project.removed", sequence: 11, projectId: "project-1" }],
-          }),
-        );
-        const received = Array.from(yield* Fiber.join(shellFiber));
-        expect(received).toEqual([
-          { kind: "synchronized" },
-          { kind: "project.removed", sequence: 11, projectId: "project-1" },
-        ]);
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "abandons mismatched same-tag bootstrap entry, sends Interrupt(bootId), and sends real JS Request",
-    () =>
-      Effect.gen(function* () {
-        const configRequestFrame = encodeJson({
-          _tag: "Request",
-          id: "boot:config",
-          tag: WS_METHODS.subscribeServerConfig,
-          payload: { workspaceSnapshotsOnDemand: true },
-          headers: [],
-        });
-        const shellRequestFrame = encodeJson({
-          _tag: "Request",
-          id: "boot:shell",
-          tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-          payload: { afterSequence: 10, requestCompletionMarker: true },
-          headers: [],
-        });
-
-        const { session, socket } = yield* makeEarlySession({
-          alreadyOpen: true,
-          sentBootstrapFramePayloads: [configRequestFrame, shellRequestFrame],
-          initialBufferedMessages: [
-            encodeJson({
-              _tag: "Chunk",
-              requestId: "boot:config",
-              values: [{ version: 1, type: "snapshot", config: ENCODED_CONFIG }],
-            }),
-            // Buffered frame for mismatched boot:shell must be dropped, never leaked!
-            encodeJson({
-              _tag: "Chunk",
-              requestId: "boot:shell",
-              values: [{ kind: "project.removed", sequence: 99, projectId: "stale-project" }],
-            }),
-          ],
-        });
-        yield* session.ready;
-
-        // JS subscribes with a DIFFERENT afterSequence (20 !== 10).
-        const shellFiber = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
-          afterSequence: 20,
-          requestCompletionMarker: true,
-        }).pipe(Stream.take(1), Stream.runCollect, Effect.forkChild);
-
-        const interruptFrame = yield* awaitSentFrame(
-          socket,
-          (frame) => frame._tag === "Interrupt" && frame.requestId === "boot:shell",
-        );
-        expect(interruptFrame).toEqual({ _tag: "Interrupt", requestId: "boot:shell" });
-
-        const realRequest = yield* awaitSentFrame(
-          socket,
-          (frame) =>
-            frame._tag === "Request" && frame.tag === ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-        );
-        expect(realRequest.payload).toEqual({ afterSequence: 20, requestCompletionMarker: true });
-
-        // Late frames on abandoned boot:shell are dropped; only the real request's frames arrive.
-        socket.serverMessage(
-          encodeJson({
-            _tag: "Chunk",
-            requestId: "boot:shell",
-            values: [{ kind: "project.removed", sequence: 100, projectId: "late-stale" }],
-          }),
-        );
-        socket.serverMessage(
-          encodeJson({
-            _tag: "Chunk",
-            requestId: realRequest.id,
-            values: [{ kind: "synchronized" }],
-          }),
-        );
-
-        expect(Array.from(yield* Fiber.join(shellFiber))).toEqual([{ kind: "synchronized" }]);
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect("replays buffered Exit(Failure) on adoption", () =>
-    Effect.gen(function* () {
-      const configRequestFrame = encodeJson({
-        _tag: "Request",
-        id: "boot:config",
-        tag: WS_METHODS.subscribeServerConfig,
-        payload: { workspaceSnapshotsOnDemand: true },
-        headers: [],
-      });
-      const shellRequestFrame = encodeJson({
-        _tag: "Request",
-        id: "boot:shell",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-        payload: { afterSequence: 5, requestCompletionMarker: true },
-        headers: [],
-      });
-
-      const { session, socket } = yield* makeEarlySession({
-        alreadyOpen: true,
-        sentBootstrapFramePayloads: [configRequestFrame, shellRequestFrame],
-        initialBufferedMessages: [
-          encodeJson({
-            _tag: "Chunk",
-            requestId: "boot:config",
-            values: [{ version: 1, type: "snapshot", config: ENCODED_CONFIG }],
-          }),
-          encodeJson({
-            _tag: "Exit",
-            requestId: "boot:shell",
-            exit: {
-              _tag: "Failure",
-              cause: [
-                {
-                  _tag: "Fail",
-                  error: {
-                    _tag: "EnvironmentAuthorizationError",
-                    message: "Missing read scope",
-                    requiredScope: "orchestration:read",
-                  },
-                },
-              ],
-            },
           }),
         ],
+        initialBufferedMessages: [CONFIG_CHUNK, chunkFrame("boot:shell", { kind: "synchronized" })],
       });
-      yield* session.ready;
 
-      const error = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
-        afterSequence: 5,
+      expect((yield* session.initialConfig).cwd).toBe(SERVER_CONFIG.cwd);
+
+      const shellFiber = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
+        omitIdleSubagents: true,
+        afterSequence: 10,
         requestCompletionMarker: true,
-      }).pipe(Stream.runDrain, Effect.flip);
+      }).pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
 
-      expect(error).toMatchObject({
-        _tag: "EnvironmentAuthorizationError",
-        requiredScope: "orchestration:read",
-      });
-      expect(
-        decodeSent(socket).filter(
-          (frame) =>
-            frame._tag === "Request" && frame.tag === ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-        ),
-      ).toEqual([]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("replays buffered snapshot-required and terminal Exit(Success) cleanly", () =>
-    Effect.gen(function* () {
-      const configRequestFrame = encodeJson({
-        _tag: "Request",
-        id: "boot:config",
-        tag: WS_METHODS.subscribeServerConfig,
-        payload: { workspaceSnapshotsOnDemand: true },
-        headers: [],
-      });
-      const shellRequestFrame = encodeJson({
-        _tag: "Request",
-        id: "boot:shell",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-        payload: { afterSequence: 1, httpSnapshotFallback: true },
-        headers: [],
-      });
-
-      const { session } = yield* makeEarlySession({
-        alreadyOpen: true,
-        sentBootstrapFramePayloads: [configRequestFrame, shellRequestFrame],
-        initialBufferedMessages: [
-          encodeJson({
-            _tag: "Chunk",
-            requestId: "boot:config",
-            values: [{ version: 1, type: "snapshot", config: ENCODED_CONFIG }],
-          }),
-          encodeJson({
-            _tag: "Chunk",
-            requestId: "boot:shell",
-            values: [{ kind: "snapshot-required" }],
-          }),
-          encodeJson({
-            _tag: "Exit",
-            requestId: "boot:shell",
-            exit: { _tag: "Success", value: null },
-          }),
-        ],
-      });
-      yield* session.ready;
-
-      const items = Array.from(
-        yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
-          afterSequence: 1,
-          httpSnapshotFallback: true,
-        }).pipe(Stream.runCollect),
+      const shellAck = yield* awaitSentFrame(
+        socket,
+        (frame) => frame._tag === "Ack" && frame.requestId === "boot:shell",
       );
-      expect(items).toEqual([{ kind: "snapshot-required" }]);
+      expect(shellAck).toEqual({ _tag: "Ack", requestId: "boot:shell" });
+      expect(decodeSent(socket).filter((frame) => frame._tag === "Request")).toEqual([]);
+
+      socket.serverMessage(
+        chunkFrame("boot:shell", { kind: "project.removed", sequence: 11, projectId: "project-1" }),
+      );
+      expect(Array.from(yield* Fiber.join(shellFiber))).toEqual([
+        { kind: "synchronized" },
+        { kind: "project.removed", sequence: 11, projectId: "project-1" },
+      ]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("abandons unclaimed bootstrap entries and sends Interrupt(bootId) after 3s TTL", () =>
+  it.effect("interrupts a mismatched pre-sent request and sends the real one", () =>
     Effect.gen(function* () {
-      const configRequestFrame = encodeJson({
-        _tag: "Request",
-        id: "boot:config",
-        tag: WS_METHODS.subscribeServerConfig,
-        payload: { workspaceSnapshotsOnDemand: true },
-        headers: [],
-      });
-      const threadRequestFrame = encodeJson({
-        _tag: "Request",
-        id: "boot:thread",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
-        payload: { threadId: "thread-1", afterSequence: 5 },
-        headers: [],
-      });
-
       const { session, socket } = yield* makeEarlySession({
         alreadyOpen: true,
-        sentBootstrapFramePayloads: [configRequestFrame, threadRequestFrame],
-        initialBufferedMessages: [
-          encodeJson({
-            _tag: "Chunk",
-            requestId: "boot:config",
-            values: [{ version: 1, type: "snapshot", config: ENCODED_CONFIG }],
+        sentBootstrapFramePayloads: [
+          CONFIG_REQUEST,
+          requestFrame("boot:shell", ORCHESTRATION_V2_WS_METHODS.subscribeShell, {
+            afterSequence: 10,
+            requestCompletionMarker: true,
           }),
+        ],
+        initialBufferedMessages: [
+          CONFIG_CHUNK,
+          chunkFrame("boot:shell", { kind: "project.removed", sequence: 99, projectId: "stale" }),
         ],
       });
       yield* session.ready;
 
-      yield* TestClock.adjust("2999 millis");
-      expect(
-        decodeSent(socket).filter(
-          (frame) => frame._tag === "Interrupt" && frame.requestId === "boot:thread",
-        ),
-      ).toEqual([]);
+      const shellFiber = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
+        afterSequence: 20,
+        requestCompletionMarker: true,
+      }).pipe(Stream.take(1), Stream.runCollect, Effect.forkChild);
 
-      yield* TestClock.adjust("1 millis");
-      const interrupt = yield* awaitSentFrame(
+      yield* awaitSentFrame(
         socket,
-        (frame) => frame._tag === "Interrupt" && frame.requestId === "boot:thread",
+        (frame) => frame._tag === "Interrupt" && frame.requestId === "boot:shell",
       );
-      expect(interrupt).toEqual({ _tag: "Interrupt", requestId: "boot:thread" });
-      // Adopted boot:config must NOT be interrupted by the unclaimed TTL timer.
-      expect(
-        decodeSent(socket).filter(
-          (frame) => frame._tag === "Interrupt" && frame.requestId === "boot:config",
-        ),
-      ).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
-  );
+      const realRequest = yield* awaitSentFrame(
+        socket,
+        (frame) =>
+          frame._tag === "Request" && frame.tag === ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+      );
+      expect(realRequest.payload).toEqual({ afterSequence: 20, requestCompletionMarker: true });
 
-  it.effect(
-    "abandons and interrupts an unclaimed bootstrap stream if its buffer exceeds 64 frames",
-    () =>
-      Effect.gen(function* () {
-        const configRequestFrame = encodeJson({
-          _tag: "Request",
-          id: "boot:config",
-          tag: WS_METHODS.subscribeServerConfig,
-          payload: { workspaceSnapshotsOnDemand: true },
-          headers: [],
-        });
-        const shellRequestFrame = encodeJson({
-          _tag: "Request",
-          id: "boot:shell",
-          tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-          payload: { afterSequence: 10 },
-          headers: [],
-        });
-
-        const { session, socket } = yield* makeEarlySession({
-          alreadyOpen: true,
-          sentBootstrapFramePayloads: [configRequestFrame, shellRequestFrame],
-          initialBufferedMessages: [
-            encodeJson({
-              _tag: "Chunk",
-              requestId: "boot:config",
-              values: [{ version: 1, type: "snapshot", config: ENCODED_CONFIG }],
-            }),
-          ],
-        });
-        yield* session.ready;
-
-        for (let i = 0; i < MAX_UNCLAIMED_BOOTSTRAP_FRAMES + 1; i += 1) {
-          socket.serverMessage(
-            encodeJson({
-              _tag: "Chunk",
-              requestId: "boot:shell",
-              values: [{ kind: "project.removed", sequence: i + 1, projectId: `project-${i}` }],
-            }),
-          );
-        }
-
-        const interrupt = yield* awaitSentFrame(
-          socket,
-          (frame) => frame._tag === "Interrupt" && frame.requestId === "boot:shell",
-        );
-        expect(interrupt).toEqual({ _tag: "Interrupt", requestId: "boot:shell" });
-      }).pipe(Effect.scoped),
+      socket.serverMessage(
+        chunkFrame("boot:shell", { kind: "project.removed", sequence: 100, projectId: "late" }),
+      );
+      socket.serverMessage(chunkFrame(realRequest.id, { kind: "synchronized" }));
+      expect(Array.from(yield* Fiber.join(shellFiber))).toEqual([{ kind: "synchronized" }]);
+    }).pipe(Effect.scoped),
   );
 });

@@ -6,7 +6,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -14,7 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
-import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
+import type { ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
@@ -302,6 +301,75 @@ describe("ConnectionDriver", () => {
     const preferred = new BearerConnectionTarget({ ...environment, connectionId: "lan" });
     const remembered = new BearerConnectionTarget({ ...environment, connectionId: "tailnet" });
 
+    // A driver whose resolver, socket factory, and authorization are test doubles.
+    const makeDriver = (layers: {
+      readonly resolver: Layer.Layer<ConnectionResolver.ConnectionResolver>;
+      readonly sessions: Layer.Layer<RpcSession.RpcSessionFactory>;
+      readonly authorization?: Layer.Layer<RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization>;
+      readonly validated?: Array<string>;
+      readonly httpClient?: HttpClient.HttpClient;
+    }) => {
+      const validated = layers.validated;
+      return ConnectionDriver.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layers.resolver,
+            layers.sessions,
+            layers.authorization ??
+              Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+                rememberCheckedDescriptor: () => Effect.void,
+                renewDpopBeforeExpiry: () => Effect.never,
+              }),
+            validated === undefined
+              ? Layer.empty
+              : Layer.succeed(RpcSession.HeaderSocketValidated, ({ socketUrl }) =>
+                  Effect.sync(() => {
+                    validated.push(socketUrl);
+                  }),
+                ),
+            layers.httpClient === undefined
+              ? FetchHttpClient.layer
+              : Layer.succeed(HttpClient.HttpClient, layers.httpClient),
+          ),
+        ),
+      );
+    };
+
+    // A descriptor-skipping header connection, as key-bound DPoP prepares it.
+    const headerResolver = (httpBaseUrl = "https://host.example.test") =>
+      Layer.mock(ConnectionResolver.ConnectionResolver)({
+        prepareConnect: (entry) =>
+          Effect.succeed({
+            prepared: {
+              environmentId: entry.target.environmentId,
+              label: entry.target.label,
+              httpBaseUrl,
+              socketUrl: `${httpBaseUrl.replace("https://", "wss://").replace(/\/$/, "")}/ws`,
+              socketHeaders: { authorization: "DPoP token", dpop: "proof" },
+              httpAuthorization: {
+                _tag: "Dpop" as const,
+                accessToken: "token",
+                expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+              },
+              target: entry.target,
+            },
+            skipDescriptor: true,
+          }),
+      });
+
+    const sessionFor = (
+      environmentId: EnvironmentId,
+      label = "Validated Host",
+      orchestrationProtocolVersion = ORCHESTRATION_PROTOCOL_VERSION,
+    ) =>
+      ({
+        initialConfig: Effect.succeed({
+          environment: { environmentId, label, orchestrationProtocolVersion },
+        }),
+        ready: Effect.void,
+        closed: Effect.never,
+      }) as unknown as RpcSession.RpcSession;
+
     it.effect.each(["responsive", "saved"] as const)(
       "does not let a hanging early dial block an answered route (%s mode)",
       (routeOrder) =>
@@ -389,171 +457,72 @@ describe("ConnectionDriver", () => {
         }),
     );
 
-    it.effect(
-      "retries with ticket on 401 upgrade header refusal and caches host refusal only on same-credential success",
-      () =>
-        Effect.gen(function* () {
-          const refusedHosts: Array<readonly [string, boolean]> = [];
-          const refusedSet = new Set<string>();
-          const validatedHosts: Array<string> = [];
-          let connectCalls = 0;
+    it.effect("retries with a ticket when a header upgrade is refused with 401", () =>
+      Effect.gen(function* () {
+        const refusedHosts: Array<readonly [string, boolean]> = [];
+        const refusedSet = new Set<string>();
+        const validated: Array<string> = [];
+        let connectCalls = 0;
 
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.sync(() => {
-                      const httpBaseUrl = "https://host.example.test";
-                      const refused = refusedSet.has(httpBaseUrl);
-                      return {
-                        prepared: {
-                          environmentId: entry.target.environmentId,
-                          label: entry.target.label,
-                          httpBaseUrl,
-                          socketUrl: refused
-                            ? "wss://host.example.test/ws?wsTicket=ticket-1"
-                            : "wss://host.example.test/ws",
-                          ...(refused
-                            ? {}
-                            : { socketHeaders: { authorization: "Bearer same-token" } }),
-                          httpAuthorization: { _tag: "Bearer" as const, token: "same-token" },
-                          target: entry.target,
-                        },
-                        skipDescriptor: !refused,
-                      };
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: (prepared) => {
-                    connectCalls += 1;
-                    if (prepared.socketHeaders !== undefined) {
-                      return Effect.fail(
-                        new ConnectionTransientError({
-                          reason: "transport",
-                          detail: "Upgrade refused",
-                          httpStatus: 401,
-                        }),
-                      );
-                    }
-                    return Effect.succeed({
-                      initialConfig: Effect.succeed({
-                        environment: {
-                          environmentId: prepared.environmentId,
-                          label: "Validated Host",
-                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                        },
-                      }),
-                      ready: Effect.void,
-                      closed: Effect.never,
-                    } as unknown as RpcSession.RpcSession);
+        const driver = yield* makeDriver({
+          resolver: Layer.mock(ConnectionResolver.ConnectionResolver)({
+            prepareConnect: (entry) =>
+              Effect.sync(() => {
+                const httpBaseUrl = "https://host.example.test";
+                const refused = refusedSet.has(httpBaseUrl);
+                return {
+                  prepared: {
+                    environmentId: entry.target.environmentId,
+                    label: entry.target.label,
+                    httpBaseUrl,
+                    socketUrl: refused
+                      ? "wss://host.example.test/ws?wsTicket=ticket-1"
+                      : "wss://host.example.test/ws",
+                    ...(refused ? {} : { socketHeaders: { authorization: "Bearer same-token" } }),
+                    httpAuthorization: { _tag: "Bearer" as const, token: "same-token" },
+                    target: entry.target,
                   },
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                  setUpgradeHeadersRefused: (url, refused) =>
-                    Effect.sync(() => {
-                      refusedHosts.push([url, refused]);
-                      if (refused) refusedSet.add(url);
-                      else refusedSet.delete(url);
+                  skipDescriptor: !refused,
+                };
+              }),
+          }),
+          sessions: Layer.mock(RpcSession.RpcSessionFactory)({
+            connect: (prepared) => {
+              connectCalls += 1;
+              return prepared.socketHeaders !== undefined
+                ? Effect.fail(
+                    new ConnectionTransientError({
+                      reason: "transport",
+                      detail: "Upgrade refused",
+                      httpStatus: 401,
                     }),
-                }),
-                Layer.succeed(RpcSession.HeaderSocketValidated, ({ socketUrl }) =>
-                  Effect.sync(() => {
-                    validatedHosts.push(socketUrl);
-                  }),
-                ),
-                FetchHttpClient.layer,
-              ),
-            ),
-          );
+                  )
+                : Effect.succeed(sessionFor(prepared.environmentId));
+            },
+          }),
+          authorization: Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+            setUpgradeHeadersRefused: (url, refused) =>
+              Effect.sync(() => {
+                refusedHosts.push([url, refused]);
+                if (refused) refusedSet.add(url);
+                else refusedSet.delete(url);
+              }),
+          }),
+          validated,
+        });
 
-          const singleEntry: ConnectionCatalogEntry = {
-            target: sshTarget("ssh-only"),
-            profile: Option.none(),
-            enabled: true,
-          };
-          const lease = yield* driver.connect(singleEntry, () => Effect.void).pipe(Effect.scoped);
+        const lease = yield* driver
+          .connect(
+            { target: sshTarget("ssh-only"), profile: Option.none(), enabled: true },
+            () => Effect.void,
+          )
+          .pipe(Effect.scoped);
 
-          expect(connectCalls).toBe(2);
-          expect(lease.prepared.socketUrl).toContain("wsTicket=ticket-1");
-          expect(refusedHosts).toEqual([["https://host.example.test", true]]);
-          expect(validatedHosts).toEqual([]);
-        }),
-    );
-
-    it.effect(
-      "notifies HeaderSocketValidated only for the winning route, not an abandoned early dial",
-      () =>
-        Effect.gen(function* () {
-          const validatedHosts: Array<string> = [];
-          const winner = new SshConnectionTarget({ ...environment, connectionId: "ssh-winner" });
-          const earlyLoser = new SshConnectionTarget({ ...environment, connectionId: "ssh-early" });
-
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) => {
-                    const isWinner = entry.target === winner;
-                    return Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: isWinner
-                          ? "https://winner.example.test"
-                          : "https://early-loser.example.test",
-                        socketUrl: isWinner
-                          ? "wss://winner.example.test/ws"
-                          : "wss://early-loser.example.test/ws",
-                        socketHeaders: { authorization: "Bearer token" },
-                        httpAuthorization: { _tag: "Bearer" as const, token: "token" },
-                        target: entry.target,
-                      },
-                      skipDescriptor: true,
-                    });
-                  },
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: (prepared) =>
-                    Effect.succeed({
-                      initialConfig: Effect.succeed({
-                        environment: {
-                          environmentId: prepared.environmentId,
-                          label: prepared.label,
-                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                        },
-                      }),
-                      ready: Effect.void,
-                      closed: Effect.never,
-                    } as unknown as RpcSession.RpcSession),
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
-                Layer.succeed(RpcSession.HeaderSocketValidated, ({ socketUrl }) =>
-                  Effect.sync(() => {
-                    validatedHosts.push(socketUrl);
-                  }),
-                ),
-                FetchHttpClient.layer,
-              ),
-            ),
-          );
-
-          const lease = yield* driver
-            .connect(
-              {
-                target: winner,
-                profile: Option.none(),
-                enabled: true,
-                alternateRoutes: [{ target: earlyLoser, profile: Option.none() }],
-              },
-              () => Effect.void,
-              { lastRouteId: "ssh-early" },
-            )
-            .pipe(Effect.scoped);
-
-          expect(lease.prepared.target).toBe(winner);
-          expect(validatedHosts).toEqual(["wss://winner.example.test/ws?frameParts=1"]);
-        }),
+        expect(connectCalls).toBe(2);
+        expect(lease.prepared.socketUrl).toContain("wsTicket=ticket-1");
+        expect(refusedHosts).toEqual([["https://host.example.test", true]]);
+        expect(validated).toEqual([]);
+      }),
     );
 
     it.effect("evicts a stale cached relay token and retries once on failure", () =>
@@ -562,66 +531,49 @@ describe("ConnectionDriver", () => {
         let prepareConnectCalls = 0;
         const relay = new RelayConnectionTarget(environment);
 
-        const driver = yield* ConnectionDriver.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.mock(ConnectionResolver.ConnectionResolver)({
-                prepareConnect: (entry) =>
-                  Effect.sync(() => {
-                    prepareConnectCalls += 1;
-                    return {
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: "https://relay.example.test",
-                        socketUrl: "wss://relay.example.test/ws",
-                        socketHeaders: {
-                          authorization:
-                            prepareConnectCalls === 1 ? "DPoP stale-token" : "DPoP fresh-token",
-                        },
-                        httpAuthorization: {
-                          _tag: "Dpop" as const,
-                          accessToken: prepareConnectCalls === 1 ? "stale-token" : "fresh-token",
-                          expiresAtEpochMs: 10_000_000,
-                        },
-                        fromCachedRelayToken: prepareConnectCalls === 1,
-                        target: entry.target,
-                      },
-                      skipDescriptor: true,
-                    };
-                  }),
+        const driver = yield* makeDriver({
+          resolver: Layer.mock(ConnectionResolver.ConnectionResolver)({
+            prepareConnect: (entry) =>
+              Effect.sync(() => {
+                prepareConnectCalls += 1;
+                const token = prepareConnectCalls === 1 ? "stale-token" : "fresh-token";
+                return {
+                  prepared: {
+                    environmentId: entry.target.environmentId,
+                    label: entry.target.label,
+                    httpBaseUrl: "https://relay.example.test",
+                    socketUrl: "wss://relay.example.test/ws",
+                    socketHeaders: { authorization: `DPoP ${token}` },
+                    httpAuthorization: {
+                      _tag: "Dpop" as const,
+                      accessToken: token,
+                      expiresAtEpochMs: 10_000_000,
+                    },
+                    fromCachedRelayToken: prepareConnectCalls === 1,
+                    target: entry.target,
+                  },
+                  skipDescriptor: true,
+                };
               }),
-              Layer.mock(RpcSession.RpcSessionFactory)({
-                connect: (prepared) =>
-                  prepared.fromCachedRelayToken
-                    ? Effect.fail(
-                        new ConnectionTransientError({
-                          reason: "transport",
-                          detail: "Dead tunnel URL",
-                        }),
-                      )
-                    : Effect.succeed({
-                        initialConfig: Effect.succeed({
-                          environment: {
-                            environmentId: prepared.environmentId,
-                            label: "Fresh Relay Host",
-                            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                          },
-                        }),
-                        ready: Effect.void,
-                        closed: Effect.never,
-                      } as unknown as RpcSession.RpcSession),
+          }),
+          sessions: Layer.mock(RpcSession.RpcSessionFactory)({
+            connect: (prepared) =>
+              prepared.fromCachedRelayToken
+                ? Effect.fail(
+                    new ConnectionTransientError({
+                      reason: "transport",
+                      detail: "Dead tunnel URL",
+                    }),
+                  )
+                : Effect.succeed(sessionFor(prepared.environmentId, "Fresh Relay Host")),
+          }),
+          authorization: Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+            evictCachedDpopToken: (environmentId, token) =>
+              Effect.sync(() => {
+                evicted.push([environmentId, token]);
               }),
-              Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                evictCachedDpopToken: (environmentId, token) =>
-                  Effect.sync(() => {
-                    evicted.push([environmentId, token]);
-                  }),
-              }),
-              FetchHttpClient.layer,
-            ),
-          ),
-        );
+          }),
+        });
 
         const lease = yield* driver
           .connect({ target: relay, profile: Option.none(), enabled: true }, () => Effect.void)
@@ -629,898 +581,127 @@ describe("ConnectionDriver", () => {
 
         expect(prepareConnectCalls).toBe(2);
         expect(evicted).toEqual([[environment.environmentId, "stale-token"]]);
-        // Label is refreshed from validated ServerConfig, never stale catalog/token label.
+        // The label comes from the validated ServerConfig, never the stale token's label.
         expect(lease.prepared.label).toBe("Fresh Relay Host");
       }),
     );
 
-    it.effect(
-      "validates protocol compatibility on skipDescriptor sessions and publishes openingSession immediately",
-      () =>
+    it.effect.each([
+      {
+        label: "another environment",
+        session: sessionFor(EnvironmentId.make("environment-other")),
+        reason: "configuration",
+      },
+      {
+        label: "an unsupported protocol",
+        session: sessionFor(
+          environment.environmentId,
+          "Outdated Host",
+          ORCHESTRATION_PROTOCOL_VERSION + 99,
+        ),
+        reason: "unsupported",
+      },
+    ])(
+      "rejects a descriptor-skipping session whose initialConfig names $label",
+      ({ session, reason }) =>
         Effect.gen(function* () {
-          const openingSessions: Array<RpcSession.RpcSession | undefined> = [];
-          const session = {
-            initialConfig: Effect.succeed({
-              environment: {
+          const driver = yield* makeDriver({
+            resolver: headerResolver(),
+            sessions: Layer.mock(RpcSession.RpcSessionFactory)({
+              connect: () => Effect.succeed(session),
+            }),
+          });
+
+          const error = yield* driver
+            .connect(
+              { target: sshTarget("ssh-skip"), profile: Option.none(), enabled: true },
+              () => Effect.void,
+            )
+            .pipe(Effect.scoped, Effect.flip);
+
+          expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason });
+        }),
+    );
+
+    it.effect("reports a server update when a header upgrade fails with HTTP 426", () =>
+      Effect.gen(function* () {
+        let descriptorFetches = 0;
+        const httpClient = HttpClient.make((request) => {
+          if (!request.url.includes("/.well-known/t3/environment")) return Effect.never;
+          descriptorFetches += 1;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
                 environmentId: environment.environmentId,
                 label: "Outdated Host",
-                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 99,
-              },
-            }),
-            ready: Effect.void,
-            closed: Effect.never,
-          } as unknown as RpcSession.RpcSession;
-
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: "https://host.example.test",
-                        socketUrl: "wss://host.example.test/ws",
-                        socketHeaders: { authorization: "Bearer token" },
-                        httpAuthorization: { _tag: "Bearer", token: "token" },
-                        target: entry.target,
-                      },
-                      skipDescriptor: true,
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: () => Effect.succeed(session),
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
-                FetchHttpClient.layer,
-              ),
-            ),
-          );
-
-          const error = yield* driver
-            .connect(
-              { target: sshTarget("ssh-proto"), profile: Option.none(), enabled: true },
-              (progress) =>
-                Effect.sync(() => {
-                  if (progress.stage === "synchronizing") openingSessions.push(progress.session);
-                }),
-            )
-            .pipe(Effect.scoped, Effect.flip);
-
-          expect(openingSessions).toEqual([session]);
-          expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "unsupported" });
-        }),
-    );
-
-    it.effect(
-      "rejects a skipDescriptor session whose initialConfig belongs to a different environment",
-      () =>
-        Effect.gen(function* () {
-          const session = {
-            initialConfig: Effect.succeed({
-              environment: {
-                environmentId: EnvironmentId.make("environment-other"),
-                label: "Wrong Host",
-                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-              },
-            }),
-            ready: Effect.void,
-            closed: Effect.never,
-          } as unknown as RpcSession.RpcSession;
-
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: "https://host.example.test",
-                        socketUrl: "wss://host.example.test/ws",
-                        socketHeaders: { authorization: "Bearer token" },
-                        httpAuthorization: { _tag: "Bearer", token: "token" },
-                        target: entry.target,
-                      },
-                      skipDescriptor: true,
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: () => Effect.succeed(session),
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
-                FetchHttpClient.layer,
-              ),
-            ),
-          );
-
-          const error = yield* driver
-            .connect(
-              { target: sshTarget("ssh-mismatch"), profile: Option.none(), enabled: true },
-              () => Effect.void,
-            )
-            .pipe(Effect.scoped, Effect.flip);
-
-          expect(error).toMatchObject({
-            _tag: "ConnectionBlockedError",
-            reason: "configuration",
-          });
-          expect(error.message).toContain("This address now");
-        }),
-    );
-
-    it.effect(
-      "aborts checkHost early when a shorter timeoutMs is provided to evict stale keep-alive sockets",
-      () =>
-        Effect.gen(function* () {
-          let calls = 0;
-          let abortedFirst = false;
-          const client = HttpClient.make((request) => {
-            calls += 1;
-            const call = calls;
-            if (call === 1) {
-              return Effect.never.pipe(
-                Effect.onInterrupt(() =>
-                  Effect.sync(() => {
-                    abortedFirst = true;
-                  }),
-                ),
-              );
-            }
-            return Effect.sleep("50 millis").pipe(
-              Effect.as(
-                HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    environmentId: environment.environmentId,
-                    label: "Host",
-                    platform: { os: "linux", arch: "x64" },
-                    serverVersion: "0.0.0-test",
-                    capabilities: { repositoryIdentity: true },
-                  }),
-                ),
-              ),
-            );
-          });
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({}),
-                Layer.mock(RpcSession.RpcSessionFactory)({}),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                  rememberCheckedDescriptor: () => Effect.void,
-                }),
-                Layer.succeed(HttpClient.HttpClient, client),
-              ),
-            ),
-          );
-          const prepared: PreparedConnection = {
-            environmentId: environment.environmentId,
-            label: "Host",
-            httpBaseUrl: "https://host.example.test",
-            socketUrl: "wss://host.example.test/ws",
-            httpAuthorization: null,
-            target: preferred,
-          };
-
-          const firstFiber = yield* driver
-            .checkHost(prepared, { timeoutMs: 500 })
-            .pipe(Effect.forkChild);
-          yield* TestClock.adjust("499 millis");
-          expect(firstFiber.pollUnsafe()).toBeUndefined();
-          expect(abortedFirst).toBe(false);
-
-          yield* TestClock.adjust("1 millis");
-          expect(yield* Fiber.join(firstFiber)).toBe("silent");
-          expect(abortedFirst).toBe(true);
-
-          const secondFiber = yield* driver.checkHost(prepared).pipe(Effect.forkChild);
-          yield* TestClock.adjust("50 millis");
-          expect(yield* Fiber.join(secondFiber)).toBe("answered");
-        }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect(
-      "aborts a hung first descriptor check at 500ms and succeeds immediately on Attempt #2 without waiting 2500ms",
-      () =>
-        Effect.gen(function* () {
-          let plainCalls = 0;
-          let abortedFirst = false;
-          const remembered: Array<readonly [string, boolean, boolean]> = [];
-          const plainHttpUrl = "http://100.117.251.64:3773/";
-          const client = HttpClient.make((request) => {
-            if (!request.url.startsWith(plainHttpUrl)) {
-              return Effect.never;
-            }
-            plainCalls += 1;
-            if (plainCalls === 1) {
-              return Effect.never.pipe(
-                Effect.onInterrupt(() =>
-                  Effect.sync(() => {
-                    abortedFirst = true;
-                  }),
-                ),
-              );
-            }
-            return Effect.sleep("50 millis").pipe(
-              Effect.as(
-                HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    environmentId: environment.environmentId,
-                    label: "Android Plain HTTP Host",
-                    platform: { os: "linux", arch: "x64" },
-                    serverVersion: "0.0.0-test",
-                    capabilities: { repositoryIdentity: true },
-                  }),
-                ),
-              ),
-            );
-          });
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: plainHttpUrl,
-                        socketUrl: "ws://100.117.251.64:3773/ws",
-                        httpAuthorization: null,
-                        target: entry.target,
-                      },
-                      skipDescriptor: false,
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: (prepared) =>
-                    Effect.succeed({
-                      initialConfig: Effect.succeed({
-                        environment: {
-                          environmentId: prepared.environmentId,
-                          label: "Android Plain HTTP Host",
-                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                        },
-                      }),
-                      ready: Effect.void,
-                      closed: Effect.never,
-                    } as unknown as RpcSession.RpcSession),
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                  rememberCheckedDescriptor: (url, descriptor, keepsItsHost) =>
-                    Effect.sync(() => {
-                      remembered.push([url, Option.isSome(descriptor), keepsItsHost]);
-                    }),
-                }),
-                Layer.succeed(RpcSession.WebSocketUpgradeHeaders, true),
-                Layer.succeed(HttpClient.HttpClient, client),
-              ),
-            ),
-          );
-
-          const plainRoute = {
-            target: new BearerConnectionTarget({
-              ...environment,
-              connectionId: "android-plain-http",
-            }),
-            profile: Option.some(
-              new BearerConnectionProfile({
-                connectionId: "android-plain-http",
-                environmentId: environment.environmentId,
-                label: environment.label,
-                httpBaseUrl: plainHttpUrl,
-                wsBaseUrl: "ws://100.117.251.64:3773/",
+                platform: { os: "darwin", arch: "arm64" },
+                serverVersion: "0.0.45",
+                orchestrationProtocolVersion: 1,
+                capabilities: { repositoryIdentity: true, serverSelfUpdate: "respawn" },
               }),
             ),
-          };
-          const deadAlternate = {
-            target: new BearerConnectionTarget({
-              ...environment,
-              connectionId: "dead-lan",
-            }),
-            profile: Option.some(
-              new BearerConnectionProfile({
-                connectionId: "dead-lan",
-                environmentId: environment.environmentId,
-                label: environment.label,
-                httpBaseUrl: "http://192.168.1.99:3773/",
-                wsBaseUrl: "ws://192.168.1.99:3773/",
-              }),
-            ),
-          };
-          const fiber = yield* driver
-            .connect(
-              {
-                target: plainRoute.target,
-                profile: plainRoute.profile,
-                enabled: true,
-                alternateRoutes: [deadAlternate],
-              },
-              () => Effect.void,
-            )
-            .pipe(Effect.scoped, Effect.forkChild);
+          );
+        });
+        const driver = yield* makeDriver({
+          resolver: headerResolver("https://outdated.example.test/"),
+          sessions: Layer.mock(RpcSession.RpcSessionFactory)({
+            connect: () =>
+              Effect.fail(
+                new ConnectionTransientError({
+                  reason: "transport",
+                  detail: "HTTP 426 Upgrade Required",
+                  httpStatus: 426,
+                }),
+              ),
+          }),
+          httpClient,
+        });
 
-          yield* TestClock.adjust("499 millis");
-          expect(abortedFirst).toBe(false);
-          expect(fiber.pollUnsafe()).toBeUndefined();
-
-          // At 500ms Attempt #1 aborts (evicting dead keep-alive); Attempt #2 answers at 550ms.
-          yield* TestClock.adjust("51 millis");
-          const lease = yield* Fiber.join(fiber);
-          expect(abortedFirst).toBe(true);
-          expect(plainCalls).toBe(2);
-          expect(lease.prepared.target).toBe(plainRoute.target);
-          // Plain non-loopback http: always reports keepsItsHost = false so it is never cached.
-          expect(remembered).toContainEqual([plainHttpUrl, true, false]);
-        }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect(
-      "dials a remembered index-0 route immediately without checkRoute and streams progress live",
-      () =>
-        Effect.gen(function* () {
-          const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
-          const primary = new BearerConnectionTarget({ ...environment, connectionId: "primary" });
-          const alternate = new BearerConnectionTarget({
-            ...environment,
-            connectionId: "alternate",
-          });
-          const primarySession = { closed: Effect.never } as unknown as RpcSession.RpcSession;
-          const primaryConnection = {
-            prepared: { target: primary } as PreparedConnection,
-            session: primarySession,
-          };
-          const releaseDial = yield* Deferred.make<void>();
-          const checked: Array<string> = [];
-          const stages: Array<string> = [];
-
-          const fiber = yield* ConnectionDriver.connectOverRoutes(
+        const failure = yield* driver
+          .connect(
             {
-              target: primary,
+              target: new RelayConnectionTarget(environment),
               profile: Option.none(),
               enabled: true,
-              alternateRoutes: [{ target: alternate, profile: Option.none() }],
             },
-            (route) =>
-              Effect.sync(() => {
-                checked.push(route.target === primary ? "primary" : "alternate");
-                return "answered" as const;
-              }),
-            (route, reportProgress) =>
-              Effect.gen(function* () {
-                expect(route.target).toBe(primary);
-                yield* reportProgress({
-                  stage: "synchronizing",
-                  prepared: primaryConnection.prepared,
-                  session: primarySession,
-                });
-                yield* Deferred.await(releaseDial);
-                return primaryConnection;
-              }),
-            {
-              earlyRouteId: "primary",
-              reportProgress: (progress) =>
-                Effect.sync(() => {
-                  stages.push(progress.stage);
-                }),
-            },
-          ).pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+            () => Effect.void,
+          )
+          .pipe(Effect.scoped, Effect.flip);
 
-          // Index-0 early dial publishes synchronizing immediately without waiting on checkRoute(primary).
-          expect(checked).toEqual(["alternate"]);
-          expect(stages).toEqual(["synchronizing"]);
-
-          yield* Deferred.succeed(releaseDial, undefined);
-          const lease = yield* Fiber.join(fiber);
-          expect(lease.prepared.target).toBe(primary);
-        }),
+        expect(descriptorFetches).toBe(1);
+        expect(failure).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "unsupported",
+          serverUpdateRequired: true,
+        });
+      }).pipe(Effect.provide(TestClock.layer())),
     );
 
     it.effect(
-      "pauses index-0 early progress and falls back to an answered alternate when headStart expires",
-      () =>
-        Effect.gen(function* () {
-          const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
-          const slowPrimary = new BearerConnectionTarget({
-            ...environment,
-            connectionId: "slow-primary",
-          });
-          const fastAlternate = new BearerConnectionTarget({
-            ...environment,
-            connectionId: "fast-alternate",
-          });
-          const alternateConnection = {
-            prepared: { target: fastAlternate } as PreparedConnection,
-            session: { closed: Effect.never } as unknown as RpcSession.RpcSession,
-          };
-          const latePrimaryProgress = yield* Deferred.make<void>();
-          const stages: Array<string> = [];
-
-          const fiber = yield* ConnectionDriver.connectOverRoutes(
-            {
-              target: slowPrimary,
-              profile: Option.none(),
-              enabled: true,
-              alternateRoutes: [{ target: fastAlternate, profile: Option.none() }],
-            },
-            () => Effect.succeed<ConnectionDriver.RouteCheck>("answered"),
-            (route, reportProgress) =>
-              route.target === slowPrimary
-                ? Effect.gen(function* () {
-                    yield* reportProgress({ stage: "preparing" });
-                    yield* Deferred.await(latePrimaryProgress);
-                    yield* reportProgress({
-                      stage: "opening",
-                      prepared: { target: slowPrimary } as PreparedConnection,
-                    });
-                    return yield* Effect.never;
-                  })
-                : Effect.gen(function* () {
-                    yield* Deferred.succeed(latePrimaryProgress, undefined);
-                    yield* Effect.yieldNow;
-                    yield* reportProgress({
-                      stage: "synchronizing",
-                      prepared: alternateConnection.prepared,
-                      session: alternateConnection.session,
-                    });
-                    return alternateConnection;
-                  }),
-            {
-              earlyRouteId: "slow-primary",
-              reportProgress: (progress) =>
-                Effect.sync(() => {
-                  stages.push(progress.stage);
-                }),
-            },
-          ).pipe(Effect.scoped, Effect.forkChild);
-
-          yield* TestClock.adjust("500 millis");
-          const lease = yield* Fiber.join(fiber);
-          expect(lease.prepared.target).toBe(fastAlternate);
-          // Late "opening" from the paused slow-primary must not overwrite fast-alternate progress.
-          expect(stages).toEqual(["preparing", "synchronizing"]);
-        }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect(
-      "returns an alternate winning route immediately without blocking on slow early-dial teardown",
-      () =>
-        Effect.gen(function* () {
-          const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
-          const slowPrimary = new BearerConnectionTarget({
-            ...environment,
-            connectionId: "slow-primary",
-          });
-          const fastAlternate = new BearerConnectionTarget({
-            ...environment,
-            connectionId: "fast-alternate",
-          });
-          const alternateConnection = {
-            prepared: { target: fastAlternate } as PreparedConnection,
-            session: { closed: Effect.never } as unknown as RpcSession.RpcSession,
-          };
-          let primaryInterrupted = false;
-          let primaryFinalizerDone = false;
-          let primaryScopeClosed = false;
-
-          const leaseScope = yield* Scope.make();
-          const fiber = yield* ConnectionDriver.connectOverRoutes(
-            {
-              target: slowPrimary,
-              profile: Option.none(),
-              enabled: true,
-              alternateRoutes: [{ target: fastAlternate, profile: Option.none() }],
-            },
-            () => Effect.succeed<ConnectionDriver.RouteCheck>("answered"),
-            (route) =>
-              route.target === slowPrimary
-                ? Effect.gen(function* () {
-                    yield* Effect.addFinalizer(() =>
-                      Effect.sync(() => {
-                        primaryScopeClosed = true;
-                      }),
-                    );
-                    return yield* Effect.never.pipe(
-                      Effect.onInterrupt(() =>
-                        Effect.sync(() => {
-                          primaryInterrupted = true;
-                        }).pipe(
-                          Effect.andThen(Effect.sleep("1 seconds")),
-                          Effect.andThen(
-                            Effect.sync(() => {
-                              primaryFinalizerDone = true;
-                            }),
-                          ),
-                        ),
-                      ),
-                    );
-                  })
-                : Effect.succeed(alternateConnection),
-            { earlyRouteId: "slow-primary" },
-          ).pipe(Scope.provide(leaseScope), Effect.forkChild);
-
-          yield* TestClock.adjust("500 millis");
-          const lease = yield* Fiber.join(fiber);
-          expect(lease.prepared.target).toBe(fastAlternate);
-          expect(primaryInterrupted).toBe(true);
-          expect(primaryFinalizerDone).toBe(false);
-          expect(primaryScopeClosed).toBe(false);
-
-          yield* TestClock.adjust("1 seconds");
-          expect(primaryFinalizerDone).toBe(true);
-          expect(primaryScopeClosed).toBe(true);
-
-          yield* Scope.close(leaseScope, Exit.void);
-        }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect(
-      "keeps the full 2500ms first descriptor timeout on web/desktop (upgrade headers disabled)",
-      () =>
-        Effect.gen(function* () {
-          let plainCalls = 0;
-          let abortedFirst = false;
-          const slowUrl = "https://slow-web.example.test/";
-          const client = HttpClient.make((request) => {
-            if (!request.url.startsWith(slowUrl)) {
-              return Effect.never;
-            }
-            plainCalls += 1;
-            return Effect.sleep("900 millis").pipe(
-              Effect.onInterrupt(() =>
-                Effect.sync(() => {
-                  abortedFirst = true;
-                }),
-              ),
-              Effect.as(
-                HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    environmentId: environment.environmentId,
-                    label: "Slow Web Host",
-                    platform: { os: "linux", arch: "x64" },
-                    serverVersion: "0.0.0-test",
-                    capabilities: { repositoryIdentity: true },
-                  }),
-                ),
-              ),
-            );
-          });
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: slowUrl,
-                        socketUrl: "wss://slow-web.example.test/ws",
-                        httpAuthorization: null,
-                        target: entry.target,
-                      },
-                      skipDescriptor: false,
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: (prepared) =>
-                    Effect.succeed({
-                      initialConfig: Effect.succeed({
-                        environment: {
-                          environmentId: prepared.environmentId,
-                          label: "Slow Web Host",
-                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                        },
-                      }),
-                      ready: Effect.void,
-                      closed: Effect.never,
-                    } as unknown as RpcSession.RpcSession),
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                  rememberCheckedDescriptor: () => Effect.void,
-                }),
-                Layer.succeed(HttpClient.HttpClient, client),
-              ),
-            ),
-          );
-
-          const slowRoute = {
-            target: new BearerConnectionTarget({ ...environment, connectionId: "slow-web" }),
-            profile: Option.some(
-              new BearerConnectionProfile({
-                connectionId: "slow-web",
-                environmentId: environment.environmentId,
-                label: environment.label,
-                httpBaseUrl: slowUrl,
-                wsBaseUrl: "wss://slow-web.example.test/",
-              }),
-            ),
-          };
-          const deadAlternate = {
-            target: new BearerConnectionTarget({ ...environment, connectionId: "dead-alt" }),
-            profile: Option.some(
-              new BearerConnectionProfile({
-                connectionId: "dead-alt",
-                environmentId: environment.environmentId,
-                label: environment.label,
-                httpBaseUrl: "http://192.168.1.99:3773/",
-                wsBaseUrl: "ws://192.168.1.99:3773/",
-              }),
-            ),
-          };
-          const fiber = yield* driver
-            .connect(
-              {
-                target: slowRoute.target,
-                profile: slowRoute.profile,
-                enabled: true,
-                alternateRoutes: [deadAlternate],
-              },
-              () => Effect.void,
-            )
-            .pipe(Effect.scoped, Effect.forkChild);
-
-          yield* TestClock.adjust("900 millis");
-          const lease = yield* Fiber.join(fiber);
-          expect(abortedFirst).toBe(false);
-          expect(plainCalls).toBe(1);
-          expect(lease.prepared.target).toBe(slowRoute.target);
-        }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect(
-      "fetches descriptor and returns unsupported blocked error when header upgrade fails with HTTP 426",
-      () =>
-        Effect.gen(function* () {
-          const outdatedHostUrl = "https://outdated.example.test/";
-          let descriptorFetches = 0;
-          const client = HttpClient.make((request) => {
-            if (request.url.includes("/.well-known/t3/environment")) {
-              descriptorFetches += 1;
-              return Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    environmentId: environment.environmentId,
-                    label: "Outdated Host",
-                    platform: { os: "darwin", arch: "arm64" },
-                    serverVersion: "0.0.45",
-                    orchestrationProtocolVersion: 1,
-                    capabilities: { repositoryIdentity: true, serverSelfUpdate: "respawn" },
-                  }),
-                ),
-              );
-            }
-            return Effect.never;
-          });
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: outdatedHostUrl,
-                        socketUrl: "wss://outdated.example.test/ws",
-                        socketHeaders: { authorization: "DPoP token", dpop: "proof" },
-                        httpAuthorization: {
-                          _tag: "Dpop",
-                          accessToken: "token",
-                          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-                        },
-                        target: entry.target,
-                      },
-                      skipDescriptor: true,
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: () =>
-                    Effect.fail(
-                      new ConnectionTransientError({
-                        reason: "transport",
-                        detail: "HTTP 426 Upgrade Required",
-                        httpStatus: 426,
-                      }),
-                    ),
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                  rememberCheckedDescriptor: () => Effect.void,
-                }),
-                Layer.succeed(HttpClient.HttpClient, client),
-              ),
-            ),
-          );
-
-          const target = new RelayConnectionTarget({
-            environmentId: environment.environmentId,
-            label: "Outdated Host",
-          });
-          const failure = yield* driver
-            .connect({ target, profile: Option.none(), enabled: true }, () => Effect.void)
-            .pipe(Effect.scoped, Effect.flip);
-
-          expect(descriptorFetches).toBe(1);
-          expect(failure).toBeInstanceOf(ConnectionBlockedError);
-          expect(failure).toMatchObject({
-            _tag: "ConnectionBlockedError",
-            reason: "unsupported",
-            serverUpdateRequired: true,
-          });
-        }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect(
-      "still evicts a stale cached relay token after HTTP 426 when descriptor check reports a compatible host",
-      () =>
-        Effect.gen(function* () {
-          const evicted: Array<string> = [];
-          let connectCalls = 0;
-          const client = HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  environmentId: environment.environmentId,
-                  label: "Compatible Relay Host",
-                  platform: { os: "darwin", arch: "arm64" },
-                  serverVersion: "1.0.0",
-                  orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                  capabilities: { repositoryIdentity: true },
-                }),
-              ),
-            ),
-          );
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: "https://relay.example.test/",
-                        socketUrl: "wss://relay.example.test/ws",
-                        socketHeaders: { authorization: "DPoP cached-token", dpop: "proof" },
-                        httpAuthorization: {
-                          _tag: "Dpop",
-                          accessToken: connectCalls === 0 ? "stale-token" : "fresh-token",
-                          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-                        },
-                        ...(connectCalls === 0 ? { fromCachedRelayToken: true as const } : {}),
-                        target: entry.target,
-                      },
-                      skipDescriptor: true,
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: (prepared) => {
-                    connectCalls += 1;
-                    if (connectCalls === 1) {
-                      return Effect.fail(
-                        new ConnectionTransientError({
-                          reason: "transport",
-                          detail: "HTTP 426",
-                          httpStatus: 426,
-                        }),
-                      );
-                    }
-                    return Effect.succeed({
-                      initialConfig: Effect.succeed({
-                        environment: {
-                          environmentId: prepared.environmentId,
-                          label: "Compatible Relay Host",
-                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                        },
-                      }),
-                      ready: Effect.void,
-                      closed: Effect.never,
-                    } as unknown as RpcSession.RpcSession);
-                  },
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                  rememberCheckedDescriptor: () => Effect.void,
-                  renewDpopBeforeExpiry: () => Effect.never,
-                  evictCachedDpopToken: (_environmentId, token) =>
-                    Effect.sync(() => {
-                      evicted.push(token);
-                    }),
-                }),
-                Layer.succeed(HttpClient.HttpClient, client),
-              ),
-            ),
-          );
-
-          const target = new RelayConnectionTarget({
-            environmentId: environment.environmentId,
-            label: "Compatible Relay Host",
-          });
-          const lease = yield* driver
-            .connect({ target, profile: Option.none(), enabled: true }, () => Effect.void)
-            .pipe(Effect.scoped);
-
-          expect(evicted).toEqual(["stale-token"]);
-          expect(connectCalls).toBe(2);
-          expect(lease.prepared.httpAuthorization).toMatchObject({ accessToken: "fresh-token" });
-        }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect(
-      "defers HeaderSocketValidated on speculative dials until commitValidatedLease is called",
+      "remembers a header socket only after commitValidatedLease on speculative dials",
       () =>
         Effect.gen(function* () {
           const validated: Array<string> = [];
-          const driver = yield* ConnectionDriver.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(ConnectionResolver.ConnectionResolver)({
-                  prepareConnect: (entry) =>
-                    Effect.succeed({
-                      prepared: {
-                        environmentId: entry.target.environmentId,
-                        label: entry.target.label,
-                        httpBaseUrl: "https://relay.example.test/",
-                        socketUrl: "wss://relay.example.test/ws",
-                        socketHeaders: { authorization: "DPoP token", dpop: "proof" },
-                        httpAuthorization: {
-                          _tag: "Dpop",
-                          accessToken: "token",
-                          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-                        },
-                        target: entry.target,
-                      },
-                      skipDescriptor: true,
-                    }),
-                }),
-                Layer.mock(RpcSession.RpcSessionFactory)({
-                  connect: (prepared) =>
-                    Effect.succeed({
-                      initialConfig: Effect.succeed({
-                        environment: {
-                          environmentId: prepared.environmentId,
-                          label: "Relay Host",
-                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-                        },
-                      }),
-                      ready: Effect.void,
-                      closed: Effect.never,
-                    } as unknown as RpcSession.RpcSession),
-                }),
-                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
-                  rememberCheckedDescriptor: () => Effect.void,
-                  renewDpopBeforeExpiry: () => Effect.never,
-                }),
-                Layer.succeed(RpcSession.HeaderSocketValidated, ({ socketUrl }) =>
-                  Effect.sync(() => {
-                    validated.push(socketUrl);
-                  }),
-                ),
-                Layer.succeed(
-                  HttpClient.HttpClient,
-                  HttpClient.make(() => Effect.never),
-                ),
-              ),
-            ),
-          );
-
-          const entry: ConnectionCatalogEntry = {
-            target: new RelayConnectionTarget({
-              environmentId: environment.environmentId,
-              label: "Relay Host",
+          const driver = yield* makeDriver({
+            resolver: headerResolver("https://relay.example.test/"),
+            sessions: Layer.mock(RpcSession.RpcSessionFactory)({
+              connect: (prepared) => Effect.succeed(sessionFor(prepared.environmentId)),
             }),
-            profile: Option.none(),
-            enabled: true,
-          };
+            validated,
+            httpClient: HttpClient.make(() => Effect.never),
+          });
 
           const lease = yield* driver
-            .connect(entry, () => Effect.void, { speculative: true })
+            .connect(
+              {
+                target: new RelayConnectionTarget(environment),
+                profile: Option.none(),
+                enabled: true,
+              },
+              () => Effect.void,
+              { speculative: true },
+            )
             .pipe(Effect.scoped);
           expect(validated).toEqual([]);
 

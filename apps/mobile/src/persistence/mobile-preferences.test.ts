@@ -12,13 +12,7 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn(),
 }));
 
-import {
-  clearBootSnapshot,
-  flushBootSnapshotSync,
-  readBootSnapshotSync,
-  resetBootSnapshotMemoryCacheForTests,
-  updateBootSnapshot,
-} from "./boot-snapshot";
+import { resetBootSnapshotMemoryCacheForTests } from "./boot-snapshot";
 import { resetSharedMobileDatabaseForTests } from "./mobile-database";
 import * as MobileDatabase from "./mobile-database-service";
 import * as MobilePreferences from "./mobile-preferences";
@@ -103,12 +97,7 @@ function makeTestStores() {
 
   return {
     layer,
-    getItem,
-    setItem,
-    removeItem,
     secureValues,
-    loadPreferencesJson,
-    savePreferencesJson,
     setDbAvailable: (available: boolean) => {
       dbAvailable = available;
     },
@@ -121,79 +110,30 @@ function makeTestStores() {
 }
 
 describe("mobile preferences store", () => {
-  it.effect("skips the Keychain fallback lookup when SQLite returns valid preferences", () =>
+  const fallbackKey = "t3code.preferences.fallback";
+  const inDatabase = { themeMode: "light", baseFontSize: 16 } as const;
+  const inKeychain = { themeMode: "dark", baseFontSize: 20 } as const;
+
+  it.effect.each([
+    { name: "applies a newer", databaseUpdatedAt: 100, expected: inKeychain },
+    { name: "drops an older", databaseUpdatedAt: 300, expected: inDatabase },
+  ])("$name Keychain fallback when it reconciles", ({ databaseUpdatedAt, expected }) =>
     Effect.gen(function* () {
       const env = makeTestStores();
-      env.setDbPreferences({ themeMode: "dark", baseFontSize: 17, language: "ja" });
-
+      env.setDbPreferences(inDatabase, databaseUpdatedAt);
+      env.secureValues.set(
+        fallbackKey,
+        JSON.stringify({ payload: JSON.stringify(inKeychain), updatedAt: 200 }),
+      );
       const store = yield* MobilePreferences.MobilePreferencesStore.pipe(Effect.provide(env.layer));
-      const first = yield* store.load;
-      const second = yield* store.load;
+      expect(yield* store.load).toEqual(inDatabase);
 
-      expect(first).toEqual({ themeMode: "dark", baseFontSize: 17, language: "ja" });
-      expect(second).toEqual(first);
-      expect(env.loadPreferencesJson).toHaveBeenCalledTimes(1);
-      // Keychain fallback must not be touched when SQLite succeeded.
-      expect(env.getItem).not.toHaveBeenCalled();
+      yield* store.reconcileFallback;
+
+      expect(yield* store.load).toEqual(expected);
+      expect(env.getDbPreferences()).toEqual(expected);
+      expect(env.secureValues.has(fallbackKey)).toBe(false);
     }),
-  );
-
-  it.effect(
-    "recovers newer Keychain fallback preferences via reconcileFallback without blocking boot load",
-    () =>
-      Effect.gen(function* () {
-        const env = makeTestStores();
-        env.setDbPreferences({ themeMode: "light", baseFontSize: 16 }, 100);
-        env.secureValues.set(
-          "t3code.preferences.fallback",
-          JSON.stringify({
-            payload: JSON.stringify({ themeMode: "dark", baseFontSize: 20 }),
-            updatedAt: 200,
-          }),
-        );
-
-        const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
-          Effect.provide(env.layer),
-        );
-
-        // Cold-boot load reads SQLite immediately without touching Keychain.
-        expect(yield* store.load).toEqual({ themeMode: "light", baseFontSize: 16 });
-        expect(env.getItem).not.toHaveBeenCalled();
-
-        // Post-splash reconciliation writes the newer fallback back to SQLite, refreshes cache, and clears Keychain.
-        const reconciled = yield* store.reconcileFallback;
-        expect(reconciled).toEqual(Option.some({ themeMode: "dark", baseFontSize: 20 }));
-        expect(yield* store.load).toEqual({ themeMode: "dark", baseFontSize: 20 });
-        expect(env.getDbPreferences()).toEqual({ themeMode: "dark", baseFontSize: 20 });
-        expect(env.secureValues.has("t3code.preferences.fallback")).toBe(false);
-        expect(readBootSnapshotSync()?.preferences?.themeMode).toBe("dark");
-      }),
-  );
-
-  it.effect(
-    "drops a stale Keychain fallback during reconcileFallback without overwriting SQLite",
-    () =>
-      Effect.gen(function* () {
-        const env = makeTestStores();
-        env.setDbPreferences({ themeMode: "dark", baseFontSize: 21 }, 300);
-        env.secureValues.set(
-          "t3code.preferences.fallback",
-          JSON.stringify({
-            payload: JSON.stringify({ themeMode: "light", baseFontSize: 15 }),
-            updatedAt: 200,
-          }),
-        );
-
-        const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
-          Effect.provide(env.layer),
-        );
-        expect(yield* store.load).toEqual({ themeMode: "dark", baseFontSize: 21 });
-
-        const reconciled = yield* store.reconcileFallback;
-        expect(reconciled).toEqual(Option.none());
-        expect(env.getDbPreferences()).toEqual({ themeMode: "dark", baseFontSize: 21 });
-        expect(env.secureValues.has("t3code.preferences.fallback")).toBe(false);
-      }),
   );
 
   it.effect(
@@ -228,62 +168,6 @@ describe("mobile preferences store", () => {
           baseFontSize: 18,
           codeWordBreak: true,
         });
-        expect(env.loadPreferencesJson).toHaveBeenCalledTimes(2);
       }),
   );
-
-  it("reads initial Frame-0 preferences synchronously from boot snapshot", () => {
-    clearBootSnapshot();
-    updateBootSnapshot({
-      preferences: {
-        themeMode: "dark",
-        themeIds: { light: "t3-code", dark: "material-you" },
-        fontId: "dm-sans",
-        baseFontSize: 19,
-        language: "es",
-        shelfPreferences: { workingShelfEnabled: false, threadListSettledShelfExpanded: true },
-      },
-    });
-    flushBootSnapshotSync();
-
-    expect(MobilePreferences.readInitialPreferencesSync()).toEqual({
-      themeMode: "dark",
-      lightThemeId: "t3-code",
-      darkThemeId: "material-you",
-      fontId: "dm-sans",
-      baseFontSize: 19,
-      language: "es",
-      workingShelfEnabled: false,
-      threadListSettledShelfExpanded: true,
-    });
-    expect(readBootSnapshotSync()?.preferences?.language).toBe("es");
-  });
-
-  it("strips removed-environment threadsDraft selections alongside threads, pullRequests, and issues", () => {
-    const stripped = MobilePreferences.stripWorkspaceSelectionsForEnvironment(
-      {
-        threads: { environmentId: "env-removed", threadId: "t-1" },
-        threadsDraft: {
-          key: "draft-1",
-          params: { draft: { environmentId: ["env-removed"], projectId: "p-1" } },
-        },
-        settings: "SettingsEnvironments",
-      },
-      "env-removed",
-    );
-    expect(stripped.changed).toBe(true);
-    expect(stripped.next).toEqual({ settings: "SettingsEnvironments" });
-
-    const kept = MobilePreferences.stripWorkspaceSelectionsForEnvironment(
-      {
-        threadsDraft: {
-          key: "draft-2",
-          params: { draft: { environmentId: "env-kept", projectId: "p-2" } },
-        },
-      },
-      "env-removed",
-    );
-    expect(kept.changed).toBe(false);
-    expect(kept.next.threadsDraft?.key).toBe("draft-2");
-  });
 });

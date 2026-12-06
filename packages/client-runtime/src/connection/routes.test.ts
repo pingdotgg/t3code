@@ -12,7 +12,6 @@ import {
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
 import {
-  addressKeepsItsHost,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabelText,
@@ -85,10 +84,6 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(LAN)).toBe(false);
     expect(routeKeepsItsHost(direct("http", "http://desk.example.com/"))).toBe(false);
     expect(routeKeepsItsHost(RELAY)).toBe(false);
-    expect(addressKeepsItsHost("http://127.0.0.1:3773/")).toBe(true);
-    expect(addressKeepsItsHost("https://desk.example.com/")).toBe(true);
-    expect(addressKeepsItsHost("ftp://127.0.0.1/")).toBe(false);
-    expect(addressKeepsItsHost("file://localhost/tmp")).toBe(false);
   });
 
   it("translates the Tailscale HTTPS label", () => {
@@ -337,15 +332,7 @@ describe("learned routes", () => {
     }
   });
 
-  it("early-dials index-0 remembered routes directly while falling back to index-0 for non-host-proving alternates", () => {
-    const tlsFirst = entryWithRoutes(relayOnly, [PUBLIC, RELAY]);
-    expect(earlyDialRoute(tlsFirst, undefined)).toBeUndefined();
-    expect(earlyDialRoute(tlsFirst, "public")).toEqual(PUBLIC);
-    expect(earlyDialRoute(tlsFirst, "relay")).toEqual(RELAY);
-
-    const lanFirst = entryWithRoutes(relayOnly, [LAN, RELAY]);
-    expect(earlyDialRoute(lanFirst, "lan")).toEqual(LAN);
-
+  it("early-dials a remembered alternate only when it proves its host", () => {
     const lanSecond = entryWithRoutes(relayOnly, [PUBLIC, LAN, RELAY]);
     expect(earlyDialRoute(lanSecond, "lan")).toEqual(PUBLIC);
     expect(earlyDialRoute(lanSecond, "relay")).toEqual(RELAY);

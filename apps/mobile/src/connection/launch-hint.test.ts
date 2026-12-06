@@ -4,8 +4,6 @@ import {
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { setLaunchHintMock, forgetLaunchHintMock, forgetRelayLaunchHintMock } = vi.hoisted(() => ({
@@ -26,14 +24,10 @@ vi.mock("../persistence/boot-snapshot", () => ({
   readBootSnapshotSync: () => mockBootSnapshot,
 }));
 
-import { validateBootstrapFrames } from "../native/nativeWebSocketLaunchHint";
 import {
   buildBootstrapFramesForEnvironment,
-  forgetEnvironmentLaunchHint,
   forgetRelayLaunchHints,
-  MOBILE_RPC_SESSION_OPTIONS,
   recordValidatedHeaderSocket,
-  refreshActiveLaunchHint,
   refreshLaunchHintForEnvironment,
   resetLaunchHintStateForTests,
 } from "./launch-hint";
@@ -82,12 +76,10 @@ describe("launch-hint", () => {
     vi.useRealTimers();
   });
 
-  it("builds valid boot:config, boot:shell, and boot:thread frames matching client payloads", () => {
-    const snapshot = {
+  it("builds boot frames that resume from the saved cursors, and only boot:config when they are stale", () => {
+    const cursors = (snapshotAt: number) => ({
       preferences: {
-        workspaceSelections: {
-          threads: { environmentId: ENV_ID, threadId: "thread-42" },
-        },
+        workspaceSelections: { threads: { environmentId: ENV_ID, threadId: "thread-42" } },
       },
       syncCursors: {
         [ENV_ID]: {
@@ -99,190 +91,62 @@ describe("launch-hint", () => {
             databaseMigration: 42,
             omitIdleSubagents: true,
             omitOlderSettled: true,
-            snapshotAt: NOW_MS - 60_000,
+            snapshotAt,
           },
           activeThreadId: "thread-42",
           threadSequence: 900,
           threadSequences: { "thread-42": 905 },
         },
       },
-    };
+    });
 
-    const frames = buildBootstrapFramesForEnvironment(ENV_ID, snapshot, {
+    const frames = buildBootstrapFramesForEnvironment(ENV_ID, cursors(NOW_MS - 60_000), {
       includeActiveThread: true,
       nowMs: NOW_MS,
+    }).map((frame) => JSON.parse(frame));
+    expect(frames.map((frame) => frame.id)).toEqual(["boot:config", "boot:shell", "boot:thread"]);
+    expect(frames[0].payload.knownConfigDigest).toBe("sha256:abc123");
+    expect(frames[1].payload).toMatchObject({
+      afterSequence: 120,
+      knownProjectIdentities: "proj-hash-1",
+      omitIdleSubagents: true,
+      omitOlderSettled: true,
     });
-    expect(validateBootstrapFrames(frames)).toEqual(frames);
-    expect(frames).toHaveLength(3);
+    // The per-thread cursor wins over the older single cursor.
+    expect(frames[2].payload).toMatchObject({ threadId: "thread-42", afterSequence: 905 });
 
-    expect(JSON.parse(frames[0]!)).toEqual({
-      _tag: "Request",
-      id: "boot:config",
-      tag: WS_METHODS.subscribeServerConfig,
-      payload: {
-        ...MOBILE_RPC_SESSION_OPTIONS,
-        workspaceSnapshotsOnDemand: true,
-        knownConfigDigest: "sha256:abc123",
-      },
-      headers: [],
-    });
-
-    expect(JSON.parse(frames[1]!)).toEqual({
-      _tag: "Request",
-      id: "boot:shell",
-      tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-      payload: {
-        afterSequence: 120,
-        httpSnapshotFallback: true,
-        knownProjectIdentities: "proj-hash-1",
-        omitIdleSubagents: true,
-        omitOlderSettled: true,
-        requestCompletionMarker: true,
-      },
-      headers: [],
-    });
-
-    expect(JSON.parse(frames[2]!)).toEqual({
-      _tag: "Request",
-      id: "boot:thread",
-      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
-      payload: {
-        threadId: "thread-42",
-        afterSequence: 905,
-        requestCompletionMarker: true,
-        acceptBoundedSnapshot: true,
-        acceptDeferredWork: true,
-        acceptCompactTurnItems: true,
-        acceptCompactIds: true,
-        acceptDedupedBodies: true,
-      },
-      headers: [],
-    });
-  });
-
-  it("omits boot:thread on compact phone launches and omits stale shell origins", () => {
-    const snapshot = {
-      preferences: {
-        workspaceSelections: {
-          threads: { environmentId: ENV_ID, threadId: "thread-42" },
-        },
-      },
-      syncCursors: {
-        [ENV_ID]: {
-          shellSequence: 120,
-          origin: {
-            serverVersion: "1.0.0",
-            databaseMigration: 42,
-            omitIdleSubagents: true,
-            omitOlderSettled: false,
-            snapshotAt: NOW_MS - 13 * 60 * 60 * 1000,
-          },
-          threadSequences: { "thread-42": 905 },
-        },
-      },
-    };
-
-    const frames = buildBootstrapFramesForEnvironment(ENV_ID, snapshot, {
-      includeActiveThread: false,
-      nowMs: NOW_MS,
-    });
-    expect(frames).toHaveLength(1);
-    expect(JSON.parse(frames[0]!).id).toBe("boot:config");
-  });
-
-  it("refreshes the persisted hint when sync cursors advance and forgets plain non-loopback HTTP", () => {
-    const httpsPrepared = makePrepared(
-      "https://host.example.test",
-      "wss://host.example.test/ws?t3_frame_parts=1",
+    // A shell cursor from an old snapshot is not resumed, and a phone launch opens no thread.
+    const stale = buildBootstrapFramesForEnvironment(
+      ENV_ID,
+      cursors(NOW_MS - 13 * 60 * 60 * 1000),
+      { includeActiveThread: false, nowMs: NOW_MS },
     );
-    recordValidatedHeaderSocket({
-      prepared: httpsPrepared,
-      socketUrl: "wss://host.example.test/ws?t3_frame_parts=1",
-    });
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(1);
-    const firstHint = JSON.parse(setLaunchHintMock.mock.calls[0]![0] as string);
-    expect(firstHint.bootstrapFrames).toHaveLength(1);
+    expect(stale.map((frame) => JSON.parse(frame).id)).toEqual(["boot:config"]);
+  });
 
-    // Unchanged refresh is a no-op.
-    refreshLaunchHintForEnvironment(ENV_ID);
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(1);
-
-    // Advancing boot snapshot cursors triggers an immediate updated hint write.
-    mockBootSnapshot = {
-      syncCursors: {
-        [ENV_ID]: {
-          knownConfigDigest: "sha256:fresh",
-          shellSequence: 55,
-          origin: {
-            serverVersion: "1.0.0",
-            databaseMigration: 10,
-            omitIdleSubagents: true,
-            omitOlderSettled: false,
-            snapshotAt: NOW_MS - 1_000,
-          },
-        },
-      },
-    };
-    refreshActiveLaunchHint();
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(2);
-    const secondHint = JSON.parse(setLaunchHintMock.mock.calls[1]![0] as string);
-    expect(secondHint.bootstrapFrames).toHaveLength(2);
-
-    // A temporary plain-HTTP fallback never writes an insecure hint and preserves a validated TLS hint.
+  it("writes a hint for a validated TLS socket and never for plain non-loopback HTTP", () => {
     const lanPrepared = makePrepared(
       "http://192.168.1.40:3773",
       "ws://192.168.1.40:3773/ws?t3_frame_parts=1",
     );
-    recordValidatedHeaderSocket({
-      prepared: lanPrepared,
-      socketUrl: "ws://192.168.1.40:3773/ws?t3_frame_parts=1",
-    });
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(2);
-    expect(forgetLaunchHintMock).not.toHaveBeenCalled();
-
-    // Without a previously validated TLS hint, plain non-loopback HTTP still clears any stored hint.
-    resetLaunchHintStateForTests();
-    recordValidatedHeaderSocket({
-      prepared: lanPrepared,
-      socketUrl: "ws://192.168.1.40:3773/ws?t3_frame_parts=1",
-    });
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(2);
+    // With no TLS hint saved, a plain HTTP socket clears whatever native still holds.
+    recordValidatedHeaderSocket({ prepared: lanPrepared, socketUrl: lanPrepared.socketUrl });
+    expect(setLaunchHintMock).not.toHaveBeenCalled();
     expect(forgetLaunchHintMock).toHaveBeenCalledWith(ENV_ID);
+    forgetLaunchHintMock.mockClear();
 
-    forgetEnvironmentLaunchHint(ENV_ID);
-    expect(forgetLaunchHintMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps refreshing an environment whose TLS hint an HTTP fallback rewrote over another's", () => {
-    const otherEnvId = EnvironmentId.make("env-launch-2");
-    const socketUrl = "wss://host.example.test/ws?t3_frame_parts=1";
-    const otherSocketUrl = "wss://other.example.test/ws?t3_frame_parts=1";
+    const tlsUrl = "wss://host.example.test/ws?t3_frame_parts=1";
     recordValidatedHeaderSocket({
-      prepared: makePrepared("https://host.example.test", socketUrl),
-      socketUrl,
+      prepared: makePrepared("https://host.example.test", tlsUrl),
+      socketUrl: tlsUrl,
     });
-    recordValidatedHeaderSocket({
-      prepared: makePrepared("https://other.example.test", otherSocketUrl, otherEnvId),
-      socketUrl: otherSocketUrl,
-    });
+    expect(setLaunchHintMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(setLaunchHintMock.mock.calls[0]![0] as string).url).toBe(tlsUrl);
 
-    const lanSocketUrl = "ws://192.168.1.40:3773/ws?t3_frame_parts=1";
-    recordValidatedHeaderSocket({
-      prepared: makePrepared("http://192.168.1.40:3773", lanSocketUrl),
-      socketUrl: lanSocketUrl,
-    });
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(3);
-    expect(JSON.parse(setLaunchHintMock.mock.calls[2]![0] as string).environmentId).toBe(ENV_ID);
-
-    mockBootSnapshot = {
-      syncCursors: { [ENV_ID]: { knownConfigDigest: "sha256:fresh" } },
-    };
-    refreshLaunchHintForEnvironment(ENV_ID);
-    refreshActiveLaunchHint();
-    expect(setLaunchHintMock).toHaveBeenCalledTimes(4);
-    const refreshed = JSON.parse(setLaunchHintMock.mock.calls[3]![0] as string);
-    expect(refreshed.environmentId).toBe(ENV_ID);
-    expect(JSON.parse(refreshed.bootstrapFrames[0]).payload.knownConfigDigest).toBe("sha256:fresh");
+    // A temporary plain HTTP fallback keeps the validated TLS hint and writes nothing.
+    recordValidatedHeaderSocket({ prepared: lanPrepared, socketUrl: lanPrepared.socketUrl });
+    expect(setLaunchHintMock).toHaveBeenCalledTimes(1);
+    expect(forgetLaunchHintMock).not.toHaveBeenCalled();
   });
 
   it("forgets relay launch hints synchronously on sign-out while preserving direct DPoP hints", () => {

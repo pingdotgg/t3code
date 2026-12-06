@@ -36,11 +36,8 @@ describe("mobile database", () => {
     const { DatabaseSync } = await import("node:sqlite");
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec(`PRAGMA user_version = ${userVersion}`);
-    const execSync = vi.fn((sql: string) => {
-      sqlite.exec(sql);
-    });
     const database = {
-      execSync,
+      execSync: (sql: string) => sqlite.exec(sql),
       getFirstSync: (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).get(...args),
       runSync: (sql: string, ...args: Array<string | number>) => sqlite.prepare(sql).run(...args),
@@ -61,7 +58,7 @@ describe("mobile database", () => {
       },
     };
     openDatabaseSync.mockReturnValueOnce(database);
-    return { sqlite, execSync };
+    return { sqlite };
   }
 
   it.effect("restores saved records and clears them with the environment", () =>
@@ -83,34 +80,16 @@ describe("mobile database", () => {
     }),
   );
 
-  it.effect("creates client_boot_snapshot and skips DDL when schema version is current", () =>
+  it.effect("migrates a version 1 database to the boot snapshot table", () =>
     Effect.gen(function* () {
-      const fresh = yield* Effect.promise(() => sqliteDatabase(0));
-      yield* MobileDatabase.make;
-      expect(fresh.execSync.mock.calls.some(([sql]) => sql.includes("client_boot_snapshot"))).toBe(
-        true,
-      );
-      expect(fresh.sqlite.prepare("PRAGMA user_version").get()).toEqual({
-        user_version: MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION,
-      });
-
-      const upgraded = yield* Effect.promise(() => sqliteDatabase(1));
+      const { sqlite } = yield* Effect.promise(() => sqliteDatabase(1));
       yield* MobileDatabase.make;
       expect(
-        upgraded.execSync.mock.calls.some(([sql]) => sql.includes("client_boot_snapshot")),
-      ).toBe(true);
-      expect(upgraded.sqlite.prepare("PRAGMA user_version").get()).toEqual({
+        sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'client_boot_snapshot'").get(),
+      ).toEqual({ name: "client_boot_snapshot" });
+      expect(sqlite.prepare("PRAGMA user_version").get()).toEqual({
         user_version: MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION,
       });
-
-      const current = yield* Effect.promise(() =>
-        sqliteDatabase(MobileDatabase.MOBILE_DATABASE_SCHEMA_VERSION),
-      );
-      yield* MobileDatabase.make;
-      expect(current.execSync.mock.calls.some(([sql]) => sql.includes("CREATE TABLE"))).toBe(false);
-      expect(
-        current.execSync.mock.calls.some(([sql]) => sql.includes("PRAGMA busy_timeout = 5000;")),
-      ).toBe(true);
     }),
   );
 

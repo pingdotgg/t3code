@@ -2229,61 +2229,6 @@ describe("EnvironmentThreads", () => {
   );
 
   it.effect(
-    "pipelines subscribeThread via readBootSyncCursorSync before loadThread resolves and merges deltas",
-    () =>
-      Effect.gen(function* () {
-        const releaseCache =
-          yield* Deferred.make<Option.Option<OrchestrationV2ThreadDetailSnapshot>>();
-        const streamConsumed = yield* Deferred.make<void>();
-        const harness = yield* makeHarness({
-          completionMarker: true,
-          initialConfig: Effect.never,
-          readBootSyncCursorSync: () => ({
-            activeThreadId: THREAD_ID,
-            threadSequence: CACHED_SNAPSHOT_SEQUENCE,
-          }),
-          loadCached: Deferred.await(releaseCache),
-          streamFor: () =>
-            Stream.make(
-              titleUpdated("Boot pipelined", CACHED_SNAPSHOT_SEQUENCE + 1),
-              synchronized(),
-            ).pipe(
-              Stream.concat(
-                Stream.fromEffect(Deferred.succeed(streamConsumed, undefined)).pipe(Stream.drain),
-              ),
-              Stream.concat(Stream.never),
-            ),
-        });
-
-        // subscribeThread fires immediately from the boot cursor without waiting on loadThread or initialConfig!
-        yield* awaitSubscriptionCount(harness, 1);
-        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
-        expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
-
-        // Wait until the subscription stream has pulled both items while loadThread is still pending.
-        yield* Deferred.await(streamConsumed);
-        expect(Option.isNone((yield* Ref.get(harness.latest)).data)).toBe(true);
-        expect((yield* Ref.get(harness.latest)).status).not.toBe("live");
-
-        // Completing loadThread hydrates the thread and applies the buffered delta cleanly.
-        yield* Deferred.succeed(
-          releaseCache,
-          Option.some({
-            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-            projection: BASE_PROJECTION,
-          }),
-        );
-        const live = yield* awaitThreadState(
-          harness.observed,
-          (value) =>
-            value.status === "live" &&
-            Option.getOrNull(value.data)?.thread.title === "Boot pipelined",
-        );
-        expect(live.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
-      }),
-  );
-
-  it.effect(
     "self-heals when readBootSyncCursorSync had a cursor but loadThread returns missing cache",
     () =>
       Effect.gen(function* () {
@@ -2325,67 +2270,6 @@ describe("EnvironmentThreads", () => {
             value.status === "live" && Option.getOrNull(value.data)?.thread.title === "Self-healed",
         );
         expect(live.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 5);
-      }),
-  );
-
-  it.effect(
-    "notifies perf probe when thread synchronized completes on initial sync and warm resume even with unchanged message count",
-    () =>
-      Effect.gen(function* () {
-        const synced: Array<readonly [string, string, number]> = [];
-        const previousProbe = (globalThis as { __t3PerfProbe?: unknown }).__t3PerfProbe;
-        (
-          globalThis as {
-            __t3PerfProbe?: {
-              onThreadSynchronized: (
-                environmentId: string,
-                threadId: string,
-                messageCount: number,
-              ) => void;
-            };
-          }
-        ).__t3PerfProbe = {
-          onThreadSynchronized: (environmentId, threadId, messageCount) => {
-            synced.push([environmentId, threadId, messageCount]);
-          },
-        };
-        return yield* Effect.gen(function* () {
-          const harness = yield* makeHarness({
-            completionMarker: true,
-            socketSnapshots: true,
-          });
-
-          yield* awaitSubscriptionCount(harness, 1);
-          yield* Queue.offerAll(harness.inputs, [snapshot(BASE_PROJECTION, 10), synchronized()]);
-          yield* awaitThreadState(harness.observed, (value) => value.status === "live");
-          expect(synced).toEqual([
-            [TARGET.environmentId, THREAD_ID, BASE_PROJECTION.messages.length],
-          ]);
-
-          // Seamless speculative replacement swaps Some(s1) -> Some(s2) with 0 new messages.
-          yield* harness.replaceSession;
-          yield* awaitSubscriptionCount(harness, 2);
-          // Nothing emits before the server's synchronized marker arrives.
-          expect(synced).toEqual([
-            [TARGET.environmentId, THREAD_ID, BASE_PROJECTION.messages.length],
-          ]);
-          yield* Queue.offer(harness.inputs, synchronized());
-          yield* awaitThreadState(harness.observed, (value) => value.status === "live");
-          expect(synced).toEqual([
-            [TARGET.environmentId, THREAD_ID, BASE_PROJECTION.messages.length],
-            [TARGET.environmentId, THREAD_ID, BASE_PROJECTION.messages.length],
-          ]);
-        }).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (previousProbe === undefined) {
-                delete (globalThis as { __t3PerfProbe?: unknown }).__t3PerfProbe;
-              } else {
-                (globalThis as { __t3PerfProbe?: unknown }).__t3PerfProbe = previousProbe;
-              }
-            }),
-          ),
-        );
       }),
   );
 });

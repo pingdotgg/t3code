@@ -10,7 +10,7 @@ import type * as RpcClient from "effect/rpc/RpcClient";
 import type * as RpcMessage from "effect/rpc/RpcMessage";
 import * as Socket from "effect/socket/Socket";
 
-export const MAX_UNCLAIMED_BOOTSTRAP_FRAMES = 64;
+const MAX_UNCLAIMED_BOOTSTRAP_FRAMES = 64;
 const UNCLAIMED_BOOTSTRAP_TTL = Duration.seconds(3);
 
 /**
@@ -52,7 +52,7 @@ export function gateSocketReader(socket: Socket.Socket, readyLatch: Latch.Latch)
  * Canonical JSON key for comparing an outgoing JS RPC Request payload against a
  * pre-sent native bootstrap Request payload regardless of key order or `undefined` fields.
  */
-export function canonicalPayloadKey(value: unknown): string {
+function canonicalPayloadKey(value: unknown): string {
   if (value === null || typeof value !== "object") {
     return value === undefined ? "null" : JSON.stringify(value);
   }
