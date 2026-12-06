@@ -20,6 +20,9 @@ import "@formatjs/intl-pluralrules/locale-data/ru";
 import "@formatjs/intl-pluralrules/locale-data/sv";
 import "@formatjs/intl-pluralrules/locale-data/zh";
 import { Platform } from "react-native";
+import { installIntlPolyfillCache } from "./intl-polyfill-cache";
+
+installIntlPolyfillCache();
 
 // The plural polyfill runs decimal arithmetic on every select: the markdown view asks for 101
 // counts per message it mounts (~100 ms opening a long thread) and plural messages ask per render.
