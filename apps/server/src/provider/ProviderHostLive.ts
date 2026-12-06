@@ -16,6 +16,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
+import * as ProviderMcpServers from "./ProviderMcpServers.ts";
 
 export const layer = Layer.effect(
   ProviderHost.ProviderHost,
@@ -38,7 +39,9 @@ export const layer = Layer.effect(
       onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       onSome: (service) => service.current,
     });
+    const mcpServer = yield* ProviderMcpServers.make;
     return ProviderHost.ProviderHost.of({
+      mcpServer,
       compatibility: Effect.fn("ProviderHost.compatibility")(function* (driver, version) {
         return ModelManifest.providerCompatibility(yield* currentManifest, driver, version);
       }),
