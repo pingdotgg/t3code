@@ -156,7 +156,7 @@ import {
   dedupeShellEnrichment,
   loadOlderSettledThreadsPage,
   loadShellSnapshotParts,
-  makeSubagentChainRestorer,
+  guardShellChains,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
@@ -168,7 +168,6 @@ import {
   skipUnchangedThreadShells,
   toShellApplicationEvent,
   type ShellApplicationEvent,
-  type ShellBatchItem,
 } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
@@ -1270,15 +1269,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
       shouldPublishShellApplicationEvent(stored, subagentThreadIds);
-    const subagentChains =
-      input.omitIdleSubagents === true
-        ? makeSubagentChainRestorer((threadIds) =>
-            threadManagement
-              .getShellSnapshot({ threadIds })
-              .pipe(Effect.map((snapshot) => snapshot.threads)),
-          )
-        : null;
-    subagentChains?.start({ afterSequence: input.afterSequence ?? 0 });
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1313,10 +1303,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
-      subagentChains?.start({
-        afterSequence: forSubscriber.snapshot.snapshotSequence,
-        threadIds: forSubscriber.snapshot.threads.map((thread) => thread.id),
-      });
       const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
       return {
         snapshot: {
@@ -1373,7 +1359,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                 (shell) => [shell.id, shell] as const,
               ),
             );
-      const items = yield* Effect.forEach(
+      return yield* Effect.forEach(
         coalesced,
         (stored) =>
           Effect.gen(function* () {
@@ -1389,17 +1375,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }),
         { concurrency: 8 },
       );
-      const restored: ReadonlyArray<ShellBatchItem> | null =
-        subagentChains === null ? items : yield* subagentChains.restore(events, items);
-      if (restored !== null) return restored;
-      // A woken child's chain did not fit below it, so a snapshot carries it instead.
-      const { snapshot } = yield* loadSnapshot().pipe(
-        Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, projectEnrichment),
-      );
-      const resync: ReadonlyArray<ShellBatchItem> = [
-        { kind: "snapshot", snapshot, sequence: snapshot.snapshotSequence },
-      ];
-      return resync;
     });
 
     const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
@@ -1407,7 +1382,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         Stream.groupedWithin(512, Duration.millis(50)),
         Stream.mapEffect((events) => projectShellItems(Array.from(events))),
         Stream.flatMap(Stream.fromIterable),
-        skipUnchangedThreadShells,
       );
 
     const liveFrom = (afterSequence: number) =>
@@ -1582,7 +1556,23 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       ),
     );
 
-    return stream.pipe(
+    // Trimmed snapshots leave out chains that a child waking later needs again.
+    const guarded =
+      input.omitIdleSubagents === true || input.omitOlderSettled === true
+        ? stream.pipe(
+            guardShellChains(
+              loadSnapshot().pipe(
+                Effect.map((loaded) => loaded.snapshot),
+                Effect.provideService(
+                  ProjectEnrichmentService.ProjectEnrichmentService,
+                  projectEnrichment,
+                ),
+              ),
+            ),
+          )
+        : stream;
+    return guarded.pipe(
+      skipUnchangedThreadShells,
       dedupeShellEnrichment,
       Stream.mapError(
         (cause) =>

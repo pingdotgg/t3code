@@ -20,7 +20,7 @@ import {
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
-  makeSubagentChainRestorer,
+  guardShellChains,
   omitIdleSubagentShells,
   omitOlderSettledShells,
   shellStreamItemFromEnrichmentRefresh,
@@ -205,89 +205,121 @@ describe("omitIdleSubagentShells", () => {
   });
 });
 
-describe("makeSubagentChainRestorer", () => {
-  const subagent = (id: string, parent: string, overrides: Partial<OrchestrationV2ThreadShell>) =>
+describe("guardShellChains", () => {
+  const thread = (id: string, parent: string | null, live = false) =>
     shellFixture({
       id: ThreadId.make(id),
       lineage: {
-        parentThreadId: ThreadId.make(parent),
-        relationshipToParent: "subagent",
+        parentThreadId: parent === null ? null : ThreadId.make(parent),
+        relationshipToParent: parent === null ? null : "subagent",
         rootThreadId: ThreadId.make("root"),
       },
       status: "completed",
-      activityRunStatus: null,
+      activityRunStatus: live ? "running" : null,
       pendingRuntimeRequest: null,
       pendingBackgroundTasks: [],
-      ...overrides,
     });
-  const upper = subagent("upper", "root", {});
-  const middle = subagent("middle", "upper", {});
-  const woken = subagent("woken", "middle", { activityRunStatus: "running" });
-  const updated = (thread: OrchestrationV2ThreadShell, sequence: number) =>
-    ({ kind: "thread.updated", sequence, location: "active", thread }) as const;
-  const events = (...sequences: ReadonlyArray<number>) =>
-    sequences.map((sequence) => ({ sequence }));
-  const sent = (items: ReadonlyArray<OrchestrationV2ShellStreamItem>) =>
-    items.map((item) => (item.kind === "thread.updated" ? [item.thread.id, item.sequence] : []));
-
-  it.effect("sends a woken child's ancestors below its sequence, or asks for a snapshot", () =>
+  // root > upper > middle > child, and a direct child of the root.
+  const root = thread("root", null);
+  const upper = thread("upper", "root");
+  const middle = thread("middle", "upper");
+  const child = thread("child", "middle", true);
+  const direct = thread("direct", "root", true);
+  const snapshotOf = (
+    snapshotSequence: number,
+    threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  ) =>
+    ({
+      kind: "snapshot",
+      snapshot: { ...emptyShellSnapshot, snapshotSequence, threads },
+    }) as const;
+  const updated = (row: OrchestrationV2ThreadShell, sequence: number) =>
+    ({ kind: "thread.updated", sequence, location: "active", thread: row }) as const;
+  const run = (
+    items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+    current: ReadonlyArray<OrchestrationV2ThreadShell> = [root, upper, middle, child, direct],
+  ) =>
     Effect.gen(function* () {
-      const reads: Array<ReadonlyArray<string>> = [];
-      let readFails = false;
-      const restorer = makeSubagentChainRestorer((threadIds) =>
-        Effect.suspend(() => {
-          reads.push(threadIds);
-          return readFails
-            ? Effect.fail("read failed")
-            : Effect.succeed([upper, middle].filter((thread) => threadIds.includes(thread.id)));
-        }),
+      let loads = 0;
+      const sent = yield* Stream.fromIterable(items).pipe(
+        guardShellChains(
+          Effect.sync(() => {
+            loads++;
+            return snapshotOf(120, current).snapshot;
+          }),
+        ),
+        Stream.runCollect,
       );
-      const restore = (
-        sequences: ReadonlyArray<number>,
-        items: ReadonlyArray<ReturnType<typeof updated>>,
-      ) =>
-        restorer
-          .restore(events(...sequences), items)
-          .pipe(Effect.map((result) => (result === null ? null : sent(result))));
-      const other = shellFixture({
-        id: ThreadId.make("other"),
-        lineage: {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: ThreadId.make("other"),
-        },
+      return {
+        loads,
+        sent: Array.from(sent, (item) =>
+          item.kind === "snapshot"
+            ? `snapshot@${item.snapshot.snapshotSequence}`
+            : item.kind === "thread.updated"
+              ? `${item.thread.id}@${item.sequence}`
+              : item.kind,
+        ),
+      };
+    });
+
+  it.effect("sends a live child only after its chain, or a snapshot in its place", () =>
+    Effect.gen(function* () {
+      // A resume after filtered events: the completion marker may move the client's cursor to
+      // their high water, so no sequence below the child is free for its chain.
+      expect(yield* run([{ kind: "synchronized" }, updated(child, 111)])).toEqual({
+        loads: 1,
+        sent: ["synchronized", "snapshot@120"],
       });
+      // A chain sent above the child in order needs nothing more, on every level. A resume
+      // trusts the root, as clients did before subagent chains were trimmed.
+      expect(yield* run([updated(upper, 3), updated(middle, 4), updated(child, 5)])).toEqual({
+        loads: 0,
+        sent: ["upper@3", "middle@4", "child@5"],
+      });
+      expect(yield* run([updated(direct, 5)])).toEqual({ loads: 0, sent: ["direct@5"] });
+      // The live buffer moves an updated parent after its child. The snapshot covers both.
+      expect(yield* run([updated(upper, 3), updated(child, 5), updated(middle, 6)])).toEqual({
+        loads: 1,
+        sent: ["upper@3", "snapshot@120"],
+      });
+      // After a snapshot the stream knows every row the client holds, so an older settled root it
+      // left out is missing too. The chains a snapshot holds need no second one.
+      expect(yield* run([snapshotOf(4, []), updated(direct, 5), updated(child, 121)])).toEqual({
+        loads: 1,
+        sent: ["snapshot@4", "snapshot@120", "child@121"],
+      });
+      // A removed ancestor must come back. The snapshot that cannot send it (it was archived)
+      // ends the walk there, as on the client, and is not asked for again.
+      const archived = [root, upper, child, direct];
+      expect(
+        yield* run(
+          [
+            snapshotOf(4, [root, upper, middle]),
+            { kind: "thread.removed", sequence: 5, location: "active", threadId: middle.id },
+            updated(child, 6),
+            updated(child, 121),
+          ],
+          archived,
+        ),
+      ).toEqual({
+        loads: 1,
+        sent: ["snapshot@4", "thread.removed", "snapshot@120", "child@121"],
+      });
+    }),
+  );
 
-      // The snapshot held `upper` but not `middle`. 11 to 13 were filtered events.
-      restorer.start({ afterSequence: 10, threadIds: ["root", "upper"] });
-      expect(yield* restore([14], [updated(woken, 14)])).toEqual([
-        ["middle", 11],
-        ["woken", 14],
-      ]);
-      expect(yield* restore([20], [updated(woken, 20)])).toEqual([["woken", 20]]);
-      expect(reads).toEqual([["middle"]]);
-
-      // A resume holds nothing it can name. 32 and 33 are free, but a cursor there would hold the
-      // child without its chain, so only a snapshot can carry it.
-      restorer.start({ afterSequence: 30 });
-      expect(yield* restore([31, 34], [updated(woken, 31), updated(other, 34)])).toBeNull();
-      // That snapshot (at 40) holds every live chain and the batch items it replaced.
-      restorer.start({ afterSequence: 40, threadIds: ["root", "upper", "middle", "woken"] });
-      expect(yield* restore([38, 41], [updated(woken, 38), updated(other, 41)])).toEqual([
-        ["other", 41],
-      ]);
-
-      restorer.start({ afterSequence: 50 });
-      expect(yield* restore([54], [updated(woken, 54)])).toEqual([
-        ["middle", 51],
-        ["upper", 52],
-        ["woken", 54],
-      ]);
-
-      // A failed read asks for a snapshot instead of sending the child alone.
-      restorer.start({ afterSequence: 60 });
-      readFails = true;
-      expect(yield* restore([64], [updated(woken, 64)])).toBeNull();
+  it.effect("fails before the child's batch goes out when the snapshot does not load", () =>
+    Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const exit = yield* Stream.make(updated(direct, 3), updated(child, 4)).pipe(
+        guardShellChains(Effect.fail("snapshot failed")),
+        Stream.runForEach((item) =>
+          Effect.sync(() => sent.push(item.kind === "thread.updated" ? item.thread.id : item.kind)),
+        ),
+        Effect.exit,
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(sent).toEqual([]);
     }),
   );
 });
