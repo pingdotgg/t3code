@@ -33,18 +33,21 @@ export function getThreadListV2RowAppearance(
   selected: boolean,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
+  const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
   const style: ViewStyle | undefined = sidebarPane
     ? {
-        backgroundColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
+        backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
         borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
       }
-    : undefined;
+    : selected
+      ? { backgroundColor: selectedBackgroundColor }
+      : undefined;
   const swipeContainerStyle: ViewStyle | undefined = sidebarPane
     ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
     : undefined;
 
   return {
-    className: sidebarPane ? undefined : "bg-screen",
+    className: sidebarPane || selected ? undefined : "bg-screen",
     interactionClassName: sidebarPane ? "bg-thread-hover" : "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,
     foregroundClassName: sidebarPane ? "text-drawer-foreground" : "text-foreground",
@@ -61,13 +64,9 @@ export function getThreadListV2RowAppearance(
       ? "accent-drawer-foreground-muted"
       : "accent-foreground-tertiary",
     style,
-    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : undefined,
+    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
-    swipeBackgroundColor: theme[sidebarPane ? "--color-drawer" : "--color-screen"],
-    providerIconSurfaceColor: sidebarPane
-      ? selected
-        ? selectedBackgroundColor
-        : theme["--color-drawer"]
-      : theme["--color-screen"],
+    swipeBackgroundColor: backgroundColor,
+    providerIconSurfaceColor: selected ? selectedBackgroundColor : backgroundColor,
   };
 }

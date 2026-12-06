@@ -27,6 +27,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
+import { getMobileThemeRuntimeVariables } from "../../lib/mobileThemeVariables";
+import { getThreadListV2RowAppearance } from "./thread-list-v2-row-appearance";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
@@ -1117,5 +1119,24 @@ describe("thread list search filtering and multi-environment metadata", () => {
     });
 
     expect(layout.items.map((item) => item.thread.id)).toEqual(["listed"]);
+  });
+});
+
+describe("getThreadListV2RowAppearance", () => {
+  it("applies the selected surface to compact screen rows", () => {
+    const theme = getMobileThemeRuntimeVariables("t3-code", "dark", "ios");
+    const unselected = getThreadListV2RowAppearance(theme, false, false);
+    const selected = getThreadListV2RowAppearance(theme, false, true);
+
+    expect(unselected.className).toBe("bg-screen");
+    expect(unselected.style).toBeUndefined();
+    expect(unselected.cardStyle).toBeUndefined();
+    expect(unselected.providerIconSurfaceColor).toBe(theme["--color-screen"]);
+
+    expect(selected.className).toBeUndefined();
+    expect(selected.style).toEqual({ backgroundColor: theme["--color-thread-selected"] });
+    expect(selected.cardStyle).toEqual({ backgroundColor: theme["--color-thread-selected"] });
+    expect(selected.providerIconSurfaceColor).toBe(theme["--color-thread-selected"]);
+    expect(selected.interactionOpacity).toBe(0);
   });
 });

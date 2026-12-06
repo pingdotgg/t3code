@@ -1,10 +1,12 @@
 import type { NavigationState } from "@react-navigation/native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
 import { deriveLayout } from "../../../lib/layout";
+import { scopedThreadKey } from "../../../lib/scopedEntities";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
   nativeWorkspaceColumnsSupportedFor,
@@ -90,12 +92,38 @@ export function currentWorkspaceSelections() {
   return selections;
 }
 
+export const lastOpenedThreadKeyAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+
+function openedThreadKeyIn(state: NavigationState): string | null {
+  const thread = state.routes
+    .slice(0, state.index + 1)
+    .findLast((route) => route.name === "Thread");
+  const params = thread?.params as Readonly<Record<string, unknown>> | undefined;
+  const environmentId =
+    typeof params?.environmentId === "string" ? params.environmentId.trim() : "";
+  const threadId = typeof params?.threadId === "string" ? params.threadId.trim() : "";
+  if (!environmentId || !threadId) return null;
+  try {
+    return scopedThreadKey(EnvironmentId.make(environmentId), ThreadId.make(threadId));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
-  if (!REMEMBERS || !state) return;
+  if (!state) return;
+  const openedThreadKey = openedThreadKeyIn(state);
+  if (
+    openedThreadKey !== null &&
+    appAtomRegistry.get(lastOpenedThreadKeyAtom) !== openedThreadKey
+  ) {
+    appAtomRegistry.set(lastOpenedThreadKeyAtom, openedThreadKey);
+  }
+  if (!REMEMBERS) return;
   selections = workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections);
 }
 

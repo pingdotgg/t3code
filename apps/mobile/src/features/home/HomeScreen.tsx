@@ -58,6 +58,7 @@ import {
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
+import { lastOpenedThreadKeyAtom } from "../layout/workspace/workspace-selection-store";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
@@ -228,8 +229,14 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const columnMetrics = useNativeColumnLayoutMetrics();
   const activeNewTask = useActiveNewTask();
-  const sidebarRowThreadKey = useSidebarRowThreadKey(primaryColumn?.selectedThreadKey ?? null);
-  const selectedThreadKey = activeNewTask ? null : sidebarRowThreadKey;
+  const openThreadKey = primaryColumn?.selectedThreadKey ?? null;
+  const lastOpenedThreadKey = useAtomValue(lastOpenedThreadKeyAtom);
+  const openRowThreadKey = useSidebarRowThreadKey(openThreadKey);
+  const shelfSelectedThreadKey = activeNewTask ? null : openRowThreadKey;
+  const highlightedRowThreadKey = useSidebarRowThreadKey(
+    sidebarSurface ? openThreadKey : (openThreadKey ?? lastOpenedThreadKey),
+  );
+  const selectedThreadKey = activeNewTask ? null : highlightedRowThreadKey;
   const fullSwipeWidth = primaryColumn && columnMetrics ? columnMetrics.width - 20 : undefined;
   const queuedThreadKeys = useQueuedThreadKeys();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -482,7 +489,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
-    selectedThreadKey,
+    selectedThreadKey: shelfSelectedThreadKey,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
