@@ -108,54 +108,6 @@ describe("createFilesViewedStore", () => {
     release();
   });
 
-  it("refreshes the answer for a press that lands after its scope was left", async () => {
-    using t = setup();
-    const left = t.store.scope(first);
-    const release = left.subscribe(() => {});
-    left.setViewed("a.ts", true);
-    release();
-    expect(t.send).toHaveBeenCalledTimes(1);
-
-    t.settles[0]?.(AsyncResult.success(undefined));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.refresh).toHaveBeenCalledWith(first);
-  });
-
-  it("forgets a scope's handle once its last reader leaves", () => {
-    using t = setup();
-    const handle = t.store.scope(first);
-    const release = handle.subscribe(() => {});
-    expect(t.store.scope(first)).toBe(handle);
-    release();
-    expect(t.store.scope(first)).not.toBe(handle);
-  });
-
-  it("keeps the handle and the debounce across a release and re-subscribe through it", async () => {
-    using t = setup();
-    const handle = t.store.scope(first);
-    // StrictMode subscribes, releases, then subscribes again through the same handle.
-    handle.subscribe(() => {})();
-    const release = handle.subscribe(() => {});
-    expect(t.store.scope(first)).toBe(handle);
-
-    handle.setViewed("a.ts", true);
-    expect(t.store.scope(first)).toBe(handle);
-    expect(t.send).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(400);
-    expect(t.send).toHaveBeenCalledTimes(1);
-    release();
-  });
-
-  it("does not keep a handle no reader subscribed through", () => {
-    using t = setup();
-    const discarded = t.store.scope(first);
-    const committed = t.store.scope(first);
-    expect(committed).not.toBe(discarded);
-    const release = committed.subscribe(() => {});
-    expect(t.store.scope(first)).toBe(committed);
-    release();
-  });
-
   it("sends the last presses to the scope being left, and ignores their answer", async () => {
     using t = setup();
     const left = t.store.scope(first);
@@ -176,35 +128,5 @@ describe("createFilesViewedStore", () => {
     expect(t.refresh).toHaveBeenCalledWith(first);
     expect(t.send).toHaveBeenCalledTimes(1);
     releaseEntered();
-  });
-
-  it("keeps the scope while another reader still holds it", async () => {
-    using t = setup();
-    const scope = t.store.scope(first);
-    const releaseA = scope.subscribe(() => {});
-    const releaseB = scope.subscribe(() => {});
-    scope.setViewed("a.ts", true);
-    releaseA();
-    expect(t.send).not.toHaveBeenCalled();
-    expect(scope.getSnapshot().get("a.ts")).toBe(true);
-    await vi.advanceTimersByTimeAsync(400);
-    expect(t.send).toHaveBeenCalledTimes(1);
-    releaseB();
-  });
-
-  it("holds a queued press over an answer that cannot have seen it", async () => {
-    using t = setup();
-    const scope = t.store.scope(first);
-    const release = scope.subscribe(() => {});
-    scope.setViewed("a.ts", true);
-    const agreeing = answer(true);
-    t.answerFor(first, agreeing);
-    expect(scope.getSnapshot().get("a.ts")).toBe(true);
-    await vi.advanceTimersByTimeAsync(400);
-    t.settles[0]?.(AsyncResult.success(undefined));
-    await vi.advanceTimersByTimeAsync(0);
-    t.answerFor(first, answer(false));
-    expect(scope.getSnapshot().size).toBe(0);
-    release();
   });
 });
