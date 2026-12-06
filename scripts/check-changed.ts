@@ -107,6 +107,20 @@ const CacheEntry = Schema.fromJsonString(
 );
 const decodeCacheEntry = Schema.decodeEffect(CacheEntry);
 const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
+const decodeCompilerReport = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      testResults: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          assertionResults: Schema.Array(
+            Schema.Struct({ title: Schema.String, status: Schema.String }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
 const decodeRootPackageJson = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -366,16 +380,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
+      if (entry.startsWith(prefix) && TEST.test(entry))
+        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
     }
   }
   for (const test of [...docReaderTests(files), ...packageReaderTests(affected)]) tests.add(test);
-  const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
-  // would drop every other test. An app is skipped when the main step already
-  // runs its coverage file unfiltered. File filters mirror each coverage test.
+  // would drop every other test. Changed coverage suites run unfiltered here
+  // so selected source cases still require report validation. File filters mirror each suite.
   const compilerApps = [
     {
       test: "apps/web/src/reactCompilerCoverage.test.ts",
@@ -397,13 +411,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     },
   ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
     const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
-    if (changed.length === 0 || tests.has(test)) return [];
+    if (changed.length === 0) return [];
     const names = changed
       .filter((file) => present.includes(file))
       .map((file) => `compiles ${escapeRegExp(name(file))}$`);
     const pattern = [...names, ...always];
-    return pattern.length > 0 ? [{ test, names, pattern }] : [];
+    return pattern.length > 0 ? [{ test, names, pattern, unfiltered: tests.has(test) }] : [];
   });
+
+  const { vitestTests, nodeTests } = splitTests(
+    [...tests].filter((test) => !compilerApps.some((app) => app.test === test)),
+  );
 
   // knip:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
@@ -509,7 +527,51 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
-  const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
+  const checkCompiler = (apps: typeof compilerApps) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const compilerFiles = apps.reduce((count, app) => count + app.names.length, 0);
+        const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-compiler-report-" });
+        const reportPath = path.join(temp, "results.json");
+        const result = yield* vp([
+          "test",
+          "run",
+          ...apps.map((app) => app.test),
+          ...(apps.some((app) => app.unfiltered)
+            ? []
+            : ["-t", apps.flatMap((app) => app.pattern).join("|")]),
+          "--reporter=default",
+          "--reporter=json",
+          `--outputFile.json=${reportPath}`,
+        ]);
+        if (!result.ok || compilerFiles === 0) return result;
+        const report = yield* fs
+          .readFileString(reportPath)
+          .pipe(Effect.flatMap(decodeCompilerReport));
+        const missing = apps.flatMap((app) => {
+          const assertions = report.testResults
+            .filter(
+              (file) => file.name.replaceAll("\\", "/") === inRoot(app.test).replaceAll("\\", "/"),
+            )
+            .flatMap((file) => file.assertionResults);
+          return app.names.filter((name) => {
+            const pattern = new RegExp(`^${name}`);
+            const matches = assertions.filter((test) => pattern.test(test.title));
+            return matches.length !== 1 || matches[0]?.status !== "passed";
+          });
+        });
+        return missing.length === 0
+          ? result
+          : {
+              ok: false,
+              output: `${result.output}\nCompiler cases did not pass (${missing.length}/${compilerFiles} selected):\n${missing.join("\n")}`,
+            };
+      }),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.succeed({ ok: false, output: `Cannot verify compiler cases: ${error.message}` }),
+      ),
+    );
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
@@ -567,20 +629,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ]),
         ]
       : []),
-    ...(compilerApps.length > 0
-      ? [
-          {
-            ...command(`react compiler (${compilerFiles} files)`, [
-              "test",
-              "run",
-              ...compilerApps.map((app) => app.test),
-              "-t",
-              compilerApps.flatMap((app) => app.pattern).join("|"),
-            ]),
-            serial: true,
-          },
-        ]
-      : []),
+    ...[false, true].flatMap((unfiltered) => {
+      const apps = compilerApps.filter((app) => app.unfiltered === unfiltered);
+      const compilerFiles = apps.reduce((count, app) => count + app.names.length, 0);
+      return apps.length > 0
+        ? [
+            {
+              name: `react compiler (${compilerFiles} files, ${unfiltered ? "unfiltered" : "filtered"})`,
+              run: checkCompiler(apps),
+              serial: true,
+            },
+          ]
+        : [];
+    }),
   ];
 
   const results = yield* runSteps(steps, { concurrency, timeoutSeconds });
