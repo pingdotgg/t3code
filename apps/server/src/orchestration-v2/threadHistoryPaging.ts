@@ -315,7 +315,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
-  readonly anchor?: Row | undefined;
+  readonly anchor?: Pick<HistoryRow, "sourceThreadId" | "item"> | undefined;
   readonly snapshotSequence: number;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
 }): SelectTimelinePageResult<Row> {

@@ -6163,17 +6163,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (runIds !== undefined && runIds.length === 0) {
           return [];
         }
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId}
-            AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
-            AND ${
-              runIds === undefined
-                ? sql`1`
-                : sql`run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))`
-            }
-          ORDER BY ordinal ASC, turn_item_id ASC
-        `;
+        const rows =
+          runIds === undefined
+            ? yield* sql<PayloadRow>`
+                SELECT payload_json FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ${threadId}
+                  AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
+                ORDER BY ordinal ASC, turn_item_id ASC
+              `
+            : yield* sql<PayloadRow>`
+                SELECT payload_json FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+                WHERE thread_id = ${threadId}
+                  AND type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}
+                  AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
+                ORDER BY ordinal ASC, turn_item_id ASC
+              `;
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
       },
       (effect, threadId, _runIds) =>
@@ -8393,7 +8398,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         select: (
           indexed: ReadonlyArray<IndexedTimelineRow>,
           prefix?: ThreadHistoryPrefix,
-          anchor?: IndexedTimelineRow,
+          anchor?: TimelineIndexRow,
         ) => Effect.Effect<Selection, ProjectionStoreV2Error>,
       ) {
         const threadId = local.records.thread.id;
@@ -8441,7 +8446,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           let chunkSize = OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
           let items: Array<TimelineIndexItem> = [];
           let reachedLower = false;
-          let anchorRow: IndexedTimelineRow | undefined;
+          let anchorRow: TimelineIndexRow | undefined;
           while (true) {
             const chunk =
               items.length === 0
@@ -8484,12 +8489,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   sql`LIMIT 1`,
                 );
                 if (anchorItem === undefined || !local.isVisible(anchorItem)) return null;
-                const anchorBase = yield* local.visibleBefore(anchorItem.ordinal, anchorItem.id);
-                anchorRow = {
-                  ...localTimelineRow(anchorItem),
-                  position: anchorBase,
-                  canonicalPosition: anchorBase,
-                };
+                anchorRow = localTimelineRow(anchorItem);
               }
             }
             const selection = yield* select(
@@ -8650,7 +8650,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const select = (
               indexed: ReadonlyArray<IndexedTimelineRow>,
               prefix?: ThreadHistoryPrefix,
-              anchor?: IndexedTimelineRow,
+              anchor?: TimelineIndexRow,
             ) =>
               Effect.try({
                 try: () => {
