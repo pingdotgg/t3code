@@ -273,7 +273,7 @@ describe("BotPlatform server integration", () => {
     );
   });
 
-  it("resolves enabled non-Codex bot session engines and explains disabled selections", () => {
+  it("carries over active thread model, falls back when saved engine is disabled, and excludes Codex", () => {
     const provider = (
       instanceId: string,
       driver: ServerProvider["driver"],
@@ -307,14 +307,44 @@ describe("BotPlatform server integration", () => {
       assert.strictEqual(autoSelected.modelSelection.model, "hpc-deepseek/deepseek-v4.1-flash");
     }
 
-    const disabledChoice = resolveBotSessionModelSelection(
+    const fromActiveThread = resolveBotSessionModelSelection(
+      { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" },
+      snapshots,
+      {
+        instanceId: ProviderInstanceId.make("pi"),
+        model: "hpc/qwen4-35b-a3b",
+        options: [{ id: "thinking", value: "low" }],
+      },
+    );
+    assert.isTrue(fromActiveThread.ok);
+    if (fromActiveThread.ok) {
+      assert.strictEqual(fromActiveThread.modelSelection.instanceId, "pi");
+      assert.strictEqual(fromActiveThread.modelSelection.model, "hpc/qwen4-35b-a3b");
+      assert.deepStrictEqual(fromActiveThread.modelSelection.options, [
+        { id: "thinking", value: "low" },
+      ]);
+    }
+
+    const fallbackFromDisabled = resolveBotSessionModelSelection(
       { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" },
       snapshots,
     );
-    assert.isFalse(disabledChoice.ok);
-    if (!disabledChoice.ok) {
-      assert.include(disabledChoice.detail, "Claude Code");
-      assert.include(disabledChoice.detail, "disabled");
+    assert.isTrue(fallbackFromDisabled.ok);
+    if (fallbackFromDisabled.ok) {
+      assert.strictEqual(fallbackFromDisabled.modelSelection.instanceId, "pi");
+      assert.strictEqual(
+        fallbackFromDisabled.modelSelection.model,
+        "hpc-deepseek/deepseek-v4.1-flash",
+      );
     }
+
+    const onlyCodexEnabled = resolveBotSessionModelSelection(
+      { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" },
+      [
+        provider("codex", ProviderDriverKind.make("codex"), true, "gpt-5.4"),
+        provider("claudeAgent", ProviderDriverKind.make("claudeAgent"), false, "claude-opus-5-5"),
+      ],
+    );
+    assert.isFalse(onlyCodexEnabled.ok);
   });
 });

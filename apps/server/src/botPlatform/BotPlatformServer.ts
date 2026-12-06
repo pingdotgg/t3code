@@ -54,26 +54,33 @@ const FALLBACK_BOT_MODEL_SELECTION: ModelSelection = {
   model: "claude-haiku-5-5",
 };
 
+const isEnabledBotModelSelection = (
+  selection: ModelSelection,
+  snapshots: ReadonlyArray<ServerProvider>,
+): boolean => {
+  if (snapshots.length === 0) return true;
+  const match = snapshots.find((snapshot) => snapshot.instanceId === selection.instanceId);
+  if (match === undefined) return false;
+  return BOT_SESSION_ALLOWED_DRIVERS.has(match.driver) && match.enabled === true;
+};
+
 /**
- * Resolves the model selection for a new bot session. Uses the bot's explicit choice unless that
- * provider instance is disabled; otherwise selects the highest-ranked enabled bot engine
- * (Claude Code -> Antigravity -> Pi, never Codex).
+ * Resolves the model selection for a new bot session. Prefers the active thread's current model
+ * (when the user switched models in the composer), then the bot profile's saved model, then the
+ * highest-ranked enabled bot engine (Claude Code -> Antigravity -> Pi, never Codex).
  */
 export const resolveBotSessionModelSelection = (
   preferred: ModelSelection | null,
   snapshots: ReadonlyArray<ServerProvider>,
+  activeThreadModel: ModelSelection | null = null,
 ):
   | { readonly ok: true; readonly modelSelection: ModelSelection }
   | { readonly ok: false; readonly detail: string } => {
-  if (preferred !== null) {
-    const match = snapshots.find((snapshot) => snapshot.instanceId === preferred.instanceId);
-    if (match !== undefined && match.enabled !== true) {
-      const label = match.displayName ?? preferred.instanceId;
-      return {
-        ok: false,
-        detail: `Engine "${label}" is disabled in Settings. Enable it in Settings or switch this bot's engine in Bot details.`,
-      };
-    }
+  if (activeThreadModel !== null && isEnabledBotModelSelection(activeThreadModel, snapshots)) {
+    return { ok: true, modelSelection: activeThreadModel };
+  }
+
+  if (preferred !== null && isEnabledBotModelSelection(preferred, snapshots)) {
     return { ok: true, modelSelection: preferred };
   }
 
@@ -390,9 +397,37 @@ export const layer = Layer.effect(
                     Effect.orElseSucceed(() => [] as ReadonlyArray<ServerProvider>),
                   )
                 : [];
-            const resolvedModel = resolveBotSessionModelSelection(bot.modelSelection, snapshots);
+            const activeThreadModel: ModelSelection | null =
+              threadProjectionsOption._tag === "Some"
+                ? yield* sessions.getMainConversation({ botId: input.botId }).pipe(
+                    Effect.flatMap((conversation) => {
+                      const active = conversation.sessions.find(
+                        (session) => session.id === conversation.activeSessionId,
+                      );
+                      if (active === undefined) return Effect.succeed(null);
+                      return threadProjectionsOption.value
+                        .findThread(active.threadId)
+                        .pipe(Effect.map((thread) => thread?.modelSelection ?? null));
+                    }),
+                    Effect.orElseSucceed(() => null),
+                  )
+                : null;
+            const resolvedModel = resolveBotSessionModelSelection(
+              bot.modelSelection,
+              snapshots,
+              activeThreadModel,
+            );
             if (!resolvedModel.ok) {
               return yield* new BotPlatformError({ detail: resolvedModel.detail });
+            }
+            if (
+              bot.modelSelection !== null &&
+              (bot.modelSelection.instanceId !== resolvedModel.modelSelection.instanceId ||
+                bot.modelSelection.model !== resolvedModel.modelSelection.model)
+            ) {
+              yield* registry
+                .updateBot({ botId: bot.id, modelSelection: resolvedModel.modelSelection })
+                .pipe(Effect.ignoreCause({ log: true }));
             }
             // Main bot sessions always live in the bot's own dedicated `project:bot:<id>` project,
             // never inside a user project bound for work context.
