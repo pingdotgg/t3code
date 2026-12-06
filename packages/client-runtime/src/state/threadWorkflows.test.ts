@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 import {
   canForkProjectedAssistantItem,
@@ -777,6 +778,227 @@ describe("thread workflows", () => {
     expect(state.queuedRuns.map(({ run, text }) => [run.id, text])).toEqual([
       ["visible", "Visible queued message"],
     ]);
+  });
+
+  it.each([
+    [
+      "delegated completion",
+      {
+        id: "m-completion",
+        text: "A delegated task reached a terminal state.",
+        delegatedCompletion: {
+          generation: 1,
+          parentRunId: "active",
+          taskIds: ["task:child"],
+        },
+      },
+    ],
+    [
+      "notification completion",
+      {
+        id: "m-completion",
+        text: "Monitor updated",
+        notification: {
+          source: { kind: "monitor" },
+          outcome: "updated",
+          summary: "Monitor updated",
+        },
+      },
+    ],
+  ])(
+    "blocks position-1 /context and offers move_first at position 2 when an unheld %s is ahead",
+    (_, completionMessage) => {
+      const state = deriveThreadQueueWorkflowState({
+        thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+        runs: [
+          {
+            id: "active",
+            ordinal: 1,
+            status: "running",
+            userMessageId: "first",
+            activeAttemptId: "attempt",
+            requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+          },
+          {
+            id: "completion",
+            ordinal: 2,
+            status: "queued",
+            userMessageId: "m-completion",
+            requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+          },
+          {
+            id: "cmd1",
+            ordinal: 3,
+            status: "queued",
+            userMessageId: "m1",
+            requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:02.000Z"),
+          },
+          {
+            id: "cmd2",
+            ordinal: 4,
+            status: "queued",
+            userMessageId: "m2",
+            requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:03.000Z"),
+          },
+        ],
+        messages: [
+          { id: "first", text: "First", attachments: [] },
+          completionMessage,
+          { id: "m1", text: "/context", attachments: [] },
+          { id: "m2", text: "/context", attachments: [] },
+        ],
+        providerThreads: [
+          { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+        ],
+        providerSessions: [
+          {
+            id: "session",
+            status: "running",
+            capabilities: capabilities({ steer: true, interrupt: true }),
+          },
+        ],
+        providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+        turnItems: [],
+      } as never);
+
+      expect(
+        state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+          run.id,
+          stopBlocksPromotion,
+          promotionAction,
+        ]),
+      ).toEqual([
+        ["cmd1", false, "blocked"],
+        ["cmd2", false, "move_first"],
+      ]);
+    },
+  );
+
+  it("keeps interrupt_and_run for /context when an automatic completion was requested after it", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+          requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+        },
+        {
+          id: "cmd",
+          ordinal: 2,
+          status: "queued",
+          userMessageId: "m-cmd",
+          requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+        },
+        {
+          id: "completion",
+          ordinal: 3,
+          status: "queued",
+          userMessageId: "m-completion",
+          requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:02.000Z"),
+        },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        { id: "m-cmd", text: "/context", attachments: [] },
+        {
+          id: "m-completion",
+          text: "A delegated task reached a terminal state.",
+          delegatedCompletion: {
+            generation: 1,
+            parentRunId: "active",
+            taskIds: ["task:child"],
+          },
+        },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([["cmd", false, "interrupt_and_run"]]);
+  });
+
+  it("keeps interrupt_and_run for /context when an earlier automatic completion is held", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+          requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+        },
+        {
+          id: "completion",
+          ordinal: 2,
+          status: "queued",
+          userMessageId: "m-completion",
+          queueHeld: true,
+          requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+        },
+        {
+          id: "cmd",
+          ordinal: 3,
+          status: "queued",
+          userMessageId: "m-cmd",
+          requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:02.000Z"),
+        },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        {
+          id: "m-completion",
+          text: "A delegated task reached a terminal state.",
+          delegatedCompletion: {
+            generation: 1,
+            parentRunId: "active",
+            taskIds: ["task:child"],
+          },
+        },
+        { id: "m-cmd", text: "/context", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([["cmd", false, "interrupt_and_run"]]);
   });
 
   it("removes only the promoted head from the visible queue", () => {

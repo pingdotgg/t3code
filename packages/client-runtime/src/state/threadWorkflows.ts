@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
+import * as DateTime from "effect/DateTime";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -171,12 +172,10 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   );
 }
 
-export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages">,
-): ReadonlyArray<Run> {
-  if (!projection.runs.some((run) => run.status === "queued")) return [];
-
-  const automaticCompletionMessageIds = new Set(
+function getAutomaticCompletionMessageIds(
+  projection: Pick<Projection, "messages">,
+): ReadonlySet<Message["id"]> {
+  return new Set(
     projection.messages
       .filter(
         (message) =>
@@ -184,6 +183,14 @@ export function getUserQueuedThreadRuns(
       )
       .map((message) => message.id),
   );
+}
+
+export function getUserQueuedThreadRuns(
+  projection: Pick<Projection, "runs" | "messages">,
+): ReadonlyArray<Run> {
+  if (!projection.runs.some((run) => run.status === "queued")) return [];
+
+  const automaticCompletionMessageIds = getAutomaticCompletionMessageIds(projection);
   return projection.runs.filter(
     (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
   );
@@ -231,8 +238,22 @@ export function deriveThreadQueueWorkflowState(
     activeRun.workspacePreparation?.type === "worktree";
   const canInterruptForCommand =
     !stopRequested && !activeIsMaintenance && activeSupportsInterrupt && !activePreparingWorktree;
+  const allQueuedRuns = projection.runs.filter((run) => run.status === "queued");
+  const automaticCompletionMessageIds =
+    allQueuedRuns.length > 0 ? getAutomaticCompletionMessageIds(projection) : null;
+  // Server delivery interleaves completions by requestedAt, so an older unheld completion starts next.
+  const unheldAutomaticCompletionRuns =
+    automaticCompletionMessageIds === null
+      ? []
+      : allQueuedRuns.filter(
+          (run) => run.queueHeld !== true && automaticCompletionMessageIds.has(run.userMessageId),
+        );
+  const userQueuedRuns =
+    automaticCompletionMessageIds === null
+      ? []
+      : allQueuedRuns.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
   const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
+    userQueuedRuns,
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
@@ -240,6 +261,14 @@ export function deriveThreadQueueWorkflowState(
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     const isCommand = message !== undefined && isSlashCommand(message);
     const needsOwnTurn = isCommand || run.needsOwnTurn === true;
+    const automaticCompletionAhead =
+      unheldAutomaticCompletionRuns.length > 0 &&
+      DateTime.isDateTime(run.requestedAt) &&
+      unheldAutomaticCompletionRuns.some(
+        (completion) =>
+          DateTime.isDateTime(completion.requestedAt) &&
+          DateTime.toEpochMillis(completion.requestedAt) <= DateTime.toEpochMillis(run.requestedAt),
+      );
     const promotionAction: QueuedRunPromotionAction =
       activeRun === null
         ? "blocked"
@@ -248,7 +277,7 @@ export function deriveThreadQueueWorkflowState(
           : run.freshContext === true
             ? "blocked"
             : needsOwnTurn
-              ? hasPromotableActiveRun && canInterruptForCommand
+              ? hasPromotableActiveRun && canInterruptForCommand && !automaticCompletionAhead
                 ? "interrupt_and_run"
                 : index > 0
                   ? "move_first"
@@ -260,7 +289,7 @@ export function deriveThreadQueueWorkflowState(
       hasPromotableActiveRun &&
       promotionAction === "blocked" &&
       (run.freshContext !== true || promoteSkipsCompaction) &&
-      (needsOwnTurn || canPromoteToSteer);
+      (needsOwnTurn ? !canInterruptForCommand : canPromoteToSteer);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
