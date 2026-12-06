@@ -284,6 +284,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (wait !== undefined) yield* seeTurn(wait);
   });
 
+  // A start cut off between its row and the engine left a run nothing executes. Executing one
+  // the engine has is a no-op.
+  const dispatch = (row: WorkflowStore.RunRow) => {
+    const engine = byTag.get(row.engine_tag);
+    if (engine === undefined || row.input_json === null) return Effect.void;
+    return withEngine(
+      engine.execute(
+        { idempotencyKey: row.idempotency_key, input: WorkflowStore.jsonValue(row.input_json) },
+        { discard: true },
+      ),
+    );
+  };
+  const dispatched = new Set<string>();
+
   const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
       // A parent written against one version of a child must not get another one's payload.
@@ -312,20 +326,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
           });
         }
-        // A start cut off between its row and the engine left a run nothing executes. Executing
-        // one the engine has is a no-op.
-        const its = byTag.get(earlier.engine_tag);
-        if (earlier.ended_at === null && its !== undefined && earlier.input_json !== null) {
-          yield* withEngine(
-            its.execute(
-              {
-                idempotencyKey: earlier.idempotency_key,
-                input: WorkflowStore.jsonValue(earlier.input_json),
-              },
-              { discard: true },
-            ),
-          );
-        }
+        if (earlier.ended_at === null) yield* dispatch(earlier);
         return { runId: earlier.run_id };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
@@ -787,6 +788,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // Resumed already, and held back until it has its places again or its engine is resumed.
     if (yield* store.placesPending(row.run_id)) return;
     const result = yield* withEngine(engine.poll(row.run_id));
+    // No result may be a start cut off before the engine got it: once a process is enough.
+    if (Option.isNone(result) && !dispatched.has(row.run_id)) {
+      dispatched.add(row.run_id);
+      yield* dispatch(row);
+    }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
     const cause = result.value.cause;
