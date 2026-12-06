@@ -4076,6 +4076,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   ) : showProviderUnavailable ? (
                     gt`Enable a provider in Settings`
+                  ) : prompt.length === 0 && offeredPromptSuggestion !== null ? (
+                    offeredPromptSuggestion
                   ) : (
                     gt`Ask anything...`
                   )}

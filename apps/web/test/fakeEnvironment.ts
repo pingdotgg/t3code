@@ -405,12 +405,12 @@ const configSnapshot = () => ({
   type: "snapshot" as const,
   config: serverConfig(),
 });
-let configSubscriber: Queue.Queue<ReturnType<typeof configSnapshot>> | null = null;
+const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 const subscribeConfig = () =>
   subscribe([configSnapshot()], (queue) => {
-    configSubscriber = queue;
+    configSubscribers.add(queue);
     return () => {
-      if (configSubscriber === queue) configSubscriber = null;
+      configSubscribers.delete(queue);
     };
   });
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
@@ -608,8 +608,8 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
-  if (configSubscriber !== null) {
-    Effect.runSync(Queue.offer(configSubscriber, configSnapshot()));
+  for (const subscriber of configSubscribers) {
+    Effect.runSync(Queue.offer(subscriber, configSnapshot()));
   }
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
@@ -621,6 +621,24 @@ export function installFakeEnvironment(
       workspaceRoot: `/workspace/${extra.title}`,
     })),
   ];
+  if (shellSubscriber !== null) {
+    sequence += 1;
+    Effect.runSync(
+      Queue.offerAll(shellSubscriber, [
+        {
+          kind: "snapshot",
+          snapshot: {
+            schemaVersion: 1,
+            snapshotSequence: sequence,
+            projects,
+            threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
+            archivedThreads: [],
+          },
+        },
+        { kind: "synchronized" },
+      ]),
+    );
+  }
   holdCommand = options?.holdCommand ?? (() => false);
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
