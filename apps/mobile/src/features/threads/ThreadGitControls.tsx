@@ -2,13 +2,14 @@ import { msg, useGT, useMessages, plural, part, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import type { AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   type GitRunStackedActionResult,
   type ProjectScript,
   ThreadId,
+  type ThreadPullRequestLink,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import {
@@ -16,12 +17,20 @@ import {
   requiresDefaultBranchConfirmation,
   resolveQuickAction,
 } from "@t3tools/client-runtime/state/vcs";
+import {
+  linkedPullRequestMenuTitle,
+  selectInlineLinkedPullRequests,
+  threadPullRequestKeyOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { useNavigation } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { useThreadShell } from "../../state/entities";
+import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { useEnvironmentScope } from "../../state/session";
+import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import {
   basename,
@@ -30,7 +39,13 @@ import {
   type TerminalMenuSession,
 } from "../terminal/terminalMenu";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
+import {
+  compactMenuBranchLabel,
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuSubtitle,
+} from "./ThreadGitControls.logic";
+
+const NO_LINKED_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
 
 function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
   if (!gitStatus) {
@@ -129,13 +144,28 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
-  const openPullRequest = useOpenPullRequest();
   const environmentId = props.environmentId;
+  const resolvedEnvironmentId = environmentId ? EnvironmentId.make(String(environmentId)) : null;
   const canWriteSourceControl = useEnvironmentScope(
-    environmentId ? EnvironmentId.make(String(environmentId)) : null,
+    resolvedEnvironmentId,
     AuthSourceControlWriteScope,
   );
   const threadId = props.threadId;
+  const threadRef =
+    props.hasThread !== false && resolvedEnvironmentId !== null && String(threadId).length > 0
+      ? { environmentId: resolvedEnvironmentId, threadId: ThreadId.make(String(threadId)) }
+      : null;
+  const thread = useThreadShell(threadRef);
+  const runtime = useRemoteEnvironmentRuntime(resolvedEnvironmentId);
+  const supportsPullRequestLinks = (runtime?.serverConfig ?? null) !== null;
+  const reconciledPullRequests = useReconciledThreadPullRequests(
+    thread?.environmentId ?? null,
+    thread?.pullRequests ?? NO_LINKED_PULL_REQUESTS,
+  );
+  const linkedPullRequests = supportsPullRequestLinks
+    ? reconciledPullRequests
+    : NO_LINKED_PULL_REQUESTS;
+  const openPullRequest = useOpenPullRequest({ context: thread ?? undefined });
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
   const currentBranchLabel = gitStatus?.refName ?? props.currentBranch ?? gt`Detached HEAD`;
@@ -178,6 +208,32 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     return "arrow.up.right.circle";
   })();
 
+  const openPullRequestUrl = async (
+    url: string,
+    term: ReturnType<typeof changeRequestTermKind>,
+  ) => {
+    if (!(await openPullRequest(url))) {
+      Dialog.alert(
+        gt`${select(
+          { term },
+          {
+            mr: "Unable to open MR",
+            cr: "Unable to open change request",
+            other: "Unable to open PR",
+          },
+        )}`,
+        gt`${select(
+          { term },
+          {
+            mr: "The merge request could not be opened.",
+            cr: "The change request could not be opened.",
+            other: "The pull request could not be opened.",
+          },
+        )}`,
+      );
+    }
+  };
+
   const openExistingPr = async () => {
     const term = changeRequestTermKind(
       sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequest,
@@ -204,26 +260,22 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       );
       return;
     }
-    if (!(await openPullRequest(prUrl))) {
-      Dialog.alert(
-        gt`${select(
-          { term },
-          {
-            mr: "Unable to open MR",
-            cr: "Unable to open change request",
-            other: "Unable to open PR",
-          },
-        )}`,
-        gt`${select(
-          { term },
-          {
-            mr: "The merge request could not be opened.",
-            cr: "The change request could not be opened.",
-            other: "The pull request could not be opened.",
-          },
-        )}`,
-      );
-    }
+    await openPullRequestUrl(prUrl, term);
+  };
+
+  const openLinkedPullRequest = async (link: ThreadPullRequestLink) => {
+    const term = changeRequestTermKind(
+      (sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined))
+        .changeRequest,
+    );
+    await openPullRequestUrl(link.url, term);
+  };
+
+  const openAllLinkedPullRequests = () => {
+    navigation.navigate("ThreadPullRequests", {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+    });
   };
 
   const runActionWithPrompt = async (input: GitActionRequestInput) => {
@@ -296,7 +348,10 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   return {
     currentBranchLabel,
     isRepo,
+    linkedPullRequests,
+    openAllLinkedPullRequests,
     openGitInspector,
+    openLinkedPullRequest,
     openReview,
     quickAction,
     quickActionHint,
@@ -371,6 +426,48 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const messages = useMessages();
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
+  const linkedPrPlan = selectInlineLinkedPullRequests(
+    model.linkedPullRequests,
+    props.gitStatus?.pr?.state === "open" ? props.gitStatus.pr.url : null,
+    model.quickAction.kind,
+  );
+  const linkedPrTerm = changeRequestTermKind(
+    linkedPrPlan.inline[0]
+      ? (
+          sourceControlClients.findByChangeRequestUrl(linkedPrPlan.inline[0].link.url) ??
+          sourceControlClients.get(undefined)
+        ).changeRequest
+      : sourceControlClients.get(props.gitStatus?.sourceControlProvider?.kind).changeRequest,
+  );
+  const linkedPrItems: AppBarMenuItem[] = [
+    ...linkedPrPlan.inline.map((line) => ({
+      id: `git-linked-pr-${threadPullRequestKeyOf(line.link)}`,
+      title: linkedPullRequestMenuTitle(line.link),
+      icon: linkedPullRequestMenuIcon(line.link),
+      subtitle: linkedPullRequestMenuSubtitle(line.link, messages),
+      onPress: () => {
+        void model.openLinkedPullRequest(line.link);
+      },
+    })),
+    ...(linkedPrPlan.hasOverflow
+      ? [
+          {
+            id: "git-linked-prs-all",
+            title: gt`${select(
+              { term: linkedPrTerm },
+              {
+                mr: "Linked merge requests",
+                cr: "Linked change requests",
+                other: "Linked pull requests",
+              },
+            )}`,
+            icon: PullRequestGlyph.stack,
+            subtitle: gt`${{ open: linkedPrPlan.openCount }} open · ${{ linked: linkedPrPlan.totalCount }} linked`,
+            onPress: model.openAllLinkedPullRequests,
+          },
+        ]
+      : []),
+  ];
   return {
     title: gt`Git controls`,
     icon: "point.topleft.down.curvedto.point.bottomright.up",
@@ -399,6 +496,18 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
               subtitle: compactMenuStatus(props.gitStatus, messages),
               onPress: () => {},
             },
+          ]),
+      ...(linkedPrItems.length > 0
+        ? [
+            {
+              id: "git-linked-prs",
+              inline: true,
+              items: linkedPrItems,
+            },
+          ]
+        : []),
+      ...(!repositoriesOnly && !linkedPrPlan.quickActionDuplicatesLinkedPr
+        ? [
             {
               id: "git-quick-action",
               title: model.quickAction.label,
@@ -409,7 +518,8 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
                 void model.runQuickAction();
               },
             },
-          ]),
+          ]
+        : []),
       {
         id: "git-review",
         title: gt`Review changes`,

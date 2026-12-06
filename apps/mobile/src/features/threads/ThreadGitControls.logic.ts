@@ -1,4 +1,15 @@
+import {
+  linkedPullRequestMenuIcon as resolveLinkedPullRequestMenuIcon,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  truncateEnd,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { msg } from "gt-react-native";
+
+import type { AppSymbolName, SFSymbol } from "../../components/ui/AppSymbol";
+import { m, type MessageResolver } from "../../i18n/messages";
+import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
 const EMOJI_SEQUENCE =
@@ -45,4 +56,23 @@ function truncateMiddle(value: string, maxLength: number): string {
 
 export function compactMenuBranchLabel(branch: string): string {
   return truncateMiddle(branch, 24);
+}
+
+export function linkedPullRequestMenuIcon(
+  link: ThreadPullRequestLink,
+): Extract<AppSymbolName, SFSymbol> {
+  return resolveLinkedPullRequestMenuIcon(link);
+}
+
+export function linkedPullRequestMenuSubtitle(
+  link: ThreadPullRequestLink,
+  resolve: MessageResolver = m,
+): string {
+  if (link.snapshot === null) {
+    return resolve(msg("Waiting for host state"));
+  }
+  return truncateEnd(
+    `${pullRequestStatus(link.snapshot, resolve).label} · ${link.snapshot.title}`,
+    MAX_LINKED_PR_SUBTITLE_LENGTH,
+  );
 }
