@@ -636,7 +636,14 @@ export interface DesktopPreviewTabState {
   /** A streamed viewer's panel size, which a fill tab takes while no desktop window shows it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
+  /** An HTTP sign-in the page is waiting on; answer it with `respondToAuth`. */
+  authChallenge?: DesktopPreviewAuthChallenge;
   updatedAt: string;
+}
+
+export interface DesktopPreviewAuthChallenge {
+  readonly id: string;
+  readonly message: string;
 }
 
 export const DesktopPreviewTabIdSchema = Schema.String.check(Schema.isTrimmed()).check(
@@ -1068,6 +1075,13 @@ export const DesktopPreviewSetShownInputSchema = Schema.Struct({
   shown: Schema.Boolean,
 });
 
+export const DesktopPreviewRespondToAuthInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  challengeId: Schema.String,
+  /** Null cancels the sign-in, which shows the page's own 401 response. */
+  credentials: Schema.NullOr(Schema.Struct({ username: Schema.String, password: Schema.String })),
+});
+
 export const DesktopPreviewSetCaptureDrawnInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   drawn: Schema.Boolean,
@@ -1356,6 +1370,11 @@ export interface DesktopPreviewBridge {
   goForward: (tabId: string) => Promise<void>;
   refresh: (tabId: string) => Promise<void>;
   stopLoading: (tabId: string) => Promise<void>;
+  respondToAuth: (
+    tabId: string,
+    challengeId: string,
+    credentials: { readonly username: string; readonly password: string } | null,
+  ) => Promise<void>;
   zoomIn: (tabId: string) => Promise<void>;
   zoomOut: (tabId: string) => Promise<void>;
   resetZoom: (tabId: string) => Promise<void>;

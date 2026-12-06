@@ -904,38 +904,74 @@ const make = Effect.gen(function* () {
     }
   };
 
-  /** Credentials go straight to Chromium; they are never stored or reported in status. */
+  /** Credentials go straight to the browser; they are never stored or reported in status. */
+  const holdAuth = (
+    tab: ServerTab,
+    authChallengeId: string,
+    message: string,
+    respond: (
+      credentials: { readonly username: string; readonly password: string } | null,
+    ) => Promise<void>,
+  ) => {
+    tab.dialog = {
+      type: "auth",
+      authChallengeId,
+      message,
+      defaultValue: "",
+      accept: (input) =>
+        respond({ username: input.username ?? "", password: input.password ?? "" }),
+      dismiss: () => respond(null),
+    };
+    broadcastControl(tab);
+    for (const release of tab.authWaiters) release();
+  };
+
   const requestAuth = (
     tab: ServerTab,
     requestId: string,
     challenge: { readonly source?: string; readonly origin: string; readonly realm: string },
   ) => {
     const respond = (
-      authChallengeResponse:
-        | { response: "CancelAuth" }
-        | { response: "ProvideCredentials"; username: string; password: string },
+      credentials: { readonly username: string; readonly password: string } | null,
     ) =>
-      tab.cdp.send("Fetch.continueWithAuth", { requestId, authChallengeResponse }).then(constVoid);
+      tab.cdp
+        .send("Fetch.continueWithAuth", {
+          requestId,
+          authChallengeResponse: credentials
+            ? { response: "ProvideCredentials", ...credentials }
+            : { response: "CancelAuth" },
+        })
+        .then(constVoid);
     // Only one dialog can be answered at a time.
     if (tab.closing || tab.dialog) {
-      void respond({ response: "CancelAuth" }).catch(constVoid);
+      void respond(null).catch(constVoid);
       return;
     }
-    tab.dialog = {
-      type: "auth",
-      authChallengeId: NodeCrypto.randomUUID(),
-      message: `${challenge.source === "Proxy" ? "The proxy " : ""}${challenge.origin} asks you to sign in.${challenge.realm ? ` It says: ${challenge.realm}` : ""}`,
-      defaultValue: "",
-      accept: (input) =>
-        respond({
-          response: "ProvideCredentials",
-          username: input.username ?? "",
-          password: input.password ?? "",
-        }),
-      dismiss: () => respond({ response: "CancelAuth" }),
-    };
-    broadcastControl(tab);
-    for (const release of tab.authWaiters) release();
+    holdAuth(
+      tab,
+      NodeCrypto.randomUUID(),
+      `${challenge.source === "Proxy" ? "The proxy " : ""}${challenge.origin} asks you to sign in.${challenge.realm ? ` It says: ${challenge.realm}` : ""}`,
+      respond,
+    );
+  };
+
+  /** The desktop owns a desktop tab's sign-in; this mirrors it for agents and streamed viewers. */
+  const mirrorDesktopAuth = (
+    tab: ServerTab,
+    challenge: DesktopBrowserChannel.DesktopAuthChallenge | null,
+  ) => {
+    if (challenge === null) {
+      if (tab.dialog?.type !== "auth") return;
+      tab.dialog = null;
+      broadcastControl(tab);
+      return;
+    }
+    // A page dialog already pending keeps the status; the desktop card still answers the sign-in.
+    if (tab.closing || tab.dialog) return;
+    const key = { threadId: tab.threadId, tabId: tab.tabId };
+    holdAuth(tab, challenge.id, challenge.message, (credentials) =>
+      runPromise(desktopChannel.respondToAuth(key, challenge.id, credentials)),
+    );
   };
 
   /** A sign-in prompt holds its navigation, so waiting for one ends when the prompt shows. */
@@ -1452,7 +1488,7 @@ const make = Effect.gen(function* () {
       cdp.on("Fetch.authRequired", (event) =>
         requestAuth(tab, event.requestId, event.authChallenge),
       );
-    // Desktop tabs keep the desktop shell's own handling of HTTP auth.
+    // Desktop tabs keep the desktop shell's own handling of HTTP auth; it reports sign-ins itself.
     await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
@@ -1651,6 +1687,10 @@ const make = Effect.gen(function* () {
     page.on("crash", () => reopenCrashedTab(tab));
     tabs.set(key, tab);
     reportLiveTabs();
+    if (desktop) {
+      const challenge = desktopChannel.authChallenge({ threadId: tab.threadId, tabId: tab.tabId });
+      if (challenge) mirrorDesktopAuth(tab, challenge);
+    }
     // A desktop page navigates on its own and can finish loading before these listeners attach.
     if (desktop) void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
     // Existing desktop and popup PDFs can start loading before interception attaches.
@@ -3946,6 +3986,15 @@ const make = Effect.gen(function* () {
       Effect.sync(() => {
         const tab = tabs.get(tabKey(key.threadId, key.tabId));
         if (tab?.desktop) dropTab(tab, false);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  yield* desktopChannel.authChallenges.pipe(
+    Stream.runForEach(({ key, challenge }) =>
+      Effect.sync(() => {
+        const tab = tabs.get(tabKey(key.threadId, key.tabId));
+        if (tab?.desktop) mirrorDesktopAuth(tab, challenge);
       }),
     ),
     Effect.forkScoped,

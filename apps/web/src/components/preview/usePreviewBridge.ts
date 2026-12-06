@@ -158,6 +158,7 @@ export function projectDesktopState(state: DesktopPreviewTabState): DesktopPrevi
     controller: state.controller,
     viewerSize: state.viewerSize,
     favicon: state.favicon && originOf(state.favicon.pageUrl) === navOrigin ? state.favicon : null,
+    ...(state.authChallenge ? { authChallenge: state.authChallenge } : {}),
   };
 }
 
