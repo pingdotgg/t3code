@@ -1,10 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
-  collectComposerContextReferences,
-  formatComposerContextHref,
-  formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
-import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
   markdownForNativeParsing,
@@ -22,6 +17,7 @@ import {
   type MarkdownImageBlock,
   type MarkdownLinkOccurrence,
   type MarkdownStyle,
+  type SelectionCopyEvent,
   type TextSelectionMenuConfig,
 } from "react-native-enriched-markdown";
 import { codeFenceRenderer } from "./codeBlockMarkdown";
@@ -34,6 +30,9 @@ import { Menu } from "../components/ui/Menu";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
+import { attachComposerContextClipboard } from "../lib/composerContextClipboard";
+import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
+import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
@@ -211,6 +210,7 @@ function codeBlockElement(
         selectable
         selectionColor={textStyle.selectionColor}
         selectionHandleColor={textStyle.selectionHandleColor}
+        onSelectionCopy={notifyClipboardWriteStart}
         accessibilityLabels={accessibilityLabels}
         selectionMenuConfig={selectionMenuConfig}
       />
@@ -240,19 +240,19 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
       list: {
-        bulletPoint: gt("Bullet point"),
-        nestedBulletPoint: gt("Nested bullet point"),
-        orderedItem: gt("List item {n}", { n: "{n}" }),
-        nestedOrderedItem: gt("Nested list item {n}", { n: "{n}" }),
+        bulletPoint: gt`Bullet point`,
+        nestedBulletPoint: gt`Nested bullet point`,
+        orderedItem: gt`List item ${{ n: "{n}" }}`,
+        nestedOrderedItem: gt`Nested list item ${{ n: "{n}" }}`,
       },
-      blockquote: { quote: gt("Blockquote"), nestedQuote: gt("Nested blockquote") },
-      table: { row: gt("Row {n}: {content}", { n: "{n}", content: "{content}" }) },
-      math: { equation: gt("Math: {speech}", { speech: "{speech}" }) },
-      codeBlock: { wrap: gt("Wrap lines"), unwrap: gt("Disable line wrap") },
+      blockquote: { quote: gt`Blockquote`, nestedQuote: gt`Nested blockquote` },
+      table: { row: gt`Row ${{ n: "{n}" }}: ${{ content: "{content}" }}` },
+      math: { equation: gt`Math: ${{ speech: "{speech}" }}` },
+      codeBlock: { wrap: gt`Wrap lines`, unwrap: gt`Disable line wrap` },
       rotor: {
-        headings: gt("Headings", { $context: "screen reader rotor category" }),
-        links: gt("Links", { $context: "screen reader rotor category" }),
-        images: gt("Images", { $context: "screen reader rotor category" }),
+        headings: gt({ context: "screen reader rotor category" })`Headings`,
+        links: gt({ context: "screen reader rotor category" })`Links`,
+        images: gt({ context: "screen reader rotor category" })`Images`,
       },
     }),
     [gt],
@@ -260,11 +260,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   // The library's built-in selection menu items default to English labels.
   const selectionMenuConfig = useMemo<TextSelectionMenuConfig>(
     () => ({
-      copy: { label: gt("Copy", { $context: "verb" }) },
-      copyAsMarkdown: { label: gt("Copy as Markdown") },
+      copy: { label: gt({ context: "verb" })`Copy` },
+      copyAsMarkdown: { label: gt`Copy as Markdown` },
       copyImageUrl: {
-        label: gt("Copy Image URL"),
-        pluralLabels: { other: gt("Copy {count} Image URLs", { count: "{count}" }) },
+        label: gt`Copy Image URL`,
+        pluralLabels: { other: gt`Copy ${{ count: "{count}" }} Image URLs` },
       },
     }),
     [gt],
@@ -334,8 +334,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ? {
           title: model.label,
           actions: [
-            { id: "enriched-copy-link", title: gt("Copy model reference") },
-            { id: "enriched-share-link", title: gt("Share model reference") },
+            { id: "enriched-copy-link", title: gt`Copy model reference` },
+            { id: "enriched-share-link", title: gt`Share model reference` },
           ],
         }
       : undefined;
@@ -354,9 +354,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
               fileContextMenu?.(url) ?? {
                 title: url,
                 actions: [
-                  { id: "enriched-open-link", title: gt("Open link") },
-                  { id: "enriched-copy-link", title: gt("Copy link") },
-                  { id: "enriched-share-link", title: gt("Share link") },
+                  { id: "enriched-open-link", title: gt`Open link` },
+                  { id: "enriched-copy-link", title: gt`Copy link` },
+                  { id: "enriched-share-link", title: gt`Share link` },
                 ],
               };
             return [
@@ -370,31 +370,20 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           }),
         )
       : undefined;
-  const selectionClipboard = useMemo(() => {
-    const fragment = decodeComposerContextFragment(props.contextClipboardFragment);
-    if (!fragment) return undefined;
-    const references = collectComposerContextReferences(props.markdown);
-    const linkTextByUrl = Object.fromEntries(
-      references.flatMap((reference) => {
-        const record = fragment.records.find((entry) => entry.contextId === reference.contextId);
-        return record
-          ? [
-              [
-                formatComposerContextHref(reference.kind, reference.contextId),
-                formatComposerContextReference({ ...reference, label: record.label }),
-              ],
-            ]
-          : [];
-      }),
-    );
-    return {
-      linkTextByUrl,
-      htmlAttributes: {
-        "data-t3-context-fragment": encodeURIComponent(props.contextClipboardFragment!),
-      },
-      mimeTypes: { "app.t3.context-fragment": props.contextClipboardFragment! },
-    };
-  }, [props.contextClipboardFragment, props.markdown]);
+  const contextClipboardFragment = useMemo(
+    () => decodeComposerContextFragment(props.contextClipboardFragment),
+    [props.contextClipboardFragment],
+  );
+  const onSelectionCopy = (event: SelectionCopyEvent) => {
+    notifyClipboardWriteStart();
+    if (contextClipboardFragment) {
+      writeCopiedSelectionComposerContext(
+        event,
+        contextClipboardFragment,
+        attachComposerContextClipboard,
+      );
+    }
+  };
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
     const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
@@ -442,8 +431,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
               props.fileContextMenu?.(url) ?? {
                 title: url,
                 actions: [
-                  { id: "enriched-open-link", title: gt("Open link") },
-                  { id: "enriched-copy-link", title: gt("Copy link") },
+                  { id: "enriched-open-link", title: gt`Open link` },
+                  { id: "enriched-copy-link", title: gt`Copy link` },
                 ],
               };
             setActiveMenu({ url, menu });
@@ -477,17 +466,38 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCiteText
+            props.onCiteText || props.onReadFromSelection
               ? [
-                  {
-                    text: gt("Cite", { $context: "verb, quote selected text" }),
-                    icon: "quote.bubble",
-                    onPress: ({ text }) => props.onCiteText?.(text),
-                  },
+                  ...(props.onCiteText
+                    ? [
+                        {
+                          text: gt({ context: "verb, quote selected text" })`Cite`,
+                          icon: "quote.bubble",
+                          onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                        },
+                      ]
+                    : []),
+                  ...(props.onReadFromSelection
+                    ? [
+                        {
+                          text: gt`Read from here`,
+                          icon: "speaker.wave.2",
+                          onPress: ({
+                            text,
+                            selection,
+                          }: {
+                            text: string;
+                            selection: { start: number };
+                          }) => props.onReadFromSelection?.({ text, start: selection.start }),
+                        },
+                      ]
+                    : []),
                 ]
               : undefined
           }
-          selectionClipboard={selectionClipboard}
+          copyLinksAs={contextClipboardFragment ? "markdown" : undefined}
+          onCopyPress={notifyClipboardWriteStart}
+          onSelectionCopy={onSelectionCopy}
           selectionMenuConfig={selectionMenuConfig}
           selectionColor={props.textStyle.selectionColor}
           selectionHandleColor={props.textStyle.selectionHandleColor}
@@ -508,6 +518,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           linkContextMenuItems={linkContextMenuItems}
           linkPillContent={linkPillContent}
           accessibilityLabels={accessibilityLabels}
+          onTextPress={props.onTextPress}
+          highlights={props.highlights}
+          onRenderedTextChange={props.onRenderedTextChange}
+          onHighlightLayout={props.onHighlightLayout}
         />
       </View>
     );

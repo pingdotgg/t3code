@@ -65,6 +65,8 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
   return { ...current, serverEpoch: event.serverEpoch, revision: event.revision, sessions };
 }
 
+const PREVIEW_TABS_IDLE_TTL_MS = 5 * 60_000;
+
 const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const ref = parseScopedThreadKey(threadKey);
   if (ref === null) return emptyTabsAtom;
@@ -75,6 +77,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const eventsAtom = previewEnvironment.events({ environmentId: ref.environmentId, input: {} });
   return Atom.make((get) => {
     let disposed = false;
+    let sawLiveList = false;
     let state = EMPTY_TABS;
     // Lists can land after events they predate; replay newer events on each list.
     let list: PreviewListResult | null = null;
@@ -97,6 +100,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     });
     get.subscribe(listAtom, (result) => {
       if (!AsyncResult.isSuccess(result)) return;
+      sawLiveList = true;
       const next = applyList(result.value);
       if (next) publish(next);
     });
@@ -116,11 +120,18 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     get.mount(eventsAtom);
     const cached = get.once(listAtom);
     if (AsyncResult.isSuccess(cached)) state = applyList(cached.value) ?? state;
-    queueMicrotask(() => {
-      if (!disposed) get.refresh(listAtom);
-    });
+    if (!sawLiveList && !AsyncResult.isInitial(cached) && !cached.waiting) {
+      queueMicrotask(() => {
+        if (disposed || sawLiveList) return;
+        const current = get.once(listAtom);
+        if (!AsyncResult.isInitial(current) && !current.waiting) get.refresh(listAtom);
+      });
+    }
     return state;
-  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`mobile-preview-tabs:${threadKey}`));
+  }).pipe(
+    Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
+    Atom.withLabel(`mobile-preview-tabs:${threadKey}`),
+  );
 });
 
 interface ServerBrowserTabs {
@@ -135,7 +146,7 @@ const sameServerBrowserTabs = (previous: ServerBrowserTabs, next: ServerBrowserT
 
 // A list or event that leaves the thread's server tabs as they were notifies no one, so the
 // thread screen does not re-render each time it reads the list again.
-const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
+export const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
   Atom.make((get): ServerBrowserTabs => {
     const tabs = get(threadPreviewTabsAtom(threadKey));
     return {

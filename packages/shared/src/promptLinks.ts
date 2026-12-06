@@ -1,15 +1,31 @@
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { trimMessageText } from "./model.ts";
 import { parseUrl } from "./url.ts";
 
 export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
 
 export interface PromptLinkRepository {
-  readonly owner: string;
-  readonly name: string;
+  /** Lower case, as repository keys spell it. */
+  readonly host: string;
+  /** The repository's path below the host, as written in the link: `owner/name`. */
+  readonly path: string;
+  /** The repository's browser URL, which also clones it. */
+  readonly url: string;
 }
 
-export interface PromptLinkPullRequest extends PromptLinkRepository {
+export interface PromptLinkPullRequest {
+  readonly repository: PromptLinkRepository;
   readonly number: number;
+  readonly url: string;
+}
+
+/**
+ * Reads the full URLs a link names. Only the client knows every source control host, so it
+ * supplies this; null when no host it knows serves the URL.
+ */
+export interface PromptLinkSourceControl {
+  readonly repository: (url: string) => PromptLinkRepository | null;
+  readonly pullRequest: (url: string) => PromptLinkPullRequest | null;
 }
 
 export interface LinkedPrompt {
@@ -64,44 +80,49 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
       return kept;
     })
     .join("");
-  return { text: text.trim(), hiddenCharacters };
+  return { text: trimMessageText(text), hiddenCharacters };
 }
 
+// `owner/name` and `owner/name/123` (or `#123`) are short for GitHub.
+const SHORT_FORM_HOST = "github.com";
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
-function repositoryOf(owner: string, name: string): PromptLinkRepository | null {
+function shortFormRepositoryUrl(owner: string, name: string): string | null {
   const trimmedName = name.replace(/\.git$/i, "");
-  if (!OWNER.test(owner) || !NAME.test(trimmedName) || /^\.+$/.test(trimmedName)) return null;
-  return { owner, name: trimmedName };
-}
-
-export function parsePromptLinkRepository(value: string): PromptLinkRepository | null {
-  const trimmed = value.trim();
-  const url = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(
-    trimmed,
-  );
-  const short = /^([^/\s]+)\/([^/\s]+)$/.exec(trimmed);
-  const match = url ?? short;
-  return match?.[1] && match[2] ? repositoryOf(match[1], match[2]) : null;
-}
-
-function parsePromptLinkPullRequest(value: string): PromptLinkPullRequest | null {
-  const trimmed = value.trim();
-  const match =
-    /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(
-      trimmed,
-    ) ?? /^([^/\s#]+)\/([^/\s#]+)(?:\/|#)(\d+)$/.exec(trimmed);
-  if (!match?.[1] || !match[2] || !match[3]) return null;
-  const repository = repositoryOf(match[1], match[2]);
-  const number = Number(match[3]);
-  return repository && Number.isSafeInteger(number) && number > 0
-    ? { ...repository, number }
+  return OWNER.test(owner) && NAME.test(trimmedName) && !/^\.+$/.test(trimmedName)
+    ? `https://${SHORT_FORM_HOST}/${owner}/${trimmedName}`
     : null;
 }
 
-export function promptLinkPullRequestUrl(pullRequest: PromptLinkPullRequest): string {
-  return `https://github.com/${pullRequest.owner}/${pullRequest.name}/pull/${pullRequest.number}`;
+/** How a link names its repository to the person opening it: the host too, unless GitHub. */
+export function promptLinkRepositoryName(repository: PromptLinkRepository): string {
+  return repository.host === SHORT_FORM_HOST
+    ? repository.path
+    : `${repository.host}/${repository.path}`;
+}
+
+function readRepository(
+  value: string,
+  sourceControl: PromptLinkSourceControl,
+): PromptLinkRepository | null {
+  const trimmed = value.trim();
+  const short = /^([^/\s:]+)\/([^/\s]+)$/.exec(trimmed);
+  const url = short?.[1] && short[2] ? shortFormRepositoryUrl(short[1], short[2]) : trimmed;
+  return url === null ? null : sourceControl.repository(url);
+}
+
+function readPullRequest(
+  value: string,
+  sourceControl: PromptLinkSourceControl,
+): PromptLinkPullRequest | null {
+  const trimmed = value.trim();
+  const short = /^([^/\s#:]+)\/([^/\s#]+)(?:\/|#)(\d+)$/.exec(trimmed);
+  if (!short?.[1] || !short[2] || !short[3]) return sourceControl.pullRequest(trimmed);
+  const repositoryUrl = shortFormRepositoryUrl(short[1], short[2]);
+  return repositoryUrl === null
+    ? null
+    : sourceControl.pullRequest(`${repositoryUrl}/pull/${short[3]}`);
 }
 
 export type PromptLinkError =
@@ -146,6 +167,7 @@ const optionalParam = (params: URLSearchParams, key: string) => params.get(key)?
 
 export function parseNewThreadLink(
   search: string,
+  sourceControl: PromptLinkSourceControl,
   describe: (error: PromptLinkError) => string = englishPromptLinkError,
 ): PromptLinkResult<NewThreadLink> {
   const params = new URLSearchParams(search);
@@ -153,7 +175,7 @@ export function parseNewThreadLink(
   if (!prompt.ok) return prompt;
   const pr = params.get("pr");
   if (pr !== null) {
-    const pullRequest = parsePromptLinkPullRequest(pr);
+    const pullRequest = readPullRequest(pr, sourceControl);
     if (pullRequest === null) {
       return { ok: false, error: describe("unreadable-pull-request") };
     }
@@ -161,7 +183,7 @@ export function parseNewThreadLink(
   }
   if (prompt.value === null) return { ok: false, error: describe("missing-prompt") };
   const repo = params.get("repo");
-  const repository = repo === null ? null : parsePromptLinkRepository(repo);
+  const repository = repo === null ? null : readRepository(repo, sourceControl);
   if (repo !== null && repository === null) {
     return { ok: false, error: describe("unreadable-repository") };
   }
@@ -201,7 +223,8 @@ export function buildNewThreadLink(input: {
   const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
-    url.searchParams.set("repo", `${input.repository.owner}/${input.repository.name}`);
+    const { host, path, url: repositoryUrl } = input.repository;
+    url.searchParams.set("repo", host === SHORT_FORM_HOST ? path : repositoryUrl);
   }
   if (input.provider) url.searchParams.set("provider", input.provider);
   if (input.provider && input.model) url.searchParams.set("model", input.model);
@@ -225,7 +248,7 @@ export function promptLinkAppPath(
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }
   if (url.origin !== parseUrl(hostedAppUrl)?.origin) return null;
-  if (url.pathname === "/new") return `/new${url.search}`;
+  if (url.pathname === "/new" || url.pathname === "/new/") return `/new${url.search}`;
   // The web app's own thread route is a link only with a prompt, so reloading a tab never asks.
   const thread = url.pathname.startsWith("/threads/")
     ? THREAD_PATH.exec(url.pathname.slice("/threads".length))

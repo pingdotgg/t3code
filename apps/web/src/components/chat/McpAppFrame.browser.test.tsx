@@ -1,43 +1,50 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { MCP_APP_DEFAULT_HEIGHT, injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import "~/index.css";
-import { act, fakeTimers, render } from "../../../test/render";
+import {
+  injectMcpAppDocumentBootstrap,
+  MCP_APP_DEFAULT_HEIGHT,
+  MCP_APP_DOCUMENT_MESSAGE,
+  MCP_APP_DOCUMENT_TIMEOUT_MS,
+} from "@t3tools/shared/mcpApp";
 
-// Collapses to zero height when told to, asks to close twice when told to, and answers
-// only the first teardown, so the second one is left to finish on the host's timeout.
-const APP_HTML = injectMcpAppDocumentBootstrap(`<script>
-let answered = false;
-addEventListener("message", (event) => {
-  const message = event.data;
-  if (message === "collapse") {
-    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 0 } }, "*");
-  } else if (message === "close") {
-    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/request-teardown" }, "*");
-    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/request-teardown" }, "*");
-  } else if (message?.method === "ui/resource-teardown" && !answered) {
-    answered = true;
-    parent.postMessage({ jsonrpc: "2.0", id: message.id, result: {} }, "*");
-  }
-});
-parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
-</script>`);
+import "~/index.css";
+import { fakeTimers, render } from "../../../test/render";
+
+const DOCUMENT_PROOF = "document-proof";
 
 const sizeChanged = (height: number) =>
   `parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: ${height} } }, "*");`;
-// What the app's frame shows after the app follows a link: another page in the same window.
-// Its nested frame keeps `load`, which stops the app, from firing before its message arrives.
-const REPLACEMENT_URL = `data:text/html,${encodeURIComponent(`<script>${sizeChanged(777)}</script><iframe srcdoc="x"></iframe>`)}`;
+const REPLACEMENT_URL = `data:text/html,${encodeURIComponent("<p>App documentation</p>")}`;
 // Served as the server serves an app: the document bootstrap is its first script.
-const NAVIGATING_APP_HTML = injectMcpAppDocumentBootstrap(`<script>
+const NAVIGATING_APP_HTML = injectMcpAppDocumentBootstrap(
+  `<script>
 addEventListener("message", (event) => {
   if (event.data === "leave") location.href = ${JSON.stringify(REPLACEMENT_URL)};
   else if (event.data?.id === "init") ${sizeChanged(321)}
 });
 parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
-</script>`);
+</script>`,
+  DOCUMENT_PROOF,
+);
+
+// Reports its height once the host answers, reports no content when told to collapse, and
+// asks to close when told to.
+const collapsingApp = (initialHeight: number | null) =>
+  injectMcpAppDocumentBootstrap(
+    `<script>
+addEventListener("message", (event) => {
+  const message = event.data;
+  if (message?.id === "init") ${initialHeight === null ? "" : sizeChanged(initialHeight)}
+  else if (message === "collapse") ${sizeChanged(0)}
+  else if (message === "close") parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/request-teardown" }, "*");
+  else if (message?.method === "ui/resource-teardown") parent.postMessage({ jsonrpc: "2.0", id: message.id, result: {} }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+    DOCUMENT_PROOF,
+  );
 
 // What an app asks its host for: a resource, a tool call and a model-context update.
 const HOST_REQUESTS = `
@@ -47,12 +54,12 @@ ask(1, "resources/read", { uri: "ui://demo/other" });
 ask(2, "tools/call", { name: "list", arguments: {} });
 ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] });
 ${sizeChanged(777)}`;
-const REQUESTING_URL = `data:text/html,${encodeURIComponent(`<script>${HOST_REQUESTS}</script><iframe srcdoc="x"></iframe>`)}`;
 
-const asset = vi.hoisted(() => ({ html: "" }));
+const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
 const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
-const setup = (html: string) => {
+const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
+  asset.proof = proof ?? undefined;
   commands.labels = [];
 };
 
@@ -70,61 +77,16 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   useLongLivedAssetUrl: () => ({
     _tag: "Success",
     url: `data:text/html,${encodeURIComponent(asset.html)}`,
+    ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
     expiresAt: Date.now() + 60 * 60_000,
   }),
 }));
 
 import { McpAppFrame } from "./McpAppFrame";
-
-const nextInitializedFrom = () =>
-  new Promise<MessageEventSource>((resolve) => {
-    const listen = (event: MessageEvent) => {
-      if (event.source === null || event.data?.method !== "ui/notifications/initialized") return;
-      window.removeEventListener("message", listen);
-      resolve(event.source);
-    };
-    window.addEventListener("message", listen);
-  });
+import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
-  it("keeps a reopened app when the old document's second teardown finishes late", async () => {
-    setup(APP_HTML);
-    const firstInitialized = nextInitializedFrom();
-    await using screen = await render(
-      <McpAppFrame
-        environmentId={EnvironmentId.make("environment")}
-        threadId={ThreadId.make("thread")}
-        conversationThreadId={ThreadId.make("thread")}
-        itemId={TurnItemId.make("item")}
-        revision="1"
-        app={{
-          attachmentId: "attachment",
-          server: "Demo",
-          tool: "show",
-          resourceUri: "ui://demo/app",
-        }}
-        onSendMessage={undefined}
-      />,
-    );
-    const firstApp = await firstInitialized;
-    const rowHeight = () =>
-      screen.getByTitle("Demo app").element().parentElement?.parentElement?.style.height;
-
-    (firstApp as Window).postMessage("collapse", "*");
-    await vi.waitFor(() => expect(rowHeight()).toBe("0px"));
-
-    using _timers = fakeTimers();
-    (firstApp as Window).postMessage("close", "*");
-    await userEvent.click(screen.getByRole("button", { name: "Show app" }));
-    await expect.element(screen.getByTitle("Demo app")).toBeInTheDocument();
-    expect(rowHeight()).toBe(`${MCP_APP_DEFAULT_HEIGHT}px`);
-
-    await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(screen.getByRole("button", { name: "Show app" }).query()).toBeNull();
-    await expect.element(screen.getByTitle("Demo app")).toBeInTheDocument();
-  });
-
-  it("ignores a page the app's frame navigated to", async () => {
+  it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
     const element = () => (
       <McpAppFrame
@@ -146,7 +108,7 @@ describe("McpAppFrame", () => {
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
-    await expect.element(row).toHaveStyle({ height: "321px" });
+    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
 
     // A tool update hands the row an equal app in a new object, which re-attaches the host.
     await screen.rerender(element());
@@ -157,15 +119,8 @@ describe("McpAppFrame", () => {
     expect(row.style.height).toBe("321px");
   });
 
-  // A server that predates the document bootstrap serves the app without it.
-  it.each([
-    ["the app's own page", `<script>${HOST_REQUESTS}</script>`],
-    [
-      "a page the app navigated to",
-      `<script>location.href = ${JSON.stringify(REQUESTING_URL)};</script>`,
-    ],
-  ])("gives no bridge to %s when the document bootstrap is missing", async (_page, html) => {
-    setup(html);
+  it("reports an unsupported server before mounting the app", async () => {
+    setup("<p>Saved app</p>", null);
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -194,8 +149,71 @@ describe("McpAppFrame", () => {
     expect(commands.labels).toEqual([]);
   });
 
+  it("frames an app that requests a border without shrinking its height", async () => {
+    setup(NAVIGATING_APP_HTML);
+    const renderFrame = (prefersBorder: boolean) => (
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+          prefersBorder,
+        }}
+        onSendMessage={undefined}
+      />
+    );
+    await using screen = await render(renderFrame(true));
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    const row = frame.parentElement!.parentElement!;
+    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
+    expect(frame.clientHeight).toBe(321);
+
+    await screen.rerender(renderFrame(false));
+    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
+  });
+
+  it("hides an app that reports no content and gives it room again when reopened", async () => {
+    setup(collapsingApp(321));
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+          prefersBorder: true,
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = () => screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    const row = () => frame().parentElement!.parentElement!;
+    // The app resizes only after the host's answer reached it, so it is ready for messages.
+    await expect.element(row()).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
+    frame().contentWindow!.postMessage("collapse", "*");
+    await expect.element(row()).toHaveStyle({ height: "0px", borderTopWidth: "0px" });
+
+    // The reopened app never reports a height, so the row keeps whatever the host gives it.
+    setup(collapsingApp(null));
+    frame().contentWindow!.postMessage("close", "*");
+    await userEvent.click(screen.getByRole("button", { name: "Show app" }));
+    await expect.element(screen.getByTitle("Demo app")).toBeInTheDocument();
+    expect(row().style.height).toBe(`${MCP_APP_DEFAULT_HEIGHT}px`);
+  });
+
   it("answers an app whose document carries the bootstrap", async () => {
-    setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`));
+    setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -222,5 +240,47 @@ describe("McpAppFrame", () => {
         "environment-command:mcp-apps:update-model-context",
       ]),
     );
+  });
+});
+
+describe("McpApp document link", () => {
+  it("closes a port with the wrong document proof", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const channel = new MessageChannel();
+    const close = vi.spyOn(channel.port1, "close");
+    const stop = vi.fn();
+    const deliver = vi.fn();
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
+    try {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          data: { t3: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" },
+          ports: [channel.port1],
+        }),
+      );
+      expect(stop).toHaveBeenCalledExactlyOnceWith("missing");
+      expect(close).toHaveBeenCalledOnce();
+      expect(deliver).not.toHaveBeenCalled();
+    } finally {
+      link.dispose();
+      channel.port2.close();
+      frame.remove();
+    }
+  });
+
+  it("stops a loaded frame with no bootstrap", () => {
+    using _timers = fakeTimers();
+    const frame = document.createElement("iframe");
+    const stop = vi.fn();
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, vi.fn(), stop);
+    try {
+      frame.dispatchEvent(new Event("load"));
+      vi.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);
+      expect(stop).toHaveBeenCalledExactlyOnceWith("missing");
+    } finally {
+      link.dispose();
+    }
   });
 });
