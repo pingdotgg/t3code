@@ -139,7 +139,8 @@ function ThreadGroupDialog({ request }: { request: Request }) {
   const hosts = environments.filter((env) => permitted.has(env.environmentId));
   const [hostId, setHostId] = useState(primary);
   const host = hosts.find((env) => env.environmentId === hostId) ?? hosts[0];
-  const all = filterVisibleThreadListThreads(useThreadShells(), {
+  const shells = useThreadShells();
+  const all = filterVisibleThreadListThreads(shells, {
     delegatedUnderParent: useDelegatedUnderParent(),
   });
   const groups = [...threadGroups(all).values()].map((members) => members[0]!.group!);
@@ -193,7 +194,12 @@ function ThreadGroupDialog({ request }: { request: Request }) {
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
-    await setGroups(selected ?? request.threads.map((thread) => ({ thread, group: target })));
+    // A rename or ungroup covers every member, including threads a filter or the archive hides.
+    const targets =
+      request.kind === "rename" || request.kind === "dissolve"
+        ? shells.filter((thread) => thread.group?.id === request.group.id)
+        : request.threads;
+    await setGroups(selected ?? targets.map((thread) => ({ thread, group: target })));
     close();
   };
 

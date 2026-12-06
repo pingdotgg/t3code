@@ -173,7 +173,13 @@ export function groupDifferences<T extends GroupMember>(
   const differs = (same: (thread: T) => boolean) => members.some((thread) => !same(thread));
   return DIFFERENCES[
     (differs((t) => t.environmentId === first.environmentId) ? 1 : 0) |
-      (differs((t) => t.modelSelection.model === first.modelSelection.model) ? 2 : 0) |
+      (differs(
+        (t) =>
+          t.modelSelection.model === first.modelSelection.model &&
+          t.modelSelection.instanceId === first.modelSelection.instanceId,
+      )
+        ? 2
+        : 0) |
       (differs((t) => pullRequestIdentity(t) === pullRequest) ? 4 : 0) |
       (differs((t) => projectKey(t) === projectKey(first)) ? 8 : 0)
   ]!;

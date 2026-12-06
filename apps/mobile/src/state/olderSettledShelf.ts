@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { settledPageUnits } from "@t3tools/client-runtime/state/thread-list";
 import {
   isListedSettledThread,
   settledShelfFrontier,
@@ -101,7 +102,7 @@ export function useOlderSettledShelfGrowth(
   const wanted = wantedOlderSettledPages({
     requested: shelf.pages,
     environments: shelf.environments,
-    listedCount: listedSettledThreads.length,
+    listedCount: settledPageUnits(listedSettledThreads),
     visibleCount: shelf.visibleCount,
   });
   const { grow, pages } = shelf;
