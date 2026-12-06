@@ -208,6 +208,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     fatalError("init(coder:) has not been implemented")
   }
 
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    if superview == nil {
+      resetSearchController(from: configuredItem)
+    }
+  }
+
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if window == nil {
@@ -229,7 +236,22 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private weak var appliedTitleView: UIView?
   private var appliedToolbarItems: [UIBarButtonItem]?
 
+  private func resetSearchController(from item: UINavigationItem?) {
+    guard let searchController else { return }
+    // Clear updater and text before deactivating so UIKit cannot re-emit stale text into JS.
+    searchController.searchResultsUpdater = nil
+    searchController.searchBar.text = nil
+    if searchController.isActive {
+      searchController.isActive = false
+    }
+    if let item, item.searchController === searchController {
+      item.searchController = nil
+    }
+    self.searchController = nil
+  }
+
   private func removeItems() {
+    let isUnmounting = superview == nil || hostViewController() == nil
     if ownsBottomSearchToolbar, let controller = configuredController {
       let stillOwnsToolbar =
         appliedToolbarItems == nil || controller.toolbarItems == appliedToolbarItems
@@ -246,6 +268,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       }
     }
     guard let item = configuredItem else {
+      if isUnmounting {
+        resetSearchController(from: nil)
+      }
       configuredController = nil
       return
     }
@@ -262,10 +287,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     if let appliedTitleView, item.titleView === appliedTitleView {
       item.titleView = nil
     }
-    if let searchController, item.searchController === searchController {
-      searchController.isActive = false
+    if isUnmounting {
+      resetSearchController(from: item)
+    } else if let searchController, item.searchController === searchController {
       item.searchController = nil
-      searchController.searchBar.text = nil
     }
     if #available(iOS 26.0, *), let appliedSubtitle, item.subtitle == appliedSubtitle {
       item.subtitle = nil
@@ -585,11 +610,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         clearBottomSearchToolbar(for: controller)
       }
     } else {
-      searchController?.isActive = false
-      if item.searchController === searchController {
-        item.searchController = nil
-      }
-      searchController?.searchBar.text = nil
+      resetSearchController(from: item)
       clearBottomSearchToolbar(for: controller)
     }
 
@@ -998,6 +1019,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   }
 
   func updateSearchResults(for searchController: UISearchController) {
+    guard searchController === self.searchController else { return }
     onSearchTextChanged?.callAndForget(searchController.searchBar.text ?? "")
   }
 }

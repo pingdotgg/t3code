@@ -526,6 +526,12 @@ describe("linkedPullRequestRepositories, filterAndSortPullRequestListLines, and 
       filterAndSortPullRequestListLines(chains, { sort: "updated" }).map((l) => l.link.number),
     ).toEqual([3, 2, 4, 1]);
     expect(
+      filterAndSortPullRequestListLines(chains, {
+        sort: "updated",
+        getStatus: (entry) => (entry.number === 1 ? { state: "closed", updatedAt: null } : null),
+      }).map((l) => l.link.number),
+    ).toEqual([3, 2, 4, 1]);
+    expect(
       filterAndSortPullRequestListLines(chains, { sort: "updated", openFirst: true }).map(
         (l) => l.link.number,
       ),

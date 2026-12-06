@@ -139,6 +139,7 @@ private constructor(
   private var onActionSelected: Callback<(id: String) -> Unit>? = null
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
   private var configuredToolbar: Toolbar? = null
+  private var activeSearchView: SearchView? = null
   private var lastSignature: String? = null
   private var buttonMenu: ListPopupWindow? = null
   private var lastTitleSignature: String? = null
@@ -154,11 +155,14 @@ private constructor(
     val shown = isHostFragmentVisible()
     if (shown && !wasShown) {
       wasShown = true
-      lastSignature = null
-      lastTitleSignature = null
       applyToToolbar()
     } else if (!shown && wasShown) {
-      clearToolbar()
+      wasShown = false
+      buttonMenu?.dismiss()
+      val toolbar = configuredToolbar
+      if (toolbar != null && !isVisibleWithinToolbarHost(toolbar)) {
+        clearToolbar()
+      }
     } else if (shown) {
       val toolbar = configuredToolbar
       if (toolbar != null && !usesCustomTitleView()) {
@@ -188,8 +192,27 @@ private constructor(
     return true
   }
 
+  private fun isVisibleWithinToolbarHost(toolbar: Toolbar): Boolean {
+    val host = toolbar.parent as? ViewGroup ?: return false
+    var current = nativeState.view.parent
+    while (current is View) {
+      if (current === host) return true
+      if (current.visibility != View.VISIBLE) return false
+      current = current.parent
+    }
+    return false
+  }
+
+  private fun detachSearchListeners(toolbar: Toolbar) {
+    val searchView = activeSearchView ?: (toolbar.menu.findItem(ID_SEARCH)?.actionView as? SearchView)
+    searchView?.setOnQueryTextListener(null)
+    searchView?.setOnCloseListener(null)
+    activeSearchView = null
+  }
+
   override fun onActivityAttached(activity: FragmentActivity) {
     configuredToolbar = null
+    activeSearchView = null
     lastSignature = null
     lastTitleSignature = null
     nativeState.view.post {
@@ -200,6 +223,7 @@ private constructor(
 
   override fun onActivityDetached() {
     configuredToolbar = null
+    activeSearchView = null
     lastSignature = null
     lastTitleSignature = null
   }
@@ -552,12 +576,16 @@ private constructor(
       activeOwnerByToolbar.remove(toolbar)
       removeCustomTitleView(toolbar)
       toolbar.subtitle = null
+      // Detach SearchView listeners before collapsing/clearing so teardown cannot re-emit JS queries.
+      detachSearchListeners(toolbar)
       if (toolbar.hasExpandedActionView()) {
         toolbar.collapseActionView()
       }
       toolbar.menu.clear()
       toolbar.setOnMenuItemClickListener(null)
       toolbar.setOnClickListener(null)
+    } else {
+      activeSearchView = null
     }
   }
 
@@ -566,6 +594,14 @@ private constructor(
     val toolbar = findHostingToolbar() ?: return
     if (configuredToolbar != null && configuredToolbar !== toolbar) {
       clearToolbar()
+    }
+    val previousOwner = activeOwnerByToolbar[toolbar]
+    if (previousOwner != null && previousOwner !== this) {
+      previousOwner.clearToolbar()
+    }
+    if (previousOwner !== this) {
+      lastSignature = null
+      lastTitleSignature = null
     }
     configuredToolbar = toolbar
     wasShown = true
@@ -653,6 +689,7 @@ private constructor(
     buttonMenu?.dismiss()
 
     val menu = toolbar.menu
+    detachSearchListeners(toolbar)
     if (searchPlaceholder == null && toolbar.hasExpandedActionView()) {
       toolbar.collapseActionView()
     }
@@ -684,6 +721,7 @@ private constructor(
           false
         }
       }
+      activeSearchView = searchView
       styleSearchView(searchView, palette)
       searchItem.actionView = searchView
     }
@@ -796,7 +834,11 @@ private constructor(
         override fun onViewDetachedFromWindow(v: View) {
           AndroidNavigationChrome.removeListener(chromeListener)
           v.viewTreeObserver.removeOnPreDrawListener(titleGuardListener)
-          clearToolbar()
+          buttonMenu?.dismiss()
+          wasShown = false
+          if (v.parent == null || findHostingToolbar() == null) {
+            clearToolbar()
+          }
         }
       },
     )

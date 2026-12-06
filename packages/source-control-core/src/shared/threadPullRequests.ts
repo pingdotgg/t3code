@@ -82,7 +82,7 @@ function resolvedLinkView(
   const baseBranch = override?.baseBranch ?? snapshot?.baseBranch ?? "";
   const author = override?.author !== undefined ? override.author : snapshot?.author;
   const updatedAt =
-    override?.updatedAt !== undefined && override.updatedAt !== UNDATED_PULL_REQUEST_UPDATED_AT
+    override?.updatedAt != null && override.updatedAt !== UNDATED_PULL_REQUEST_UPDATED_AT
       ? override.updatedAt
       : snapshot?.updatedAt;
   return {
