@@ -2352,8 +2352,6 @@
     ["product"],
     ". Os detalhes do túnel são atualizados automaticamente."
   ],
-  "4511b9ef8154582f": "Rótulo",
-  "85ef3a0deeaf2ece": "Meu MacBook",
   "cecfa113874fcc15": "Disponível · Relay online",
   "f2435b5aff67d882": "O relay está offline.",
   "8c90379238e33099": "Disponível · Verificando o status do relay...",
@@ -7253,7 +7251,6 @@
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
   "78b74c9039fcde9a": "Só é possível editar ambientes bearer salvos.",
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
-  "91944040850cf263": "O rótulo do ambiente não pode ficar vazio.",
   "b621c5f18bf15dbe": [
     "Atualize o T3 Code em ",
     ["host"],
@@ -7278,7 +7275,6 @@
     ", que já está salvo. Adicione-o como uma rota nas configurações desse ambiente."
   ],
   "dbd54874f8c4c135": "A ordem das rotas precisa listar cada rota salva uma vez.",
-  "29c315e16c5b92cc": "Ambientes do T3 Connect não podem ser renomeados aqui.",
   "35ae3cbd471897be": ["O perfil de conexão ", ["connectionId"], " não é uma conexão bearer."],
   "da5aa1c1c5cb3638": ["O perfil de conexão ", ["connectionId"], " não é uma conexão SSH."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",

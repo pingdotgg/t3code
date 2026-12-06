@@ -73,7 +73,7 @@ export function routeEntry(
   return entryWithRoutes(entry, [route]);
 }
 
-export function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
+function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
   switch (target._tag) {
     case "PrimaryConnectionTarget":
       return new PrimaryConnectionTarget({ ...target, label });
@@ -84,6 +84,23 @@ export function targetWithLabel(target: ConnectionTarget, label: string): Connec
     case "SshConnectionTarget":
       return new SshConnectionTarget({ ...target, label });
   }
+}
+
+/** Every route of an environment shows the name its server reports; null when all already do. */
+export function routesWithLabel(
+  routes: ReadonlyArray<ConnectionRoute>,
+  label: string,
+): ReadonlyArray<ConnectionRoute> | null {
+  if (routes.every(({ target }) => target.label === label)) return null;
+  return routes.map((route) => ({ ...route, target: targetWithLabel(route.target, label) }));
+}
+
+export function entryWithLabel(
+  entry: ConnectionCatalogEntry,
+  label: string,
+): ConnectionCatalogEntry {
+  const routes = routesWithLabel(connectionRoutes(entry), label);
+  return routes === null ? entry : entryWithRoutes(entry, routes);
 }
 
 export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
