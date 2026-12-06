@@ -1362,6 +1362,19 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
+        const subscriber = yield* runtime.subscribeEvents!;
+        const terminal = yield* subscriber.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        });
         const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
         yield* runtime.startTurn({
           appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
@@ -1371,13 +1384,7 @@ it.effect(
           providerTurnOrdinal: 1,
           attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
           rootNodeId: idAllocator.derive.rootNode({ runId }),
-          providerThread: makeProviderThread({
-            idAllocator,
-            threadId,
-            providerSessionId,
-            now,
-            nativeThreadId: `native-${threadId}`,
-          }),
+          providerThread,
           message: {
             createdBy: "user",
             creationSource: "web",
@@ -1395,6 +1402,27 @@ it.effect(
 
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        // Once the turn ends, the session on the old instance goes so the next turn reopens.
+        const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(queue);
+        yield* Queue.offer(queue!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-retired-busy",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(terminal);
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60 * 60_000, retired })));
     }),
 );

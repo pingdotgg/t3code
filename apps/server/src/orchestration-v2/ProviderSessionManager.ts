@@ -367,6 +367,8 @@ interface LiveSessionEntry {
   readonly openGeneration: number;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
+  /** Its provider instance was reconfigured; it is released as soon as no turn runs on it. */
+  readonly retired: boolean;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
@@ -1971,6 +1973,22 @@ export const layerWithOptions = (
           ),
         );
 
+      // Runs only while no turn is busy; a busy one is released by its markIdle instead.
+      const releaseRetired = (entry: LiveSessionEntry) =>
+        releaseEntry({
+          providerSessionId: entry.runtime.providerSessionId,
+          reason: "manual_shutdown",
+          detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
+          onlyIfIdleGeneration: entry.idleGeneration,
+          // A replacement opened under the same id belongs to the new instance.
+          keepIf: Ref.get(sessions).pipe(
+            Effect.map(
+              (current) =>
+                current.get(sessionKey(entry.runtime.providerSessionId))?.runtime !== entry.runtime,
+            ),
+          ),
+        }).pipe(logReleaseFailure(entry.runtime.providerSessionId));
+
       // Provider activity restarts the pin budget, so background work that keeps
       // reporting progress is never cut off; only work that outlives the process
       // and went silent for maxIdlePinMs is released. Progress events can be
@@ -1983,6 +2001,10 @@ export const layerWithOptions = (
         const current = yield* Ref.get(sessions);
         const entry = current.get(key);
         if (entry === undefined || entry.busyTurns.size > 0) {
+          return;
+        }
+        if (entry.retired) {
+          yield* releaseRetired(entry).pipe(Effect.forkIn(layerScope));
           return;
         }
 
@@ -3560,14 +3582,20 @@ export const layerWithOptions = (
         );
       };
 
-      // A reconfigured instance stops its processes; a cached session on it would fail every turn.
+      // A reconfigured instance stops its processes and a cached session would keep the old
+      // settings, but a running turn is let finish first.
       const releaseWhenRetired = Effect.fn("ProviderSessionManager.releaseWhenRetired")(function* (
         entry: LiveSessionEntry,
         retired: Effect.Effect<void>,
         sessionClosed: Deferred.Deferred<void>,
       ) {
-        const providerSessionId = entry.runtime.providerSessionId;
-        const key = sessionKey(providerSessionId);
+        const key = sessionKey(entry.runtime.providerSessionId);
+        const markRetired = Ref.modify(sessions, (current) => {
+          const latest = current.get(key);
+          if (latest?.runtime !== entry.runtime) return [undefined, current] as const;
+          const marked = { ...latest, retired: true };
+          return [marked, new Map(current).set(key, marked)] as const;
+        });
         yield* Effect.raceFirst(
           retired.pipe(Effect.as(true)),
           Deferred.await(sessionClosed).pipe(Effect.as(false)),
@@ -3575,15 +3603,13 @@ export const layerWithOptions = (
           Effect.flatMap((isRetired) =>
             !isRetired || shutdownSignal.received
               ? Effect.void
-              : releaseEntry({
-                  providerSessionId,
-                  reason: "manual_shutdown",
-                  detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
-                  // A replacement opened under the same id belongs to the new instance.
-                  keepIf: Ref.get(sessions).pipe(
-                    Effect.map((current) => current.get(key)?.runtime !== entry.runtime),
+              : markRetired.pipe(
+                  Effect.flatMap((marked) =>
+                    marked === undefined || marked.busyTurns.size > 0
+                      ? Effect.void
+                      : releaseRetired(marked),
                   ),
-                }).pipe(logReleaseFailure(providerSessionId)),
+                ),
           ),
           Effect.forkIn(layerScope),
         );
@@ -3797,6 +3823,7 @@ export const layerWithOptions = (
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 idleGeneration: 0,
                 busyTurns: new Set(),
+                retired: false,
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
