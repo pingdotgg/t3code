@@ -1,9 +1,11 @@
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import {
   type LinkedPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
+  promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink, parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -65,13 +67,17 @@ function summarize(
   const link = parseNewThreadLink(url.search, resolve);
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
-    const { owner, name, number } = link.value.pullRequest;
+    const { repository, number } = link.value.pullRequest;
     return {
       ok: true,
       value: {
         ...PROMPT_HEADER,
         prompt: link.value.prompt,
-        details: [resolve(msg`Pull request ${{ pullRequest: `${owner}/${name}#${number}` }}`)],
+        details: [
+          resolve(
+            msg`Pull request ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}`,
+          ),
+        ],
       },
     };
   }
@@ -83,7 +89,7 @@ function summarize(
       prompt: link.value.prompt,
       details: [
         repository
-          ? resolve(msg`Repository ${{ repository: `${repository.owner}/${repository.name}` }}`)
+          ? resolve(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
           : resolve(msg("No project")),
         ...(provider
           ? [resolve(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
