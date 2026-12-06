@@ -458,6 +458,7 @@ export type Wire10 = {
   readonly latestUserAuthoredMessageAt?: string | null | undefined;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks?: globalThis.ReadonlyArray<Wire39> | undefined | undefined;
+  readonly runningSubagentCount?: Wire20;
   readonly providerInstanceHistory?: globalThis.ReadonlyArray<string> | undefined | undefined;
   readonly goal?: Wire41 | null | undefined;
   readonly itemCount: number;
@@ -908,6 +909,7 @@ export type Wire99 = {
   readonly updatedAt: string;
   readonly type: "reasoning";
   readonly text: string;
+  readonly textOmitted?: true;
   readonly streaming: boolean;
 };
 
@@ -3380,6 +3382,7 @@ export type ServerSettings = {
   readonly defaultAppearance?: Wire169 | undefined;
   readonly defaultAppearanceSetAt?: string | undefined;
   readonly environmentIcon?: Wire4;
+  readonly environmentName?: Wire33;
   readonly defaultThreadEnvMode?: unknown;
   readonly newWorktreesStartFromOrigin?: Wire7;
   readonly worktreeSubmodules?: Wire4;
@@ -3583,6 +3586,7 @@ export type ServerSettingsPatch = {
     | "mac-mini"
     | "mac-studio"
     | null;
+  readonly environmentName?: string;
   readonly defaultThreadEnvMode?: Wire6 | null;
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly worktreeSubmodules?: "recursive" | "top-level" | "none" | null;

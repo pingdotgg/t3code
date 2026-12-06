@@ -158,6 +158,11 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     return false
   }
 
+  func hasOnDeviceSpeech() throws -> any Promise<Bool> {
+    let available = try isAppleSpeechAvailable()
+    return .async { available }
+  }
+
   func preferredLocales() throws -> [String] {
     Locale.preferredLanguages
   }

@@ -58,6 +58,42 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ steps.resolve.outputs.baseline_run_id }}
 
+      - name: Download PR wire benchmark
+        if: steps.resolve.outputs.publish == 'true' && steps.resolve.outputs.pr_wire_artifact == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wire-transfer-benchmark-results
+          path: ${{ runner.temp }}/wire-transfer/pr
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.resolve.outputs.pr_run_id }}
+
+      - name: Download main wire benchmark baseline
+        if: steps.resolve.outputs.publish == 'true' && steps.resolve.outputs.baseline_wire_artifact == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wire-transfer-benchmark-results
+          path: ${{ runner.temp }}/wire-transfer/main
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.resolve.outputs.baseline_wire_run_id }}
+
+      - name: Download PR client wire benchmark
+        if: steps.resolve.outputs.publish == 'true' && steps.resolve.outputs.pr_client_wire_artifact == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-wire-benchmark-results
+          path: ${{ runner.temp }}/client-wire/pr
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.resolve.outputs.pr_run_id }}
+
+      - name: Download main client wire benchmark baseline
+        if: steps.resolve.outputs.publish == 'true' && steps.resolve.outputs.baseline_client_wire_artifact == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: client-wire-benchmark-results
+          path: ${{ runner.temp }}/client-wire/main
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.resolve.outputs.baseline_client_wire_run_id }}
+
       - name: Update thread transfer comment
         if: steps.resolve.outputs.publish == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
@@ -67,10 +103,20 @@ jobs:
           PR_CONCLUSION: ${{ steps.resolve.outputs.pr_conclusion }}
           PR_RUN_ID: ${{ steps.resolve.outputs.pr_run_id }}
           PR_RESULT_DIR: ${{ runner.temp }}/thread-transfer/pr
+          PR_WIRE_DIR: ${{ runner.temp }}/wire-transfer/pr
+          PR_CLIENT_WIRE_DIR: ${{ runner.temp }}/client-wire/pr
           BASELINE_SHA: ${{ steps.resolve.outputs.baseline_sha }}
           BASELINE_MATCHES_BASE: ${{ steps.resolve.outputs.baseline_matches_base }}
           BASELINE_RUN_ID: ${{ steps.resolve.outputs.baseline_run_id }}
           BASELINE_RESULT_DIR: ${{ runner.temp }}/thread-transfer/main
+          BASELINE_WIRE_SHA: ${{ steps.resolve.outputs.baseline_wire_sha }}
+          BASELINE_WIRE_MATCHES_BASE: ${{ steps.resolve.outputs.baseline_wire_matches_base }}
+          BASELINE_WIRE_RUN_ID: ${{ steps.resolve.outputs.baseline_wire_run_id }}
+          BASELINE_WIRE_DIR: ${{ runner.temp }}/wire-transfer/main
+          BASELINE_CLIENT_WIRE_SHA: ${{ steps.resolve.outputs.baseline_client_wire_sha }}
+          BASELINE_CLIENT_WIRE_MATCHES_BASE: ${{ steps.resolve.outputs.baseline_client_wire_matches_base }}
+          BASELINE_CLIENT_WIRE_RUN_ID: ${{ steps.resolve.outputs.baseline_client_wire_run_id }}
+          BASELINE_CLIENT_WIRE_DIR: ${{ runner.temp }}/client-wire/main
         with:
           script: |
             const reporter = require("./.github/scripts/thread-transfer-report.cjs");
