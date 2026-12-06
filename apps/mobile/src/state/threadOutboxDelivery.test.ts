@@ -20,6 +20,7 @@ import type { PreparedTurnAttachments } from "../lib/attachmentUpload";
 
 const harness = vi.hoisted(() => ({
   canOperate: true,
+  threadLinkMetadata: {} as Record<string, { readonly title: string; readonly projectId: null }>,
   threadState: null as unknown as import("effect/reactivity").Atom.Writable<{
     readonly data: import("effect/Option").Option<{
       readonly messages: ReadonlyArray<{ readonly id: string }>;
@@ -101,6 +102,15 @@ vi.mock("./server", async () => {
 
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 
+vi.mock("./orchestration", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    orchestrationEnvironment: {
+      threadLinkMetadata: () => Atom.make(() => AsyncResult.success(harness.threadLinkMetadata)),
+    },
+  };
+});
+
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
@@ -166,6 +176,7 @@ import {
   completeQueuedMessageDelivery,
   type DeliveryRetry,
   prepareQueuedMessageAttachments,
+  queuedMessageThreadExists,
   recoverEditedCreationAfterDelivery,
   removeAcknowledgedExistingThreadMessage,
   restoreRejectedQueuedMessage,
@@ -368,6 +379,17 @@ describe("thread outbox attachment preparation", () => {
 });
 
 describe("thread outbox drain delivery cleanup", () => {
+  it.effect("tells a thread archived elsewhere from a deleted one", () =>
+    Effect.gen(function* () {
+      const message = queuedMessage({ messageId: "archived-elsewhere", text: "Follow-up" });
+      harness.threadLinkMetadata = { [message.threadId]: { title: "Archived", projectId: null } };
+      expect(yield* queuedMessageThreadExists(message)).toBe(true);
+
+      harness.threadLinkMetadata = {};
+      expect(yield* queuedMessageThreadExists(message)).toBe(false);
+    }),
+  );
+
   it.effect(
     "drops caught-up acknowledged rows at the next delivery without subscribing to the thread",
     () =>
@@ -835,14 +857,14 @@ describe("thread outbox recovery rollback", () => {
         saving.resolve();
         await resume.promise;
       });
+    // Images never get inline references, so a file proves the reference survives.
     const attachment = {
       id: "late-paste",
-      type: "image" as const,
-      name: "pasted.png",
-      mimeType: "image/png",
+      type: "file" as const,
+      name: "pasted.txt",
+      mimeType: "text/plain",
       sizeBytes: 1,
-      dataUrl: "data:image/png;base64,AA==",
-      previewUri: "data:image/png;base64,AA==",
+      fileUri: "file:///pasted.txt",
     };
     try {
       const recovering = recoverFailedThreadDraft(message);
@@ -855,11 +877,11 @@ describe("thread outbox recovery rollback", () => {
       const restored = composerDrafts.getComposerDraftSnapshot(targetKey);
       expect(restored.attachments).toContainEqual(attachment);
       expect(restored.context?.records).toHaveLength(201);
-      const imageRecord = restored.context?.records.find(
+      const fileRecord = restored.context?.records.find(
         (record) => "attachmentId" in record && record.attachmentId === attachment.id,
       );
-      expect(imageRecord).toBeDefined();
-      expect(restored.text).toContain(`/${imageRecord!.contextId})`);
+      expect(fileRecord).toBeDefined();
+      expect(restored.text).toContain(`/${fileRecord!.contextId})`);
       expect(composerDrafts.getComposerDraftSnapshot(sourceKey).attachments).toEqual([]);
     } finally {
       resume.resolve();

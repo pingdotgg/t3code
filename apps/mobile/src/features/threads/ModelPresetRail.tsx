@@ -271,7 +271,7 @@ export function ModelPresetRail(props: {
   });
 
   const model = previewStop ?? props.activeModel;
-  const detail = previewStop?.available === false ? gt("Unavailable") : model.effort;
+  const detail = previewStop?.available === false ? gt`Unavailable` : model.effort;
   const accent = model.accentColor ?? theme["--color-update-foreground"];
   const fillColorStyle = useAnimatedStyle(() => ({
     backgroundColor: reducedMotion
@@ -339,7 +339,7 @@ export function ModelPresetRail(props: {
             accessible
             collapsable={false}
             accessibilityRole="adjustable"
-            accessibilityLabel={gt("Models")}
+            accessibilityLabel={gt`Models`}
             accessibilityValue={{
               min: 1,
               max: count,
@@ -349,8 +349,8 @@ export function ModelPresetRail(props: {
             accessibilityActions={[
               { name: "increment" },
               { name: "decrement" },
-              { name: "activate", label: gt("Select") },
-              { name: "dismiss", label: gt("Cancel") },
+              { name: "activate", label: gt`Select` },
+              { name: "dismiss", label: gt`Cancel` },
             ]}
             onAccessibilityAction={({ nativeEvent }) => {
               if (nativeEvent.actionName === "increment") step(1);

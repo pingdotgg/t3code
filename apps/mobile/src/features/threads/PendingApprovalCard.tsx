@@ -12,7 +12,7 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -33,11 +33,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
-    { decision: "accept", label: gt("Allow once") },
-    { decision: "acceptForSession", label: gt("Allow session") },
+    { decision: "accept", label: gt`Allow once` },
+    { decision: "acceptForSession", label: gt`Allow session` },
     {
       decision: "decline",
-      label: gt("Decline", { $context: "verb, rejects the approval request" }),
+      label: gt({ context: "verb, rejects the approval request" })`Decline`,
     },
   ];
   const warning = options.find((option) => option.warning)?.warning;
@@ -77,10 +77,13 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             <>
               <ApprovalTextScroll parts={detail.parts} />
               <Text className="font-sans text-xs leading-normal text-warning-foreground">
-                {gt(
-                  "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
-                  { count: detail.hiddenLength, hidden: detail.hiddenLength.toLocaleString() },
-                )}
+                {gt`${plural(
+                  { count: detail.hiddenLength },
+                  {
+                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
+                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
+                  },
+                )} The text ends with:`}
               </Text>
               <ApprovalTextScroll parts={detail.tail} fromEnd />
             </>

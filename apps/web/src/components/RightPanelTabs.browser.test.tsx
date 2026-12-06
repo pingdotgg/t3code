@@ -3,9 +3,10 @@ import "~/index.css";
 import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
@@ -100,6 +101,7 @@ describe("RightPanelTabs", () => {
           terminalLabelsById={new Map(surfaces.map((surface) => [surface.id, "Terminal"]))}
           onActivate={noop}
           onCloseSurface={noop}
+          onCloseSelectedSurfaces={noop}
           onCloseOtherSurfaces={noop}
           onCloseSurfacesToRight={noop}
           onCloseAllSurfaces={noop}
@@ -173,6 +175,7 @@ function panel(activeSurface: RightPanelSurface) {
     terminalLabelsById: new Map(),
     onActivate: noop,
     onCloseSurface: noop,
+    onCloseSelectedSurfaces: noop,
     onCloseOtherSurfaces: noop,
     onCloseSurfacesToRight: noop,
     onCloseAllSurfaces: noop,
@@ -205,6 +208,104 @@ function panel(activeSurface: RightPanelSurface) {
   };
   return <RightPanelTabs {...props} />;
 }
+
+it("shows scroll arrows only when the panel tabs and add button cannot fit", async () => {
+  const files: RightPanelSurface[] = ["architecture", "configuration", "implementation"].map(
+    (section) => ({
+      id: `file:${section}`,
+      kind: "file",
+      relativePath: `workspace-${section}-notes.txt`,
+      revealLine: null,
+      revealRequestId: 0,
+    }),
+  );
+  const container = document.createElement("div");
+  container.style.cssText = "width: 320px; height: 200px; display: flex";
+  await using screen = await render(
+    <RightPanelTabs
+      {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+      mode="embedded"
+      surfaces={[DIFF_SURFACE, ...files]}
+    >
+      {null}
+    </RightPanelTabs>,
+    { container },
+  );
+  const arrows = screen.getByRole("group", { name: "Scroll panel tabs" });
+  const addButton = screen.getByRole("button", { name: "Add panel surface" }).element();
+  const viewport = screen.container.querySelector<HTMLElement>(
+    '[data-slot="scroll-area-viewport"]',
+  )!;
+  await expect.element(arrows).toBeVisible();
+
+  const stripWidth =
+    arrows.element().getBoundingClientRect().right - viewport.getBoundingClientRect().left;
+  const fitWidth = container.clientWidth + viewport.scrollWidth - stripWidth;
+  container.style.width = `${fitWidth + 3}px`;
+  await expect.element(arrows).not.toBeInTheDocument();
+
+  const visibleBounds = viewport.getBoundingClientRect();
+  for (const element of [...viewport.querySelectorAll("[data-active-tab]"), addButton]) {
+    const bounds = element.getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(visibleBounds.left);
+    expect(bounds.right).toBeLessThanOrEqual(visibleBounds.right);
+  }
+
+  container.style.width = `${fitWidth - 3}px`;
+  await expect.element(arrows).toBeVisible();
+  container.style.width = `${fitWidth + 3}px`;
+  await expect.element(arrows).not.toBeInTheDocument();
+});
+
+it("drags a Shift-clicked range and closes it from a selected tab's menu", async () => {
+  const files: RightPanelSurface = { id: "files", kind: "files" };
+  const linkedItems: RightPanelSurface = { id: "pull-requests", kind: "pull-requests" };
+  const onMoveSurfaces = vi.fn();
+  const onCloseSelectedSurfaces = vi.fn();
+  await using screen = await render(
+    <RightPanelTabs
+      {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+      surfaces={[DIFF_SURFACE, files, linkedItems]}
+      onMoveSurfaces={onMoveSurfaces}
+      onCloseSelectedSurfaces={onCloseSelectedSurfaces}
+    >
+      {null}
+    </RightPanelTabs>,
+  );
+  const diffTab = screen.getByRole("button", { name: "Diff", exact: true });
+  const filesTab = screen.getByRole("button", { name: "Files", exact: true });
+  const linkedItemsTab = screen.getByRole("button", { name: "Linked items", exact: true });
+
+  await userEvent.click(linkedItemsTab, { modifiers: ["Shift"] });
+  await expect.element(filesTab).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(filesTab).toHaveAttribute("aria-pressed", "false");
+
+  await userEvent.click(filesTab, { modifiers: ["Shift"] });
+  await expect.element(diffTab).toHaveAttribute("aria-pressed", "true");
+  await expect.element(filesTab).toHaveAttribute("aria-pressed", "true");
+  await expect.element(linkedItemsTab).toHaveAttribute("aria-pressed", "false");
+
+  await userEvent.hover(filesTab);
+  await commands.pointerDown();
+  try {
+    await userEvent.hover(filesTab, { position: { x: 1, y: 5 } });
+    await userEvent.hover(linkedItemsTab, { force: true });
+    await vi.waitFor(() => {
+      const dragged = getComputedStyle(filesTab.element().closest("[data-selected-tab]")!);
+      const peer = getComputedStyle(diffTab.element().closest("[data-selected-tab]")!);
+      expect(dragged.transform).not.toBe("none");
+      expect(peer.transform).toBe(dragged.transform);
+    });
+  } finally {
+    await commands.pointerUp();
+  }
+  expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith(["diff", "files"], "pull-requests");
+
+  await userEvent.click(diffTab, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Close selected tabs" }));
+  expect(onCloseSelectedSurfaces).toHaveBeenCalledExactlyOnceWith([DIFF_SURFACE, files]);
+});
 
 // Chromium focuses on an uncancelled mousedown and runs history back/forward on an
 // uncancelled button 3/4 mouseup.
@@ -263,6 +364,39 @@ const DEVICE_SURFACE: RightPanelSurface = {
 };
 
 describe("device tab rename", () => {
+  it("shows its tooltip and renames from the tab's padding, not only its label", async () => {
+    const onCloseSurface = vi.fn();
+    const props = panel(DEVICE_SURFACE).props as RightPanelTabsProps;
+    await using screen = await render(
+      <RightPanelTabs
+        {...props}
+        surfaces={[DEVICE_SURFACE]}
+        onRenameDevice={() => {}}
+        onCloseSurface={onCloseSurface}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+    const tab = screen
+      .getByRole("button", { name: "Phone", exact: true })
+      .element()
+      .closest("[data-active-tab]")!;
+    const { width } = tab.getBoundingClientRect();
+
+    await userEvent.hover(tab, { position: { x: 2, y: 12 } });
+    await expect.element(page.getByText("Device host · iOS")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Phone" }));
+    expect(onCloseSurface).toHaveBeenCalledOnce();
+
+    await userEvent.dblClick(tab, { position: { x: 2, y: 12 } });
+    await expect.element(screen.getByRole("textbox", { name: "Device tab name" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.dblClick(tab, { position: { x: width - 2, y: 1 } });
+    await expect.element(screen.getByRole("textbox", { name: "Device tab name" })).toBeVisible();
+  });
+
   it("keeps the editor open on an Enter that confirms an IME candidate", async () => {
     const onRenameDevice = vi.fn();
     const props = panel(DEVICE_SURFACE).props as RightPanelTabsProps;
@@ -294,6 +428,19 @@ describe("device tab rename", () => {
   });
 });
 
+async function pressModT() {
+  const event = new KeyboardEvent("keydown", {
+    key: "t",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    document.body.dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+}
+
 describe("add surface launcher", () => {
   it("hides the button, closes the open menu and stops taking Mod+T and the desktop menu action once no surface can be added", async () => {
     const menuListeners = new Set<(action: string) => void>();
@@ -322,18 +469,6 @@ describe("add surface launcher", () => {
         {null}
       </RightPanelTabs>
     );
-    const pressModT = async () => {
-      const event = new KeyboardEvent("keydown", {
-        key: "t",
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(() => {
-        document.body.dispatchEvent(event);
-      });
-      return event.defaultPrevented;
-    };
     await using screen = await render(tabs(true));
     const addButton = screen.getByRole("button", { name: "Add panel surface" });
 
@@ -348,5 +483,81 @@ describe("add surface launcher", () => {
     expect(menuListeners.size).toBe(0);
     expect(await pressModT()).toBe(false);
     expect(page.getByRole("menu").query()).toBeNull();
+  });
+
+  it("ignores launcher shortcuts and Mod+T while a fallback context menu is open or the panel is closing", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddFiles = vi.fn();
+    const tabs = (open: boolean) => (
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open={open}
+        surfaces={[]}
+        activeSurfaceId={null}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddFiles={onAddFiles}
+      >
+        {null}
+      </RightPanelTabs>
+    );
+    await using screen = await render(tabs(true));
+
+    try {
+      const menuPromise = showContextMenuFallback([{ id: "pin", label: "Pin thread" }]);
+      await expect.element(page.getByRole("menuitem", { name: "Pin thread" })).toBeVisible();
+
+      await userEvent.keyboard("f");
+      expect(await pressModT()).toBe(false);
+      expect(onAddFiles).not.toHaveBeenCalled();
+      expect(page.getByRole("menuitem", { name: /Files/ }).query()).toBeNull();
+
+      await userEvent.keyboard("{Escape}");
+      await expect(menuPromise).resolves.toBeNull();
+      await userEvent.keyboard("f");
+      expect(onAddFiles).toHaveBeenCalledTimes(1);
+
+      await screen.rerender(tabs(false));
+      await userEvent.keyboard("f");
+      expect(onAddFiles).toHaveBeenCalledTimes(1);
+      expect(document.querySelector("[data-surface-launcher-keys]")).toBeNull();
+    } finally {
+      dismissContextMenu(false);
+    }
+  });
+
+  it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddFiles = vi.fn();
+    await using _screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddFiles={onAddFiles}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+
+    expect(await pressModT()).toBe(true);
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    await vi.waitFor(() => {
+      expect(menu.element().contains(document.activeElement)).toBe(true);
+    });
+
+    expect(await pressModT()).toBe(true);
+    await expect.element(menu).toBeVisible();
+    await vi.waitFor(() => {
+      expect(menu.element().contains(document.activeElement)).toBe(true);
+    });
+
+    await userEvent.keyboard("f");
+    await vi.waitFor(() => {
+      expect(onAddFiles).toHaveBeenCalledTimes(1);
+    });
+    await expect.element(menu).not.toBeInTheDocument();
   });
 });

@@ -58,11 +58,11 @@ function ThreadNowLine({
   );
 }
 
-function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
+export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
   const m = useMessages();
   return (
     <div
-      className={lineClassName}
+      className={cn(lineClassName, "pb-0")}
       role={phase === "failed" ? "alert" : "status"}
       data-composer-sync-status={phase}
     >
@@ -74,25 +74,22 @@ function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
 
 /**
  * What the thread is doing now, at the end of the timeline: what needs you, background work,
- * the sync status while messages load, then the goal.
+ * then the goal.
  */
 export function ThreadNow({
   attention,
   work,
-  syncPhase,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
-  readonly syncPhase: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
-      {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );

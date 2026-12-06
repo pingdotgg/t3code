@@ -46,7 +46,7 @@ export function useProjectPin() {
         (project) => !readEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope),
       )
     ) {
-      Dialog.alert(gt("Failed to update project"), gt("This connection can no longer change it."));
+      Dialog.alert(gt`Failed to update project`, gt`This connection can no longer change it.`);
       return;
     }
     const pinned = !scope.pinned;
@@ -59,10 +59,10 @@ export function useProjectPin() {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
           Dialog.alert(
-            gt('Failed to update "{project}"', { project: project.title }),
+            gt`Failed to update "${{ project: project.title }}"`,
             error instanceof Error
               ? (errorDisplayMessage(error, m) ?? error.message)
-              : gt("An error occurred."),
+              : gt`An error occurred.`,
           );
         }
         return;

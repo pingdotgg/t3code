@@ -1,5 +1,5 @@
-import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
-import { msg } from "gt-react";
+import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
@@ -33,6 +33,7 @@ import {
   workEntryIndicatesToolFailure,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import { repositoryCheckpointScopeIds } from "@t3tools/client-runtime/state/thread-repositories";
 import type {
   ThreadPendingApproval,
@@ -40,7 +41,10 @@ import type {
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
-import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  turnItemIsWithdrawnReply,
+  turnItemIsWorkspacePreparation,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 
 import {
   isImageAttachment,
@@ -157,6 +161,7 @@ export type TimelineEntry = (
     }
 ) & {
   readonly attempt?: TimelineAttempt;
+  readonly historyOrdinal?: number;
 };
 
 export function workLogEntryIsToolLike(entry: WorkLogEntry): boolean {
@@ -239,6 +244,27 @@ export function derivePendingUserInputs(
   return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+
+// Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
+export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+  if (projection === null) return null;
+  const runOrdinals = new Map<RunId | null, number>(
+    projection.runs.map((run) => [run.id, run.ordinal]),
+  );
+  let latest: TaskListPlan | null = null;
+  for (const plan of projection.plans) {
+    if (plan.kind !== "todo_list" || plan.status === "superseded") continue;
+    if (
+      latest === null ||
+      (runOrdinals.get(plan.runId) ?? -1) >= (runOrdinals.get(latest.runId) ?? -1)
+    ) {
+      latest = plan;
+    }
+  }
+  return latest === null || latest.steps.length === 0 ? null : latest;
+}
+
 const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([
   "fork",
   "handoff",
@@ -246,6 +272,7 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
   "run_interrupt_result",
   "secret_request",
   "feedback_request",
+  "handoff_request",
   "link_request",
   "subagent",
 ]);
@@ -256,6 +283,7 @@ const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"
   // Still answerable after a steer supersedes the attempt that asked.
   "secret_request",
   "feedback_request",
+  "handoff_request",
   "link_request",
 ]);
 
@@ -285,7 +313,7 @@ function projectedWorkEntryStatus(
       return "failed";
     case "cancelled":
     case "interrupted":
-      return "stopped";
+      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
   }
 }
 
@@ -328,37 +356,44 @@ export function providerErrorPresentation(
   const counts = { progress, attempt: item.retry.attempt };
   const label =
     item.status === "running"
-      ? resolve(msg("Retrying provider ({progress})", { progress }))
+      ? resolve(msg`Retrying provider (${{ progress }})`)
       : item.status === "completed"
         ? resolve(
-            msg(
-              "{attempt, plural, one {Provider recovered ({progress} retries)} other {Provider recovered ({progress} retries)}}",
-            ),
-            counts,
+            msg`${plural(
+              { attempt: counts.attempt },
+              {
+                one: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+              },
+            )}`,
           )
         : item.status === "failed"
           ? item.failure.class === "usage_limit"
             ? resolve(
-                msg(
-                  "{attempt, plural, one {Usage limit reached after {progress} retries} other {Usage limit reached after {progress} retries}}",
-                ),
-                counts,
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
               )
             : resolve(
-                msg(
-                  "{attempt, plural, one {Provider error after {progress} retries} other {Provider error after {progress} retries}}",
-                ),
-                counts,
+                msg`${plural(
+                  { attempt: counts.attempt },
+                  {
+                    one: part`Provider error after ${{ progress: counts.progress }} retries`,
+                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
+                  },
+                )}`,
               )
-          : resolve(msg("Provider retry stopped ({progress})", { progress }));
+          : resolve(msg`Provider retry stopped (${{ progress }})`);
   const retryDelay =
     item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
       ? item.retry.retryDelayMs < 1_000
-        ? ` ${resolve(msg("Retrying in {delay}ms.", { delay: item.retry.retryDelayMs }))}`
+        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
         : ` ${resolve(
-            msg("Retrying in {delay}s.", {
-              delay: (item.retry.retryDelayMs / 1_000).toFixed(1).replace(/\.0$/u, ""),
-            }),
+            msg`Retrying in ${{ delay: (item.retry.retryDelayMs / 1_000).toFixed(1).replace(/\.0$/u, "") }}s.`,
           )}`
       : "";
   return {
@@ -401,7 +436,7 @@ function projectedWorkEntry(
     case "reasoning":
       return {
         ...common,
-        label: title ?? resolve(msg("Thinking", { $context: "status of an agent reasoning" })),
+        label: title ?? resolve(msg({ context: "status of an agent reasoning" })`Thinking`),
         ...(item.text ? { detail: item.text } : {}),
       };
     case "command_execution":
@@ -410,7 +445,7 @@ function projectedWorkEntry(
         label: title ?? resolve(msg("Ran command")),
         command: item.input,
         rawCommand: item.input,
-        toolTitle: title ?? resolve(msg("Command", { $context: "noun, a shell command tool" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a shell command tool" })`Command`),
         toolData: item,
       };
     case "file_change": {
@@ -420,14 +455,19 @@ function projectedWorkEntry(
           title ??
           (item.changes !== undefined && item.changes.length > 1
             ? resolve(
-                msg("{count, plural, one {Changed {count} file} other {Changed {count} files}}"),
-                { count: item.changes.length },
+                msg`${plural(
+                  { count: item.changes.length },
+                  {
+                    one: part`Changed ${{ count: item.changes.length }} file`,
+                    other: part`Changed ${{ count: item.changes.length }} files`,
+                  },
+                )}`,
               )
-            : resolve(msg("Changed {fileName}", { fileName: item.fileName }))),
+            : resolve(msg`Changed ${{ fileName: item.fileName }}`)),
         changedFiles: item.changes?.length
           ? item.changes.map((change) => change.path)
           : [item.fileName],
-        toolTitle: title ?? resolve(msg("File change", { $context: "noun, a tool title" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a tool title" })`File change`),
         toolData: item,
       };
     }
@@ -436,7 +476,7 @@ function projectedWorkEntry(
         ...common,
         label: title ?? formatSearchToolLabel(item, resolve) ?? resolve(msg("Searched files")),
         ...(item.pattern ? { detail: item.pattern } : {}),
-        toolTitle: title ?? resolve(msg("File search", { $context: "noun, a tool title" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a tool title" })`File search`),
         toolData: item,
       };
     case "web_search":
@@ -444,7 +484,7 @@ function projectedWorkEntry(
         ...common,
         label: title ?? resolve(msg("Searched the web")),
         ...(item.patterns?.length ? { detail: item.patterns.join(", ") } : {}),
-        toolTitle: title ?? resolve(msg("Web search", { $context: "noun, a tool title" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a tool title" })`Web search`),
         toolData: item,
       };
     case "checkpoint":
@@ -488,10 +528,9 @@ function projectedWorkEntry(
             : classified === "search"
               ? (formatSearchToolLabel({ input: item.input }, resolve) ??
                 item.toolName ??
-                resolve(msg("Tool call", { $context: "noun" })))
-              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),
-        toolTitle:
-          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),
+                resolve(msg({ context: "noun" })`Tool call`))
+              : (item.toolName ?? resolve(msg({ context: "noun" })`Tool call`))),
+        toolTitle: title ?? item.toolName ?? resolve(msg({ context: "noun, a tool title" })`Tool`),
         toolData: { input: item.input, output: item.output },
       };
     }
@@ -504,12 +543,10 @@ function projectedWorkEntry(
       return {
         ...common,
         label: current
-          ? resolve(msg("Tasks {done}/{total} · {current}"), {
-              done,
-              total: item.steps.length,
-              current: current.text,
-            })
-          : resolve(msg("Tasks {done}/{total}"), { done, total: item.steps.length }),
+          ? resolve(
+              msg`Tasks ${{ done }}/${{ total: item.steps.length }} · ${{ current: current.text }}`,
+            )
+          : resolve(msg`Tasks ${{ done }}/${{ total: item.steps.length }}`),
       };
     }
     case "approval_request":
@@ -596,6 +633,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
+    if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -687,6 +725,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "proposed-plan",
         createdAt,
+        historyOrdinal: item.ordinal,
         proposedPlan,
         ...attemptMetadata,
       });
@@ -702,6 +741,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "html-render",
         createdAt,
+        historyOrdinal: item.ordinal,
         runId: item.runId,
         htmlRender,
         ...attemptMetadata,
@@ -718,6 +758,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "sent-message",
         createdAt,
+        historyOrdinal: item.ordinal,
         runId: item.runId,
         text: sentMessage,
         ...attemptMetadata,
@@ -750,6 +791,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: `mcp-app:${item.id}`,
         kind: "mcp-app",
         createdAt,
+        historyOrdinal: item.ordinal,
         runId: item.runId,
         sourceThreadId: row.sourceThreadId,
         itemId: row.sourceItemId,
@@ -1104,6 +1146,7 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
 export function deriveRevertTurnCountByUserMessageId(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
+  readonly historyGaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
   readonly threadStartCheckpointAvailable: boolean;
   readonly availableRevertTurnCounts?: ReadonlySet<number> | undefined;
   readonly unsettledRunId?: RunId | null;
@@ -1116,6 +1159,8 @@ export function deriveRevertTurnCountByUserMessageId(input: {
   }
   const targetByRunId = new Map<RunId, number | undefined>();
   const byUserMessageId = new Map<ChatMessage["id"], number>();
+  const historyGaps = input.historyGaps ?? [];
+  let nextGap = 0;
   let previousRunId: RunId | null = null;
   for (const entry of input.timelineEntries) {
     // Inherited history belongs to the source thread, not our checkpoint scope.
@@ -1123,6 +1168,16 @@ export function deriveRevertTurnCountByUserMessageId(input: {
     const projectedItem =
       entry.kind === "message" ? entry.projectedItem : entry.entry.projectedItem;
     if (projectedItem?.visibility === "inherited") continue;
+    const ordinal = projectedItem?.item.ordinal;
+    if (
+      ordinal !== undefined &&
+      nextGap < historyGaps.length &&
+      ordinal >= historyGaps[nextGap]!.ordinal
+    ) {
+      while (nextGap < historyGaps.length && ordinal >= historyGaps[nextGap]!.ordinal) nextGap += 1;
+      previousRunId = null;
+      targetByRunId.clear();
+    }
     const runId =
       entry.kind === "message"
         ? entry.message.runId
@@ -1134,7 +1189,7 @@ export function deriveRevertTurnCountByUserMessageId(input: {
       targetByRunId.set(
         runId,
         previousRunId === null
-          ? input.threadStartCheckpointAvailable
+          ? nextGap === 0 && input.threadStartCheckpointAvailable
             ? 0
             : undefined
           : turnCountByRunId.get(previousRunId),

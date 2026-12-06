@@ -314,9 +314,9 @@ export function PhoneWorkspaceDrawer(props: {
     "project";
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const organizationTitles: Record<DrawerOrganization, string> = {
-    priority: gt("Priority"),
-    project: gt("By project"),
-    chronological: gt("Chronological list"),
+    priority: gt`Priority`,
+    project: gt`By project`,
+    chronological: gt`Chronological list`,
   };
   const organizationIcons: Record<DrawerOrganization, string> = {
     priority: "bell",
@@ -362,13 +362,13 @@ export function PhoneWorkspaceDrawer(props: {
   const pages: ReadonlyArray<{ id: string; title: string; image: string; open: () => void }> = [
     {
       id: "activity",
-      title: gt("Agent activity"),
+      title: gt`Agent activity`,
       image: "bolt.circle",
       open: openAgentActivity,
     },
     {
       id: "pull-requests",
-      title: gt("Pull requests"),
+      title: gt`Pull requests`,
       image: PullRequestGlyph.pullRequest,
       open: () => selectTab("pullRequests"),
     },
@@ -382,11 +382,11 @@ export function PhoneWorkspaceDrawer(props: {
   const shortcuts = [
     {
       id: "automations",
-      title: gt("Automations"),
+      title: gt`Automations`,
       image: "clock",
       open: openAutomations,
     },
-    { id: "usage", title: gt("Usage"), image: "chart.bar.xaxis", open: openUsage },
+    { id: "usage", title: gt`Usage`, image: "chart.bar.xaxis", open: openUsage },
   ] as const;
   const menuActions = [
     {
@@ -446,7 +446,7 @@ export function PhoneWorkspaceDrawer(props: {
                 <Pressable
                   style={StyleSheet.absoluteFill}
                   accessibilityRole="button"
-                  accessibilityLabel={gt("Close")}
+                  accessibilityLabel={gt`Close`}
                   onPress={close}
                 />
               </Animated.View>
@@ -476,7 +476,7 @@ export function PhoneWorkspaceDrawer(props: {
                     <View className="flex-row items-center gap-2">
                       <ControlPill
                         icon="gearshape"
-                        accessibilityLabel={gt("Settings")}
+                        accessibilityLabel={gt`Settings`}
                         onPress={() => {
                           close();
                           selectTab("settings");
@@ -485,18 +485,18 @@ export function PhoneWorkspaceDrawer(props: {
                       <Menu
                         accessible
                         accessibilityRole="button"
-                        accessibilityLabel={gt("Sidebar options")}
+                        accessibilityLabel={gt`Sidebar options`}
                         actions={menuActions}
                         onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
                       >
-                        <ControlPill icon="ellipsis" accessibilityLabel={gt("Sidebar options")} />
+                        <ControlPill icon="ellipsis" accessibilityLabel={gt`Sidebar options`} />
                       </Menu>
                     </View>
                   </View>
                   <AppTextInput
                     ref={searchInputRef}
-                    accessibilityLabel={gt("Search threads")}
-                    placeholder={gt("Search", { $context: "search field placeholder" })}
+                    accessibilityLabel={gt`Search threads`}
+                    placeholder={gt({ context: "search field placeholder" })`Search`}
                     value={primarySidebarSearchQuery}
                     onChangeText={setPrimarySidebarSearchQuery}
                     onFocus={() => setSearchFocused(true)}
@@ -508,7 +508,7 @@ export function PhoneWorkspaceDrawer(props: {
                   {!searchFocused ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={gt("New chat")}
+                      accessibilityLabel={gt`New chat`}
                       onPress={() => {
                         close();
                         startNewTask();
@@ -520,7 +520,7 @@ export function PhoneWorkspaceDrawer(props: {
                         size={20}
                         tintColor={colors["--color-foreground"]}
                       />
-                      <AppText className="ml-3 text-lg">{gt("New chat")}</AppText>
+                      <AppText className="ml-3 text-lg">{gt`New chat`}</AppText>
                     </Pressable>
                   ) : null}
                   {!searchFocused

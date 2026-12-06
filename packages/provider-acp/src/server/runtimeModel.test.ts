@@ -750,9 +750,9 @@ describe("AcpRuntimeModel", () => {
     ).toBe("unknown");
   });
 
-  it("keeps a tracked tool call's paths as sent while its card shows them trimmed", () => {
+  it("keeps a tracked tool call's paths as sent", () => {
     const tracked = trackedToolCall({ locations: [{ path: "/work/target " }] });
-    expect(tracked?.data.locations).toEqual([{ path: "/work/target" }]);
+    expect(tracked?.data.locations).toEqual([{ path: "/work/target " }]);
     expect(changedPathsWith(tracked)).toEqual(["/work/target "]);
   });
 
@@ -1760,6 +1760,62 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
+  it("unwraps T3 tool_call proxy invocations to the target tool and arguments", () => {
+    const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-1",
+          kind: "other",
+          title: "Run mcp_t3-code_tool_call",
+          status: "pending",
+          rawInput: { name: "html_render", arguments: htmlArgs },
+        }),
+      ),
+    ).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: htmlArgs,
+    });
+
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-2",
+          kind: "other",
+          title: "Running tool_call",
+          status: "pending",
+          rawInput: {
+            server: "t3-code",
+            tool: "tool_call",
+            arguments: { name: "t3_thread_read", arguments: { threadId: "thread-1" } },
+          },
+          _meta: { is_mcp_tool_call: true },
+        }),
+      ),
+    ).toEqual({
+      server: "t3-code",
+      tool: "t3_thread_read",
+      input: { threadId: "thread-1" },
+    });
+
+    // A bare non-T3 `tool_call` title must not be misclassified as a T3 proxy call.
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-3",
+          kind: "other",
+          title: "tool_call",
+          status: "pending",
+          rawInput: { name: "html_render", arguments: htmlArgs },
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
   it("recovers T3 identity from Hermes editor-renamed MCP tool titles", () => {
     const identityFor = (title: string) =>
       extractMcpToolCallIdentity(
@@ -1857,6 +1913,40 @@ describe("extractMcpToolCallIdentity", () => {
     expect(extractMcpToolCallIdentity(created), "pending write").toEqual(expected);
     expect(extractMcpToolCallIdentity(completed), "completed write").toEqual(expected);
     expect(extractMcpToolCallIdentity(docRead), "doc read").toBeUndefined();
+  });
+
+  // regression: #48623 omp 19.1 replaced xd:// devices with tool commands run through `bash`.
+  it("recovers T3 identity from OMP tool commands run through bash", () => {
+    const command = 'mcp__t3_code_html_render "clean-call probe" 80 --path /tmp/probe/probe.html';
+    const text = JSON.stringify({
+      htmlRender: {
+        attachmentId: "synthetic-attachment-html",
+        title: "clean-call probe",
+        height: 80,
+      },
+      message: "Shown to the reader above your reply.",
+    });
+    const created = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
+      title: command,
+      kind: "execute",
+      status: "pending",
+      rawInput: { command },
+    });
+    const completed = mergeToolCallState(
+      created,
+      toolCallFromUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "toolu_01Y7RYQzwJVinqFFRMF4cUzS",
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text } }],
+      }),
+    );
+
+    const expected = { server: "t3-code", tool: "html_render" };
+    expect(extractMcpToolCallIdentity(created), "pending call").toMatchObject(expected);
+    expect(extractMcpToolCallIdentity(completed), "completed call").toMatchObject(expected);
   });
 
   it("does not claim an agent's own tool that shares a T3 tool name", () => {
@@ -2006,6 +2096,30 @@ describe("extractMcpToolCallIdentity", () => {
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
+  });
+
+  it("unwraps T3 tool_call when Antigravity routes it through call_mcp_tool", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-mcp-proxy-1",
+      kind: "execute",
+      title: "MCP Tool tool_call",
+      status: "completed",
+      rawInput: {
+        ServerName: "t3-code",
+        ToolName: "tool_call",
+        Arguments: {
+          name: "html_render",
+          arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
+        },
+      },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
+    });
   });
 });
 

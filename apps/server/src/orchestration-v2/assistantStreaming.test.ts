@@ -18,6 +18,30 @@ describe("V2 assistant streaming", () => {
       ready: "```a``` is inline.\n\n",
       rest: "```\ncode\n\nmore\n",
     });
+    expect(splitBufferedAssistantText("Intro\n\n- ```ts\n  x()\n\n  y()")).toEqual({
+      ready: "Intro\n\n",
+      rest: "- ```ts\n  x()\n\n  y()",
+    });
+    expect(splitBufferedAssistantText("Intro\n\n- ```ts\n  x()\n\n  ```\nrest")).toEqual({
+      ready: "Intro\n\n- ```ts\n  x()\n\n  ```\n",
+      rest: "rest",
+    });
+    expect(splitBufferedAssistantText("Intro\n\n1. ~~~ts\n   x()\n\n   y()")).toEqual({
+      ready: "Intro\n\n",
+      rest: "1. ~~~ts\n   x()\n\n   y()",
+    });
+    expect(splitBufferedAssistantText("Intro\n\n-\t```ts\n    x()\n\n\t```\nrest")).toEqual({
+      ready: "Intro\n\n-\t```ts\n    x()\n\n\t```\n",
+      rest: "rest",
+    });
+    expect(splitBufferedAssistantText("- ```\n  x\n```\n\nbody\n```\nafter")).toEqual({
+      ready: "- ```\n  x\n```\n\nbody\n```\n",
+      rest: "after",
+    });
+    expect(splitBufferedAssistantText("Intro\n\n    - ```\n    output\n\nAfter\n\n")).toEqual({
+      ready: "Intro\n\n    - ```\n    output\n\nAfter\n\n",
+      rest: "",
+    });
   });
 });
 
@@ -64,7 +88,11 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
 const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 
-it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: ReadonlyArray<Step> }>([
+const paragraphCases: ReadonlyArray<{
+  readonly name: string;
+  readonly mode?: "turn";
+  readonly steps: ReadonlyArray<Step>;
+}> = [
   {
     name: "an unfinished code fence",
     steps: [
@@ -185,11 +213,31 @@ it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: Readonl
     ],
   },
   {
+    name: "paragraphs separated by carriage-return line endings",
+    steps: [
+      { at: 0, text: "Intro\r\rBody", shows: "Intro\r\r" },
+      { dueAt: 800 },
+      { idle: 800, shows: ["Intro\r\rBody"] },
+      { at: 1_200, text: "Intro\r\rBody\r\rNext", shows: "Intro\r\rBody\r\r" },
+    ],
+  },
+  {
+    name: "CRLF split across snapshots",
+    steps: [
+      { at: 0, text: "Intro\r", shows: null },
+      { at: 400, text: "Intro\r\nBody", shows: null },
+      { at: 800, text: "Intro\r\nBody\r\n\r", shows: "Intro\r\nBody\r\n\r" },
+      { at: 1_200, text: "Intro\r\nBody\r\n\r\nNext", shows: "Intro\r\nBody\r\n\r\n" },
+      { idle: 2_000, shows: ["Intro\r\nBody\r\n\r\nNext"] },
+    ],
+  },
+  {
     name: "turn mode",
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
-])("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
+];
+it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
   const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
   for (const step of steps) {
     if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
@@ -203,6 +251,35 @@ it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: Readonl
         step.shows,
       );
   }
+});
+
+// `holds` only predicts: asking first must leave every delivery and deadline as it was.
+it.each(paragraphCases)("predicts what the filter holds for $name", ({ mode, steps }) => {
+  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+  for (const step of steps) {
+    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
+    else if ("idle" in step)
+      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+    else {
+      const event =
+        "final" in step
+          ? snapshot("m", step.final, false)
+          : snapshot("id" in step ? step.id : "m", step.text, true);
+      // Asking about this snapshot, or one that is never filtered, moves no deadline.
+      const dueAt = filter.nextIdleFlushAt();
+      const held = filter.holds(event, step.at);
+      filter.holds(snapshot("never-filtered", `${step.at}\n\ntail`, true), step.at);
+      assert.equal(filter.nextIdleFlushAt(), dueAt);
+      const delivered = filter.filter(event, step.at);
+      assert.equal(held, delivered === null);
+      assert.equal(shown(delivered), "final" in step ? step.final : step.shows);
+    }
+  }
+  assert.isFalse(
+    filter
+      .takeIdleFlushes(Number.MAX_SAFE_INTEGER)
+      .some((event) => event.type === "message.updated" && event.message.id === "never-filtered"),
+  );
 });
 
 it("scans each streamed line once while a long code fence is still open", () => {

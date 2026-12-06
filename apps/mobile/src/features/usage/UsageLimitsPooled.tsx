@@ -18,8 +18,8 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { Fragment, type ReactNode, useId, useState } from "react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
+import { Fragment, type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
 import { relativeTime } from "../../lib/time";
@@ -34,6 +34,8 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useQuotaColors } from "./usageProviders";
 import { QuotaWindow } from "./QuotaWindow";
@@ -46,7 +48,8 @@ import {
   quotaResetExpired,
   quotaSourceRefreshFailed,
 } from "./quotaPace";
-import { environmentIdsKey, limitsRefreshFailuresAtom } from "./usageLimitsRefresh";
+import { environmentIdsKey } from "@t3tools/client-runtime/state/usage";
+import { limitsRefreshFailuresAtom } from "./usageLimitsRefresh";
 
 function accountRefreshFailed(
   account: LimitAccount,
@@ -74,7 +77,7 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName) return account.displayName;
   if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
   return (
-    emailInitials(account.email) || resolve(msg("Account", { $context: "fallback account name" }))
+    emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
   );
 }
 
@@ -263,7 +266,7 @@ function PoolWindowCard({
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityHint={gt("Show account details")}
+        accessibilityHint={gt`Show account details`}
         onPress={() => openAccount(account)}
         className="overflow-hidden rounded-[24px] bg-grouped-card active:opacity-80"
       >
@@ -275,7 +278,7 @@ function PoolWindowCard({
         <View className="gap-3 p-4">
           {Number.isFinite(checked) && checked <= now + QUOTA_CLOCK_SKEW_MS ? (
             <Text className="text-xs text-foreground-tertiary">
-              {gt("Updated {time} ago", { time: relativeTime(checkedAt, now, m) })}
+              {gt`Updated ${{ time: relativeTime(checkedAt, now, m) }} ago`}
             </Text>
           ) : null}
           <QuotaWindow
@@ -291,10 +294,13 @@ function PoolWindowCard({
           ) : null}
           {credits > 0 ? (
             <Text className="text-xs text-foreground-muted">
-              {gt(
-                "{count, plural, one {{count} reset credit banked} other {{count} reset credits banked}}",
+              {gt`${plural(
                 { count: credits },
-              )}
+                {
+                  one: part`${{ count: credits }} reset credit banked`,
+                  other: part`${{ count: credits }} reset credits banked`,
+                },
+              )}`}
             </Text>
           ) : null}
         </View>
@@ -325,13 +331,11 @@ function PoolWindowCard({
       </View>
       {Number.isFinite(oldestCheck) && oldestCheck <= now + QUOTA_CLOCK_SKEW_MS ? (
         <Text className="text-xs text-foreground-tertiary">
-          {gt("Updated {time} ago", {
-            time: relativeTime(new Date(oldestCheck).toISOString(), now, m),
-          })}
+          {gt`Updated ${{ time: relativeTime(new Date(oldestCheck).toISOString(), now, m) }} ago`}
         </Text>
       ) : null}
       {outdated ? (
-        <Text className="text-xs font-t3-medium text-warning-foreground">{gt("Outdated")}</Text>
+        <Text className="text-xs font-t3-medium text-warning-foreground">{gt`Outdated`}</Text>
       ) : null}
       {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
       {nextRefill ? (
@@ -369,22 +373,10 @@ function PoolWindowCard({
             accessibilityRole="button"
             accessibilityLabel={
               timeLeft === null
-                ? gt("Segment {index}, {account}, {remaining}% left", {
-                    index: index + 1,
-                    account: accountName(account, m),
-                    remaining: remainingPercent(window),
-                  })
-                : gt(
-                    "Segment {index}, {account}, {remaining}% left, {timeLeft}% of the window left",
-                    {
-                      index: index + 1,
-                      account: accountName(account, m),
-                      remaining: remainingPercent(window),
-                      timeLeft,
-                    },
-                  )
+                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left`
+                : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ timeLeft }}% of the window left`
             }
-            accessibilityHint={gt("Show account details")}
+            accessibilityHint={gt`Show account details`}
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
           >
@@ -474,40 +466,26 @@ function PoolWindowCard({
             accessibilityRole="button"
             accessibilityLabel={
               resetsIn && credits
-                ? gt(
-                    "Segment {index}, {account}, {remaining}% left, {resetsIn}, {credits, plural, one {{credits} reset credit banked} other {{credits} reset credits banked}}",
+                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}, ${plural(
+                    { credits },
                     {
-                      index: index + 1,
-                      account: accountName(account, m),
-                      remaining: remainingPercent(window),
-                      resetsIn,
-                      credits,
+                      one: part`${{ credits }} reset credit banked`,
+                      other: part`${{ credits }} reset credits banked`,
                     },
-                  )
+                  )}`
                 : resetsIn
-                  ? gt("Segment {index}, {account}, {remaining}% left, {resetsIn}", {
-                      index: index + 1,
-                      account: accountName(account, m),
-                      remaining: remainingPercent(window),
-                      resetsIn,
-                    })
+                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${{ resetsIn }}`
                   : credits
-                    ? gt(
-                        "Segment {index}, {account}, {remaining}% left, {credits, plural, one {{credits} reset credit banked} other {{credits} reset credits banked}}",
+                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left, ${plural(
+                        { credits },
                         {
-                          index: index + 1,
-                          account: accountName(account, m),
-                          remaining: remainingPercent(window),
-                          credits,
+                          one: part`${{ credits }} reset credit banked`,
+                          other: part`${{ credits }} reset credits banked`,
                         },
-                      )
-                    : gt("Segment {index}, {account}, {remaining}% left", {
-                        index: index + 1,
-                        account: accountName(account, m),
-                        remaining: remainingPercent(window),
-                      })
+                      )}`
+                    : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining: remainingPercent(window) }}% left`
             }
-            accessibilityHint={gt("Show account details")}
+            accessibilityHint={gt`Show account details`}
             onPress={() => openAccount(account)}
             className="min-h-[44px] flex-row items-center gap-2 active:opacity-60"
           >
@@ -591,7 +569,10 @@ export function UsageLimitsSection({
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
 }) {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const presentations = useAtomValueWhileVisible(
+    environmentPresentations.presentationsWithProvidersAtom,
+    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+  );
   const selected =
     selectedEnvironmentIds === null
       ? presentations
@@ -612,8 +593,8 @@ export function UsageLimitsSection({
       quotaSources.length === 0 ? (
         <Text className="py-12 text-center text-base text-foreground-muted">
           {selected.size === 0
-            ? gt("Select an environment to see limits.")
-            : gt("No provider on the selected environments reports subscription limits.")}
+            ? gt`Select an environment to see limits.`
+            : gt`No provider on the selected environments reports subscription limits.`}
         </Text>
       ) : null}
       {quotaSources.map((source) => {
@@ -640,7 +621,7 @@ export function UsageLimitsSection({
                     </Text>
                     {Number.isFinite(checked) && checked <= now + QUOTA_CLOCK_SKEW_MS ? (
                       <Text className="text-xs text-foreground-tertiary">
-                        {gt("Updated {time} ago", { time: relativeTime(source.checkedAt, now, m) })}
+                        {gt`Updated ${{ time: relativeTime(source.checkedAt, now, m) }} ago`}
                       </Text>
                     ) : null}
                   </View>
@@ -786,7 +767,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   return (
-    <SettingsScreen title={gt("Account", { $context: "screen title" })}>
+    <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
@@ -810,9 +791,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               {account.email ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    revealed ? gt("Hide account email") : gt("Reveal account email")
-                  }
+                  accessibilityLabel={revealed ? gt`Hide account email` : gt`Reveal account email`}
                   onPress={() => setRevealed((value) => !value)}
                   className="min-h-[44px] justify-center"
                 >
@@ -836,7 +815,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               </Text>
               {quotaReadingOutdated(window, account.limits.checkedAt, now, failed) ? (
                 <Text className="text-sm font-t3-medium text-warning-foreground">
-                  {gt("Outdated")}
+                  {gt`Outdated`}
                 </Text>
               ) : null}
               {window.resetsAt && !quotaResetExpired(window, now) ? (
@@ -870,10 +849,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
             <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
               <Text className="text-sm font-t3-medium text-foreground">
                 {account.environments.length
-                  ? gt("Signed in", {
-                      $context: "heading for environments signed in to the account",
-                    })
-                  : gt("Source", { $context: "heading for where account limits come from" })}
+                  ? gt({ context: "heading for environments signed in to the account" })`Signed in`
+                  : gt({ context: "heading for where account limits come from" })`Source`}
               </Text>
               {account.environments.length ? (
                 account.environments.map((environment) => (

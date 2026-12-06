@@ -6,7 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -71,7 +71,10 @@ export function ThreadTurnChanges(props: {
   const [expanded, setExpanded] = useState(false);
   const [shownFileCount, setShownFileCount] = useState(FILES_PER_PAGE);
   const { additions, deletions, count, groups, sectionId } = props.summary;
-  const files = gt("{count, plural, one {{count} file} other {{count} files}}", { count });
+  const files = gt`${plural(
+    { count: count },
+    { one: part`${{ count }} file`, other: part`${{ count }} files` },
+  )}`;
   const formattedAdditions = additions === null ? null : `+${formatDiffCount(additions)}`;
   const formattedDeletions = deletions === null ? null : `−${formatDiffCount(deletions)}`;
   const openReview = (path?: string) => {
@@ -101,7 +104,7 @@ export function ThreadTurnChanges(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={[gt("Turn changes"), files, formattedAdditions, formattedDeletions]
+        accessibilityLabel={[gt`Turn changes`, files, formattedAdditions, formattedDeletions]
           .filter(Boolean)
           .join(", ")}
         className="min-h-11 flex-row items-center gap-2 self-start active:opacity-65"
@@ -180,7 +183,7 @@ export function ThreadTurnChanges(props: {
               onPress={() => setShownFileCount((value) => value + FILES_PER_PAGE)}
             >
               <Text textRole="footnote" className="text-foreground-secondary">
-                {gt("Load more files")}
+                {gt`Load more files`}
               </Text>
             </Pressable>
           ) : null}
@@ -191,7 +194,7 @@ export function ThreadTurnChanges(props: {
               onPress={() => openReview()}
             >
               <Text textRole="footnote" className="font-t3-medium text-foreground">
-                {gt("Review changes")}
+                {gt`Review changes`}
               </Text>
             </Pressable>
           ) : null}

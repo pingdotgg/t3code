@@ -270,3 +270,24 @@ it("resets native initialFileId to empty string when stale, filtered, or cleared
     }),
   ).toBe("");
 });
+
+it("reads the stored expansion list a bounded number of times when folding a file", () => {
+  const many = files(
+    Array.from({ length: 2_000 }, (_, index) => patch(`generated/${index}.txt`, "x")).join(""),
+  );
+  let reads = 0;
+  stored.expanded = new Proxy(
+    many.map((file) => `0:${file.path}`),
+    {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^\d+$/.test(property)) reads += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    },
+  );
+
+  visibility(many).toggleExpandedFile(many[0]!.id);
+  expect(reads).toBeLessThan(many.length * 10);
+  expect(stored.expanded).toHaveLength(many.length - 1);
+  expect(visibility(many).collapsedFileIds).toEqual([many[0]!.id]);
+});

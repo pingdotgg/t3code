@@ -64,6 +64,33 @@ describe("buildFileLinkParentSuffixByPath", () => {
         ["//two/share/src/index.ts", "two/share/src"],
       ],
     },
+    { paths: [String.raw`/C:/repo/src\index.ts`, "/C:/repo/src/index.ts"], suffixes: [] },
+    {
+      paths: [String.raw`//one/share/src\index.ts`, String.raw`\\one\share\src\index.ts`],
+      suffixes: [],
+    },
+    {
+      paths: [String.raw`/repo/D:\notes/report.md`, "/repo/D:/notes/report.md"],
+      suffixes: [
+        [String.raw`/repo/D:\notes/report.md`, String.raw`repo/D:\notes`],
+        ["/repo/D:/notes/report.md", "D:/notes"],
+      ],
+    },
+    { paths: [String.raw`/repo/a/build\log.txt`, "/repo/b/log.txt"], suffixes: [] },
+    {
+      paths: ["/repo/draft/Café.md", "/repo/published/Cafe\u0301.md"],
+      suffixes: [
+        ["/repo/draft/Café.md", "repo/draft"],
+        ["/repo/published/Cafe\u0301.md", "repo/published"],
+      ],
+    },
+    {
+      paths: ["/repo/one/Caf\u00e9/notes/Caf\u00e9.md", "/repo/two/Cafe\u0301/notes/Cafe\u0301.md"],
+      suffixes: [
+        ["/repo/one/Caf\u00e9/notes/Caf\u00e9.md", "one/Caf\u00e9/notes"],
+        ["/repo/two/Cafe\u0301/notes/Cafe\u0301.md", "two/Caf\u00e9/notes"],
+      ],
+    },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });
@@ -156,6 +183,9 @@ describe("resolvePathLinkTarget", () => {
     ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
+    ["./note.txt", "/tmp/photos\\", "/tmp/photos\\/note.txt"],
+    ["./note.txt", "/tmp/C:\\files", "/tmp/C:\\files/note.txt"],
+    ["~\\note.txt", "/tmp/C:\\files", "/tmp/C:\\files/~\\note.txt"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {
     expect(resolvePathLinkTarget(path, cwd)).toBe(expected);
   });
@@ -195,5 +225,25 @@ describe("fileLinkLabel", () => {
     expect(
       fileLinkLabel({ path }, buildFileLinkParentSuffixByPath([path, "/repo/other/a.txt"])),
     ).toBe("a.txt · repo/\uc2dc\uc548");
+  });
+
+  it("disambiguates POSIX parent folders with literal backslashes", () => {
+    const backslashParent = String.raw`/repo/D:\notes/report.md`;
+    const nestedParent = "/repo/D:/notes/report.md";
+    const suffixes = buildFileLinkParentSuffixByPath([backslashParent, nestedParent]);
+
+    expect(fileLinkLabel({ path: backslashParent }, suffixes)).toBe(
+      String.raw`report.md · repo/D:\notes`,
+    );
+    expect(fileLinkLabel({ path: nestedParent }, suffixes)).toBe("report.md · D:/notes");
+    expect(
+      fileLinkLabel(
+        { path: String.raw`C:\repo\src\index.ts` },
+        buildFileLinkParentSuffixByPath([
+          String.raw`C:\repo\src\index.ts`,
+          String.raw`D:\repo\src\index.ts`,
+        ]),
+      ),
+    ).toBe("index.ts · C:/repo/src");
   });
 });

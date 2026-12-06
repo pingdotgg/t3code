@@ -25,7 +25,12 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("expo-haptics", () => ({ selectionAsync: harness.selectionAsync }));
-vi.mock("gt-react-native", () => ({ useGT: () => (label: string) => label }));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  // The testing entry renders the English source with no provider and no React.
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT };
+});
 vi.mock("react-native", () => ({
   View: ({
     children,

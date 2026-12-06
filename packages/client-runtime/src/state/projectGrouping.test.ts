@@ -6,9 +6,12 @@ import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
+  groupIconFallbacks,
+  memberIconFallbacks,
   pickableProjectGroups,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
+  resolveProjectDisplayTitle,
   resolveScratchProjectScopeKey,
   sortProjectsByGroupOrder,
   type ProjectGroupingSettings,
@@ -352,6 +355,41 @@ describe("buildProjectGroups", () => {
     expect(label(renamed)).toBe("t3code");
   });
 
+  it("labels a renamed group by its rename after a checkout with a folder title joins it", () => {
+    const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
+      makeProject(id, root, {
+        title: "t3code",
+        repositoryIdentity: { ...repositoryIdentity, rootPath: root },
+        ...overrides,
+      });
+    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
+    const joined = checkout("joined", "/remote/t3code", {
+      environmentId: EnvironmentId.make("remote"),
+    });
+    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+      title: "Web",
+      hasCustomTitle: true,
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+    });
+
+    const label = (projects: ReadonlyArray<EnvironmentProject>) =>
+      buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
+    expect(label([renamed, joined])).toBe("T3");
+    expect(label([joined, renamedSubfolder])).toBe("T3 Code");
+    // An older server may not send the repository root; like grouping, read that as the root.
+    expect(label([{ ...renamed, repositoryIdentity }, joined])).toBe("T3");
+
+    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+      title: "web",
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+    });
+    const folderGroupLabel = buildProjectGroups({
+      projects: [renamedSubfolder, joinedSubfolder],
+      settings: settings("repository_path"),
+    })[0]?.label;
+    expect(folderGroupLabel).toBe("Web");
+  });
+
   it("labels a group by its repository when clones disagree on its casing", () => {
     // A subfolder project, its repository root, and a clone whose remote URL is
     // lowercased: no shared title or display name, but one repository.
@@ -424,6 +462,30 @@ describe("buildProjectGroups", () => {
 
     const key = repositoryIdentity.canonicalKey;
     expect(groups.map((group) => group.key)).toEqual([`${key}::app`, key]);
+  });
+
+  it("keeps literal POSIX backslashes distinct from repository path separators", () => {
+    const identity = { ...repositoryIdentity, canonicalKey: "host/org/repo", rootPath: "/repo" };
+    const groups = buildProjectGroups({
+      projects: [
+        makeProject("literal", String.raw`/repo/a\b`, { repositoryIdentity: identity }),
+        makeProject("nested", "/repo/a/b", { repositoryIdentity: identity }),
+        makeProject("windows", String.raw`C:\repo\a\b`, {
+          environmentId: EnvironmentId.make("windows"),
+          repositoryIdentity: { ...identity, rootPath: String.raw`C:\repo` },
+        }),
+      ],
+      settings: settings("repository_path"),
+    });
+
+    expect(groups.map((group) => group.key)).toEqual([
+      String.raw`host/org/repo::a\b`,
+      "host/org/repo::a/b",
+    ]);
+    expect(groups.map((group) => group.members.map(({ project }) => project.id))).toEqual([
+      ["literal"],
+      ["nested", "windows"],
+    ]);
   });
 
   it("applies a physical-project override without dropping its siblings", () => {
@@ -571,5 +633,116 @@ describe("sortProjectsByGroupOrder", () => {
       ],
     );
     expect(sorted.map((entry) => entry.id)).toEqual(["pinned", "recent", "archived", "unlisted"]);
+  });
+});
+
+describe("groupIconFallbacks", () => {
+  it("lists the group's other members in order, leaving out its representative", () => {
+    const remote = EnvironmentId.make("remote");
+    const root = makeProject("root", "/work/t3code");
+    const web = makeProject("web", "/work/t3code/apps/web");
+    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
+    expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
+  });
+});
+
+describe("memberIconFallbacks", () => {
+  it("tries the representative first and never the member itself", () => {
+    const remote = EnvironmentId.make("remote");
+    const root = makeProject("root", "/work/t3code");
+    const web = makeProject("web", "/work/t3code/apps/web", {
+      projectIcon: { kind: "emoji", emoji: "🌐" },
+    });
+    const server = makeProject("server", "/work/t3code/apps/server");
+    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
+    const members = [web, server, root, remoteRoot];
+    expect(memberIconFallbacks(members, root, server)).toEqual([root, web, remoteRoot]);
+    expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
+  });
+});
+
+describe("resolveProjectDisplayTitle", () => {
+  it("uses a group's single rename for a later-joined checkout while preserving subfolders and single-member groups", () => {
+    const remote = EnvironmentId.make("remote");
+    const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
+      makeProject(id, root, {
+        title: "t3code",
+        repositoryIdentity: { ...repositoryIdentity, rootPath: root },
+        ...overrides,
+      });
+    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
+    const otherRename = checkout("other-rename", "/work/t3code-other", {
+      title: "Other",
+      hasCustomTitle: true,
+    });
+    const joined = checkout("joined", "/remote/t3code", { environmentId: remote });
+    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+      environmentId: remote,
+      title: "Web",
+      hasCustomTitle: true,
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+    });
+    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+      title: "web",
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+    });
+
+    expect(resolveProjectDisplayTitle(joined, [renamed, joined], settings("repository"))).toBe(
+      "T3",
+    );
+    expect(
+      resolveProjectDisplayTitle(
+        joinedSubfolder,
+        [renamedSubfolder, joinedSubfolder],
+        settings("repository_path"),
+      ),
+    ).toBe("Web");
+    const unrenamed = checkout("unrenamed", "/work/alt-folder", { title: "alt-folder" });
+    expect(resolveProjectDisplayTitle(joined, [unrenamed, joined], settings("repository"))).toBe(
+      "t3code",
+    );
+    const identitylessSubfolder = makeProject("web-newer", "/work/t3code/apps/web", {
+      title: "web",
+      repositoryIdentity: null,
+      updatedAt: "2026-07-02T00:00:00.000Z",
+    });
+    expect(
+      resolveProjectDisplayTitle(
+        identitylessSubfolder,
+        [renamed, joinedSubfolder, identitylessSubfolder],
+        settings("repository"),
+      ),
+    ).toBe("web");
+    const identitylessRenamedSubfolder = makeProject(
+      "web-renamed-newer",
+      "/remote/t3code/apps/web",
+      {
+        environmentId: remote,
+        title: "Web",
+        hasCustomTitle: true,
+        repositoryIdentity: null,
+        updatedAt: "2026-07-02T00:00:00.000Z",
+      },
+    );
+    const subfolderRenameGroupProjects = [joined, renamedSubfolder, identitylessRenamedSubfolder];
+    expect(
+      resolveProjectDisplayTitle(joined, subfolderRenameGroupProjects, settings("repository")),
+    ).toBe("t3code");
+    expect(
+      buildProjectGroups({
+        projects: subfolderRenameGroupProjects,
+        settings: settings("repository"),
+      })[0]?.label,
+    ).toBe("T3 Code");
+    const staleDuplicate = checkout("stale", "/work/t3code", {
+      title: "t3code",
+      updatedAt: "2025-12-31T00:00:00.000Z",
+    });
+    expect(
+      resolveProjectDisplayTitle(staleDuplicate, [staleDuplicate, renamed], settings("separate")),
+    ).toBe("t3code");
+    expect(
+      resolveProjectDisplayTitle(joined, [renamed, otherRename, joined], settings("repository")),
+    ).toBe("t3code");
   });
 });

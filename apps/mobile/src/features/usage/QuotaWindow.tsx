@@ -30,10 +30,10 @@ export function QuotaWindow(props: {
     reserve === null
       ? null
       : reserve > 0
-        ? gt("{percent}% in reserve", { percent: reserve })
+        ? gt`${{ percent: reserve }}% in reserve`
         : reserve < 0
-          ? gt("{percent}% deficit", { percent: Math.abs(reserve) })
-          : gt("On pace");
+          ? gt`${{ percent: Math.abs(reserve) }}% deficit`
+          : gt`On pace`;
   const statusColor =
     reserve === null ? undefined : reserve > 0 ? "#34b85a" : reserve < 0 ? "#e39a38" : undefined;
 
@@ -56,7 +56,7 @@ export function QuotaWindow(props: {
         className="h-2 overflow-hidden rounded-full bg-subtle-strong"
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
         accessible
-        accessibilityLabel={gt("{remaining}% left", { remaining })}
+        accessibilityLabel={gt`${{ remaining }}% left`}
       >
         <View
           className="h-full rounded-full"
@@ -83,7 +83,7 @@ export function QuotaWindow(props: {
         </View>
       ) : null}
       {outdated ? (
-        <Text className="text-xs font-t3-medium text-warning-foreground">{gt("Outdated")}</Text>
+        <Text className="text-xs font-t3-medium text-warning-foreground">{gt`Outdated`}</Text>
       ) : null}
       {status ? (
         <Text

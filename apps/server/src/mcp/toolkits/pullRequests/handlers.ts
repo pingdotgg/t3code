@@ -12,10 +12,13 @@ import {
   type PullRequestState,
   type PullRequestWatchUntil,
   type OrchestrationV2ThreadShell,
+  type SourceControlFailureReason,
+  SourceControlProviderError,
   type ThreadId,
   type ThreadPullRequestLink,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -225,7 +228,13 @@ export function listThreadPullRequests(
 ): ListThreadPullRequestsResult {
   const chains = resolveThreadPullRequestChains(thread.pullRequests ?? []);
   const after = visibleThreadPullRequests(thread.pullRequests ?? [])
-    .filter((link) => states === undefined || states.includes(link.snapshot?.state ?? "open"))
+    // An empty list is no filter: clients that fill every optional field send `[]`.
+    .filter(
+      (link) =>
+        states === undefined ||
+        states.length === 0 ||
+        states.includes(link.snapshot?.state ?? "open"),
+    )
     .map((link) => ({ link, position: pullRequestListPosition(link) }))
     .filter(({ position }) => cursor === undefined || position > cursor)
     .toSorted((left, right) => (left.position < right.position ? -1 : 1));
@@ -267,6 +276,28 @@ function projectForPullRequest(
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
+const isPullRequestProviderError = Schema.is(PullRequestProviderError);
+const isSourceControlProviderError = Schema.is(SourceControlProviderError);
+
+/**
+ * The closed reason the forge layer gave for a failure, for analytics to tell causes apart. The
+ * services wrap the provider's error as `cause`, at most a few levels down.
+ */
+const forgeFailureReason = (
+  error: unknown,
+  depth = 0,
+): { readonly reason?: SourceControlFailureReason } => {
+  if (isPullRequestProviderError(error)) {
+    return error.reason === "failed" ? {} : { reason: error.reason };
+  }
+  if (isSourceControlProviderError(error) && error.reason !== undefined) {
+    return { reason: error.reason };
+  }
+  return depth < 3 && typeof error === "object" && error !== null && "cause" in error
+    ? forgeFailureReason(error.cause, depth + 1)
+    : {};
+};
+const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
 
 const PUSH_HOOKS_DECLINED =
   "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
@@ -274,6 +305,8 @@ const PUSH_HOOKS_UNCONFIRMED =
   "T3 Code has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
 const PUSH_HOOKS_KEPT_CHANGING =
   "This repository's push hooks kept changing while approval was asked. Nothing was pushed.";
+const LABELS_NOT_ADDED =
+  "Its labels could not be added. Add them with pull_request_update, which says why if it fails.";
 const PUSH_HOOKS_SKIPPED =
   "The repository's push hooks were not run, because this client cannot ask a person to approve them.";
 
@@ -494,7 +527,11 @@ const make = Effect.gen(function* () {
   ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
   const forgeFailure = (error: { readonly message: string }) =>
-    new PullRequestForgeError({ detail: error.message, cause: error });
+    new PullRequestForgeError({
+      detail: error.message,
+      ...forgeFailureReason(error),
+      cause: error,
+    });
 
   // Layers below the target are pinned to the heads read here; the host refuses if any moved.
   const stackMergeScope = Effect.fnUntraced(function* (
@@ -665,16 +702,20 @@ const make = Effect.gen(function* () {
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
     ref: PullRequestRef,
+    cwd: string,
     sections: ReadonlyArray<PullRequestReadSection>,
     includeResolved: boolean,
     cursor: ReadCursor | undefined,
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    const [detail, activity, diff] = yield* Effect.all(
+    // Detail first: when the checkout's own push left its cached head behind, the read that
+    // refreshes it also clears the activity and diff read after it.
+    const detail = yield* git
+      .pullRequestDetail({ cwd, reference: ref })
+      .pipe(Effect.mapError(forgeFailure));
+    const [activity, diff] = yield* Effect.all(
       [
-        // Agents pin merges to this headSha, so it must not come from a stale snapshot.
-        pullRequests.detail({ ...ref, allowStale: false }),
         pullRequests.activity(ref),
         wants("diff")
           ? pullRequests
@@ -1066,7 +1107,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { target, ref } = yield* locate(input);
+        const { thread, project, target, ref } = yield* locate(input);
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1083,7 +1124,13 @@ const make = Effect.gen(function* () {
             : input.includeResolved === true;
         return {
           ...identityOf(target),
-          ...(yield* readSections(ref, sections, includeResolved, cursor)),
+          ...(yield* readSections(
+            ref,
+            thread.worktreePath ?? project.workspaceRoot,
+            sections,
+            includeResolved,
+            cursor,
+          )),
         };
       }),
     ),
@@ -1104,7 +1151,10 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(forgeFailure));
         const failure = listed.errors[0];
         if (listed.entries.length === 0 && failure !== undefined) {
-          return yield* new PullRequestForgeError({ detail: failure.message });
+          return yield* new PullRequestForgeError({
+            detail: failure.message,
+            ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+          });
         }
         return {
           pullRequests: listed.entries.map((entry) => ({
@@ -1144,17 +1194,27 @@ const make = Effect.gen(function* () {
           git
             .createPullRequest({
               cwd,
+              headBranch: input.head,
               projectId: project.id,
               title: input.title,
               body: input.body,
               baseBranch: input.base,
               draft: input.draft,
               private: input.private,
+              labels: input.labels,
               pushHooks,
             })
             .pipe(
               Effect.mapError((error) =>
-                isPushHooksUnapproved(error) ? error : forgeFailure(error),
+                isPushHooksUnapproved(error)
+                  ? error
+                  : isPullRequestNotOpened(error)
+                    ? new PullRequestForgeError({
+                        detail: `${error.message} ${error.cause.message}`,
+                        ...forgeFailureReason(error),
+                        cause: error,
+                      })
+                    : forgeFailure(error),
               ),
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
@@ -1221,16 +1281,25 @@ const make = Effect.gen(function* () {
           : createOnceApproved;
         if (created.url === undefined) {
           return yield* new PullRequestForgeError({
-            detail:
-              "The host accepted the PR but does not list it yet. Find it with pull_request_list.",
+            detail: `The host accepted the PR but does not list it yet. Find it with pull_request_list.${created.notDrafted === undefined ? "" : " It was not made a draft."}`,
           });
         }
         const target = yield* resolveTarget({ url: created.url }, project);
         yield* linkToThread(thread, target);
+        const notes = [
+          ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
+          ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
+          ...(created.notDrafted === undefined
+            ? []
+            : [
+                `It is open, and was not made a draft: ${created.notDrafted} Say so, and leave it open.`,
+              ]),
+        ];
         return {
           ...identityOf(target),
+          headBranch: created.headBranch,
           created: created.status === "created",
-          ...(hooksSkipped ? { note: PUSH_HOOKS_SKIPPED } : {}),
+          ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
             : {}),
@@ -1327,6 +1396,7 @@ const make = Effect.gen(function* () {
                   : new PullRequestForgeError({
                       // A retry with the body would post the reply twice.
                       detail: `The reply was posted, but setting resolved failed: ${error.message} Retry without body.`,
+                      ...forgeFailureReason(error),
                       cause: error,
                     }),
               ),
@@ -1376,10 +1446,18 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
-        const after = yield* pullRequests
-          .summary({ ...ref, allowStale: false })
-          .pipe(Effect.mapError(forgeFailure));
-        return { ...identityOf(target), state: after.state };
+        // The host has acted by now, so a failed read is not a failed merge: an error here
+        // would invite a second merge.
+        return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(
+          Effect.match({
+            onSuccess: (after) => ({ ...identityOf(target), state: after.state }),
+            onFailure: (error) => ({
+              ...identityOf(target),
+              state: null,
+              note: `${input.auto === true ? "Auto-merge is on" : "The host accepted the merge"}, but reading the PR afterwards failed: ${error.message} Do not ${input.auto === true ? "enable it" : "merge"} again. pull_request_read shows its state.`,
+            }),
+          }),
+        );
       }),
     ),
     ci_logs: McpToolAccess.reads((input) =>

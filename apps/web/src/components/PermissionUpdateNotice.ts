@@ -47,7 +47,7 @@ function showPermissionNotice(
     toastManager.close(id);
   };
   const id = toastManager.add({
-    title: m(msg("Permissions have changed for {label}", { label })),
+    title: m(msg`Permissions have changed for ${{ label }}`),
     description: m(
       msg(
         "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",

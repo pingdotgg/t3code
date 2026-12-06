@@ -13,6 +13,7 @@ import {
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   issuesSupported: false,
@@ -133,6 +134,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -502,4 +504,34 @@ it("keeps Ready pending when refreshed detail becomes mergeable before the actio
     await result;
   });
   await expect.element(screen.getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
+});
+
+it("replaces the focused pull request card with the hovered action tooltip", async () => {
+  await using screen = await setup();
+  await screen.rerender(
+    <div style={{ width: 320, paddingTop: 320 }}>
+      <SharedTooltipProvider>
+        <ThreadDetailsPrRow
+          environmentId={EnvironmentId.make("environment")}
+          pr={null}
+          number={1}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />
+      </SharedTooltipProvider>
+    </div>,
+  );
+  const popups = () => document.querySelectorAll('[data-slot="tooltip-popup"]');
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: /Test PR/ })).toHaveFocus();
+  await expect.element(page.getByText("main ← feature")).toBeVisible();
+  expect(popups()).toHaveLength(1);
+
+  await userEvent.hover(screen.getByRole("button", { name: "Merge", exact: true }));
+  await expect.element(page.getByText(/Merge this pull request/)).toBeVisible();
+  await expect.element(page.getByText("main ← feature")).not.toBeInTheDocument();
+  expect(popups()).toHaveLength(1);
 });

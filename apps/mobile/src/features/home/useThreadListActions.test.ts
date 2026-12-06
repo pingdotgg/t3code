@@ -35,6 +35,7 @@ const state = vi.hoisted(() => ({
     buttons?: { text: string; onPress?: () => void }[];
   }[],
   afterRequest: undefined as (() => void) | undefined,
+  unsettleValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
 }));
 
@@ -181,7 +182,13 @@ vi.mock("../../state/threads", () => ({
           if (action === state.failedAction)
             return AsyncResult.failure(Cause.fail(new Error("Server rejected action")));
           state.afterRequest?.();
-          return AsyncResult.success(action === "regenerateTitle" ? state.titleOutcome : undefined);
+          return AsyncResult.success(
+            action === "regenerateTitle"
+              ? state.titleOutcome
+              : action === "unsettle"
+                ? state.unsettleValue
+                : undefined,
+          );
         },
       ]),
     ),
@@ -236,6 +243,7 @@ beforeEach(() => {
   state.dialogs = [];
   state.alerts = [];
   state.afterRequest = undefined;
+  state.unsettleValue = undefined;
   state.heldActions = new Map();
 });
 
@@ -457,6 +465,19 @@ describe("thread action undo", () => {
     },
   );
 
+  it("re-snoozes a thread whose queued snooze an offline settle replaced", async () => {
+    const snoozedUntil = "2099-01-01T09:00:00.000Z";
+    const thread = makeThread({ pinnedAt: "2026-01-01T00:00:00.000Z", snoozedUntil });
+    state.shells = [thread];
+    await useThreadListActions().settleThread(thread);
+    // Cancelling the queued settle also drops the snooze it replaced on the device.
+    state.shells = [{ ...thread, snoozedUntil: null }];
+    state.unsettleValue = { sequence: 0, cancelledOnDevice: true };
+    await readThreadUndoNotice()!.undo();
+    expect(state.requests.map(({ action }) => action)).toEqual(["settle", "unsettle", "snooze"]);
+    expect(state.requests[2]?.input.snoozedUntil).toBe(snoozedUntil);
+  });
+
   it("keeps the latest unpin undo after concurrent unpin requests", async () => {
     const actions = useThreadListActions();
     const thread = makeThread();
@@ -563,6 +584,22 @@ describe("thread action undo", () => {
       }
     },
   );
+
+  it("restores a pin saved without an order key instead of moving it to the top", async () => {
+    const thread = makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: null });
+    state.shells = [
+      thread,
+      makeThread({
+        id: ThreadId.make("arranged"),
+        pinnedAt: "2026-09-03T00:00:00.000Z",
+        pinOrderKey: "m",
+      }),
+    ];
+    await useThreadListActions().unpinThread(thread);
+    await readThreadUndoNotice()!.undo();
+    expect(state.requests[1]).toMatchObject({ action: "pin" });
+    expect(state.requests[1]?.input).toEqual({ threadId: thread.id });
+  });
 
   it.each(["settleThread", "unpinThread"] as const)(
     "%s plans its undo from the live row when the list holds an older one",

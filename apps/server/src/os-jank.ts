@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
+  listExistingPosixCliDirs,
   listLoginShellCandidates,
   mergePathEntries,
   mergePathValues,
@@ -124,6 +125,14 @@ function hydratePosixPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): vo
   const launchctlPath =
     platform === "darwin" && !shellEnvironment.PATH ? readPathFromLaunchctl() : undefined;
   applyLoginShellEnvironment(env, platform, shellEnvironment, launchctlPath);
+  if (!shellEnvironment.PATH && !launchctlPath) {
+    const withCliDirs = mergePathEntries(
+      env.PATH,
+      listExistingPosixCliDirs(env, platform).join(":"),
+      platform,
+    );
+    if (withCliDirs) env.PATH = withCliDirs;
+  }
 }
 
 export function hydratePosixHome(
@@ -186,21 +195,17 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
 });
 
 const readLoginShellOutput = Effect.fn("readLoginShellOutput")(
-  function* (shell: string) {
+  function* (shell: string, names: ReadonlyArray<string>) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const child = yield* spawner.spawn(
-      ChildProcess.make(
-        shell,
-        ["-ilc", buildEnvironmentCaptureCommand(shell, LOGIN_SHELL_ENV_NAMES)],
-        {
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "ignore",
-          // A profile that traps SIGTERM would otherwise hold the scope open
-          // past the timeout while cleanup waits for the exit.
-          forceKillAfter: "1 second",
-        },
-      ),
+      ChildProcess.make(shell, ["-ilc", buildEnvironmentCaptureCommand(shell, names)], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+        // A profile that traps SIGTERM would otherwise hold the scope open
+        // past the timeout while cleanup waits for the exit.
+        forceKillAfter: "1 second",
+      }),
     );
     const [stdout, exitCode] = yield* Effect.all(
       [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
@@ -208,7 +213,7 @@ const readLoginShellOutput = Effect.fn("readLoginShellOutput")(
     );
     if (exitCode === 0) return stdout;
     yield* Effect.logWarning(
-      `Login shell ${shell} exited with code ${exitCode} while reading PATH.`,
+      `Login shell ${shell} exited with code ${exitCode} while reading its environment.`,
     );
     return "";
   },
@@ -226,7 +231,7 @@ export const refreshPathFromLoginShell = Effect.fn("refreshPathFromLoginShell")(
   const [shell] = listLoginShellCandidates(platform, env.SHELL);
   if (!shell) return;
 
-  const output = yield* readLoginShellOutput(shell).pipe(
+  const output = yield* readLoginShellOutput(shell, LOGIN_SHELL_ENV_NAMES).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning(`Failed to read PATH from login shell ${shell}.`, cause).pipe(
         Effect.as(Option.some("")),
@@ -245,6 +250,27 @@ export const refreshPathFromLoginShell = Effect.fn("refreshPathFromLoginShell")(
   } else {
     yield* Effect.logWarning(`Login shell ${shell} printed no PATH; PATH is unchanged.`);
   }
+});
+
+/**
+ * Reads `names` from the user's login shell, where a desktop launch never saw their exports.
+ * Gives nothing on Windows or when the shell can't be read.
+ */
+export const readLoginShellVariables = Effect.fn("readLoginShellVariables")(function* (
+  names: ReadonlyArray<string>,
+) {
+  const platform = yield* HostProcess.Platform;
+  if (names.length === 0 || (platform !== "darwin" && platform !== "linux")) return {};
+  const [shell] = listLoginShellCandidates(platform, (yield* HostProcess.Environment).SHELL);
+  if (!shell) return {};
+  const output = yield* readLoginShellOutput(shell, names).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning(`Failed to read variables from login shell ${shell}.`, cause).pipe(
+        Effect.as(Option.none<string>()),
+      ),
+    ),
+  );
+  return Option.isNone(output) ? {} : extractEnvironmentValues(output.value, names);
 });
 
 // Installers write PATH to the registry, which the server's launch-time PATH never sees again.

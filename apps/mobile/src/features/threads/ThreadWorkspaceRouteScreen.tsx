@@ -7,7 +7,7 @@ import {
   EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
-import { useGT, useLocale, useMessages } from "gt-react-native";
+import { part, plural, useGT, useLocale, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -95,7 +95,7 @@ export function ThreadWorkspaceRouteScreen({
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={gt("Workspace")}
+        title={gt`Workspace`}
         subtitle={subtitle}
         onBack={() => navigation.goBack()}
         hideBottomBorder
@@ -107,13 +107,13 @@ export function ThreadWorkspaceRouteScreen({
         >
           <ListSection>
             <ListRow
-              label={gt("Files", { $context: "screen title, workspace files" })}
+              label={gt({ context: "screen title, workspace files" })`Files`}
               icon="folder"
               disabled={!canOpenWorkspace}
               onPress={() => navigation.navigate("ThreadFiles", target)}
             />
             <ListRow
-              label={gt("Terminal")}
+              label={gt`Terminal`}
               icon="terminal"
               disabled={
                 !connected ||
@@ -123,29 +123,30 @@ export function ThreadWorkspaceRouteScreen({
               onPress={() => navigation.navigate("ThreadTerminal", target)}
             />
             <ListRow
-              label={gt("Review changes")}
+              label={gt`Review changes`}
               icon="text.bubble"
               detail={
                 changedFiles > 0
-                  ? gt(
-                      "{count, plural, one {{count} file changed} other {{count} files changed}}",
+                  ? gt`${plural(
+                      { count: changedFiles },
                       {
-                        count: changedFiles,
+                        one: part`${{ count: numberFormat.format(changedFiles) }} file changed`,
+                        other: part`${{ count: numberFormat.format(changedFiles) }} files changed`,
                       },
-                    )
+                    )}`
                   : undefined
               }
               disabled={!canOpenWorkspace || !hasRepositories}
               onPress={() => navigation.navigate("ThreadReview", target)}
             />
             <ListRow
-              label={gt("Source control")}
+              label={gt`Source control`}
               icon="point.topleft.down.curvedto.point.bottomright.up"
               disabled={!connected || !hasWorkspace || !canReadGit}
               onPress={() => navigation.navigate("GitOverview", target)}
             />
             <ListRow
-              label={gt("Browser")}
+              label={gt`Browser`}
               icon="globe"
               detail={
                 connected && browserEnabled && browserTabCount > 0
@@ -156,7 +157,7 @@ export function ThreadWorkspaceRouteScreen({
               onPress={() => navigation.navigate("ThreadBrowserPreview", target)}
             />
             <ListRow
-              label={gt("Device previews")}
+              label={gt`Device previews`}
               icon="iphone"
               detail={
                 connected && devicePreviewCount > 0
@@ -167,19 +168,19 @@ export function ThreadWorkspaceRouteScreen({
               onPress={openDevice}
             />
             <ListRow
-              label={gt("Pull requests")}
+              label={gt`Pull requests`}
               icon={PullRequestGlyph.pullRequest}
               disabled={!selectedThread}
               onPress={() => navigation.navigate("ThreadPullRequests", target)}
             />
             <ListRow
-              label={gt("Agents")}
+              label={gt`Agents`}
               icon="person.2"
               disabled={!selectedThread}
               onPress={() => navigation.navigate("ThreadAgents", target)}
             />
             <ListRow
-              label={gt("Background work")}
+              label={gt`Background work`}
               icon="clock"
               disabled={!selectedThread}
               onPress={() => navigation.navigate("ThreadBackgroundWork", target)}

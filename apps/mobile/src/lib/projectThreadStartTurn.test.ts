@@ -105,4 +105,10 @@ describe("project thread title", () => {
       `${"a".repeat(68)}...`,
     );
   });
+
+  it("keeps Arabic number signs with their digits at the prompt title cutoff", () => {
+    expect(deriveThreadTitleFromPrompt(`${"a".repeat(68)}\u0600\u0661 notes`)).toBe(
+      `${"a".repeat(68)}...`,
+    );
+  });
 });

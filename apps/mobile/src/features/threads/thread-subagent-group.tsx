@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -138,9 +138,13 @@ export function ThreadSubagentGroup(props: {
   });
   const reach = useLinkedThreadReach(props.environmentId, agents);
   const grouped = agents.length > 1;
-  const label = gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-    count: agents.length,
-  });
+  const label = gt`${plural(
+    { count: agents.length },
+    {
+      one: part`${{ count: agents.length }} subagent`,
+      other: part`${{ count: agents.length }} subagents`,
+    },
+  )}`;
   const summary = summarizeSubagentStatuses(
     agents.map((agent) => agent.status),
     messages,
@@ -155,7 +159,7 @@ export function ThreadSubagentGroup(props: {
       {grouped ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("{label}, {summary}", { label, summary })}
+          accessibilityLabel={gt`${{ label }}, ${{ summary }}`}
           accessibilityState={{ expanded }}
           onPress={() => props.onToggleRow(props.anchorKey, props.anchorKey)}
           className="min-h-14 flex-row items-center gap-3 rounded-lg py-2 active:bg-subtle"
@@ -214,12 +218,10 @@ export function ThreadSubagentGroup(props: {
                 accessibilityRole={target === null ? undefined : "link"}
                 accessibilityHint={
                   target === null
-                    ? gt("Provider-managed agent")
+                    ? gt`Provider-managed agent`
                     : target.linked === undefined
-                      ? gt("Opens this agent's thread")
-                      : gt("Opens a read-only view of this agent's thread on {label}", {
-                          label: target.linked.label,
-                        })
+                      ? gt`Opens this agent's thread`
+                      : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
                 }
                 disabled={target === null}
                 onPress={() => {

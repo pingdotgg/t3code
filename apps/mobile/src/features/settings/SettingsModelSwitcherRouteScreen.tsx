@@ -206,7 +206,7 @@ export function SettingsModelSwitcherRouteScreen() {
   const machineMenu: AppBarMenu | null =
     availableTargets.length > 1
       ? {
-          title: gt("Choose environment"),
+          title: gt`Choose environment`,
           icon: ENVIRONMENT_MACHINE_SYMBOLS[
             resolveEnvironmentMachineKind((environment ?? availableTargets[0]!).serverConfig)
           ],
@@ -239,7 +239,7 @@ export function SettingsModelSwitcherRouteScreen() {
     ) !== null;
 
   return (
-    <SettingsScreen title={gt("Models")} {...(machineMenu ? { menus: [machineMenu] } : {})}>
+    <SettingsScreen title={gt`Models`} {...(machineMenu ? { menus: [machineMenu] } : {})}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -249,14 +249,12 @@ export function SettingsModelSwitcherRouteScreen() {
       >
         {!environment ? (
           <Text className="px-2 text-foreground-muted">
-            {gt("Connect an environment to choose your models.")}
+            {gt`Connect an environment to choose your models.`}
           </Text>
         ) : (
           <SettingsSection
             title={availableTargets.length > 1 ? environment.label : undefined}
-            footer={gt(
-              "The composer's model slider shows these, in this order. New chats start on your default. Without one, they start on the model you used last.",
-            )}
+            footer={gt`The composer's model slider shows these, in this order. New chats start on your default. Without one, they start on the model you used last.`}
           >
             {presets.map((preset, index) => {
               const option = resolveModelPreset(preset, options);
@@ -293,7 +291,7 @@ export function SettingsModelSwitcherRouteScreen() {
                   <View className="min-h-12 flex-row items-center bg-grouped-card">
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={gt("Remove {name}", { name })}
+                      accessibilityLabel={gt`Remove ${{ name }}`}
                       disabled={!ready}
                       onPress={() => remove(preset)}
                       className="h-12 w-11 items-center justify-center active:opacity-60"
@@ -312,13 +310,13 @@ export function SettingsModelSwitcherRouteScreen() {
                       actions={[
                         {
                           id: "toggleDefault",
-                          title: preset.isDefault ? gt("Remove default") : gt("Set as default"),
+                          title: preset.isDefault ? gt`Remove default` : gt`Set as default`,
                           image: preset.isDefault ? "star.slash" : "star",
                         },
-                        { id: "edit", title: gt("Edit"), image: "pencil" },
+                        { id: "edit", title: gt`Edit`, image: "pencil" },
                         {
                           id: "remove",
-                          title: gt("Remove"),
+                          title: gt`Remove`,
                           image: "trash",
                           attributes: { destructive: true },
                         },
@@ -335,12 +333,12 @@ export function SettingsModelSwitcherRouteScreen() {
                           name,
                           effort,
                           preset.isDefault
-                            ? gt("Default", { $context: "badge on the default model" })
+                            ? gt({ context: "badge on the default model" })`Default`
                             : "",
                         ]
                           .filter(Boolean)
                           .join(", ")}
-                        accessibilityHint={gt("Edits this model. Touch and hold for more.")}
+                        accessibilityHint={gt`Edits this model. Touch and hold for more.`}
                         disabled={!ready}
                         onPress={() => edit(preset)}
                         className="min-h-12 flex-row items-center gap-3 py-2 pr-2 active:opacity-60"
@@ -357,7 +355,7 @@ export function SettingsModelSwitcherRouteScreen() {
                           </Text>
                           {option === null ? (
                             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                              {gt("Unavailable on this environment")}
+                              {gt`Unavailable on this environment`}
                             </Text>
                           ) : preset.label && preset.label !== option.label ? (
                             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
@@ -367,7 +365,7 @@ export function SettingsModelSwitcherRouteScreen() {
                         </View>
                         {preset.isDefault ? (
                           <Text className="text-xs text-foreground-muted">
-                            {gt("Default", { $context: "badge on the default model" })}
+                            {gt({ context: "badge on the default model" })`Default`}
                           </Text>
                         ) : null}
                         {effort ? (
@@ -451,9 +449,9 @@ export function SettingsModelSwitcherRouteScreen() {
               <View className="h-12 w-11 items-center justify-center">
                 <SymbolView name="plus" size={16} tintColorClassName="accent-primary-text" />
               </View>
-              <Text className="flex-1 text-base text-primary-text">{gt("Add model")}</Text>
+              <Text className="flex-1 text-base text-primary-text">{gt`Add model`}</Text>
               <Text className="text-sm text-foreground-muted">
-                {gt("{count} of {max}", { count: presets.length, max: MAX_MODEL_PRESETS })}
+                {gt`${{ count: presets.length }} of ${{ max: MAX_MODEL_PRESETS }}`}
               </Text>
             </Pressable>
           </SettingsSection>
@@ -461,7 +459,7 @@ export function SettingsModelSwitcherRouteScreen() {
       </ScrollView>
       {activeDraft && environment ? (
         <Sheet
-          title={activeDraft.isNew ? gt("Add model") : gt("Edit model")}
+          title={activeDraft.isNew ? gt`Add model` : gt`Edit model`}
           onClose={() => setDraft(null)}
         >
           <ScrollView
@@ -474,7 +472,7 @@ export function SettingsModelSwitcherRouteScreen() {
               <SettingsSection
                 footer={
                   options.length === 0
-                    ? gt("No models are available on this environment.")
+                    ? gt`No models are available on this environment.`
                     : undefined
                 }
               >
@@ -529,12 +527,10 @@ export function SettingsModelSwitcherRouteScreen() {
               </SettingsSection>
             ) : (
               <>
-                <SettingsSection title={gt("Model")}>
+                <SettingsSection title={gt`Model`}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Change model, {model}", {
-                      model: selectedOption?.label ?? activeDraft.selection?.model ?? "",
-                    })}
+                    accessibilityLabel={gt`Change model, ${{ model: selectedOption?.label ?? activeDraft.selection?.model ?? "" }}`}
                     onPress={() => setDraft({ ...activeDraft, choosingModel: true })}
                     className="min-h-12 flex-row items-center gap-3 bg-grouped-card px-4 py-2 active:opacity-60"
                   >
@@ -547,7 +543,7 @@ export function SettingsModelSwitcherRouteScreen() {
                       />
                     ) : null}
                     <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
-                      {selectedOption?.label ?? activeDraft.selection?.model ?? gt("Choose model")}
+                      {selectedOption?.label ?? activeDraft.selection?.model ?? gt`Choose model`}
                     </Text>
                     <SymbolView
                       name="chevron.right"
@@ -558,7 +554,7 @@ export function SettingsModelSwitcherRouteScreen() {
                   </Pressable>
                 </SettingsSection>
                 {choices.length > 1 && activeDraft.selection && selectedOption ? (
-                  <SettingsSection title={gt("Effort")}>
+                  <SettingsSection title={gt`Effort`}>
                     {choices.length <= 4 ? (
                       <SegmentedControl
                         variant="card"
@@ -571,7 +567,7 @@ export function SettingsModelSwitcherRouteScreen() {
                       />
                     ) : (
                       <Menu
-                        title={gt("Effort")}
+                        title={gt`Effort`}
                         actions={choices.map((choice) => ({
                           id: choice.label,
                           title: choice.label,
@@ -581,7 +577,7 @@ export function SettingsModelSwitcherRouteScreen() {
                       >
                         <View
                           accessibilityRole="button"
-                          accessibilityLabel={gt("Effort: {effort}", { effort: currentEffort })}
+                          accessibilityLabel={gt`Effort: ${{ effort: currentEffort }}`}
                           className="min-h-12 flex-row items-center gap-2 px-4 py-3"
                         >
                           <Text className="flex-1 text-base text-foreground">{currentEffort}</Text>
@@ -596,16 +592,16 @@ export function SettingsModelSwitcherRouteScreen() {
                     )}
                   </SettingsSection>
                 ) : null}
-                <SettingsSection title={gt("Display name (optional)")}>
+                <SettingsSection title={gt`Display name (optional)`}>
                   <AppTextInput
-                    accessibilityLabel={gt("Display name (optional)")}
+                    accessibilityLabel={gt`Display name (optional)`}
                     value={activeDraft.label}
                     onChangeText={(label) => setDraft({ ...activeDraft, label })}
-                    placeholder={selectedOption?.label ?? gt("Use model name")}
+                    placeholder={selectedOption?.label ?? gt`Use model name`}
                     className="min-h-12 px-4 py-3 text-base text-foreground"
                   />
                 </SettingsSection>
-                <Button label={gt("Save")} disabled={!canSave} onPress={save} fullWidth />
+                <Button label={gt`Save`} disabled={!canSave} onPress={save} fullWidth />
               </>
             )}
           </ScrollView>

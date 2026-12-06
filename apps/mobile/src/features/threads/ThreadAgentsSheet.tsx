@@ -17,7 +17,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -30,7 +30,11 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
+import {
+  orderAgentsSheetRows,
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+} from "./threadAgentsPresentation";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -66,15 +70,11 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
     filter === "all"
       ? subagents
       : subagents.filter((subagent) => isOrchestrationV2WorkActive(subagent.status));
-  const workflowGroups = useMemo(
-    () =>
-      new Map(
-        deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), messages).map((group) => [
-          group.workflow.id,
-          group,
-        ]),
-      ),
-    [messages, subagents],
+  const workflowGroups = new Map(
+    deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), messages).map((group) => [
+      group.workflow.id,
+      group,
+    ]),
   );
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
@@ -114,7 +114,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
           {subagents.length === 0 ? <T>No agents in this turn.</T> : <T>No active agents.</T>}
         </Text>
       ) : (
-        visible.map((subagent, index) => {
+        orderAgentsSheetRows(visible).map((subagent, index) => {
           const group = workflowGroups.get(subagent.id);
           return group === undefined ? (
             <View
@@ -152,15 +152,15 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
-        title={gt("Agents")}
+        title={gt`Agents`}
         onClose={() => navigation.goBack()}
         trailing={
           <SegmentedControl
             size="compact"
             className="w-36"
             options={[
-              { value: "active", label: gt("Active", { $context: "agents filter" }) },
-              { value: "all", label: gt("All", { $context: "agents filter" }) },
+              { value: "active", label: gt({ context: "agents filter" })`Active` },
+              { value: "all", label: gt({ context: "agents filter" })`All` },
             ]}
             selected={filter}
             onSelect={setFilter}
@@ -205,7 +205,7 @@ function AgentRow(props: {
       <View
         accessible
         className="min-w-0 flex-1"
-        accessibilityHint={gt("Provider-managed agent. Its work appears in the transcript.")}
+        accessibilityHint={gt`Provider-managed agent. Its work appears in the transcript.`}
       >
         {row}
       </View>
@@ -214,10 +214,8 @@ function AgentRow(props: {
         accessibilityRole="link"
         accessibilityHint={
           target.linked === undefined
-            ? gt("Opens this agent's thread")
-            : gt("Opens a read-only view of this agent's thread on {label}", {
-                label: target.linked.label,
-              })
+            ? gt`Opens this agent's thread`
+            : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
         }
         onPress={() => props.onOpen(target, subagent.title)}
         className="min-w-0 flex-1 active:opacity-70"

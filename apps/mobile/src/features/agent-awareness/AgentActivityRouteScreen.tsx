@@ -168,19 +168,19 @@ export function AgentActivityRouteScreen() {
     setRecentCount(KEEP_RECENT);
   };
   const groupOrder = ["attention", "inProgress", "disconnected", "recent"] as const;
-  const title = gt("Agent activity");
+  const title = gt`Agent activity`;
   return (
     <>
       <AppBar
         title={title}
         menus={[
           {
-            title: gt("Filter"),
+            title: gt`Filter`,
             icon: "line.3.horizontal.decrease.circle",
             items: [
               {
                 id: "environment",
-                title: gt("Environment"),
+                title: gt`Environment`,
                 items: filterItems(
                   environmentChoices,
                   currentEnvironment,
@@ -189,12 +189,12 @@ export function AgentActivityRouteScreen() {
                     setProjectFilter(null);
                     setProviderFilter(null);
                   },
-                  gt("All environments"),
+                  gt`All environments`,
                 ),
               },
               {
                 id: "project",
-                title: gt("Project"),
+                title: gt`Project`,
                 items: filterItems(
                   projectChoices,
                   currentProject,
@@ -202,21 +202,21 @@ export function AgentActivityRouteScreen() {
                     setProjectFilter(id);
                     setProviderFilter(null);
                   },
-                  gt("All projects"),
+                  gt`All projects`,
                 ),
               },
               {
                 id: "provider",
-                title: gt("Provider"),
+                title: gt`Provider`,
                 items: filterItems(
                   providerChoices,
                   currentProvider,
                   setProviderFilter,
-                  gt("All providers"),
+                  gt`All providers`,
                 ),
               },
               ...(hasFilter
-                ? [{ id: "reset", title: gt("Clear filters"), onPress: resetFilters }]
+                ? [{ id: "reset", title: gt`Clear filters`, onPress: resetFilters }]
                 : []),
             ],
           },
@@ -260,14 +260,14 @@ export function AgentActivityRouteScreen() {
             </AppText>
           ) : !state.hasReadyEnvironment && matching.length === 0 ? (
             <AppText className="px-2 text-foreground-muted">
-              {gt("No environments connected")}
+              {gt`No environments connected`}
             </AppText>
           ) : activeGroupFilter !== null ? (
             groups[activeGroupFilter].length === 0 ? (
-              <AppText className="px-2 text-foreground-muted">{gt("No agent activity")}</AppText>
+              <AppText className="px-2 text-foreground-muted">{gt`No agent activity`}</AppText>
             ) : null
           ) : matching.length === 0 ? (
-            <AppText className="px-2 text-foreground-muted">{gt("No agent activity")}</AppText>
+            <AppText className="px-2 text-foreground-muted">{gt`No agent activity`}</AppText>
           ) : null}
           {groupOrder.map((group) => {
             if (
@@ -318,7 +318,7 @@ export function AgentActivityRouteScreen() {
                 </ListSection>
                 {rows.length < groups[group].length ? (
                   <Button
-                    label={gt("Show more")}
+                    label={gt`Show more`}
                     size="compact"
                     tone="text"
                     onPress={() => setRecentCount((count) => count + KEEP_RECENT)}

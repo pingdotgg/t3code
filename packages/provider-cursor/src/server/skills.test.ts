@@ -305,6 +305,41 @@ describe("Cursor skills", () => {
       ),
   );
 
+  it.skipIf(!symlinksSupported)(
+    "skips a symlink loop in a skills folder like a dangling link",
+    async () =>
+      await runNode(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const userHome = yield* fileSystem.makeTempDirectoryScoped({
+            directory: NodeOS.tmpdir(),
+            prefix: "cursor-skills-home-",
+          });
+          const workspace = yield* fileSystem
+            .makeTempDirectoryScoped({
+              directory: NodeOS.tmpdir(),
+              prefix: "cursor-skills-workspace-",
+            })
+            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+          const root = path.join(workspace, ".claude", "skills");
+          yield* fileSystem.makeDirectory(path.join(root, "review"), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(root, "review", "SKILL.md"), "---\n---\n");
+          yield* fileSystem.symlink(path.join(root, "loop-b"), path.join(root, "loop-a"));
+          yield* fileSystem.symlink(path.join(root, "loop-a"), path.join(root, "loop-b"));
+
+          expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual([
+            {
+              name: "review",
+              path: path.join(root, "review", "SKILL.md"),
+              scope: "project",
+              enabled: true,
+            },
+          ]);
+        }),
+      ),
+  );
+
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
     expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);
     expect(hasCursorSkillMention("please $review this")).toBe(true);

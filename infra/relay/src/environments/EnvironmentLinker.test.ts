@@ -349,11 +349,11 @@ describe("EnvironmentLinker", () => {
           });
         });
         expect((yield* link.pipe(Effect.flip))._tag).toBe("ManagedEndpointDeprovisioningFailed");
-        expect(touched).toEqual(["deprovision"]);
+        expect(touched).toEqual(["force-deprovision"]);
 
         tornDown = true;
         yield* link;
-        expect(touched).toEqual(["deprovision", "deprovision", "upsert"]);
+        expect(touched).toEqual(["force-deprovision", "force-deprovision", "upsert"]);
       }).pipe(
         Effect.provide(
           layerTest({
@@ -371,7 +371,12 @@ describe("EnvironmentLinker", () => {
                 generation: 1,
                 tunnelReleasedAt: null,
               }),
-            deprovision: () => Effect.sync(() => touched.push("deprovision") > 0 && tornDown),
+            deprovision: (input) =>
+              Effect.sync(
+                () =>
+                  touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision") > 0 &&
+                  tornDown,
+              ),
             upsert: () => Effect.sync(() => void touched.push("upsert")),
           }),
         ),

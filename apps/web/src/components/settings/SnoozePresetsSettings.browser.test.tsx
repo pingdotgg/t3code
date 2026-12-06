@@ -57,4 +57,29 @@ describe("SnoozePresetsRow", () => {
     const added = page.getByRole("group", { name: `Snooze option ${MAX_SNOOZE_PRESETS}` });
     await expect.element(added.getByRole("textbox", { name: "Amount" })).toHaveValue("30");
   });
+
+  it("leaves a composing Enter in the amount alone and commits on a plain Enter", async () => {
+    state.presets = [{ kind: "after", minutes: 30 }];
+    state.updateSettings.mockReset();
+    // The row reads no route state.
+    await using screen = await render(<SnoozePresetsRow />, { router: false });
+    const amount = screen.getByRole("textbox", { name: "Amount" });
+    await userEvent.fill(amount, "45");
+    const input = amount.element();
+    const focusouts = vi.fn();
+    input.addEventListener("focusout", focusouts);
+
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, ...init }),
+      );
+    }
+
+    expect(focusouts).not.toHaveBeenCalled();
+    expect(state.updateSettings).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    expect(state.updateSettings.mock.calls[0]?.[0]).toEqual({
+      snoozePresets: [{ kind: "after", minutes: 45 }],
+    });
+  });
 });

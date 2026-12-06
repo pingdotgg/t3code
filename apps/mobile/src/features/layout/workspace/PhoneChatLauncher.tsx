@@ -63,9 +63,9 @@ export function PhoneChatLauncher() {
     <View className="flex-1 justify-center">
       <EmptyState
         variant="plain"
-        title={gt("Start a new chat")}
-        detail={gt("Pick up in your last project, or open the sidebar for your projects.")}
-        actionLabel={gt("New chat")}
+        title={gt`Start a new chat`}
+        detail={gt`Pick up in your last project, or open the sidebar for your projects.`}
+        actionLabel={gt`New chat`}
         onAction={startNewTask}
       />
     </View>

@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -75,7 +75,6 @@ function Card({
           lane: { padding: 48, minChatWidth: 640 },
           layout: resolveChatCanvasLayout({ container, preview: null }),
           previewKey: null,
-          registerTimeline: () => {},
           measureDetailsCard: () => {},
           detailsCardTopInset: 0,
           preferredDetailsCard: placement,
@@ -93,6 +92,9 @@ function Card({
               <p style={{ height: density === "full" ? rows * 100 : 50 }}>
                 Details for {threadRef.threadId}
               </p>
+              <button type="button" aria-roledescription="sortable" aria-pressed="false">
+                Grip
+              </button>
               {density === "full" && automationRows > 0 ? (
                 <section data-thread-automations-panel style={{ height: automationRows * 100 }} />
               ) : null}
@@ -166,6 +168,20 @@ it("removes the leaving thread's popup on a thread switch", async () => {
   await expect.element(page.getByText("Details for thread-a")).not.toBeInTheDocument();
 });
 
+it("keeps the popover open when Escape cancels a block drag", async () => {
+  using fixture = setup();
+  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
+  const grip = page.getByRole("button", { name: "Grip" }).element();
+  grip.setAttribute("aria-pressed", "true");
+  grip.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(popoverOpen(threadB)).toBe(true);
+  grip.setAttribute("aria-pressed", "false");
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => popoverOpen(threadB)).toBe(false);
+});
+
 it("reopens after a normal close", async () => {
   using fixture = setup();
   await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
@@ -235,7 +251,6 @@ it("keeps the repository list reachable after Show more expands it", async () =>
           lane: { padding: 48, minChatWidth: 640 },
           layout: resolveChatCanvasLayout({ container, preview: null }),
           previewKey: null,
-          registerTimeline: () => {},
           measureDetailsCard: () => {},
           detailsCardTopInset: 0,
           preferredDetailsCard: placement,

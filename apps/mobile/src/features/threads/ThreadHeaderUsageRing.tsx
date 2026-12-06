@@ -34,7 +34,7 @@ export function ThreadHeaderUsageRing(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${gt("Usage limits")}: ${props.windowLabel}, ${clamped}%`}
+      accessibilityLabel={`${gt`Usage limits`}: ${props.windowLabel}, ${clamped}%`}
       hitSlop={6}
       onPress={props.onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}

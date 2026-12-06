@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { tanStackSourceRepositoryPath } from "./tanStackSourceHosts.ts";
+import { parseTanStackSourceRemote, tanStackSourceRepositoryPath } from "./tanStackSourceHosts.ts";
 
 describe("tanStackSourceRepositoryPath", () => {
   it.each([
@@ -15,5 +15,17 @@ describe("tanStackSourceRepositoryPath", () => {
     ["acme/..", null],
   ])("reads %s as %s", (path, repository) => {
     expect(tanStackSourceRepositoryPath(path)).toBe(repository);
+  });
+});
+
+describe("parseTanStackSourceRemote", () => {
+  it.each([
+    "https://source.tanstack.com/@tanstack/ai.git",
+    "https://source.tanstack.com/tanstack/ai.git",
+  ])("resolves the clone URL %s", (url) => {
+    expect(parseTanStackSourceRemote(url)).toEqual({
+      host: "source.tanstack.com",
+      repository: "tanstack/ai",
+    });
   });
 });

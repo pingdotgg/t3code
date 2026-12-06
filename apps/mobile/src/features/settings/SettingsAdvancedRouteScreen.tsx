@@ -13,7 +13,7 @@ export function SettingsAdvancedRouteScreen() {
   const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
 
   return (
-    <SettingsScreen title={gt("Advanced")}>
+    <SettingsScreen title={gt`Advanced`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -21,16 +21,16 @@ export function SettingsAdvancedRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection>
-          <SettingsRow icon="stethoscope" label={gt("Diagnostics")} target="SettingsDiagnostics" />
+          <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
           <SettingsRow
             icon="flask"
-            label={gt("Features")}
+            label={gt`Features`}
             target="SettingsLabs"
             disabled={availableTargets.length === 0}
           />
           <SettingsRow
             icon="arrow.clockwise"
-            label={gt("Maintenance")}
+            label={gt`Maintenance`}
             target="SettingsEnvironmentMaintenance"
             disabled={selectedTargets.length === 0}
           />

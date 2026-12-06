@@ -66,9 +66,11 @@ vi.mock("../../../state/use-selected-thread-worktree", () => ({
 vi.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({
     selectedThreadBranches: [{ name: "release/stable", worktreePath: null }],
-    selectedThreadBranchesLoading: false,
     gitOperationLabel: null,
   }),
+}));
+vi.mock("../../../state/queries", () => ({
+  usePaginatedBranches: () => ({ data: null, refs: [], isPending: false }),
 }));
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
@@ -135,6 +137,22 @@ it.each([null, "stale-branch"])(
     screen.press("Create worktree");
     expect(state.worktrees).toEqual([
       { baseBranch: "release/stable", newBranch: "feature/new-worktree" },
+    ]);
+  },
+);
+
+it.each(["release\u00a0", " \trelease\u00a0\t "])(
+  "keeps the exact worktree base ref from %j",
+  (base) => {
+    using screen = setup();
+    state.refName = "release\u00a0";
+    screen.render();
+    expect(state.inputs.get("Worktree base branch")!.value).toBe("release\u00a0");
+    if (base !== state.refName) screen.edit("Worktree base branch", base);
+    screen.edit("Worktree branch name", "feature/new-worktree");
+    screen.press("Create worktree");
+    expect(state.worktrees).toEqual([
+      { baseBranch: "release\u00a0", newBranch: "feature/new-worktree" },
     ]);
   },
 );

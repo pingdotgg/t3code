@@ -23,6 +23,20 @@ describe("composer list continuation", () => {
     );
   });
 
+  it.each([
+    ["* [x] done", "* [x] done\n* [ ] "],
+    ["1. [x] done", "1. [x] done\n2. [ ] "],
+  ])("continues %j as an unchecked task with the same marker", (value, expected) => {
+    expect(applyEdit(value, listContinuationForEnter(value, value.length)!)).toBe(expected);
+  });
+
+  it("renumbers following items after a numbered task", () => {
+    const value = "1. [x] a\n2. [ ] b";
+    expect(applyEdit(value, listContinuationForEnter(value, "1. [x] a".length)!)).toBe(
+      "1. [x] a\n2. [ ] \n3. [ ] b",
+    );
+  });
+
   it("splits mid-line items", () => {
     expect(applyEdit("1. foobar", listContinuationForEnter("1. foobar", 5)!)).toBe(
       "1. fo\n2. obar",
@@ -34,6 +48,10 @@ describe("composer list continuation", () => {
     expect(applyEdit("- ", listContinuationForEnter("- ", 2)!)).toBe("");
     expect(applyEdit("1)\t", listContinuationForEnter("1)\t", 3)!)).toBe("");
     expect(applyEdit("- [ ] ", listContinuationForEnter("- [ ] ", 6)!)).toBe("");
+    expect(applyEdit("* [ ] ", listContinuationForEnter("* [ ] ", 6)!)).toBe("");
+    expect(applyEdit("1. [x] a\n2. [ ] ", listContinuationForEnter("1. [x] a\n2. [ ] ", 16)!)).toBe(
+      "1. [x] a\n",
+    );
   });
 
   it("lifts an empty nested item one level per press before leaving the list", () => {
@@ -132,12 +150,23 @@ describe("nextOrderedMarkerText", () => {
     ["001)", "002)"],
     ["99.", "100."],
     ["99999999999999999999.", "99999999999999999999."],
+    ["999999999.", "999999999."],
   ])("counts %s up to %s", (marker, expected) => {
     expect(nextOrderedMarkerText(marker)).toBe(expected);
   });
 });
 
 describe("composer list renumbering", () => {
+  it("keeps generated markers within Markdown's nine digits", () => {
+    expect(applyEdit("999999999. a", listContinuationForEnter("999999999. a", 12)!)).toBe(
+      "999999999. a\n999999999. ",
+    );
+    const value = "999999998. a\n999999999. b";
+    expect(applyEdit(value, listContinuationForEnter(value, value.indexOf("\n"))!)).toBe(
+      "999999998. a\n999999999. \n999999999. b",
+    );
+  });
+
   it("renumbers following items with their padding and leaves the caret after the inserted marker", () => {
     const value = "1. @README.md go\n2. two\n03. three\n10. four";
     const edit = listContinuationForEnter(value, value.indexOf("go"))!;

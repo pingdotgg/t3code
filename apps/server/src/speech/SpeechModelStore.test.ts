@@ -36,7 +36,6 @@ const harness = Effect.gen(function* () {
   const stale = path.join(directory, model.filename);
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.writeFile(stale, new Uint8Array(bytes.length));
-  const bodyStarted = yield* Deferred.make<void>();
   const requests: HttpClientRequest.HttpClientRequest[] = [];
   const transportFailure = (request: HttpClientRequest.HttpClientRequest) =>
     new HttpClientError.HttpClientError({
@@ -52,7 +51,8 @@ const harness = Effect.gen(function* () {
     Effect.sync(() => {
       requests.push(request);
       const body = bodies.current(request);
-      const resumed = request.headers["range"] === `bytes=${SPLIT}-`;
+      const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
+      const resumed = from > 0;
       return Object.defineProperty(
         HttpClientResponse.fromWeb(
           request,
@@ -60,19 +60,14 @@ const harness = Effect.gen(function* () {
             status: resumed ? 206 : 200,
             headers: resumed
               ? {
-                  "content-range": `bytes ${SPLIT}-${bytes.length - 1}/${bytes.length}`,
-                  "content-length": String(bytes.length - SPLIT),
+                  "content-range": `bytes ${from}-${bytes.length - 1}/${bytes.length}`,
+                  "content-length": String(bytes.length - from),
                 }
               : { "content-length": String(bytes.length) },
           }),
         ),
         "stream",
-        {
-          value: Stream.concat(
-            Stream.fromEffect(Deferred.succeed(bodyStarted, undefined)).pipe(Stream.drain),
-            body,
-          ),
-        },
+        { value: body },
       );
     }),
   );
@@ -90,7 +85,6 @@ const harness = Effect.gen(function* () {
     requests,
     bodies,
     transportFailure,
-    bodyStarted,
     store,
     openStore,
   };
@@ -151,23 +145,84 @@ it.effect("rejects a same-size download whose SHA-256 differs from the catalog",
   }).pipe(Effect.provide(dependencies)),
 );
 
-it.effect("cleans only download partials on cancellation or restart", () =>
+it.effect("resumes bytes a failed download already received on the next download", () =>
   Effect.gen(function* () {
     const h = yield* harness;
-    h.bodies.current = () => Stream.concat(Stream.succeed(bytes.subarray(0, SPLIT)), Stream.never);
-    const fiber = yield* h.store.download(h.model).pipe(Effect.forkChild);
-    yield* Deferred.await(h.bodyStarted);
-    yield* Fiber.interrupt(fiber);
-    expect(yield* h.fs.readDirectory(h.directory)).toEqual(["model.gguf"]);
-    expect([...(yield* h.fs.readFile(h.stale))]).toEqual([...new Uint8Array(bytes.length)]);
-    const orphan = `${h.stale}.f660de6c-e172-4146-8ffe-d3c32eb48cd4.part`;
-    yield* h.fs.writeFile(orphan, bytes.subarray(0, SPLIT));
-    yield* h.fs.writeFileString(`${h.stale}.notes.part`, "not a download");
-    yield* h.openStore;
-    expect((yield* h.fs.readDirectory(h.directory)).sort()).toEqual([
-      "model.gguf",
-      "model.gguf.notes.part",
-    ]);
+    h.bodies.current = (request) =>
+      request.headers["range"]
+        ? Stream.fail(h.transportFailure(request))
+        : Stream.concat(
+            Stream.succeed(bytes.subarray(0, SPLIT)),
+            Stream.fail(h.transportFailure(request)),
+          );
+    const failed = yield* Effect.result(h.store.download(h.model));
+    expect(failed._tag).toBe("Failure");
+
+    h.bodies.current = (request) =>
+      Stream.succeed(request.headers["range"] ? bytes.subarray(SPLIT) : bytes);
+    const firstRetry = h.requests.length;
+    const installed = yield* h.store.download(h.model);
+    expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
+    expect(h.requests[firstRetry]?.headers["range"]).toBe(`bytes=${SPLIT}-`);
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect(
+  "keeps a cancelled download's bytes across a restart and cleans only stale partials",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const written = yield* Deferred.make<void>();
+      h.bodies.current = () =>
+        Stream.succeed(bytes.subarray(0, SPLIT)).pipe(
+          Stream.concat(Stream.fromEffect(Deferred.succeed(written, undefined)).pipe(Stream.drain)),
+          Stream.concat(Stream.never),
+        );
+      const fiber = yield* h.store.download(h.model).pipe(Effect.forkChild);
+      yield* Deferred.await(written);
+      yield* Fiber.interrupt(fiber);
+      expect([...(yield* h.fs.readFile(h.stale))]).toEqual([...new Uint8Array(bytes.length)]);
+      const orphan = `${h.stale}.f660de6c-e172-4146-8ffe-d3c32eb48cd4.part`;
+      yield* h.fs.writeFile(orphan, bytes.subarray(0, SPLIT));
+      yield* h.fs.writeFileString(`${h.stale}.notes.part`, "not a download");
+      const store = yield* h.openStore;
+      expect((yield* h.fs.readDirectory(h.directory)).sort()).toEqual([
+        "model.gguf",
+        "model.gguf.notes.part",
+        "model.gguf.part",
+      ]);
+
+      h.bodies.current = (request) =>
+        Stream.succeed(request.headers["range"] ? bytes.subarray(SPLIT) : bytes);
+      const resumedFrom = h.requests.length;
+      expect([...(yield* h.fs.readFile(yield* store.download(h.model)))]).toEqual([...bytes]);
+      expect(h.requests[resumedFrom]?.headers["range"]).toBe(`bytes=${SPLIT}-`);
+    }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("keeps retrying while each dropped connection still delivers bytes", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    h.bodies.current = (request) => {
+      const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
+      return Stream.concat(
+        Stream.succeed(bytes.subarray(from, from + 8)),
+        from + 8 >= bytes.length ? Stream.empty : Stream.fail(h.transportFailure(request)),
+      );
+    };
+    expect([...(yield* h.fs.readFile(yield* h.store.download(h.model)))]).toEqual([...bytes]);
+    expect(h.requests).toHaveLength(bytes.length / 8);
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("links through stray whitespace pasted around an existing folder", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const path = yield* Path.Path;
+    const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-pasted-" });
+    yield* h.fs.writeFile(path.join(elsewhere, "model.gguf"), bytes);
+
+    expect(yield* h.store.link([h.model], ` ${elsewhere} \n`)).toEqual([h.model.id]);
   }).pipe(Effect.provide(dependencies)),
 );
 
@@ -176,7 +231,8 @@ it.effect("links a verified model file from another folder and never deletes it"
     const h = yield* harness;
     const path = yield* Path.Path;
     const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-other-app-" });
-    const nested = path.join(elsewhere, "hub", "snapshots");
+    const spaced = path.join(elsewhere, "models ");
+    const nested = path.join(spaced, "hub", "snapshots");
     yield* h.fs.makeDirectory(nested, { recursive: true });
     const impostor = path.join(elsewhere, "same-size.gguf");
     const existing = path.join(nested, "renamed-by-the-other-app.gguf");
@@ -186,7 +242,7 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.store.link([h.model], impostor)).toEqual([]);
     expect(yield* h.store.linkedFrom(h.model)).toBeUndefined();
 
-    expect(yield* h.store.link([h.model], elsewhere)).toEqual([h.model.id]);
+    expect(yield* h.store.link([h.model], spaced)).toEqual([h.model.id]);
     expect(yield* h.store.linkedFrom(h.model)).toBe(existing);
     expect(yield* h.store.installedPath(h.model)).toBe(h.stale);
     expect(h.requests).toHaveLength(0);
@@ -194,8 +250,15 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.store.link([h.model], h.directory)).toEqual([]);
     expect(yield* h.store.installedPath(h.model)).toBe(h.stale);
 
+    const partial = `${h.stale}.part`;
+    const unrelated = path.join(h.directory, "other.gguf.part");
+    yield* h.fs.writeFile(partial, Uint8Array.of(1, 2, 3, 4));
+    yield* h.fs.writeFile(unrelated, Uint8Array.of(5));
+
     yield* h.store.remove(h.model);
     expect(yield* h.store.isReady(h.model)).toBe(false);
+    expect(yield* h.fs.exists(partial)).toBe(false);
+    expect(yield* h.fs.exists(unrelated)).toBe(true);
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );

@@ -12,6 +12,10 @@ import { use, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
+import {
+  observePullRequestSummary,
+  useReconciledThreadPullRequests,
+} from "./pull-request-observations";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
 import { useEnvironmentQuery } from "./query";
@@ -49,7 +53,8 @@ const pullRequestSummaryAtom = createLinkedPullRequestSummaryAtomFamily(
   connectionAtomRuntime,
   undefined,
   ({ environmentId, input }, summary, registry) =>
-    Effect.sync(() =>
+    Effect.sync(() => {
+      observePullRequestSummary(registry, environmentId, summary);
       registry.update(pullRequestSnapshotsAtom, (current) =>
         rememberBounded(
           current,
@@ -57,8 +62,8 @@ const pullRequestSummaryAtom = createLinkedPullRequestSummaryAtomFamily(
           summary,
           MAX_PULL_REQUEST_SNAPSHOTS,
         ),
-      ),
-    ),
+      );
+    }),
 );
 
 export { type ThreadPr, type ThreadPrPresentation } from "./thread-pr-presentation";
@@ -78,46 +83,47 @@ export function withKnownPullRequestSummary<
   return initialSummary === undefined ? params : { ...params, initialSummary };
 }
 
-export function useThreadPr(
-  thread: EnvironmentThreadShell,
-  enabled = true,
-): ThreadPrPresentation | null {
-  const demand = use(ThreadPrDemandContext) && enabled;
+const EMPTY_PULL_REQUESTS: ReadonlyArray<never> = [];
+const NO_SERVER_CONFIG_ATOM = Atom.make<unknown>(null);
+
+export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPresentation | null {
+  const demand = use(ThreadPrDemandContext);
   const resolve = useMessages();
   const supportsLinks = useAtomValue(
-    serverEnvironment.configValueAtom(thread.environmentId),
-    (config) => enabled && config !== null,
+    thread === null
+      ? NO_SERVER_CONFIG_ATOM
+      : serverEnvironment.configValueAtom(thread.environmentId),
+    (config) => config !== null,
+  );
+  const pullRequests = useReconciledThreadPullRequests(
+    thread?.environmentId ?? null,
+    thread?.pullRequests ?? EMPTY_PULL_REQUESTS,
   );
   const { linkedPresentation, pullRequestRef } = useMemo(
     () =>
-      enabled
-        ? resolveThreadPrSource(
+      thread === null
+        ? { linkedPresentation: null, pullRequestRef: null }
+        : resolveThreadPrSource(
             {
-              pullRequests: thread.pullRequests,
+              pullRequests,
               linkedPullRequest: thread.linkedPullRequest,
               branchPullRequest: thread.branchPullRequest,
             },
             supportsLinks,
             resolve,
-          )
-        : { linkedPresentation: null, pullRequestRef: null },
-    [
-      enabled,
-      thread.pullRequests,
-      thread.linkedPullRequest,
-      thread.branchPullRequest,
-      supportsLinks,
-      resolve,
-    ],
+          ),
+    [pullRequests, thread, supportsLinks, resolve],
   );
   const key =
-    !enabled || pullRequestRef === null ? null : snapshotKey(thread.environmentId, pullRequestRef);
+    thread === null || pullRequestRef === null
+      ? null
+      : snapshotKey(thread.environmentId, pullRequestRef);
   // Select this row's entry so answers for other pull requests do not re-render it.
   const snapshot = useAtomValue(pullRequestSnapshotsAtom, (current) =>
     key === null ? undefined : current.get(key),
   );
   const pullRequestSummary = useEnvironmentQuery(
-    pullRequestRef === null || !demand
+    thread === null || pullRequestRef === null || !demand
       ? null
       : pullRequestSummaryAtom({
           environmentId: thread.environmentId,
@@ -128,7 +134,8 @@ export function useThreadPr(
           },
         }),
   );
-  const summary = pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot);
+  const summary =
+    thread === null || pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot);
   // Rows pass `pr` into callbacks; a fresh object per render would invalidate them.
   const summaryPresentation =
     summary === undefined

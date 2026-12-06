@@ -3,7 +3,15 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
-import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
+  type TurnFoldReplyEntry,
+} from "@t3tools/client-runtime/turn-fold-replies";
+import {
+  turnItemIsWithdrawnReply,
+  turnItemIsWorkspacePreparation,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isLiveSubagentTurnItem,
@@ -84,7 +92,8 @@ import {
   mcpAppFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react-native";
+import { msg, plural, part, type Msg } from "gt-react-native";
+import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   IDLE_COMPACTION_TITLES,
@@ -167,7 +176,7 @@ export interface LocalThreadMessage {
   readonly updatedAt: string;
 }
 
-type RawThreadFeedEntry =
+type RawThreadFeedEntry = (
   | {
       readonly type: "message";
       readonly id: string;
@@ -205,11 +214,21 @@ type RawThreadFeedEntry =
       readonly itemId: TurnItemId;
       readonly revision: string;
       readonly app: McpAppReference;
-    };
+    }
+) & { readonly historyEndOrdinal?: number | undefined };
 
 export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly continuesWorkLog?: boolean;
+  readonly historyEndOrdinal?: number | undefined;
 };
+
+export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
+  if (entry.type === "message") return entry.message.projectedItem?.item.ordinal;
+  if (entry.type === "activity-group") {
+    return entry.activities.at(-1)?.projectedItem.item.ordinal;
+  }
+  return entry.historyEndOrdinal;
+}
 
 type ThreadFeedEntryContent =
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
@@ -282,7 +301,7 @@ export interface ThreadFeedLatestRun {
   readonly completedAt: string | null;
   readonly turnEnded?: boolean;
   readonly providerStartingLabel?: string;
-  readonly providerStartingLabelMsg?: string;
+  readonly providerStartingLabelMsg?: string | Msg;
   readonly providerStarting?: { readonly driver: string };
 }
 
@@ -314,7 +333,8 @@ export function workEntryRowLabel(
   if (commandless) return commandless;
   const action = toolGroupAction(entry);
   const isToolRead = action === "read" && entry.itemType === "dynamic_tool";
-  if (action === "code-search" || action === "search") {
+  const isSearch = action === "file-search" || action === "code-search" || action === "search";
+  if (isSearch) {
     const toolData =
       entry.toolData !== null &&
       typeof entry.toolData === "object" &&
@@ -338,17 +358,12 @@ export function workEntryRowLabel(
   }
   const preview =
     entry.command ??
-    (isToolRead || (!expanded && (action === "code-search" || action === "search"))
-      ? null
-      : entry.detail) ??
+    (isToolRead || (!expanded && isSearch) ? null : entry.detail) ??
     (entry.changedFiles?.length
       ? entry.changedFiles.length === 1
         ? fileDisplayName(entry.changedFiles[0]!)
         : resolve(
-            msg("{path} +{count} more", {
-              path: fileDisplayName(entry.changedFiles[0]!),
-              count: String(entry.changedFiles.length - 1),
-            }),
+            msg`${{ path: fileDisplayName(entry.changedFiles[0]!) }} +${{ count: String(entry.changedFiles.length - 1) }} more`,
           )
       : null);
   if (expanded) return preview?.trim() ? truncate(preview, WORK_LOG_LABEL_MAX_LENGTH) : entry.label;
@@ -414,7 +429,7 @@ export function threadFeedCompactionLabels(
           (age === undefined
             ? undefined
             : {
-                title: resolve(msg("Context compacted after {age} idle", { age })),
+                title: resolve(msg`Context compacted after ${{ age }} idle`),
                 compacting: resolve(msg("Compacting…")),
               });
         if (labels) labelsByEntryId.set(entry.id, labels);
@@ -455,6 +470,13 @@ export function isFeedbackRequestActivityGroup(entry: ThreadFeedActivityGroup): 
   return (
     entry.activities.length === 1 &&
     entry.activities[0]?.projectedItem.item.type === "feedback_request"
+  );
+}
+
+export function isHandoffRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  return (
+    entry.activities.length === 1 &&
+    entry.activities[0]?.projectedItem.item.type === "handoff_request"
   );
 }
 
@@ -508,6 +530,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
     item.type === "feedback_request" ||
+    item.type === "handoff_request" ||
     item.type === "link_request"
   );
 }
@@ -538,7 +561,7 @@ function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycl
       return "failed";
     case "cancelled":
     case "interrupted":
-      return "stopped";
+      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
   }
 }
 
@@ -632,6 +655,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "lock";
     case "feedback_request":
       return "message";
+    case "handoff_request":
+      return "computer";
     case "link_request":
       return "globe";
   }
@@ -669,15 +694,19 @@ function itemSummary(
     case "reasoning":
       return resolve(msg("Thinking"));
     case "command_execution":
-      return resolve(msg("Command", { $context: "noun, a shell command the agent ran" }));
+      return resolve(msg({ context: "noun, a shell command the agent ran" })`Command`);
     case "file_change":
       return item.changes !== undefined && item.changes.length > 1
         ? resolve(
-            msg("{count, plural, one {Changed {count} file} other {Changed {count} files}}", {
-              count: item.changes.length,
-            }),
+            msg`${plural(
+              { count: item.changes.length },
+              {
+                one: part`Changed ${{ count: item.changes.length }} file`,
+                other: part`Changed ${{ count: item.changes.length }} files`,
+              },
+            )}`,
           )
-        : resolve(msg("Changed {fileName}", { fileName: item.fileName }));
+        : resolve(msg`Changed ${{ fileName: item.fileName }}`);
     case "file_search":
       return (
         item.title?.trim() || formatSearchToolLabel(item, resolve) || resolve(msg("Searched files"))
@@ -708,8 +737,10 @@ function itemSummary(
       return item.label;
     case "feedback_request":
       return resolve(msg("Feedback for the T3 team"));
+    case "handoff_request":
+      return resolve(msg("Move this thread"));
     case "link_request":
-      return resolve(msg("Link {target}", { target: linkRequestTargetName(item, resolve) }));
+      return resolve(msg`Link ${{ target: linkRequestTargetName(item, resolve) }}`);
     case "dynamic_tool": {
       const classified = classifyToolActivity({
         itemType: "dynamic_tool_call",
@@ -759,12 +790,17 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
       return item.files.length === 1
         ? (item.files[0]?.path ?? null)
         : resolve(
-            msg("{count, plural, one {{count} changed file} other {{count} changed files}}", {
-              count: item.files.length,
-            }),
+            msg`${plural(
+              { count: item.files.length },
+              {
+                one: part`${{ count: item.files.length }} changed file`,
+                other: part`${{ count: item.files.length }} changed files`,
+              },
+            )}`,
           );
     case "run_interrupt_request":
     case "run_interrupt_result":
+      return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
       return item.message || null;
     case "error":
@@ -780,6 +816,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
       return item.reason || null;
     case "feedback_request":
       return item.preview.subject;
+    case "handoff_request":
+      return item.acceptedLabel ?? item.label ?? null;
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
     case "dynamic_tool":
@@ -790,10 +828,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
       return item.markdown || null;
     case "todo_list":
       return resolve(
-        msg("{completed}/{total} completed", {
-          completed: item.steps.filter((step) => step.status === "completed").length,
-          total: item.steps.length,
-        }),
+        msg`${{ completed: item.steps.filter((step) => step.status === "completed").length }}/${{ total: item.steps.length }} completed`,
       );
     case "user_message":
     case "assistant_message":
@@ -832,7 +867,7 @@ function toWorkLogEntry(
         command: item.input,
         rawCommand: item.input,
         toolTitle:
-          title ?? resolve(msg("Command", { $context: "noun, a shell command the agent ran" })),
+          title ?? resolve(msg({ context: "noun, a shell command the agent ran" })`Command`),
         toolData: item,
       };
     case "file_change":
@@ -871,7 +906,7 @@ function toWorkLogEntry(
       return {
         ...common,
         toolTitle:
-          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, an agent tool call" })),
+          title ?? item.toolName ?? resolve(msg({ context: "noun, an agent tool call" })`Tool`),
         toolData: { input: item.input, output: item.output },
       };
     default:
@@ -1139,8 +1174,22 @@ export function failedFeedRunIds(
   return failed;
 }
 
+export function threadFeedEntryMatchesSource(
+  entry: {
+    readonly type: string;
+    readonly id: string;
+    readonly activities?: ReadonlyArray<ThreadFeedActivity>;
+  },
+  sourceId: string,
+): boolean {
+  if (entry.type === "message") return entry.id === sourceId;
+  if (entry.type !== "activity-group") return false;
+  const item = entry.activities?.[0]?.projectedItem.item;
+  return item?.type === "proposed_plan" && item.id === sourceId;
+}
+
 /**
- * The key a run fold uses for the message `entryId`: its run, or for an
+ * The key a run fold uses for the source `entryId`: its run, or for an
  * imported message with no run, the runless key of the user message before
  * it, or the segment after its run's last steer when `presented` shows that
  * fold. Null for user messages, which never fold.
@@ -1153,15 +1202,14 @@ export function messageFoldRunId(
   let runlessKey: RunId | null = null;
   const lastSteerIdByRunId = new Map<RunId, string>();
   for (const entry of feed) {
-    if (entry.type !== "message") continue;
-    if (entry.message.role === "user") {
+    if (entry.type === "message" && entry.message.role === "user") {
       if (entry.id === entryId) return null;
       if (isSteerMessage(entry.message) && entry.message.runId != null) {
         lastSteerIdByRunId.set(entry.message.runId, entry.id);
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
-    } else if (entry.id === entryId) {
-      const runId = entry.message.runId ?? runlessKey;
+    } else if (threadFeedEntryMatchesSource(entry, entryId)) {
+      const runId = feedEntryFoldRunId(entry, runlessKey);
       const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
       if (runId === null || steerId === undefined) return runId;
       // Tool visibility can drop all output before the steer, leaving no split.
@@ -1191,6 +1239,129 @@ function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<Messa
     }
   }
   return ids;
+}
+
+function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyEntry[] {
+  if (entry.type === "message" && entry.message.role === "assistant") {
+    return [
+      {
+        kind: "assistant",
+        id: entry.id,
+        text: entry.message.text,
+        phase:
+          entry.message.projectedItem?.item.type === "assistant_message"
+            ? entry.message.projectedItem.item.phase
+            : undefined,
+      },
+    ];
+  }
+  if (entry.type === "activity-group") {
+    return entry.activities.map((activity) =>
+      activity.workEntry.questionAnswer !== undefined
+        ? { kind: "question-answer" }
+        : turnItemFoldReplyEntry(activity.projectedItem.item),
+    );
+  }
+  return [turnItemFoldReplyEntry(undefined)];
+}
+
+interface FeedRunGroup {
+  entries: ThreadFeedEntry[];
+  /** An imported V1 turn, keyed by its prompt instead of a run. */
+  runless: boolean;
+  startBoundary: string | null;
+  /** Each steer after the run has output starts a segment at this index into `entries`. */
+  steerSegments: Array<{ startIndex: number; steer: ThreadFeedEntry }>;
+}
+
+/** Groups each run's output under the run it folds with. Also returns the last prompt's runless key. */
+function groupFeedEntriesByRun(feed: ReadonlyArray<ThreadFeedEntry>): {
+  groupsByRunId: Map<RunId, FeedRunGroup>;
+  runlessKey: RunId | null;
+} {
+  const promptIndexByRunId = new Map<RunId, number>();
+  for (const [index, entry] of feed.entries()) {
+    if (
+      entry.type !== "message" ||
+      entry.message.role !== "user" ||
+      isSteerMessage(entry.message)
+    ) {
+      continue;
+    }
+    const runId = entry.message.runId;
+    if (runId != null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
+  }
+  const groupsByRunId = new Map<RunId, FeedRunGroup>();
+  let runlessKey: RunId | null = null;
+  let responseKey: RunId | null = null;
+  let pendingUserBoundary: string | null = null;
+  for (const [index, entry] of feed.entries()) {
+    if (entry.type === "message" && entry.message.role === "user") {
+      const steerGroup =
+        isSteerMessage(entry.message) && entry.message.runId != null
+          ? groupsByRunId.get(entry.message.runId)
+          : undefined;
+      if (steerGroup && steerGroup.entries.length > 0) {
+        // Back-to-back steers split once, after the last of them.
+        if (steerGroup.steerSegments.at(-1)?.startIndex === steerGroup.entries.length) {
+          steerGroup.steerSegments.pop();
+        }
+        steerGroup.steerSegments.push({ startIndex: steerGroup.entries.length, steer: entry });
+      }
+      pendingUserBoundary = entry.message.createdAt;
+      runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
+      responseKey = entry.message.runId ?? runlessKey;
+      continue;
+    }
+    const ownRunId = feedEntryFoldRunId(entry, runlessKey);
+    if (!ownRunId) continue;
+    // Resumed subagents keep their original turn position and fold, leaving later run folds under their own prompts.
+    const runId =
+      responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
+        ? responseKey
+        : ownRunId;
+    let group = groupsByRunId.get(runId);
+    if (!group) {
+      // A prompt starts only its own run. After a gap in the history the run's prompt can
+      // be unloaded, and the last prompt above the gap is not when this run began.
+      group = {
+        entries: [],
+        runless: runId === runlessKey,
+        startBoundary: responseKey === runId ? pendingUserBoundary : null,
+        steerSegments: [],
+      };
+      pendingUserBoundary = null;
+      groupsByRunId.set(runId, group);
+    }
+    group.entries.push(entry);
+  }
+  return { groupsByRunId, runlessKey };
+}
+
+function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
+  return group.entries.some((entry) => entry.type === "message" && entry.message.streaming);
+}
+
+/**
+ * Replies the shared fold rules keep visible in settled runs. Pass the feed
+ * before tool visibility filtering: hidden tools still count as work.
+ */
+function deriveFeedFoldRetainedAssistantIds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+): ReadonlySet<string> {
+  const retained = new Set<string>();
+  for (const group of groupFeedEntriesByRun(feed).groupsByRunId.values()) {
+    if (feedRunGroupIsStreaming(group)) continue;
+    const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
+    const replies: TurnFoldReplyEntry[] = [];
+    for (let index = 0; index <= group.entries.length; index += 1) {
+      if (steerIndexes.has(index)) replies.push({ kind: "steer" });
+      const entry = group.entries[index];
+      if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
+    }
+    for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
+  }
+  return retained;
 }
 
 function activityBlockId(runId: RunId, boundary: PresentedSourceEntry | null, boundaryId: string) {
@@ -1350,7 +1521,7 @@ function settledActivityLabel(
   const duration = elapsed !== null && elapsed >= 1000 ? formatDuration(elapsed, resolve) : null;
   if (isInterruptedActivityBlock(block, latestRun)) {
     return duration
-      ? resolve(msg("You stopped after {duration}", { duration }))
+      ? resolve(msg`You stopped after ${{ duration }}`)
       : resolve(msg("You stopped this response"));
   }
   if (activities.every(({ projectedItem }) => projectedItem.item.deferredWork !== undefined))
@@ -1361,22 +1532,25 @@ function settledActivityLabel(
   );
   const worked = block.followsSteer
     ? duration
-      ? resolve(msg("Continued for {duration}", { duration }))
+      ? resolve(msg`Continued for ${{ duration }}`)
       : resolve(msg("Continued"))
     : thoughtOnly
       ? duration
-        ? resolve(msg("Thought for {duration}", { duration }))
+        ? resolve(msg`Thought for ${{ duration }}`)
         : resolve(msg("Thought"))
       : duration
-        ? resolve(msg("Worked for {duration}", { duration }))
+        ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
   const changedFiles = changedFileCount(activities);
   return changedFiles > 0
     ? resolve(
-        msg("{worked} · changed {count, plural, one {{count} file} other {{count} files}}", {
-          worked,
-          count: changedFiles,
-        }),
+        msg`${{ worked }} · ${plural(
+          { count: changedFiles },
+          {
+            one: part`changed ${{ count: changedFiles }} file`,
+            other: part`changed ${{ count: changedFiles }} files`,
+          },
+        )}`,
       )
     : worked;
 }
@@ -1455,8 +1629,8 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
       left.startedAt === right.startedAt &&
       left.completedAt === right.completedAt &&
       left.turnEnded === right.turnEnded &&
+      // The English label stands for its message, which is a new object on every derivation.
       left.providerStartingLabel === right.providerStartingLabel &&
-      left.providerStartingLabelMsg === right.providerStartingLabelMsg &&
       left.providerStarting?.driver === right.providerStarting?.driver)
   );
 }
@@ -1480,6 +1654,18 @@ function staysOutOfFold(
         (isLiveSubagentTurnItem(item) || isRunningBackgroundCommand(activity)))
     );
   });
+}
+
+function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): RunId | null {
+  if (entry.type === "message") {
+    return entry.message.role === "assistant" ? (entry.message.runId ?? runlessKey) : null;
+  }
+  return entry.type === "activity-group" ||
+    entry.type === "html-render" ||
+    entry.type === "sent-message" ||
+    entry.type === "mcp-app"
+    ? (entry.runId ?? runlessKey)
+    : null;
 }
 
 function feedEntryRunId(entry: ThreadFeedEntry): RunId | null {
@@ -1600,6 +1786,7 @@ function zenAnswerMessageIds(
   start: number,
   answering: boolean,
   answeringRunId: RunId | null,
+  foldRetainedAssistantIds: ReadonlySet<string>,
 ): ReadonlySet<MessageId> {
   const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
   const lastReplyByResponse = new Map<string, MessageId>();
@@ -1639,7 +1826,7 @@ function zenAnswerMessageIds(
       .filter(
         ({ message, index }) =>
           keptAnswers.has(message.id) ||
-          (terminal.has(message.id) &&
+          ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
             index < answeringFrom &&
             (answeringRunId === null || message.runId !== answeringRunId)),
       )
@@ -1743,8 +1930,17 @@ export function deriveThreadFeedPresentation(
     (activeRunId !== null || runlessWorkActive);
   const zen = toolCallVisibility === "zen";
   const answering = isWorking && latestRun?.turnEnded !== true;
+  const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(
+    start === 0 ? feed : feed.slice(start),
+  );
   const zenAnswerIds = zen
-    ? zenAnswerMessageIds(feed, start, answering, answering ? activeRunId : null)
+    ? zenAnswerMessageIds(
+        feed,
+        start,
+        answering,
+        answering ? activeRunId : null,
+        foldRetainedAssistantIds,
+      )
     : null;
   for (let index = start; index < feed.length; index += 1) {
     let entry = feed[index]!;
@@ -1903,7 +2099,7 @@ export function deriveThreadFeedPresentation(
           );
         } else {
           const label = failed
-            ? resolve(msg("Failed", { $context: "thread status" }))
+            ? resolve(msg({ context: "thread status" })`Failed`)
             : settledActivityLabel(block, latestRun, resolve);
           const nextRow = {
             type: "run-fold" as const,
@@ -1911,6 +2107,9 @@ export function deriveThreadFeedPresentation(
             runId: block.id,
             activityRunId: block.runId,
             createdAt: entry.createdAt,
+            historyEndOrdinal: expanded
+              ? feedEntryHistoryEndOrdinal(entry)
+              : activities.at(-1)?.projectedItem.item.ordinal,
             label,
             expanded,
             ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
@@ -1922,6 +2121,7 @@ export function deriveThreadFeedPresentation(
             cached &&
             cached.id === nextRow.id &&
             cached.activityRunId === nextRow.activityRunId &&
+            cached.historyEndOrdinal === nextRow.historyEndOrdinal &&
             cached.label === label &&
             cached.expanded === expanded &&
             cached.failed === nextRow.failed &&
@@ -2360,7 +2560,7 @@ function activeOperationLabel(
   if (friendly !== null) return friendly;
   const operation = liveToolActivitySummary(activity, true, resolve);
   return count > 1
-    ? resolve(msg("{names} and {count} more", { names: operation, count: count - 1 }))
+    ? resolve(msg`${{ names: operation }} and ${{ count: count - 1 }} more`)
     : operation;
 }
 
@@ -2634,32 +2834,50 @@ function explorationSummary(
   }
   if (paths.size > 0 && searches > 0) {
     return resolve(
-      msg(
-        "Explored {files, plural, one {{files} file} other {{files} files}}, {searches, plural, one {{searches} search} other {{searches} searches}}",
-        { files: paths.size, searches },
-      ),
+      msg`${plural(
+        { files: paths.size },
+        {
+          one: part`Explored ${{ files: paths.size }} file`,
+          other: part`Explored ${{ files: paths.size }} files`,
+        },
+      )}, ${plural(
+        { searches },
+        { one: part`${{ searches }} search`, other: part`${{ searches }} searches` },
+      )}`,
     );
   }
   if (paths.size > 0) {
     return resolve(
-      msg("Explored {count, plural, one {{count} file} other {{count} files}}", {
-        count: paths.size,
-      }),
+      msg`${plural(
+        { count: paths.size },
+        {
+          one: part`Explored ${{ count: paths.size }} file`,
+          other: part`Explored ${{ count: paths.size }} files`,
+        },
+      )}`,
     );
   }
   if (searches > 0) {
     return resolve(
-      msg("Explored with {count, plural, one {{count} search} other {{count} searches}}", {
-        count: searches,
-      }),
+      msg`${plural(
+        { count: searches },
+        {
+          one: part`Explored with ${{ count: searches }} search`,
+          other: part`Explored with ${{ count: searches }} searches`,
+        },
+      )}`,
     );
   }
   if (explored) return resolve(msg("Explored files"));
   if (live) return resolve(msg("Exploring"));
   return resolve(
-    msg("{count, plural, one {Used {count} tool} other {Used {count} tools}}", {
-      count: activities.length,
-    }),
+    msg`${plural(
+      { count: activities.length },
+      {
+        one: part`Used ${{ count: activities.length }} tool`,
+        other: part`Used ${{ count: activities.length }} tools`,
+      },
+    )}`,
   );
 }
 
@@ -2691,9 +2909,13 @@ function appendToolGroupRows(
           ? resolve(live ? msg("Tests") : msg("Ran tests"))
           : category === "command" && live
             ? resolve(
-                msg("{count, plural, one {{count} command} other {{count} commands}}", {
-                  count: activities.length,
-                }),
+                msg`${plural(
+                  { count: activities.length },
+                  {
+                    one: part`${{ count: activities.length }} command`,
+                    other: part`${{ count: activities.length }} commands`,
+                  },
+                )}`,
               )
             : summarizeToolGroup(workEntries, resolve).summary;
   const operation = active
@@ -2703,9 +2925,7 @@ function appendToolGroupRows(
     : null;
   const currentOperation =
     operation !== null && liveOperation !== null && liveOperation.count > 1
-      ? resolve(
-          msg("{names} and {count} more", { names: operation, count: liveOperation.count - 1 }),
-        )
+      ? resolve(msg`${{ names: operation }} and ${{ count: liveOperation.count - 1 }} more`)
       : operation;
   const primarySourceActivity = activities.find(
     (activity) => activity.workEntry.toolSource !== undefined,
@@ -2734,6 +2954,7 @@ function appendToolGroupRows(
   result.push({
     type: "work-toggle",
     id: `work-toggle:${groupId}`,
+    historyEndOrdinal: activities.at(-1)?.projectedItem.item.ordinal,
     createdAt: anchor.createdAt,
     runId: anchor.runId,
     groupId,
@@ -2794,14 +3015,14 @@ function liveToolActivitySummary(
               : resolve(msg("Ran command"));
     }
     return status === "inProgress"
-      ? resolve(msg("Running {program}", { program }))
+      ? resolve(msg`Running ${{ program }}`)
       : status === "failed"
-        ? resolve(msg("Failed {program}", { program }))
+        ? resolve(msg`Failed ${{ program }}`)
         : status === "declined"
-          ? resolve(msg("Declined {program}", { program }))
+          ? resolve(msg`Declined ${{ program }}`)
           : status === "stopped"
-            ? resolve(msg("Stopped {program}", { program }))
-            : resolve(msg("Ran {program}", { program }));
+            ? resolve(msg`Stopped ${{ program }}`)
+            : resolve(msg`Ran ${{ program }}`);
   }
   return (
     commandlessCommandLabel(activity.workEntry, status, resolve) ??
@@ -2961,6 +3182,7 @@ export function buildThreadFeed(
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -2999,6 +3221,7 @@ export function buildThreadFeed(
       const entry: RawThreadFeedEntry = {
         type: "html-render",
         id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
         createdAt,
         runId: item.runId,
         render,
@@ -3016,6 +3239,7 @@ export function buildThreadFeed(
       const entry: RawThreadFeedEntry = {
         type: "sent-message",
         id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
         createdAt,
         runId: item.runId,
         text: sentMessage,
@@ -3072,6 +3296,7 @@ export function buildThreadFeed(
       rowEntries.push({
         type: "mcp-app",
         id: `mcp-app:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
         createdAt,
         runId: item.runId,
         sourceThreadId: row.sourceThreadId,

@@ -10,6 +10,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -28,6 +30,8 @@ import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as LaunchedChild from "../../process/launchedChild.ts";
+import * as ProcessLauncher from "../../process/ProcessLauncher.ts";
 import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkQueryOpenInput,
@@ -1210,13 +1214,96 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           NodeFS.writeFileSync(NodePath.join(dir, "record"), String(pid));
           return () => Deferred.doneUnsafe(forgotten, Effect.void);
         },
+        // Linux servers launch it, so its pid and record come only once it has started.
+        LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner),
       );
       const seen = yield* Effect.promise(() =>
         NodeFS.promises.readFile(NodePath.join(dir, "seen"), "utf8"),
       );
       assert.equal(seen, `${registered} ${registered}`);
       yield* Deferred.await(forgotten);
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  // Under memory pressure a healthy launcher can answer one unrelated spawn after the deadline.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "keeps a running CLI alive when the launcher is late to answer another spawn",
+    () =>
+      Effect.gen(function* () {
+        const cli = fakeClaudeCli('echo "$$ $PPID" > "$(dirname "$0")/pids"; exec sleep 600');
+        const dir = NodePath.dirname(cli);
+        NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "pids")]);
+        const spawner = Context.get(
+          yield* Layer.build(Layer.effectContext(ProcessLauncher.make("1 second"))),
+          ChildProcessSpawner.ChildProcessSpawner,
+        );
+        const child = spawnClaudeProcessGroup(
+          {
+            command: cli,
+            args: [],
+            cwd: dir,
+            env: process.env,
+            // @effect-diagnostics-next-line abortControllerInEffect:off - The finalizer kills the group.
+            signal: new AbortController().signal,
+          },
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          LaunchedChild.makeLaunch(spawner),
+        );
+        const exited = yield* Deferred.make<string | null>();
+        child.once("exit", (_code: number | null, signal: string | null) =>
+          Deferred.doneUnsafe(exited, Exit.succeed(signal)),
+        );
+        const [cliPid, launcherPid] = (yield* Effect.promise(() =>
+          NodeFS.promises.readFile(NodePath.join(dir, "pids"), "utf8"),
+        ))
+          .trim()
+          .split(" ")
+          .map(Number);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              process.kill(launcherPid!, "SIGCONT");
+            } catch {}
+            try {
+              signalProcessGroup(child.pid ?? 0, "SIGKILL");
+            } catch {}
+            NodeFS.rmSync(dir, { recursive: true, force: true });
+          }),
+        );
+        assert.notEqual(launcherPid, process.pid, "the CLI was launched by the helper");
+
+        // A stall: the launcher answers, but only after the one-second deadline.
+        process.kill(launcherPid!, "SIGSTOP");
+        // @effect-diagnostics-next-line globalTimersInEffect:off - Ends the stall while the spawn below waits.
+        const resume = setTimeout(() => {
+          try {
+            process.kill(launcherPid!, "SIGCONT");
+          } catch {}
+        }, 1500);
+        yield* Effect.addFinalizer(() => Effect.sync(() => clearTimeout(resume)));
+        const runTrue = spawner.spawn(ChildProcess.make("true", [])).pipe(
+          Effect.flatMap((handle) => handle.exitCode),
+          Effect.scoped,
+        );
+        yield* Effect.ignore(runTrue);
+        // A launch that completes once the stall is over shows the launcher has settled.
+        yield* runTrue;
+
+        // A killed CLI stays a zombie until reaped, so its state is read rather than signalled.
+        const state = NodeFS.promises.readFile(`/proc/${cliPid}/stat`, "utf8").then(
+          (stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0],
+          () => "gone",
+        );
+        assert.notInclude(
+          ["Z", "X", "gone"],
+          yield* Effect.promise(() => state),
+          "the running CLI was killed",
+        );
+        assert.isFalse(Deferred.isDoneUnsafe(exited), "the running CLI was reported as exited");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("marks the CLI's jobs with its thread and counts it as an agent until it exits", () => {

@@ -1,7 +1,14 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as TestConsole from "effect/testing/TestConsole";
+import { Command } from "effect/cli";
 
-import { formatTraceSummary, makeTraceSpanSummary } from "./trace.ts";
+import { formatTraceSummary, makeTraceSpanSummary, traceCommand } from "./trace.ts";
 
 const MINUTE_MS = 60_000;
 
@@ -32,6 +39,55 @@ function browserSpan(
   });
 }
 
+const traceSummaryFixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const baseDir = yield* fs.makeTempDirectoryScoped();
+  const traceFilePath = path.join(baseDir, "trace.ndjson");
+  const rotatedPath = `${traceFilePath}.1`;
+  yield* fs.makeDirectory(rotatedPath);
+
+  const run = Command.runWith(traceCommand, { version: "0.0.0" })([
+    "summary",
+    "--base-dir",
+    baseDir,
+  ]).pipe(
+    Effect.provide(
+      ConfigProvider.layer(
+        ConfigProvider.fromEnv({
+          env: { T3CODE_TRACE_FILE: traceFilePath, T3CODE_TRACE_MAX_FILES: "2" },
+        }),
+      ),
+    ),
+  );
+  return { fs, traceFilePath, rotatedPath, run };
+});
+
+it.effect("summarizes the current trace when a rotated file cannot be read", () =>
+  Effect.gen(function* () {
+    const { fs, traceFilePath, rotatedPath, run } = yield* traceSummaryFixture;
+    yield* fs.writeFileString(traceFilePath, `${span("sample.span", 5, MINUTE_MS)}\n`);
+
+    yield* run;
+
+    assert.include((yield* TestConsole.logLines).join("\n"), "sample.span");
+    assert.deepStrictEqual(yield* TestConsole.errorLines, [
+      `Failed to read local trace file '${rotatedPath}'.`,
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports a read error when no trace files can be read", () =>
+  Effect.gen(function* () {
+    const { rotatedPath, run } = yield* traceSummaryFixture;
+
+    const error = yield* Effect.flip(run);
+
+    assert.propertyVal(error, "message", `Failed to read local trace file '${rotatedPath}'.`);
+    assert.isEmpty(yield* TestConsole.logLines);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it("drops spans that ended before the window and counts unreadable lines", () => {
   const nowMs = Date.UTC(2026, 10, 24);
   const cutoff = BigInt(nowMs) * 1_000_000n - 1n;
@@ -61,7 +117,7 @@ it("drops spans that ended before the window and counts unreadable lines", () =>
 it("reads failures and interrupts of browser spans from their OTLP status", () => {
   const summarizer = makeTraceSpanSummary();
   [
-    browserSpan("render", { code: "2", message: "boom" }),
+    browserSpan("render", { code: "2", message: "Interrupted" }),
     browserSpan("render", { code: "0" }, { "effect.fiber.interrupted": true }),
     browserSpan("render", { code: "1", message: "Interrupted" }),
     browserSpan("render", { code: "1" }),
@@ -94,8 +150,19 @@ it("keeps sub-millisecond windows and rates without rounding printed dates", () 
   const row = formatted.split("\n").find((line) => line.startsWith("rpc"));
 
   assert.strictEqual(summary.spanCount, 2);
-  assert.strictEqual(row?.trim().split(/\s+/)[2], "120000.0");
+  assert.strictEqual(row?.trim().split(/\s+/)[2], "119994.1");
   assert.include(formatted, "from 2026-11-23T23:59:59.998Z to 2026-11-23T23:59:59.999Z");
+});
+
+it("keeps a rate for spans that ended nanoseconds apart", () => {
+  const summarizer = makeTraceSpanSummary();
+  ["1795478400000000000", "1795478400000000100"]
+    .map((endTimeUnixNano) => JSON.stringify({ name: "rpc", durationMs: 0.001, endTimeUnixNano }))
+    .forEach(summarizer.addLine);
+  const [rpc] = summarizer.finish().spans;
+
+  assert.strictEqual(rpc?.count, 2);
+  assert.strictEqual(rpc?.perMinute, 1_200_000_000);
 });
 
 it("includes an end time in scientific notation at the window boundary", () => {
@@ -105,6 +172,18 @@ it("includes an end time in scientific notation at the window boundary", () => {
   );
 
   assert.include(formatTraceSummary(summarizer.finish(), 25), "to 2026-11-24T00:00:00.001Z");
+});
+
+it("keeps sub-millisecond rates and dates of end times in scientific notation", () => {
+  const summarizer = makeTraceSpanSummary();
+  ["1.7954784000006e18", "1.7954784000016e18"]
+    .map((endTimeUnixNano) => JSON.stringify({ name: "rpc", durationMs: 1, endTimeUnixNano }))
+    .forEach(summarizer.addLine);
+  const formatted = formatTraceSummary(summarizer.finish(), 25);
+  const row = formatted.split("\n").find((line) => line.startsWith("rpc"));
+
+  assert.strictEqual(row?.trim().split(/\s+/)[2], "120007.7");
+  assert.include(formatted, "from 2026-11-24T00:00:00.000Z to 2026-11-24T00:00:00.001Z");
 });
 
 it("formats large summaries without overflowing the call stack", () => {

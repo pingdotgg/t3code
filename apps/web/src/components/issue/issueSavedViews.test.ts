@@ -49,4 +49,15 @@ describe("saved issue views", () => {
     const restored = decodePreferences(stored);
     expect(restored._tag === "Some" && restored.value.hideProjects).toEqual(many.slice(0, 1_000));
   });
+
+  // regression: a pasted search over 200 characters reset every remembered filter
+  it("keeps every filter when long text is remembered", () => {
+    const [long, kept] = [`${"a".repeat(199)}${"😀".repeat(30)}`, "a".repeat(199)];
+    const label = Array.from({ length: 21 }, (_, index) => `label-${index}`);
+    const text = (value: string) => ({ host: value, q: value, assignee: value });
+    const stored = issueListPreferences({ ...preferences, ...text(long), label: [long, ...label] });
+    const restored = decodePreferences(stored);
+    const expected = { ...preferences, ...text(kept), label: [kept, ...label.slice(0, 19)] };
+    expect(restored._tag === "Some" && restored.value).toEqual(expected);
+  });
 });

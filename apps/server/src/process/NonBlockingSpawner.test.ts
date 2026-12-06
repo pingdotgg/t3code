@@ -11,6 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -29,6 +30,11 @@ const outcome = (command: ChildProcess.Command) =>
       onSuccess: (output) => ({ output }),
       onFailure: (error) => ({ reason: error.reason._tag, message: error.message }),
     }),
+    Effect.catchDefect((defect) =>
+      Effect.succeed({
+        defect: defect instanceof Error ? { ...defect, message: defect.message } : defect,
+      }),
+    ),
   );
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpawner", () => {
@@ -51,8 +57,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         yield* fileSystem.chmod(`${root}/${file}`, mode);
       }
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
+      yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${root}/no-exec`);
+      yield* fileSystem.chmod(`${root}/no-exec`, 0o600);
       yield* fileSystem.symlink(`${root}/target/subdir`, `${root}/link`);
       const PATH = `${root}/stale:${root}/fresh`;
+      const directory = ChildProcess.make(`${root}/dironly/tool`, []);
+      // Kernels refuse to exec a directory with EACCES, which the spawner mirrors, or with
+      // EISDIR, which no access check can predict.
+      const directoryOutcome = yield* outcome(directory).pipe(Effect.provide(NodeServices.layer));
+      const directoryCases =
+        "reason" in directoryOutcome && directoryOutcome.reason === "PermissionDenied"
+          ? {
+              "a directory in PATH": ChildProcess.make("tool", [], {
+                env: { PATH: `${root}/dironly` },
+              }),
+              "a directory before an executable in PATH": ChildProcess.make("tool", [], {
+                env: { PATH: `${root}/dironly:${root}/fresh` },
+              }),
+              "an explicit path to a directory": directory,
+            }
+          : {};
 
       const commands = {
         "enters the cwd": ChildProcess.make("pwd", ["-P"], { cwd: root }),
@@ -81,6 +106,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           ChildProcess.pipeTo(ChildProcess.make("tail", ["-n", "1"])),
         ),
         "a missing command": ChildProcess.make("t3code-missing-command", ["--version"]),
+        "a missing command with a regular file in PATH": ChildProcess.make("tool", [], {
+          env: { PATH: `${root}/fresh/tool:${root}/target` },
+        }),
+        "a missing command with a regular file last in PATH": ChildProcess.make("tool", [], {
+          env: { PATH: `${root}/target:${root}/fresh/tool` },
+        }),
+        "an explicit path through a regular file": ChildProcess.make(`${root}/fresh/tool/x`, []),
+        "a NUL argument takes precedence over ENOTDIR": ChildProcess.make(`${root}/fresh/tool/x`, [
+          "invalid\0argument",
+        ]),
+        "a redacted NUL argument takes precedence over ENOTDIR": ChildProcess.make(
+          `${root}/fresh/tool/x`,
+          [Redacted.make("invalid\0argument")],
+        ),
         "a missing command in a cwd": ChildProcess.make("t3code-missing-command", [], {
           cwd: root,
         }),
@@ -94,6 +133,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         "a cwd through a missing directory": ChildProcess.make("true", [], {
           cwd: `${root}/missing/..`,
         }),
+        "a regular file cwd": ChildProcess.make("true", [], { cwd: `${root}/fresh/tool` }),
+        "an unsearchable cwd": ChildProcess.make("true", [], { cwd: `${root}/no-exec` }),
+        ...directoryCases,
       };
       for (const [name, command] of Object.entries(commands)) {
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
