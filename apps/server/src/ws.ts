@@ -156,6 +156,7 @@ import {
   dedupeShellEnrichment,
   loadOlderSettledThreadsPage,
   loadShellSnapshotParts,
+  makeSubagentChainRestorer,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
@@ -1268,6 +1269,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
       shouldPublishShellApplicationEvent(stored, subagentThreadIds);
+    const subagentChains =
+      input.omitIdleSubagents === true
+        ? makeSubagentChainRestorer((threadIds) =>
+            threadManagement
+              .getShellSnapshot({ threadIds })
+              .pipe(Effect.map((snapshot) => snapshot.threads)),
+          )
+        : null;
+    subagentChains?.start({ afterSequence: input.afterSequence ?? 0 });
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1302,6 +1312,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
+      subagentChains?.start({
+        afterSequence: forSubscriber.snapshot.snapshotSequence,
+        threadIds: forSubscriber.snapshot.threads.map((thread) => thread.id),
+      });
       const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
       return {
         snapshot: {
@@ -1358,7 +1372,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                 (shell) => [shell.id, shell] as const,
               ),
             );
-      return yield* Effect.forEach(
+      const items = yield* Effect.forEach(
         coalesced,
         (stored) =>
           Effect.gen(function* () {
@@ -1374,6 +1388,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }),
         { concurrency: 8 },
       );
+      return subagentChains === null ? items : yield* subagentChains.restore(events, items);
     });
 
     const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>

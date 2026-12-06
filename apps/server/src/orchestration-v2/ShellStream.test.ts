@@ -20,6 +20,7 @@ import {
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
+  makeSubagentChainRestorer,
   omitIdleSubagentShells,
   omitOlderSettledShells,
   shellStreamItemFromEnrichmentRefresh,
@@ -169,7 +170,7 @@ describe("omitIdleSubagentShells", () => {
       ...overrides,
     });
 
-  it("drops idle leaf children but keeps live ones and the middle of nested chains", () => {
+  it("drops idle children and dormant chains but keeps live ones and the chains above them", () => {
     const threads = [
       row("root", null),
       row("idle", "root"),
@@ -185,9 +186,12 @@ describe("omitIdleSubagentShells", () => {
       row("background", "root", {
         pendingBackgroundTasks: [{ kind: "subagent" } as never],
       }),
-      // Idle, but a woken grandchild walks through it to reach the root's badge.
+      // Idle, but the live grandchild walks through it to reach the root's badge.
       row("middle", "root"),
-      row("grandchild", "middle"),
+      row("grandchild", "middle", { activityRunStatus: "running" }),
+      // Nothing below it is live, so the whole chain waits for a wake to send it.
+      row("dormant", "root"),
+      row("dormant-child", "dormant"),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -196,8 +200,77 @@ describe("omitIdleSubagentShells", () => {
       "asking",
       "background",
       "middle",
+      "grandchild",
     ]);
   });
+});
+
+describe("makeSubagentChainRestorer", () => {
+  const subagent = (id: string, parent: string, overrides: Partial<OrchestrationV2ThreadShell>) =>
+    shellFixture({
+      id: ThreadId.make(id),
+      lineage: {
+        parentThreadId: ThreadId.make(parent),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("root"),
+      },
+      status: "completed",
+      activityRunStatus: null,
+      pendingRuntimeRequest: null,
+      pendingBackgroundTasks: [],
+      ...overrides,
+    });
+  const upper = subagent("upper", "root", {});
+  const middle = subagent("middle", "upper", {});
+  const woken = subagent("woken", "middle", { activityRunStatus: "running" });
+  const updated = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+    ({ kind: "thread.updated", sequence, location: "active", thread }) as const;
+  const events = (...sequences: ReadonlyArray<number>) =>
+    sequences.map((sequence) => ({ sequence }));
+  const sent = (items: ReadonlyArray<OrchestrationV2ShellStreamItem>) =>
+    items.map((item) => (item.kind === "thread.updated" ? [item.thread.id, item.sequence] : []));
+
+  it.effect("sends a woken child's dormant ancestors once, at sequences no item uses", () =>
+    Effect.gen(function* () {
+      const reads: Array<ReadonlyArray<string>> = [];
+      const restorer = makeSubagentChainRestorer((threadIds) =>
+        Effect.sync(() => {
+          reads.push(threadIds);
+          return [upper, middle].filter((thread) => threadIds.includes(thread.id));
+        }),
+      );
+      restorer.start({ afterSequence: 10, threadIds: ["root"] });
+      // 11 to 13 were filtered transcript events, so the ancestors take them, top first.
+      expect(sent(yield* restorer.restore(events(14), [updated(woken, 14)]))).toEqual([
+        ["upper", 11],
+        ["middle", 12],
+        ["woken", 14],
+      ]);
+      expect(sent(yield* restorer.restore(events(20), [updated(woken, 20)]))).toEqual([
+        ["woken", 20],
+      ]);
+      expect(reads).toEqual([["middle"], ["upper"]]);
+
+      // A resume knows none of the rows its client holds. With no free sequence, the chain waits.
+      restorer.start({ afterSequence: 30 });
+      expect(sent(yield* restorer.restore(events(31), [updated(woken, 31)]))).toEqual([
+        ["woken", 31],
+      ]);
+      const other = shellFixture({
+        id: ThreadId.make("other"),
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("other"),
+        },
+      });
+      expect(sent(yield* restorer.restore(events(33, 34), [updated(other, 34)]))).toEqual([
+        ["upper", 32],
+        ["middle", 33],
+        ["other", 34],
+      ]);
+    }),
+  );
 });
 
 describe("omitOlderSettledShells", () => {

@@ -45,7 +45,10 @@ active connections stay manageable without extending the credential's lifetime.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
   settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
   missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
-  on absence must verify with the family or server first.
+  on absence must verify with the family or server first. A live subagent row always arrives with
+  every subagent above it, so walks from it reach the row that badges it; when a child under a
+  left-out chain wakes, the shell stream sends that chain at sequences no other item uses, since
+  clients drop deltas whose sequence does not rise.
 
 ## Subscriptions, caching, and mutations
 
