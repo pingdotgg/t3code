@@ -1,6 +1,6 @@
 # Fleet usage: one Limits view on every device
 
-Status: **plan signed off 2026-12-04. PR 1 (branch `t3/fleet-usage-limits`) and PR 2 (branch `t3/fleet-usage-host`, stacked on it) are built, approved in review and pushed; neither is merged. PR 3 (branch `t3/fleet-usage-redesign`, stacked on PR 2) is built and under review, not merged. Choosing a host has not yet been run against a real config repo.**
+Status: **plan signed off 2026-12-04. PR 1 (hub account rows), PR 2 (usage host) and PR 3 (Limits redesign) merged into `main` on 2026-12-05. Choosing a host has not yet been run against a real config repo, and the build stamp has not yet been seen on a real phone build.**
 
 ## Problem & Goal
 
