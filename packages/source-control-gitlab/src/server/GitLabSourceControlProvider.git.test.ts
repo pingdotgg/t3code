@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { GitCommandError } from "@t3tools/contracts";
+import { SourceControlProviderKind, type GitCommandError } from "@t3tools/contracts";
 
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -145,7 +145,11 @@ it.effect("reports that a fork as origin does not receive the merge requests gla
         : yield* createsChangeRequestsIn({
             cwd: "/repo",
             context: {
-              provider: { kind: "gitlab", name: "GitLab", baseUrl: "https://gitlab.com" },
+              provider: {
+                kind: SourceControlProviderKind.make("gitlab"),
+                name: "GitLab",
+                baseUrl: "https://gitlab.com",
+              },
               remoteName: "origin",
               remoteUrl: "https://gitlab.com/you/repo.git",
             },
