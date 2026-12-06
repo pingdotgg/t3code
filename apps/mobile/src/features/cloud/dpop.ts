@@ -280,11 +280,6 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
   },
 );
 
-const invalidStoredKey = () =>
-  new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")) });
-
-const requireMatch = (ok: boolean) => (ok ? Effect.void : Effect.fail(invalidStoredKey()));
-
 /**
  * Starts the native match check of a key saved before keys were saved as verified. The returned
  * effect fails when the halves do not match; once it passes, the key is saved as verified.
@@ -299,8 +294,15 @@ const checkStoredKey = (privateJwk: DpopPrivateJwk): Effect.Effect<void, CloudDp
   // Observed here so a key that is never used does not report an unhandled rejection.
   matches.catch(() => undefined);
   let saved = false;
-  return Effect.tryPromise({ try: () => matches, catch: () => invalidStoredKey() }).pipe(
-    Effect.flatMap(requireMatch),
+  return Effect.tryPromise({
+    try: () => matches,
+    catch: (cause) =>
+      new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")), cause }),
+  }).pipe(
+    Effect.filterOrFail(
+      (ok) => ok,
+      () => new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")) }),
+    ),
     Effect.tap(() => {
       if (saved) return Effect.void;
       saved = true;
@@ -346,13 +348,15 @@ const loadOrCreateUnverifiedKeyPair = Effect.fn("dpop.loadOrCreateUnverifiedKeyP
             coordinateBytes(privateJwk.d);
             uncompressedPublicKeyFromJwk(publicJwk);
           },
-          catch: () => invalidStoredKey(),
+          catch: (cause) =>
+            new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")), cause }),
         });
         return { keyPair, verified: Effect.void };
       }
       const verified = yield* Effect.try({
         try: () => checkStoredKey(privateJwk),
-        catch: () => invalidStoredKey(),
+        catch: (cause) =>
+          new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")), cause }),
       });
       return { keyPair, verified };
     }
