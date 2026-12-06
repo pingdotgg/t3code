@@ -1,6 +1,20 @@
 // Keep the native drawing inset out of the visible size and edge margins.
 export const FLOATING_TABS = { edge: 16, bottom: 6, gap: 12, shadow: 8 };
 
+export function floatingTabsBarWidth(paneWidth: number, leftInset: number) {
+  return paneWidth - (Math.max(leftInset, FLOATING_TABS.edge) - FLOATING_TABS.edge);
+}
+
+export function floatingTabsComposePosition(bottomInset: number, size: number, paneWidth?: number) {
+  const bottom = bottomInset + FLOATING_TABS.bottom;
+  return paneWidth === undefined
+    ? ({ right: FLOATING_TABS.edge, bottom } as const)
+    : ({
+        left: Math.max(FLOATING_TABS.edge, paneWidth - FLOATING_TABS.edge - size),
+        bottom,
+      } as const);
+}
+
 export function floatingTabsMetrics(
   count: number,
   scale: number,

@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { act, createElement, createContext, useState, type ReactNode } from "react";
+import { act, createElement, useContext, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab.android";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
+import { WorkspaceTabsContext } from "./WorkspaceTabsContext";
+import {
+  FLOATING_TABS,
+  floatingTabsBarWidth,
+  floatingTabsComposePosition,
+  floatingTabsMetrics,
+} from "./floating-workspace-tabs";
 import {
   initialWorkspaceTabsState,
   workspaceTabsReducer,
@@ -48,10 +57,24 @@ const mocks = vi.hoisted(() => ({
   state: undefined as WorkspaceTabsState | undefined,
   openWorkspaceTab: (_tab: string) => {},
   backListeners: new Set<() => boolean>(),
+  lastFabProps: null as null | { readonly size: number; readonly style: Record<string, number> },
 }));
 
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAndroidFloatingTabs: () => mocks.floating,
+  useAppearancePreferences: () => ({ appearance: { baseFontSize: "default" } }),
+}));
+vi.mock("../../../components/ScrollComposeButton.android", () => ({
+  ScrollComposeButton: (props: {
+    readonly size: number;
+    readonly style: Record<string, number>;
+  }) => {
+    mocks.lastFabProps = { size: props.size, style: props.style };
+    return null;
+  },
+}));
+vi.mock("../../../state/workspace", () => ({
+  useWorkspaceState: () => ({ state: { hasConnections: true } }),
 }));
 vi.mock("react-native", () => ({
   BackHandler: {
@@ -62,13 +85,17 @@ vi.mock("react-native", () => ({
   },
   Keyboard: { dismiss: () => undefined },
   StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles },
-  useWindowDimensions: () => ({ width: 400, height: 800 }),
+  useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
   View: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
-vi.mock("react-native-safe-area-context", () => ({
-  SafeAreaInsetsContext: createContext({ top: 0, right: 0, bottom: 24, left: 0 }),
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }),
-}));
+vi.mock("react-native-safe-area-context", async () => {
+  const { createContext, useContext } = await import("react");
+  const Context = createContext({ top: 0, right: 0, bottom: 24, left: 0 });
+  return {
+    SafeAreaInsetsContext: Context,
+    useSafeAreaInsets: () => useContext(Context),
+  };
+});
 vi.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({
     layout: { usesSplitView: mocks.split },
@@ -82,13 +109,21 @@ vi.mock("../adaptive-workspace-context", () => ({
 vi.mock("./navigation-tabs", () => ({
   useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
 }));
-vi.mock("./WorkspaceTabsContext", () => ({
-  WorkspaceTabsContext: createContext(null),
-  useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
-  useWorkspaceTabControls: () => ({ dispatch: () => undefined }),
-  useWorkspaceTabsSelector: <A>(select: (state: WorkspaceTabsState) => A) =>
-    mocks.state ? select(mocks.state) : undefined,
-}));
+vi.mock("./WorkspaceTabsContext", async () => {
+  const { createContext, useContext } = await import("react");
+  const Context = createContext<{
+    readonly dispatch: () => undefined;
+    readonly bottomClearance?: number;
+  } | null>(null);
+  return {
+    WorkspaceTabsContext: Context,
+    useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
+    useWorkspaceTabControls: () =>
+      useContext(Context) ?? { dispatch: () => undefined, bottomClearance: 16 },
+    useWorkspaceTabsSelector: <A>(select: (state: WorkspaceTabsState) => A) =>
+      mocks.state ? select(mocks.state) : undefined,
+  };
+});
 vi.mock("./WorkspaceExtraTab", () => ({
   WorkspaceExtraTab: function UsageProbe() {
     const [tab, setTab] = useState("Limits");
@@ -152,4 +187,55 @@ it("Back from the Pulls tab returns to Threads instead of leaving the app", asyn
 
   expect(pressBack()).toBe(true);
   expect(opened).toEqual(["threads"]);
+});
+
+it("aligns split-view floating compose FAB with listPaneWidth and avoids doubling bottomClearance when nested disabled", async () => {
+  using _actEnvironment = setup(true, true, selected("usage"));
+  mocks.lastFabProps = null;
+
+  const paneWidth = 300;
+  const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
+  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
+  const expectedPosition = floatingTabsComposePosition(24, expectedMetrics.height, paneWidth);
+
+  let observedClearance: number | undefined;
+  let observedBottomInset: number | undefined;
+  function Probe() {
+    observedClearance = useContext(WorkspaceTabsContext)?.bottomClearance;
+    observedBottomInset = useContext(SafeAreaInsetsContext)?.bottom;
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      createElement(
+        AndroidHomeFabLayout,
+        {
+          sidebar: true,
+          paneWidth,
+          reserveSafeAreaBottom: true,
+          onStartNewTask: () => undefined,
+        },
+        createElement(
+          AndroidHomeFabLayout,
+          {
+            disabled: true,
+            reserveSafeAreaBottom: true,
+            onStartNewTask: () => undefined,
+          },
+          createElement(Probe),
+        ),
+      ),
+    ),
+  );
+
+  const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedMetrics.height;
+  expect(mocks.lastFabProps).toEqual({
+    size: expectedMetrics.height,
+    style: expectedPosition,
+  });
+  expect(observedClearance).toBe(expectedClearance);
+  expect(observedBottomInset).toBe(expectedClearance);
 });

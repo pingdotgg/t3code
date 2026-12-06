@@ -98,13 +98,23 @@ const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
-export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
+export function UsageRouteScreen(props: {
+  readonly workspace?: boolean;
+  readonly headerTrailing?: ReactNode;
+}) {
   const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
-  return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
+  return (
+    <UsageScreen
+      workspace={props.workspace}
+      headerTrailing={props.headerTrailing}
+      tabParam={route.params?.tab}
+    />
+  );
 }
 
 function UsageScreen(props: {
   readonly workspace?: boolean;
+  readonly headerTrailing?: ReactNode;
   readonly tabParam: string | undefined;
 }) {
   const gt = useGT();
@@ -261,6 +271,7 @@ function UsageScreen(props: {
     <SettingsScreen
       title={gt({ context: "screen title" })`Usage`}
       menus={showEnvironmentFilter ? [environmentMenu] : undefined}
+      trailing={props.headerTrailing}
       workspaceRoot={props.workspace}
     >
       {headerOnly ? null : (

@@ -19,7 +19,12 @@ import {
   WorkspaceTabsContext,
   useWorkspaceTabControls,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { FLOATING_TABS, floatingTabsMetrics } from "../layout/workspace/floating-workspace-tabs";
+import {
+  FLOATING_TABS,
+  floatingTabsBarWidth,
+  floatingTabsComposePosition,
+  floatingTabsMetrics,
+} from "../layout/workspace/floating-workspace-tabs";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import {
   useAppearancePreferences,
@@ -36,10 +41,9 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const [expanded, setExpanded] = useState(true);
   const { scale, fabSize } = useAndroidControlSizing();
   const enabledTabs = useEnabledNavigationTabs();
+  const floatingWidth = props.paneWidth ?? layoutWidth;
   const barWidth =
-    layoutWidth === null
-      ? undefined
-      : layoutWidth - (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
+    floatingWidth === null ? undefined : floatingTabsBarWidth(floatingWidth, insets.left);
   const size = floatingTabsEnabled
     ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
     : fabSize;
@@ -56,25 +60,27 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     scrollState.current = next;
   };
 
-  const fabActive =
-    !props.disabled && (!props.sidebar || floatingTabsEnabled) && state.hasConnections;
-  const showFab = fabActive && layoutWidth !== null;
+  const active = !props.disabled;
+  const fabActive = active && (!props.sidebar || floatingTabsEnabled) && state.hasConnections;
+  const showFab = fabActive && floatingWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
     : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
   const context =
-    (floatingTabsEnabled || showFab) && workspace ? { ...workspace, bottomClearance } : workspace;
+    active && (floatingTabsEnabled || fabActive) && workspace
+      ? { ...workspace, bottomClearance }
+      : workspace;
   // Floating navigation already reports its row, FAB included, through bottomClearance.
-  const fabTop = showFab && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
+  const fabTop = fabActive && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
   const contentInsets =
-    props.reserveSafeAreaBottom && !props.disabled
+    active && props.reserveSafeAreaBottom
       ? floatingTabsEnabled
         ? { ...insets, bottom: bottomClearance }
         : fabActive
           ? { ...insets, bottom: Math.max(insets.bottom, fabPosition.bottom + size) }
           : insets
-      : null;
+      : insets;
 
   // Remount only the FAB when its font or pane changes to clear the cached expanded width.
   // Floating navigation shares this row; Material split views put New thread in the rail.
@@ -83,25 +89,20 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       <WorkspaceTabsContext value={context}>
         <FabScrollContext value={onScroll}>
           <FabTopContext value={fabTop}>
-            <SafeAreaInsetsContext value={contentInsets ?? insets}>
-              {props.children}
-            </SafeAreaInsetsContext>
+            <SafeAreaInsetsContext value={contentInsets}>{props.children}</SafeAreaInsetsContext>
           </FabTopContext>
         </FabScrollContext>
       </WorkspaceTabsContext>
       {showFab ? (
         <ScrollComposeButton
-          key={`${appearance.baseFontSize}:${fontScale}:${layoutWidth}`}
+          key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}
           size={size}
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}
           className="absolute"
           style={
             floatingTabsEnabled
-              ? {
-                  right: FLOATING_TABS.edge,
-                  bottom: insets.bottom + FLOATING_TABS.bottom,
-                }
+              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
               : fabPosition
           }
         />

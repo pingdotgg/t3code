@@ -716,7 +716,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   }
 
   /// Places compose per device posture, matching apps/mobile:
-  /// - Duo folded: Chats root's trailing bar (UIKit lifts it into the vertical rail); never on pushed threads.
+  /// - Duo folded: workspace tab roots' trailing bar (UIKit lifts it into the vertical rail); never on pushed screens.
   /// - Duo unfolded (landscape & portrait): detail column's trailing bar (Thread & empty detail); never in sidebar.
   /// - iPad Split View: detail column's leading bar beside the sidebar toggle.
   private func applyCompose(

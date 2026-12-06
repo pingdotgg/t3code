@@ -1189,14 +1189,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
     return (leading: isDuoPortrait ? 8 : 0, width: fallbackWidth)
   }
 
-  /// Matches apps/mobile's useWorkspaceCompose: compose appears beside the compact phone tab bar
-  /// only when the Chats tab is selected (identified by its filled bubble selected symbol).
-  private func isChatsTabSelected(in controller: UITabBarController) -> Bool {
-    let index = controller.selectedIndex
-    return selectedSystemImages.indices.contains(index)
-      && selectedSystemImages[index] == "text.bubble.fill"
-  }
-
   private func isActiveSplitSidebarHidden(in controller: UITabBarController) -> Bool {
     guard let selected = controller.selectedViewController,
       let split = Self.firstSplitViewController(in: selected),
@@ -1227,7 +1219,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
-    let showsCompose = isCompact && !Self.isDuoDevice && isChatsTabSelected(in: controller)
+    let showsCompose = isCompact && !Self.isDuoDevice
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
@@ -1400,9 +1392,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let posture = Self.currentPosture()
     Self.publishPostureIfNeeded()
     let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarPlacement(for: $0, posture: posture)?.width }
-    let expectedCompose =
-      !rail && !Self.isDuoDevice && expectedSidebar == nil
-      && (controller.map { isChatsTabSelected(in: $0) } ?? false)
+    let expectedCompose = !rail && !Self.isDuoDevice && expectedSidebar == nil
     if appliedRail != rail
       || appliedSidebarWidth != expectedSidebar
       || appliedShowsCompose != expectedCompose

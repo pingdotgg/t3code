@@ -273,6 +273,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           ? { text: m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`) }
           : forgeTitle
       }
+      railCompose={!props?.standalone}
     />
   );
 
