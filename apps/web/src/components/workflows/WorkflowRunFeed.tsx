@@ -464,7 +464,13 @@ export function WorkflowRunFeed({
         </span>
       </span>
     );
-  const withoutSteps = Boolean(detail.error) || feed === null;
+  const primaryExternal =
+    links.external.find((link) => link.label.trim().toLowerCase() === "preview") ?? null;
+  const secondaryExternal =
+    primaryExternal === null
+      ? links.external
+      : links.external.filter((link) => link.url !== primaryExternal.url);
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
 
   return (
     <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-7 pb-10">
@@ -486,8 +492,18 @@ export function WorkflowRunFeed({
             </T>
           </button>
         )}
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-2">
           <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold break-words">{headline}</h2>
+          {primaryExternal === null ? null : (
+            <Button
+              size="compact"
+              variant="outline"
+              render={<a href={primaryExternal.url} target="_blank" rel="noreferrer" />}
+            >
+              {primaryExternal.label}
+              <ExternalLinkIcon aria-hidden className="size-3" />
+            </Button>
+          )}
           {ended || held ? null : (
             <Button
               size="compact"
@@ -553,24 +569,15 @@ export function WorkflowRunFeed({
           ) : null}
         </div>
       ) : null}
-      {links.external.length === 0 ? null : (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-          {links.external.map((link) => (
-            <a
-              key={link.url}
-              href={link.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-sm text-xs text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-            >
-              <ExternalLinkIcon aria-hidden className="size-3" />
-              {link.label}
-            </a>
-          ))}
-        </div>
+      {secondaryExternal.length === 0 ? null : (
+        <ExternalEvidenceLinks
+          links={secondaryExternal}
+          open={evidenceOpen}
+          onToggle={() => setEvidenceOpen((current) => !current)}
+        />
       )}
       <div className="mt-5 border-t" />
-      {withoutSteps ? (
+      {Boolean(detail.error) || feed === null ? (
         detail.error ? (
           <p className="mt-4 text-xs text-destructive">{detail.error}</p>
         ) : (
@@ -632,6 +639,130 @@ const COLLAPSED = ":collapsed";
 
 function MetaDot() {
   return <span aria-hidden>·</span>;
+}
+
+/**
+ * Quiet presentation of external run links. A small handful render inline; larger evidence sets
+ * collapse behind one disclosure and pair matching `before` / `after` captures into a calm matrix.
+ */
+function ExternalEvidenceLinks({
+  links,
+  open,
+  onToggle,
+}: {
+  readonly links: ReadonlyArray<{ readonly label: string; readonly url: string }>;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  if (links.length <= 3) {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+        {links.map((link) => (
+          <a
+            key={link.url}
+            href={link.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          >
+            {link.label}
+            <ExternalLinkIcon aria-hidden className="size-3 opacity-60" />
+          </a>
+        ))}
+      </div>
+    );
+  }
+  // Group matching `<scene> before` / `<scene> after` captures into one row each.
+  const rows: Array<
+    | { readonly kind: "pair"; readonly scene: string; before?: string; after?: string }
+    | { readonly kind: "single"; readonly label: string; readonly url: string }
+  > = [];
+  const pairIndex = new Map<string, number>();
+  for (const link of links) {
+    const match = link.label.match(/^(.*?)\s+(before|after)$/i);
+    if (match?.[1] && match[2]) {
+      const scene = match[1].trim();
+      const side = match[2].toLowerCase() as "before" | "after";
+      const key = scene.toLowerCase();
+      const existingIdx = pairIndex.get(key);
+      if (existingIdx !== undefined) {
+        const entry = rows[existingIdx];
+        if (entry?.kind === "pair" && entry[side] === undefined) {
+          entry[side] = link.url;
+          continue;
+        }
+      }
+      pairIndex.set(key, rows.length);
+      rows.push({ kind: "pair", scene, [side]: link.url });
+    } else {
+      rows.push({ kind: "single", label: link.label, url: link.url });
+    }
+  }
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+      >
+        <ChevronRightIcon
+          aria-hidden
+          className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")}
+        />
+        <span>{gt`Evidence · ${{ count: links.length }}`}</span>
+      </button>
+      {open ? (
+        <ul className="mt-2 divide-y divide-border/50 text-xs">
+          {rows.map((row) =>
+            row.kind === "pair" ? (
+              <li
+                key={`pair:${row.scene}:${row.before ?? ""}:${row.after ?? ""}`}
+                className="flex items-center justify-between gap-4 py-1.5"
+              >
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">{row.scene}</span>
+                <span className="flex shrink-0 items-center gap-3">
+                  {row.before === undefined ? null : (
+                    <a
+                      href={row.before}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    >
+                      <T context="screenshot taken before a change">Before</T>
+                    </a>
+                  )}
+                  {row.after === undefined ? null : (
+                    <a
+                      href={row.after}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-foreground underline-offset-2 hover:underline"
+                    >
+                      <T context="screenshot taken after a change">After</T>
+                    </a>
+                  )}
+                </span>
+              </li>
+            ) : (
+              <li key={row.url} className="flex items-center justify-between gap-4 py-1.5">
+                <a
+                  href={row.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-w-0 items-center gap-1.5 truncate text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  <span className="truncate">{row.label}</span>
+                  <ExternalLinkIcon aria-hidden className="size-3 shrink-0 opacity-60" />
+                </a>
+              </li>
+            ),
+          )}
+        </ul>
+      ) : null}
+    </div>
+  );
 }
 
 /** The meta line's state: a colored word for the status, then how long. */
@@ -733,6 +864,18 @@ function StepMark({
   /** It ended while the run was open here. */
   readonly draw: boolean;
 }) {
+  if (tone === "done") {
+    return (
+      <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
+        <span
+          className={cn(
+            "size-2 rounded-full bg-muted-foreground/45 ring-2 ring-background",
+            draw ? "motion-safe:animate-step-in" : null,
+          )}
+        />
+      </span>
+    );
+  }
   const live = tone === "working" || tone === "input";
   return (
     <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
@@ -765,19 +908,6 @@ function StepMark({
                   ? "fill-muted-foreground/60"
                   : "fill-info"
             }
-          />
-        ) : tone === "done" ? (
-          <path
-            d="M6.3 10.3l2.5 2.4 4.9-5"
-            fill="none"
-            strokeWidth={1.8}
-            strokeDasharray="12"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={cn(
-              "stroke-muted-foreground",
-              draw ? "motion-safe:animate-check-draw" : null,
-            )}
           />
         ) : tone === "failed" ? (
           <path
@@ -1377,11 +1507,11 @@ function WorkflowBeatRow({
         return child === null ? null : workflowRunNow(child, m, nowMs);
       case "step": {
         const first = workflowResultLines(beat.result)[0];
-        return first === undefined
-          ? null
-          : first.label === null
-            ? first.value
-            : `${first.label}: ${first.value}`;
+        if (first === undefined) return null;
+        if (first.label === "outcome" && (first.value === "done" || first.value === "ok")) {
+          return null;
+        }
+        return first.label === null ? first.value : `${first.label}: ${first.value}`;
       }
     }
   })();

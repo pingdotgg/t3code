@@ -1,12 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { lazy, Suspense, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { ArrowLeftIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { useRightPanelStore, WORKFLOWS_PANEL_REF } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
@@ -18,11 +18,9 @@ import {
 } from "../../state/environments";
 import {
   useWorkflowEnvironmentIds,
-  useWorkflowSnapshots,
   useWorkflowsMode,
   useWorkflowsStarting,
 } from "./useWorkflowEnvironmentIds";
-import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import {
@@ -35,7 +33,6 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { SidebarChromeFooter, SidebarChromeHeader } from "../sidebar/SidebarChrome";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox, WorkflowsColumns } from "./WorkflowInbox";
-import { isWorkflowRunHeld } from "./workflowInbox.logic";
 import type { WorkflowPaneState } from "./workflowPane.logic";
 
 const COPY_PATH = "copy-path";
@@ -90,28 +87,6 @@ export function WorkflowsPage() {
         ? primaryEnvironmentId
         : (workflowIds[0] ?? null);
 
-  const needsLandingScope = !editing && search.view === undefined && search.run === undefined;
-  const sources = useWorkflowSnapshots(needsLandingScope ? workflowIds : []);
-  const settled = sources.every((source) => source.snapshot !== null || source.error !== null);
-  const hasWaitingWork = sources.some(
-    ({ snapshot }) =>
-      snapshot !== null && (snapshot.questions.length > 0 || snapshot.runs.some(isWorkflowRunHeld)),
-  );
-  // Waiting work on any environment that has loaded settles it; only "nothing waits" needs them all.
-  const landing =
-    search.view ??
-    (search.run !== undefined
-      ? "all"
-      : hasWaitingWork
-        ? "queue"
-        : settled && workflowIds.length > 0
-          ? "all"
-          : undefined);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the landing scope in the URL so Back and reload keep it
-  useEffect(() => {
-    if (editing || search.view !== undefined || landing === undefined) return;
-    void navigate({ to: "/workflows", search: { ...search, view: landing }, replace: true });
-  }, [editing, landing, navigate, search]);
   // Re-show the right panel on every navigation to a run, even the one already selected.
   const arrival = useLocation({ select: (location) => location.state.__TSR_key });
   const namesRun = search.run !== undefined && !editing;
@@ -119,8 +94,8 @@ export function WorkflowsPage() {
   useEffect(() => {
     if (namesRun && arrival !== undefined) useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
   }, [arrival, namesRun]);
-  const queue = landing === "queue" && !editing;
-  const viewParam = landing === undefined ? {} : { view: landing };
+  const queue = search.view === "queue" && !editing;
+  const viewParam = search.view === undefined ? {} : { view: search.view };
 
   const select = (next: WorkflowsSearch) =>
     void navigate({ to: "/workflows", search: next, replace: true });
@@ -129,8 +104,8 @@ export function WorkflowsPage() {
   const env = search.env === undefined ? {} : { env: search.env };
   const run = search.run === undefined ? {} : { run: search.run };
   const switchView = (next: "all" | "queue") => {
-    if (next === landing) return;
-    go({ view: next });
+    if ((next === "queue") === queue) return;
+    go(next === "queue" ? { view: "queue" } : {});
   };
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
@@ -275,36 +250,8 @@ export function WorkflowsPage() {
     search.file === undefined ? null : (
       <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
     );
-  const definitionsButton =
-    workflowIds.length === 0 ? null : (
-      <Button
-        size="compact"
-        variant="ghost-muted"
-        aria-label={gt({ context: "workflow definition files" })`Definitions`}
-        onClick={() => openDefinitions(null, search.env)}
-      >
-        <T context="workflow definition files">Definitions</T>
-      </Button>
-    );
-  const columnHeader = (
-    <SidebarChromeHeader
-      isElectron={isElectron}
-      ownTrigger={false}
-      mobileTitle={
-        <span className="pl-3 text-sm font-medium text-sidebar-foreground md:hidden">
-          <T>Workflows</T>
-        </span>
-      }
-      trailing={
-        definitionsButton === null ? undefined : (
-          <div className="[[data-workflows-panel=hidden]_&]:wco:pr-(--workspace-native-controls-inset)">
-            {definitionsButton}
-          </div>
-        )
-      }
-    />
-  );
-  const columnFooter = <SidebarChromeFooter layout="inline" />;
+  const columnHeader = <SidebarChromeHeader isElectron={isElectron} ownTrigger={false} />;
+  const columnFooter = <SidebarChromeFooter />;
   const turnedOffMessage = (
     <WorkflowsEmpty
       title={gt`Workflows are off`}
@@ -375,32 +322,35 @@ export function WorkflowsPage() {
         {...workspaceAreaProps("workflows", 1)}
         className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
       >
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <div className="flex min-h-0 min-w-0 flex-1 bg-background">
           {workflowsMode ? (
-            <WorkflowsChromeHeader
-              trailing={
-                <div className="flex min-w-0 flex-1 items-center gap-3 pr-(--workspace-gutter-end) pl-(--workspace-gutter-start) md:pl-0 wco:pr-(--workspace-native-controls-inset)">
-                  {breadcrumb}
-                  {environmentPicker}
-                  {fileActionsSlot}
-                </div>
-              }
-            />
-          ) : (
+            <aside className="hidden min-h-0 w-(--sidebar-width) shrink-0 flex-col border-r border-sidebar-border bg-sidebar surface-grain text-sidebar-foreground md:flex">
+              {columnHeader}
+              <div className="min-h-0 flex-1 px-(--sidebar-content-inset) py-1">
+                <button
+                  type="button"
+                  onClick={backToRuns}
+                  className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <ArrowLeftIcon aria-hidden className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    <T>Back to runs</T>
+                  </span>
+                </button>
+              </div>
+              {columnFooter}
+            </aside>
+          ) : null}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <WorkspacePageHeader electron={isElectron} className="border-b">
               {breadcrumb}
               {environmentPicker}
               {fileActionsSlot}
             </WorkspacePageHeader>
-          )}
-          <div className="flex min-h-0 flex-1 flex-col">
-            {editing ? editorBody : (runsBody ?? offline)}
-          </div>
-          {workflowsMode ? (
-            <div className="shrink-0 bg-sidebar surface-grain text-sidebar-foreground">
-              {columnFooter}
+            <div className="flex min-h-0 flex-1 flex-col">
+              {editing ? editorBody : (runsBody ?? offline)}
             </div>
-          ) : null}
+          </div>
         </div>
       </SidebarInset>
     );
@@ -445,22 +395,5 @@ export function WorkflowsPage() {
         )}
       </div>
     </SidebarInset>
-  );
-}
-
-/** The Definitions page's single-row header: the brand at the sidebar's width, then the breadcrumb. */
-function WorkflowsChromeHeader({ trailing }: { readonly trailing: ReactNode }) {
-  return (
-    <div
-      className={cn(
-        "flex h-[var(--workspace-topbar-height)] shrink-0 items-center border-b",
-        isElectron && "drag-region",
-      )}
-    >
-      <div className="hidden min-w-0 border-r border-transparent md:block md:w-(--sidebar-width)">
-        <SidebarChromeHeader isElectron={isElectron} ownTrigger={false} />
-      </div>
-      {trailing}
-    </div>
   );
 }

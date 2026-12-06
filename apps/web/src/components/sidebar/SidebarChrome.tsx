@@ -1,4 +1,11 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -48,19 +55,16 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
   trailing,
-  mobileTitle,
   ownTrigger = true,
 }: {
   isElectron: boolean;
   /** Actions at the row's end, over the backdrop. */
   trailing?: ReactNode;
-  /** Compact heading shown on narrow screens where the desktop brand mark hides. */
-  mobileTitle?: ReactNode;
   /** False where the layout's floating trigger already toggles the sidebar on narrow screens. */
   ownTrigger?: boolean;
 }) {
@@ -95,7 +99,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       ) : null}
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
-          {mobileTitle}
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
             <div className="hidden items-center md:flex">
@@ -128,6 +131,8 @@ export function SidebarBrandWidthProbe({
   isElectron: boolean;
   onWidthChange: (width: number) => void;
 }) {
+  const gt = useGT();
+  const workflowsEnabled = useWorkflowEnvironmentIds().length > 0;
   const observeWidth = (probe: HTMLDivElement) => {
     return observeResize(probe, ([entry]) => {
       if (entry) onWidthChange(entry.borderBoxSize[0]?.inlineSize ?? probe.offsetWidth);
@@ -141,7 +146,10 @@ export function SidebarBrandWidthProbe({
       ref={observeWidth}
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
+        <SidebarBrandMark
+          onBackdrop={false}
+          {...(workflowsEnabled ? { label: gt`Workflows` } : {})}
+        />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -194,6 +202,10 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const enabled = useWorkflowEnvironmentIds().length > 0;
+  if (enabled) {
+    return <SidebarModeSwitch onBackdrop={onBackdrop} />;
+  }
   return (
     <Link
       aria-label={gt`T3 Code home`}
@@ -208,7 +220,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrandMark({ onBackdrop, label }: { onBackdrop: boolean; label?: string }) {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
       <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
@@ -218,8 +230,8 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
           onBackdrop ? "text-white/70" : "text-muted-foreground",
         )}
       >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
+        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark fallback */}
+        {label ?? "Code"}
       </span>
     </span>
   );
@@ -249,74 +261,95 @@ function SidebarUtilityItem({
 }
 
 /**
- * Primary workspace mode switcher anchored in the sidebar footer. Structured around a compact
- * segmented strip so a third mode (Bots) slots in without crowding the topbar or resizing the rail.
- * Badged only while runs wait on a person and the user is outside the runs list.
+ * Quiet top-left workspace switcher in the brand slot. Scales cleanly to additional workspaces
+ * (such as Bots) as one menu row each without taking extra sidebar height or footer space.
  */
-export function SidebarModeSwitch() {
+export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?: boolean }) {
   const gt = useGT();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const enabled = useWorkflowEnvironmentIds().length > 0;
   const { needsYou } = useWorkflowCounts();
-  const location = useLocation({
-    select: (loc) => ({
-      onWorkflows: loc.pathname === "/workflows",
-      onDefinitions:
-        loc.pathname === "/workflows" &&
-        (loc.searchStr.includes("definitions=true") || loc.searchStr.includes("file=")),
-    }),
-  });
+  const onWorkflows = useLocation({ select: (loc) => loc.pathname === "/workflows" });
   if (!enabled) return null;
-  const activeMode = location.onWorkflows ? "workflows" : "threads";
-  // When already looking at the runs list, the Needs you scope toggle owns the queue count.
-  const showWorkflowsBadge = needsYou > 0 && (!location.onWorkflows || location.onDefinitions);
-  const choose = (mode: string | undefined) => {
-    if (mode === undefined || mode === activeMode) return;
+  const activeMode = onWorkflows ? "workflows" : "threads";
+  const currentLabel = onWorkflows ? gt`Workflows` : gt`Threads`;
+  const otherNeedsAttention = !onWorkflows && needsYou > 0;
+  const choose = (mode: "threads" | "workflows") => {
+    if (mode === activeMode) return;
     if (isMobile) setOpenMobile(false);
     if (mode === "workflows") void navigate({ to: "/workflows" });
     else void navigateToMainApp();
   };
   return (
-    <div
-      className="relative min-w-0 shrink-0 [-webkit-app-region:no-drag]"
-      data-sidebar-mode-switch=""
-    >
-      <ToggleGroup
-        aria-label={gt({
-          context: "switch between workspaces such as threads and workflows",
-        })`Workspace`}
-        className="w-full"
-        value={[activeMode]}
-        onValueChange={(next) => choose(next[0])}
+    <Menu>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            data-sidebar-mode-switch=""
+            aria-label={
+              otherNeedsAttention
+                ? gt`Workspace: ${{ current: currentLabel }}. Workflows has ${{ count: needsYou }} waiting on you`
+                : gt`Workspace: ${{ current: currentLabel }}`
+            }
+            className={cn(
+              "group/brand relative z-10 flex h-7 w-fit min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset",
+              onWorkflows
+                ? "ml-2 md:ml-[calc(var(--workspace-titlebar-content-left)-4px)]"
+                : "ml-[calc(var(--workspace-titlebar-content-left)-4px)] hidden md:flex",
+              onBackdrop
+                ? "text-white hover:bg-white/10 data-popup-open:bg-white/10"
+                : "text-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
+            )}
+          />
+        }
       >
-        <Toggle value="threads" className="min-w-0 flex-1">
-          <span className="truncate">
-            <T>Threads</T>
-          </span>
-        </Toggle>
-        <Toggle
-          value="workflows"
-          className="min-w-0 flex-1"
-          aria-label={
-            needsYou > 0 ? gt`Workflows, ${{ count: needsYou }} waiting on you` : gt`Workflows`
-          }
-        >
-          <span className="truncate">
-            <T>Workflows</T>
-          </span>
-          {showWorkflowsBadge ? (
-            <span
-              aria-hidden
-              className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning/16 px-1 text-3xs font-semibold tabular-nums text-warning-foreground"
-            >
-              {needsYou > 99 ? "99+" : needsYou}
+        <SidebarBrandMark onBackdrop={onBackdrop} label={currentLabel} />
+        {otherNeedsAttention ? (
+          <span
+            aria-hidden
+            data-workspace-attention-dot=""
+            className="size-1.5 shrink-0 rounded-full bg-warning"
+          />
+        ) : null}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 opacity-0 transition-opacity group-hover/brand:opacity-60 group-focus-visible/brand:opacity-60 group-data-popup-open/brand:opacity-80",
+            onBackdrop ? "text-white/70" : "text-muted-foreground",
+          )}
+        />
+      </MenuTrigger>
+      <MenuPopup align="start" side="bottom" sideOffset={4}>
+        <MenuItem onClick={() => choose("threads")}>
+          <span className="flex min-w-36 items-center gap-2">
+            <span className="min-w-0 flex-1">
+              <T>Threads</T>
             </span>
-          ) : null}
-        </Toggle>
-      </ToggleGroup>
-    </div>
+            {activeMode === "threads" ? (
+              <CheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : null}
+          </span>
+        </MenuItem>
+        <MenuItem onClick={() => choose("workflows")}>
+          <span className="flex min-w-36 items-center gap-2">
+            <span className="min-w-0 flex-1">
+              <T>Workflows</T>
+            </span>
+            {needsYou > 0 ? (
+              <span className="text-xs font-medium text-warning-foreground tabular-nums">
+                {needsYou > 99 ? "99+" : needsYou}
+              </span>
+            ) : null}
+            {activeMode === "workflows" ? (
+              <CheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : null}
+          </span>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -413,28 +446,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter({
-  layout = "stacked",
-}: {
-  /** Inline places the workspace switch at the exact sidebar width beside utilities in wider columns. */
-  readonly layout?: "stacked" | "inline";
-}) {
-  if (layout === "inline") {
-    return (
-      <div
-        data-sidebar="footer"
-        className="flex shrink-0 flex-wrap items-end justify-between gap-2 border-t border-sidebar-border/60 px-(--sidebar-content-inset) pt-1.5 pb-(--sidebar-content-inset)"
-      >
-        {/* Matches the sidebar's inner width (minus its 1px right border) so the switch never shifts. */}
-        <div className="w-full min-w-0 md:w-[calc(var(--sidebar-width)-2*var(--sidebar-content-inset)-1px)] md:max-w-full">
-          <SidebarModeSwitch />
-        </div>
-        <div className="hidden shrink-0 items-center md:flex">
-          <SidebarUtilityMenu />
-        </div>
-      </div>
-    );
-  }
+export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
@@ -444,7 +456,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarUpdateArchitectureWarning />
       </div>
       <SidebarUtilityMenu />
-      <SidebarModeSwitch />
     </SidebarFooter>
   );
 });

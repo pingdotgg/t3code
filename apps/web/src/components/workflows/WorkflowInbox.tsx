@@ -25,7 +25,10 @@ import {
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckIcon,
+  ChevronDownIcon,
   CircleStopIcon,
+  FileCode2Icon,
+  ListFilterIcon,
   PlayIcon,
   MessageCircleQuestionMarkIcon,
   SearchIcon,
@@ -65,10 +68,23 @@ import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Kbd } from "../ui/kbd";
+import {
+  Menu,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInput } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { useWorkflowSnapshots } from "./useWorkflowEnvironmentIds";
 import {
   activeWorkflowPaneTab,
@@ -89,7 +105,6 @@ import {
   type WorkflowRunFeedAsk,
   type WorkflowThreadTarget,
 } from "./WorkflowRunFeed";
-import { WorkflowFilterMenu, type WorkflowFilterOption } from "./WorkflowFilterMenu";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
   workflowInboxAllRuns,
@@ -122,6 +137,8 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP: ReadonlyMap<string, string> = new Map();
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
+const FINISHED_INITIAL_COUNT = 25;
+const FINISHED_PAGE_COUNT = 30;
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 
 // Unsent reasons outlive the inbox, which unmounts while an environment reconnects.
@@ -237,7 +254,7 @@ export function WorkflowInbox({
   header,
   footer,
   scope,
-  onScopeChange,
+  onScopeChange: _onScopeChange,
   selectedRun,
   onOpenRun,
   pane,
@@ -275,7 +292,11 @@ export function WorkflowInbox({
   });
   const [queueFilter, setQueueFilter] = useState(WORKFLOW_INBOX_FILTER);
   const [runsFilter, setRunsFilter] = useState(WORKFLOW_RUNS_FILTER);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<WorkflowInboxTier>>(() => new Set());
+  // Mirror Threads' Settled shelf: Finished starts folded until opened, filtered, or targeted.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<WorkflowInboxTier>>(
+    () => new Set<WorkflowInboxTier>(["finished"]),
+  );
+  const [finishedLimit, setFinishedLimit] = useState(FINISHED_INITIAL_COUNT);
   // The row itself, not its key: one closed elsewhere stays shown where it was.
   const [picked, setPicked] = useState<WorkflowInboxRow | null>(null);
   // On narrow screens the list and the detail take turns; a link to a run opens on the run.
@@ -398,8 +419,28 @@ export function WorkflowInbox({
         { ...queueFilter, workflow: workflowFilter, environmentId: environmentFilter },
       );
   const queueByKey = new Map(queue.map((row) => [row.key, row]));
+  const hasRunsFilterActive =
+    runsFilter.text.trim() !== "" ||
+    runsFilter.status !== "all" ||
+    workflowFilter !== null ||
+    tagFilter !== null ||
+    environmentFilter !== null ||
+    runsFilter.sort !== "priority";
+  const forceFinishedOpen =
+    hasRunsFilterActive ||
+    (selectedRun !== null &&
+      queue.some(
+        (row) =>
+          row.tier === "finished" &&
+          (selectedRun.environmentId === null || row.environmentId === selectedRun.environmentId) &&
+          (row.runId === selectedRun.runId ||
+            row.runId === rootOf(row.environmentId, selectedRun.runId)),
+      )) ||
+    queue.every((row) => row.tier === "finished");
+  const tierClosed = (tier: WorkflowInboxTier) =>
+    tier === "finished" ? !forceFinishedOpen && collapsed.has(tier) : collapsed.has(tier);
   const shown = (row: WorkflowInboxRow | undefined) =>
-    row !== undefined && !(allRuns && collapsed.has(row.tier));
+    row !== undefined && !(allRuns && tierClosed(row.tier));
   // Under Needs you the list moves over answered rows; under All runs every shown run is a stop.
   const stops = (key: string) =>
     allRuns ? shown(queueByKey.get(key)) : rowWaits(queueByKey.get(key));
@@ -1067,29 +1108,6 @@ export function WorkflowInbox({
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
 
-  const scopeToggle = (
-    <ToggleGroup
-      aria-label={gt`How to show workflows`}
-      className="shrink-0"
-      value={[allRuns ? "all" : "queue"]}
-      onValueChange={(next) => {
-        if (next[0] === "queue" && allRuns) onScopeChange("needs-you");
-        else if (next[0] === "all" && !allRuns) onScopeChange("all");
-      }}
-    >
-      <Toggle value="queue">
-        <T context="workflow runs that wait on the user, worked through one by one">Needs you</T>
-        {waiting > 0 ? (
-          <span className="text-warning-foreground tabular-nums">
-            {waiting > 99 ? "99+" : waiting}
-          </span>
-        ) : null}
-      </Toggle>
-      <Toggle value="all">
-        <T context="every workflow run">All</T>
-      </Toggle>
-    </ToggleGroup>
-  );
   const layoutControls = (
     <PanelLayoutControls
       showTerminalControl={false}
@@ -1412,7 +1430,10 @@ export function WorkflowInbox({
       : tier === "running"
         ? gt({ context: "workflow runs under way" })`Running`
         : gt({ context: "workflow runs that ended" })`Finished`;
-  const statusOptions: ReadonlyArray<WorkflowFilterOption<WorkflowRunsStatus>> = [
+  const statusOptions: ReadonlyArray<{
+    readonly value: WorkflowRunsStatus;
+    readonly label: string;
+  }> = [
     { value: "all", label: gt({ context: "every workflow run, whatever its status" })`All` },
     { value: "needs-you", label: tierLabel("needs-you") },
     { value: "running", label: tierLabel("running") },
@@ -1426,12 +1447,68 @@ export function WorkflowInbox({
       label: gt({ context: "workflow runs a workflow skipped" })`Skipped`,
     },
   ];
-  const showKindFilter = !allRuns && (kindCounts.size > 1 || queueFilter.kind !== null);
-  const showWorkflowFilter = workflowNames.length > 1 || workflowFilter !== null;
-  const showTagFilter = allRuns && tags.length > 0;
-  const showSortFilter = allRuns || waiting > 1 || queueFilter.sort !== "oldest";
-  const showFilterRow =
-    allRuns || showKindFilter || showWorkflowFilter || severalEnvironments || showSortFilter;
+  const sortOptions = allRuns
+    ? ([
+        { value: "priority", label: gt({ context: "sort order of workflow runs" })`Priority` },
+        { value: "newest", label: gt({ context: "sort order of workflow runs" })`Newest` },
+        { value: "oldest", label: gt({ context: "sort order of workflow runs" })`Oldest` },
+      ] as const)
+    : ([
+        { value: "oldest", label: gt`Oldest first` },
+        { value: "newest", label: gt`Newest first` },
+      ] as const);
+  const activeFilters: Array<{
+    readonly key: string;
+    readonly label: string;
+    readonly clear: () => void;
+  }> = [];
+  if (allRuns && runsFilter.status !== "all") {
+    const label =
+      statusOptions.find((o) => o.value === runsFilter.status)?.label ?? runsFilter.status;
+    activeFilters.push({
+      key: "status",
+      label,
+      clear: () => setRunsFilter({ ...runsFilter, status: "all" }),
+    });
+  }
+  if (!allRuns && queueFilter.kind !== null) {
+    activeFilters.push({
+      key: "kind",
+      label: kindLabel(queueFilter.kind),
+      clear: () => setQueueFilter({ ...queueFilter, kind: null }),
+    });
+  }
+  if (workflowFilter !== null) {
+    activeFilters.push({
+      key: "workflow",
+      label: workflowFilter,
+      clear: () =>
+        allRuns
+          ? setRunsFilter({ ...runsFilter, workflow: null })
+          : setQueueFilter({ ...queueFilter, workflow: null }),
+    });
+  }
+  if (allRuns && tagFilter !== null) {
+    activeFilters.push({
+      key: "tag",
+      label: `#${tagFilter}`,
+      clear: () => setRunsFilter({ ...runsFilter, tag: null }),
+    });
+  }
+  if (environmentFilter !== null) {
+    activeFilters.push({
+      key: "env",
+      label: environmentLabel(environmentFilter),
+      clear: () =>
+        allRuns
+          ? setRunsFilter({ ...runsFilter, environmentId: null })
+          : setQueueFilter({ ...queueFilter, environmentId: null }),
+    });
+  }
+  const hasNonDefaultSort = allRuns
+    ? runsFilter.sort !== "priority"
+    : queueFilter.sort !== "oldest";
+  const hasActiveFilter = activeFilters.length > 0 || hasNonDefaultSort;
   const renderRow = (row: WorkflowInboxRow) => {
     const askKey = row.ask?.key ?? "";
     return (
@@ -1465,10 +1542,16 @@ export function WorkflowInbox({
         aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
         // An attribute, not a class: focus returns to the list once it is no longer hidden.
         hidden={listHidden}
-        className="flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar surface-grain text-sidebar-foreground"
+        className={cn(
+          "flex min-h-0 min-w-0 flex-col bg-sidebar surface-grain text-sidebar-foreground",
+          panelShown
+            ? "w-full md:w-(--sidebar-width) md:shrink-0 md:border-r md:border-sidebar-border"
+            : "flex-1",
+        )}
       >
         {header}
-        <div className="flex shrink-0 items-center gap-1.5 px-(--sidebar-content-inset) pt-1 pb-1">
+        {/* Single control row matching SidebarThreadHeader: borderless search + filter + definitions. */}
+        <div className="flex shrink-0 items-center gap-1 px-(--sidebar-content-inset) py-1">
           <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
             <SearchIcon aria-hidden className="size-4 shrink-0 text-(--sidebar-icon-color)" />
             <SidebarInput
@@ -1476,7 +1559,7 @@ export function WorkflowInbox({
               nativeInput
               type="search"
               value={filterText}
-              placeholder={allRuns ? gt`Search runs` : gt`Search questions`}
+              placeholder={gt({ context: "search field placeholder" })`Search`}
               aria-label={allRuns ? gt`Search runs` : gt`Search questions`}
               onChange={(event) => {
                 const text = event.currentTarget.value;
@@ -1491,9 +1574,7 @@ export function WorkflowInbox({
               }}
               className="min-w-0 flex-1"
             />
-            {filterText === "" ? (
-              <Kbd className="hidden shrink-0 sm:inline-flex">/</Kbd>
-            ) : (
+            {filterText !== "" ? (
               <Button
                 type="button"
                 size="icon-micro"
@@ -1508,139 +1589,278 @@ export function WorkflowInbox({
               >
                 <XIcon className="size-3" />
               </Button>
-            )}
+            ) : null}
           </div>
-          {scopeToggle}
-          {wide && !panelOpen && panelSurface !== null ? layoutControls : null}
-        </div>
-        {showFilterRow ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-sidebar-border/60 px-(--sidebar-content-inset) pb-1.5">
-            {allRuns ? (
-              <WorkflowFilterMenu
-                label={gt({ context: "filter of workflow runs by where they stand" })`Status`}
-                value={runsFilter.status}
-                options={statusOptions}
-                onChange={(status) => applyFilter(() => setRunsFilter({ ...runsFilter, status }))}
-                onOpenChangeComplete={backToListOnceApplied}
-              />
-            ) : showKindFilter ? (
-              <WorkflowFilterMenu
-                label={gt({ context: "filter of workflow questions by their kind" })`Kind`}
-                value={queueFilter.kind ?? EVERY}
-                options={[
-                  { value: EVERY, label: gt`All kinds` },
-                  ...[...kindCounts].map(([kind, count]) => ({
-                    value: kind,
-                    label: kindLabel(kind),
-                    count,
-                  })),
-                  ...(queueFilter.kind !== null && !kindCounts.has(queueFilter.kind)
-                    ? [{ value: queueFilter.kind, label: kindLabel(queueFilter.kind), count: 0 }]
-                    : []),
-                ]}
-                onChange={(kind) =>
-                  applyFilter(() =>
-                    setQueueFilter({ ...queueFilter, kind: kind === EVERY ? null : kind }),
-                  )
+          <div className="flex shrink-0 items-center">
+            <Menu onOpenChangeComplete={backToListOnceApplied}>
+              <MenuTrigger
+                render={
+                  <SidebarHeaderIconButton label={gt`Filter runs`}>
+                    <ListFilterIcon />
+                    {hasActiveFilter ? (
+                      <span
+                        aria-hidden
+                        className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+                      />
+                    ) : null}
+                  </SidebarHeaderIconButton>
                 }
-                onOpenChangeComplete={backToListOnceApplied}
               />
-            ) : null}
-            {showWorkflowFilter ? (
-              <WorkflowFilterMenu
-                label={gt({ context: "filter of workflow runs by workflow" })`Workflow`}
-                value={workflowFilter ?? EVERY}
-                options={[
-                  { value: EVERY, label: gt`All workflows` },
-                  ...workflowNames.map((name) => ({
-                    value: name,
-                    label: name,
-                  })),
-                ]}
-                onChange={(name) =>
-                  applyFilter(() => {
-                    const workflow = name === EVERY ? null : name;
-                    if (allRuns) setRunsFilter({ ...runsFilter, workflow });
-                    else setQueueFilter({ ...queueFilter, workflow });
-                  })
-                }
-                onOpenChangeComplete={backToListOnceApplied}
-              />
-            ) : null}
-            {showTagFilter ? (
-              <WorkflowFilterMenu
-                label={gt({ context: "filter of workflow runs by tag" })`Tag`}
-                value={tagFilter ?? EVERY}
-                options={[
-                  { value: EVERY, label: gt`All tags` },
-                  ...tags.map((tag) => ({ value: tag, label: tag })),
-                ]}
-                onChange={(tag) =>
-                  applyFilter(() =>
-                    setRunsFilter({ ...runsFilter, tag: tag === EVERY ? null : tag }),
-                  )
-                }
-                onOpenChangeComplete={backToListOnceApplied}
-              />
-            ) : null}
-            {severalEnvironments ? (
-              <WorkflowFilterMenu
-                label={gt({ context: "filter of workflow runs by T3 Code server" })`Environment`}
-                shortLabel={gt({ context: "short for environment, a T3 Code server" })`Env`}
-                value={environmentFilter ?? EVERY}
-                options={[
-                  { value: EVERY, label: gt`All environments` },
-                  ...environmentIds.map((id) => ({ value: id, label: environmentLabel(id) })),
-                ]}
-                onChange={(id) =>
-                  applyFilter(() => {
-                    const picked = environmentIds.find((candidate) => candidate === id) ?? null;
-                    if (allRuns) setRunsFilter({ ...runsFilter, environmentId: picked });
-                    else setQueueFilter({ ...queueFilter, environmentId: picked });
-                  })
-                }
-                onOpenChangeComplete={backToListOnceApplied}
-              />
-            ) : null}
-            {showSortFilter ? (
-              <div className="ms-auto">
+              <MenuPopup align="end" side="bottom">
                 {allRuns ? (
-                  <WorkflowFilterMenu
-                    label={gt({ context: "verb, button that sorts a list" })`Sort`}
-                    align="end"
-                    value={runsFilter.sort}
-                    options={[
-                      {
-                        value: "priority",
-                        label: gt({ context: "sort order of workflow runs" })`Priority`,
-                      },
-                      {
-                        value: "newest",
-                        label: gt({ context: "sort order of workflow runs" })`Newest`,
-                      },
-                      {
-                        value: "oldest",
-                        label: gt({ context: "sort order of workflow runs" })`Oldest`,
-                      },
-                    ]}
-                    onChange={(sort) => applyFilter(() => setRunsFilter({ ...runsFilter, sort }))}
-                    onOpenChangeComplete={backToListOnceApplied}
-                  />
-                ) : (
-                  <WorkflowFilterMenu
-                    label={gt({ context: "verb, button that sorts a list" })`Sort`}
-                    align="end"
-                    value={queueFilter.sort}
-                    options={[
-                      { value: "oldest", label: gt`Oldest first` },
-                      { value: "newest", label: gt`Newest first` },
-                    ]}
-                    onChange={(sort) => applyFilter(() => setQueueFilter({ ...queueFilter, sort }))}
-                    onOpenChangeComplete={backToListOnceApplied}
-                  />
-                )}
-              </div>
-            ) : null}
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <span>
+                          <T context="filter of workflow runs by where they stand">Status</T>
+                        </span>
+                        {runsFilter.status !== "all" ? (
+                          <MenuItemDetail>
+                            {statusOptions.find((o) => o.value === runsFilter.status)?.label}
+                          </MenuItemDetail>
+                        ) : null}
+                      </span>
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      <MenuRadioGroup
+                        value={runsFilter.status}
+                        onValueChange={(next) => {
+                          const picked = statusOptions.find((o) => o.value === next);
+                          if (picked)
+                            applyFilter(() =>
+                              setRunsFilter({ ...runsFilter, status: picked.value }),
+                            );
+                        }}
+                      >
+                        {statusOptions.map((option) => (
+                          <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+                            {option.label}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : kindCounts.size > 0 || queueFilter.kind !== null ? (
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <span>
+                          <T context="filter of workflow questions by their kind">Kind</T>
+                        </span>
+                        {queueFilter.kind !== null ? (
+                          <MenuItemDetail>{kindLabel(queueFilter.kind)}</MenuItemDetail>
+                        ) : null}
+                      </span>
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      <MenuRadioGroup
+                        value={queueFilter.kind ?? EVERY}
+                        onValueChange={(next) =>
+                          applyFilter(() =>
+                            setQueueFilter({ ...queueFilter, kind: next === EVERY ? null : next }),
+                          )
+                        }
+                      >
+                        <MenuRadioItem value={EVERY} closeOnClick>
+                          {gt`All kinds`}
+                        </MenuRadioItem>
+                        {[...kindCounts].map(([kind, count]) => (
+                          <MenuRadioItem key={kind} value={kind} closeOnClick>
+                            <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                              <span className="truncate">{kindLabel(kind)}</span>
+                              <MenuItemDetail>{count}</MenuItemDetail>
+                            </span>
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : null}
+                {workflowNames.length > 1 || workflowFilter !== null ? (
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <span>
+                          <T context="filter of workflow runs by workflow">Workflow</T>
+                        </span>
+                        {workflowFilter !== null ? (
+                          <MenuItemDetail>{workflowFilter}</MenuItemDetail>
+                        ) : null}
+                      </span>
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      <MenuRadioGroup
+                        value={workflowFilter ?? EVERY}
+                        onValueChange={(next) =>
+                          applyFilter(() => {
+                            const workflow = next === EVERY ? null : next;
+                            if (allRuns) setRunsFilter({ ...runsFilter, workflow });
+                            else setQueueFilter({ ...queueFilter, workflow });
+                          })
+                        }
+                      >
+                        <MenuRadioItem value={EVERY} closeOnClick>
+                          {gt`All workflows`}
+                        </MenuRadioItem>
+                        {workflowNames.map((name) => (
+                          <MenuRadioItem key={name} value={name} closeOnClick>
+                            {name}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : null}
+                {allRuns && tags.length > 0 ? (
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <span>
+                          <T context="filter of workflow runs by tag">Tag</T>
+                        </span>
+                        {tagFilter !== null ? <MenuItemDetail>#{tagFilter}</MenuItemDetail> : null}
+                      </span>
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      <MenuRadioGroup
+                        value={tagFilter ?? EVERY}
+                        onValueChange={(next) =>
+                          applyFilter(() =>
+                            setRunsFilter({ ...runsFilter, tag: next === EVERY ? null : next }),
+                          )
+                        }
+                      >
+                        <MenuRadioItem value={EVERY} closeOnClick>
+                          {gt`All tags`}
+                        </MenuRadioItem>
+                        {tags.map((tag) => (
+                          <MenuRadioItem key={tag} value={tag} closeOnClick>
+                            #{tag}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : null}
+                {severalEnvironments ? (
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <span>
+                          <T context="filter of workflow runs by T3 Code server">Environment</T>
+                        </span>
+                        {environmentFilter !== null ? (
+                          <MenuItemDetail>{environmentLabel(environmentFilter)}</MenuItemDetail>
+                        ) : null}
+                      </span>
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      <MenuRadioGroup
+                        value={environmentFilter ?? EVERY}
+                        onValueChange={(next) =>
+                          applyFilter(() => {
+                            const picked = environmentIds.find((c) => c === next) ?? null;
+                            if (allRuns) setRunsFilter({ ...runsFilter, environmentId: picked });
+                            else setQueueFilter({ ...queueFilter, environmentId: picked });
+                          })
+                        }
+                      >
+                        <MenuRadioItem value={EVERY} closeOnClick>
+                          {gt`All environments`}
+                        </MenuRadioItem>
+                        {environmentIds.map((id) => (
+                          <MenuRadioItem key={id} value={id} closeOnClick>
+                            {environmentLabel(id)}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : null}
+                <MenuSub>
+                  <MenuSubTrigger>
+                    <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                      <span>
+                        <T context="verb, button that sorts a list">Sort</T>
+                      </span>
+                      <MenuItemDetail>
+                        {
+                          sortOptions.find(
+                            (o) => o.value === (allRuns ? runsFilter.sort : queueFilter.sort),
+                          )?.label
+                        }
+                      </MenuItemDetail>
+                    </span>
+                  </MenuSubTrigger>
+                  <MenuSubPopup>
+                    <MenuRadioGroup
+                      value={allRuns ? runsFilter.sort : queueFilter.sort}
+                      onValueChange={(next) =>
+                        applyFilter(() => {
+                          if (allRuns) {
+                            const picked = sortOptions.find((o) => o.value === next);
+                            if (
+                              picked &&
+                              (picked.value === "priority" ||
+                                picked.value === "newest" ||
+                                picked.value === "oldest")
+                            ) {
+                              setRunsFilter({ ...runsFilter, sort: picked.value });
+                            }
+                          } else if (next === "oldest" || next === "newest") {
+                            setQueueFilter({ ...queueFilter, sort: next });
+                          }
+                        })
+                      }
+                    >
+                      {sortOptions.map((option) => (
+                        <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+                          {option.label}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuSubPopup>
+                </MenuSub>
+                {hasActiveFilter ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem
+                      onClick={() =>
+                        applyFilter(() => {
+                          if (allRuns)
+                            setRunsFilter({ ...WORKFLOW_RUNS_FILTER, text: runsFilter.text });
+                          else setQueueFilter({ ...WORKFLOW_INBOX_FILTER, text: queueFilter.text });
+                        })
+                      }
+                    >
+                      <T>Reset filters</T>
+                    </MenuItem>
+                  </>
+                ) : null}
+              </MenuPopup>
+            </Menu>
+            <SidebarHeaderIconButton
+              label={gt({ context: "workflow definition files" })`Definitions`}
+              onClick={() => onOpenDefinitions(null)}
+            >
+              <FileCode2Icon />
+            </SidebarHeaderIconButton>
+            {wide && !panelOpen && panelSurface !== null ? layoutControls : null}
+          </div>
+        </div>
+        {activeFilters.length > 0 ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-1 px-(--sidebar-content-inset) pb-1.5">
+            {activeFilters.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.clear}
+                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md bg-sidebar-row-hover px-1.5 py-0.5 text-2xs text-sidebar-foreground hover:bg-sidebar-row-active"
+              >
+                <span className="truncate">{chip.label}</span>
+                <XIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
+              </button>
+            ))}
           </div>
         ) : null}
         {problemAlerts}
@@ -1654,15 +1874,12 @@ export function WorkflowInbox({
               className="px-(--sidebar-content-inset) py-1"
             >
               {SKELETON_ROWS.map((index) => (
-                <div key={index} className="flex gap-2 px-2.5 py-2">
-                  <span className="mt-0.5 size-3.5 shrink-0 rounded-full bg-muted" />
-                  <span className="flex min-w-0 flex-1 flex-col gap-2 py-0.5">
-                    <span
-                      className="h-2.5 rounded bg-muted"
-                      style={{ width: `${40 + ((index * 17) % 45)}%` }}
-                    />
-                    <span className="h-2 w-1/3 rounded bg-muted/60" />
-                  </span>
+                <div key={index} className="flex flex-col gap-1.5 px-2.5 py-2">
+                  <span className="h-2 w-1/3 rounded bg-muted/60" />
+                  <span
+                    className="h-2.5 rounded bg-muted"
+                    style={{ width: `${55 + ((index * 17) % 40)}%` }}
+                  />
                 </div>
               ))}
             </div>
@@ -1684,29 +1901,51 @@ export function WorkflowInbox({
               aria-activedescendant={
                 current === null || !shown(current) ? undefined : rowId(current.key)
               }
-              className="group/list flex flex-col gap-0.5 px-(--sidebar-content-inset) py-1.5 outline-none"
+              className="group/list flex flex-col gap-0.5 px-(--sidebar-content-inset) py-1 outline-none"
             >
               {allRuns
                 ? WORKFLOW_INBOX_TIERS.map((tier) => {
                     const rows = queue.filter((row) => row.tier === tier);
                     if (rows.length === 0) return null;
-                    const closed = collapsed.has(tier);
+                    const closed = tierClosed(tier);
+                    const visibleRows = tier === "finished" ? rows.slice(0, finishedLimit) : rows;
+                    const hiddenCount = rows.length - visibleRows.length;
                     return (
                       <li key={tier} role="group" aria-label={tierLabel(tier)}>
-                        <TierHeader
-                          label={tierLabel(tier)}
-                          count={rows.length}
-                          expanded={!closed}
-                          onToggle={() => {
-                            const next = new Set(collapsed);
-                            if (closed) next.delete(tier);
-                            else next.add(tier);
-                            setCollapsed(next);
-                          }}
-                        />
+                        {tier === "needs-you" ? null : (
+                          <TierHeader
+                            label={tierLabel(tier)}
+                            count={rows.length}
+                            expanded={!closed}
+                            onToggle={() => {
+                              const next = new Set(collapsed);
+                              if (closed) next.delete(tier);
+                              else next.add(tier);
+                              setCollapsed(next);
+                            }}
+                          />
+                        )}
                         {closed ? null : (
                           <ul role="presentation" className="flex flex-col gap-0.5">
-                            {rows.map(renderRow)}
+                            {visibleRows.map(renderRow)}
+                            {hiddenCount > 0 ? (
+                              <li>
+                                <button
+                                  type="button"
+                                  onClick={() => setFinishedLimit((n) => n + FINISHED_PAGE_COUNT)}
+                                  className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                                >
+                                  <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+                                  {gt`${plural(
+                                    { count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) },
+                                    {
+                                      one: part`Show ${{ count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) }} more`,
+                                      other: part`Show ${{ count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) }} more`,
+                                    },
+                                  )}`}
+                                </button>
+                              </li>
+                            ) : null}
                           </ul>
                         )}
                       </li>
@@ -1726,90 +1965,84 @@ export function WorkflowInbox({
         </ScrollArea>
         {footer}
       </section>
-      {panelSurface === null || previewHidden ? null : (
-        <RightPanelTabs
-          ref={rightPanelTabs}
-          mode={wide ? "inline" : "embedded"}
-          open={panelOpen}
-          keybindings={keybindings}
-          getShortcutContext={getWorkflowsShortcutContext}
-          widthStorageKey="t3code:workflow-run-panel-width"
-          defaultWidth={defaultRunPanelWidth()}
-          // While collapsed the toggle sits beside the search, so only one is ever in reach.
-          layoutControls={
-            wide && panelOpen ? (
-              <div className="mr-px flex items-center gap-1">{layoutControls}</div>
-            ) : null
-          }
-          surfaces={panelSurfaces}
-          environmentId={environmentId}
-          activeSurfaceId={shownSibling?.surface.id ?? panelSurface.id}
-          pendingSurfaceIds={EMPTY_SET}
-          previewSessions={EMPTY_RECORD}
-          desktopByTabId={EMPTY_RECORD}
-          terminalLabelsById={EMPTY_MAP}
-          onActivate={(surface) => {
-            const entry = siblingOf(surface);
-            if (entry === null) showRun();
-            else changePane(openWorkflowPaneTab(ownPane, entry.tab));
-          }}
-          onCloseSurface={(surface) => {
-            const entry = siblingOf(surface);
-            if (entry === null) closeRunTab();
-            else closeSiblings([entry.index]);
-          }}
-          onCloseSelectedSurfaces={(surfaces) => {
-            closeSiblings(surfaces.flatMap((surface) => siblingOf(surface)?.index ?? []));
-            if (surfaces.some((surface) => siblingOf(surface) === null)) closeRunTab();
-          }}
-          onCloseOtherSurfaces={(surface) =>
-            closeSiblings(
-              siblings.flatMap((entry) => (entry.surface.id === surface.id ? [] : entry.index)),
-            )
-          }
-          onCloseSurfacesToRight={(surface) => {
-            const from = siblingOf(surface)?.index ?? -1;
-            closeSiblings(siblings.flatMap((entry) => (entry.index > from ? entry.index : [])));
-          }}
-          onCloseAllSurfaces={() => {
-            closeSiblings(siblings.map((entry) => entry.index));
-            closeRunTab();
-          }}
-          onCopyFilePath={() => undefined}
-          onAddBrowser={() => undefined}
-          onAddBrowserInProfile={() => undefined}
-          onAddTerminal={() => undefined}
-          onAddDiff={() => undefined}
-          onAddFiles={() => undefined}
-          onAddPullRequest={() => undefined}
-          onAddPullRequests={() => undefined}
-          onAddDevice={() => undefined}
-          browserAvailable={false}
-          terminalAvailable={false}
-          diffAvailable={false}
-          filesAvailable={false}
-          pullRequestAvailable={false}
-          pullRequestsAvailable={false}
-          deviceAvailable={false}
-        >
-          <section
-            ref={detailSection}
-            aria-label={ask === null ? gt`The picked run` : gt`The picked question`}
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
+      {panelSurface === null || previewHidden || !panelOpen ? null : (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <RightPanelTabs
+            ref={rightPanelTabs}
+            mode="embedded"
+            open={panelOpen}
+            keybindings={keybindings}
+            getShortcutContext={getWorkflowsShortcutContext}
+            // While collapsed the toggle sits beside the search, so only one is ever in reach.
+            layoutControls={
+              wide && panelOpen ? (
+                <div className="mr-px flex items-center gap-1">{layoutControls}</div>
+              ) : null
+            }
+            surfaces={panelSurfaces}
+            environmentId={environmentId}
+            activeSurfaceId={shownSibling?.surface.id ?? panelSurface.id}
+            pendingSurfaceIds={EMPTY_SET}
+            previewSessions={EMPTY_RECORD}
+            desktopByTabId={EMPTY_RECORD}
+            terminalLabelsById={EMPTY_MAP}
+            onActivate={(surface) => {
+              const entry = siblingOf(surface);
+              if (entry === null) showRun();
+              else changePane(openWorkflowPaneTab(ownPane, entry.tab));
+            }}
+            onCloseSurface={(surface) => {
+              const entry = siblingOf(surface);
+              if (entry === null) closeRunTab();
+              else closeSiblings([entry.index]);
+            }}
+            onCloseSelectedSurfaces={(surfaces) => {
+              closeSiblings(surfaces.flatMap((surface) => siblingOf(surface)?.index ?? []));
+              if (surfaces.some((surface) => siblingOf(surface) === null)) closeRunTab();
+            }}
+            onCloseOtherSurfaces={(surface) =>
+              closeSiblings(
+                siblings.flatMap((entry) => (entry.surface.id === surface.id ? [] : entry.index)),
+              )
+            }
+            onCloseSurfacesToRight={(surface) => {
+              const from = siblingOf(surface)?.index ?? -1;
+              closeSiblings(siblings.flatMap((entry) => (entry.index > from ? entry.index : [])));
+            }}
+            onCloseAllSurfaces={() => {
+              closeSiblings(siblings.map((entry) => entry.index));
+              closeRunTab();
+            }}
+            onCopyFilePath={() => undefined}
+            onAddBrowser={() => undefined}
+            onAddBrowserInProfile={() => undefined}
+            onAddTerminal={() => undefined}
+            onAddDiff={() => undefined}
+            onAddFiles={() => undefined}
+            onAddPullRequest={() => undefined}
+            onAddPullRequests={() => undefined}
+            onAddDevice={() => undefined}
+            browserAvailable={false}
+            terminalAvailable={false}
+            diffAvailable={false}
+            filesAvailable={false}
+            pullRequestAvailable={false}
+            pullRequestsAvailable={false}
+            deviceAvailable={false}
           >
-            {detailContent}
-          </section>
-        </RightPanelTabs>
+            <section
+              ref={detailSection}
+              aria-label={ask === null ? gt`The picked run` : gt`The picked question`}
+              className="flex min-h-0 min-w-0 flex-1 flex-col"
+            >
+              {detailContent}
+            </section>
+          </RightPanelTabs>
+        </div>
       )}
     </div>
   );
 }
-
-/** The run tab's width to start with: leaves a cohesive sidebar-like list column on the left. */
-const defaultRunPanelWidth = () =>
-  typeof window === "undefined"
-    ? 1060
-    : window.innerWidth - Math.min(440, Math.max(320, Math.floor(window.innerWidth * 0.26)));
 
 function getWorkflowsShortcutContext() {
   return {
@@ -1823,9 +2056,9 @@ function getWorkflowsShortcutContext() {
   };
 }
 
-/** Two-column fallback matching the list column width and sidebar surface when no right panel is rendered. */
+/** Two-column fallback matching the Threads sidebar width and surface when no right panel is rendered. */
 const WORKFLOWS_COLUMN_CLASS =
-  "flex min-h-0 w-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar surface-grain text-sidebar-foreground md:w-[clamp(320px,26vw,440px)]";
+  "flex min-h-0 w-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar surface-grain text-sidebar-foreground md:w-(--sidebar-width)";
 
 export function WorkflowsColumns({
   header,
@@ -2022,6 +2255,28 @@ const rowSince = (row: WorkflowInboxRow) => {
   return row.tier === "finished" ? (row.run.endedAt ?? row.run.updatedAt) : row.run.startedAt;
 };
 
+/** Strips redundant leading status prefixes and compacts raw GitHub PR URLs in run titles. */
+function cleanRunTitle(raw: string): string {
+  const withoutStatus = raw.replace(
+    /^(?:Waiting|Finished|Handoff|Filed|Paused|Running|Completed)\s*[·:—-]\s*/i,
+    "",
+  );
+  const compacted = withoutStatus.replace(
+    /https?:\/\/(?:github\.com|gitlab\.com)\/[^/\s]+\/[^/\s]+\/(?:pull|pulls|merge_requests)\/(\d+)(?:[^\s]*)?/gi,
+    "PR #$1",
+  );
+  return compacted.trim() || raw;
+}
+
+/** Display-cases lowercase choice labels ("file it" -> "File it") without mutating submitted values. */
+function displayChoiceLabel(value: string): string {
+  if (value.length === 0) return value;
+  const first = value[0]!;
+  return first === first.toLowerCase() && first !== first.toUpperCase()
+    ? `${first.toUpperCase()}${value.slice(1)}`
+    : value;
+}
+
 function InboxRowItem({
   row,
   node,
@@ -2049,7 +2304,8 @@ function InboxRowItem({
   const gt = useGT();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const state = useRowState({ node, kindLabel, asks, answered, pending, failed, nowMs });
-  const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
+  const rawTitle = row.run?.title ?? row.ask?.view.title ?? row.runId;
+  const title = cleanRunTitle(rawTitle);
   const subject = row.run?.subject;
   const subjectText = subject === undefined ? null : subjectNumberLabel(subject, row.item);
   const subjectLabel =
@@ -2064,7 +2320,18 @@ function InboxRowItem({
               number: subjectText,
             }}`
           : subjectText;
+  const redundantSubject = subjectLabel !== null && title.includes(subjectLabel);
   const since = rowSince(row);
+  // Mirror Threads' sidebar row: context + status/age on line 1, clean title on line 2, quiet detail on line 3.
+  const lineOneHasStatus =
+    state.text !== "" && (row.tier === "needs-you" || row.tier === "finished");
+  const runningDetail = row.tier === "running" && state.text !== "" ? state.text : null;
+  const tags = row.run?.tags ?? [];
+  const hasFooterMeta =
+    runningDetail !== null ||
+    (!redundantSubject && subjectLabel !== null) ||
+    tags.length > 0 ||
+    environmentLabel !== null;
   return (
     <li
       id={rowId(row.key)}
@@ -2081,25 +2348,13 @@ function InboxRowItem({
       )}
       onClick={onPick}
     >
-      <span className="flex min-w-0 items-center gap-2">
-        <span
-          data-row-title
-          className={cn(
-            "min-w-0 flex-1 truncate text-sm",
-            answered === null
-              ? current
-                ? "text-sidebar-foreground"
-                : TIER_TITLE[row.tier]
-              : "text-sidebar-muted-foreground line-through",
-          )}
-        >
-          {title}
-        </span>
-        {state.text === "" ? null : (
+      <span className="flex min-w-0 items-center gap-2 text-xs text-sidebar-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">{row.run?.workflow ?? ""}</span>
+        {lineOneHasStatus ? (
           <span
             data-row-status
             className={cn(
-              "inline-flex max-w-[46%] shrink-0 items-center gap-1.5 text-xs",
+              "inline-flex max-w-[58%] shrink-0 items-center gap-1.5",
               ROW_TONE_TEXT[state.tone],
               (state.tone === "input" || state.tone === "failed") && "font-medium",
             )}
@@ -2107,41 +2362,54 @@ function InboxRowItem({
             {state.indicator}
             <span className="truncate">{state.text}</span>
           </span>
+        ) : (
+          <span className="inline-flex shrink-0 items-center gap-1.5">
+            {row.tier === "running" ? state.indicator : null}
+            <RowAge value={since} nowMs={nowMs} />
+          </span>
         )}
-        <RowAge value={since} nowMs={nowMs} />
       </span>
-      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground">
-        {row.run === null ? null : (
-          <span className="min-w-0 shrink truncate">{row.run.workflow}</span>
+      <span
+        data-row-title
+        className={cn(
+          "min-w-0 truncate text-sm leading-5",
+          answered === null
+            ? current
+              ? "text-sidebar-foreground"
+              : TIER_TITLE[row.tier]
+            : "text-sidebar-muted-foreground line-through",
         )}
-        {subjectLabel === null ? null : (
-          <MetaItem>
+      >
+        {title}
+      </span>
+      {hasFooterMeta ? (
+        <span className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground/80">
+          {runningDetail !== null ? (
+            <span data-row-status className="min-w-0 flex-1 truncate">
+              {runningDetail}
+            </span>
+          ) : null}
+          {!redundantSubject && subjectLabel !== null ? (
             <span className="truncate">{subjectLabel}</span>
-          </MetaItem>
-        )}
-        {(row.run?.tags ?? []).map((tag) => (
-          <MetaItem key={`tag:${tag}`}>
-            <span className="truncate">#{tag}</span>
-          </MetaItem>
-        ))}
-        {environmentLabel === null ? null : (
-          <MetaItem>
-            <span className="truncate">{environmentLabel}</span>
-          </MetaItem>
-        )}
-      </span>
+          ) : null}
+          {tags.map((tag) => (
+            <span key={`tag:${tag}`} className="truncate">
+              #{tag}
+            </span>
+          ))}
+          {environmentLabel !== null ? <span className="truncate">{environmentLabel}</span> : null}
+          {lineOneHasStatus ? (
+            <span className="ms-auto shrink-0">
+              <RowAge value={since} nowMs={nowMs} />
+            </span>
+          ) : null}
+        </span>
+      ) : lineOneHasStatus && since !== null ? (
+        <span className="flex items-center justify-end text-xs text-sidebar-muted-foreground/80">
+          <RowAge value={since} nowMs={nowMs} />
+        </span>
+      ) : null}
     </li>
-  );
-}
-
-function MetaItem({ children }: { readonly children: ReactNode }) {
-  return (
-    <>
-      <span aria-hidden className="shrink-0 text-sidebar-muted-foreground/50">
-        ·
-      </span>
-      <span className="flex min-w-0 shrink items-center gap-1">{children}</span>
-    </>
   );
 }
 
@@ -2327,10 +2595,9 @@ function DecisionBar({
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = pending !== null || !canAnswer;
-  const reasoned = view.choices.filter((choice) => choice.requireReason);
   return (
-    <>
-      <div className={cn("grid gap-2", view.choices.length > 1 && "sm:grid-cols-2")}>
+    <div className="max-w-[640px]">
+      <div className="flex flex-col gap-0.5">
         {view.choices.map((choice, index) => {
           const isArmed = choice.value === armed;
           return (
@@ -2341,27 +2608,31 @@ function DecisionBar({
               aria-pressed={isArmed}
               onClick={() => onSubmit(choice)}
               className={cn(
-                "flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
-                isArmed
-                  ? "border-primary bg-primary/8 ring-1 ring-primary"
-                  : "hover:border-foreground/25 hover:bg-accent/50",
+                "flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
+                isArmed ? "bg-accent ring-1 ring-ring/50" : "hover:bg-accent/50",
               )}
             >
-              <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium">
-                <Kbd variant="outline">{index + 1}</Kbd>
-                <span className="min-w-0 flex-1 break-words">{choice.value}</span>
-                {choice.value === pending ? <Spinner className="size-3.5" /> : null}
-                {choice.requireReason ? (
-                  <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                    <T>Reason required</T>
+              <Kbd variant="outline" className="mt-0.5 shrink-0">
+                {index + 1}
+              </Kbd>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="text-sm font-medium text-foreground">
+                    {displayChoiceLabel(choice.value)}
                   </span>
-                ) : null}
-              </span>
-              {choice.description === null ? null : (
-                <span className="text-xs leading-relaxed text-muted-foreground">
-                  {choice.description}
+                  {choice.value === pending ? <Spinner className="size-3.5 self-center" /> : null}
+                  {choice.requireReason ? (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      <T>Reason required</T>
+                    </span>
+                  ) : null}
                 </span>
-              )}
+                {choice.description === null ? null : (
+                  <span className="text-xs leading-relaxed text-muted-foreground">
+                    {choice.description}
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}
@@ -2374,9 +2645,9 @@ function DecisionBar({
           disabled={locked}
           aria-label={gt`Reason for ${{ title: view.title }}`}
           placeholder={
-            reasoned.length === 0
-              ? gt`Reason, optional`
-              : gt`Reason, required for ${{ choices: reasoned.map((choice) => choice.value).join(", ") }}`
+            armedChoice?.requireReason === true
+              ? gt`Reason required for ${{ choice: displayChoiceLabel(armedChoice.value) }}`
+              : gt`Add a reason…`
           }
           onChange={(event) => onReason(event.currentTarget.value)}
         />
@@ -2402,11 +2673,12 @@ function DecisionBar({
             <span>
               {needsReason ? (
                 <T>
-                  <Var>{armedChoice.value}</Var> needs a reason. Write it, then press
+                  <Var>{displayChoiceLabel(armedChoice.value)}</Var> needs a reason. Write it, then
+                  press
                 </T>
               ) : (
                 <T>
-                  Answer <Var>{armedChoice.value}</Var>? Press
+                  Answer <Var>{displayChoiceLabel(armedChoice.value)}</Var>? Press
                 </T>
               )}
             </span>
@@ -2427,7 +2699,7 @@ function DecisionBar({
         ) : null}
         {hint ? <TriageHint confirm /> : null}
       </div>
-    </>
+    </div>
   );
 }
 
