@@ -106,10 +106,6 @@ export function WorkflowsPage() {
   const go = (next: WorkflowsSearch) => void navigate({ to: "/workflows", search: next });
   const env = search.env === undefined ? {} : { env: search.env };
   const run = search.run === undefined ? {} : { run: search.run };
-  const switchView = (next: "all" | "queue") => {
-    if ((next === "queue") === queue) return;
-    go(next === "queue" ? { view: "queue" } : {});
-  };
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     definitionsEnvironmentId ?? (search.file === undefined || turnedOff ? null : asked);
@@ -440,9 +436,7 @@ export function WorkflowsPage() {
         ) : (
           <WorkflowInbox
             environmentIds={[firstWorkflowId, ...otherWorkflowIds]}
-            header={null}
             scope={queue ? "needs-you" : "all"}
-            onScopeChange={(next) => switchView(next === "needs-you" ? "queue" : "all")}
             selectedRun={
               search.run === undefined
                 ? null

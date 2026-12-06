@@ -49,9 +49,6 @@ it("switches to Workflows inside the same mounted sidebar without moving T3 Code
   await page.viewport(1440, 900);
   const thread = threadWithHistory("thread-mode", 1);
   using _environment = installFakeEnvironment([thread], { settings: { workflowsEnabled: true } });
-  using _counts = answerRpc(WS_METHODS.workflowsCounts, () =>
-    Stream.make({ needsYou: 3, active: 1, total: 4 }),
-  );
   using _runs = answerRpc(WS_METHODS.workflowsSubscribe, () =>
     Stream.make({ workflows: [], runs: [], questions: [] }),
   );

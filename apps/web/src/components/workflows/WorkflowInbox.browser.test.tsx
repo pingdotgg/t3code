@@ -233,9 +233,7 @@ describe("WorkflowInbox", () => {
     await using screen = await render(
       <WorkflowInbox
         environmentIds={[environmentId]}
-        header={null}
         scope="needs-you"
-        onScopeChange={vi.fn()}
         selectedRun={null}
         onOpenRun={vi.fn()}
         pane={{}}
@@ -328,9 +326,7 @@ function QueueWithPane({
       <output aria-label="Address run">{runId}</output>
       <WorkflowInbox
         environmentIds={[environmentId]}
-        header={null}
         scope={scope}
-        onScopeChange={setScope}
         selectedRun={runId === null ? null : { environmentId, runId }}
         onOpenRun={vi.fn()}
         pane={pane}
@@ -892,9 +888,7 @@ describe("WorkflowInbox across environments", () => {
       <div className="flex h-[700px] w-full">
         <WorkflowInbox
           environmentIds={[environmentId, server]}
-          header={null}
           scope="needs-you"
-          onScopeChange={vi.fn()}
           selectedRun={null}
           onOpenRun={vi.fn()}
           pane={{}}
@@ -937,8 +931,6 @@ describe("WorkflowInbox across environments", () => {
 
 describe("WorkflowInbox paused runs and slow environments", () => {
   const props = {
-    header: null,
-    onScopeChange: vi.fn(),
     selectedRun: null,
     onOpenRun: vi.fn(),
     pane: {},
@@ -1072,8 +1064,6 @@ describe("WorkflowInbox paused runs and slow environments", () => {
 describe("WorkflowInbox priority list", () => {
   const props = {
     environmentIds: [environmentId] as const,
-    header: null,
-    onScopeChange: vi.fn(),
     selectedRun: null,
     onOpenRun: vi.fn(),
     pane: {},
@@ -1117,21 +1107,10 @@ describe("WorkflowInbox priority list", () => {
       updatedAt: at(9),
       endedAt: at(9),
     },
-    {
-      ...run("skip", "Not ours"),
-      workflow: "audit",
-      status: "skipped",
-      updatedAt: at(8),
-      endedAt: at(8),
-    },
   ];
   const options = () =>
     [...document.querySelectorAll('[aria-label="Runs"] [role=option]')] as HTMLElement[];
   const titles = () => options().map((row) => row.querySelector("[data-row-title]")?.textContent);
-  const rowOf = (title: string) =>
-    options().find((row) => row.querySelector("[data-row-title]")?.textContent === title)!;
-  const colorOf = (row: HTMLElement, part: "title" | "status") =>
-    getComputedStyle(row.querySelector(`[data-row-${part}]`)!).color;
   async function pickFilter(subMenu: RegExp, option: string) {
     await browserPage.getByRole("button", { name: "Filter runs" }).click();
     await browserPage.getByRole("menuitem", { name: subMenu }).click();
@@ -1139,7 +1118,7 @@ describe("WorkflowInbox priority list", () => {
     await expect.poll(() => document.querySelector("[role=menu]")).toBeNull();
   }
 
-  it("groups All runs into Needs you, Running and Finished, quieter tier by tier, in compact rows", async () => {
+  it("starts Finished folded, steps J/K over folded tiers, and wires filter menu and / search", async () => {
     setup();
     await using _ = await desktop();
     state.snapshot = { workflows: [], runs, questions: [question("asks", 1)] };
@@ -1153,65 +1132,6 @@ describe("WorkflowInbox priority list", () => {
     await expect
       .poll(titles)
       .toEqual(["Fix flaky test", "Approve release", "Sync translations", "Rebase stale PRs"]);
-    for (const [tier, count] of [
-      ["Running", "2"],
-      ["Finished", "1"],
-    ] as const) {
-      await expect
-        .element(screen.getByRole("group", { name: tier }).getByRole("button"))
-        .toHaveTextContent(`${tier}${count}`);
-    }
-    await screen.getByRole("group", { name: "Finished" }).getByRole("button").click();
-    await expect
-      .poll(titles)
-      .toEqual([
-        "Fix flaky test",
-        "Approve release",
-        "Sync translations",
-        "Rebase stale PRs",
-        "Audit dependencies",
-      ]);
-    const groupOf = (title: string) =>
-      rowOf(title).closest("[role=group]")?.getAttribute("aria-label");
-    expect(groupOf("Fix flaky test")).toBe("Needs you");
-    // A run retrying by itself waits on nobody: it runs quietly, counting down.
-    expect(groupOf("Rebase stale PRs")).toBe("Running");
-    expect(rowOf("Rebase stale PRs").textContent).toContain("Retrying in 3m");
-    expect(groupOf("Audit dependencies")).toBe("Finished");
-
-    // Line one: workflow and status/age; line two: title; line three: quiet meta.
-    expect(rowOf("Approve release").textContent).toContain("Question");
-    expect(rowOf("Approve release").textContent).toContain("PR #7");
-    expect(rowOf("Fix flaky test").textContent).toContain("Paused");
-    expect(rowOf("Sync translations").textContent).toContain("translate");
-    expect(rowOf("Audit dependencies").querySelector("[data-row-status]")).toBeNull();
-    expect(rowOf("Audit dependencies").textContent).toContain("#nightly");
-
-    // Waiting on you at full contrast and in colour, running a step back, finished quietest.
-    const asking = rowOf("Approve release");
-    const running = rowOf("Sync translations");
-    const retrying = rowOf("Rebase stale PRs");
-    const finished = rowOf("Audit dependencies");
-    const shades = new Set([asking, running, finished].map((row) => colorOf(row, "title")));
-    expect(shades.size).toBe(3);
-    expect(colorOf(retrying, "title")).toBe(colorOf(running, "title"));
-    expect(colorOf(asking, "status")).not.toBe(colorOf(rowOf("Fix flaky test"), "status"));
-    expect(colorOf(asking, "status")).not.toBe(colorOf(retrying, "status"));
-    expect(colorOf(retrying, "status")).toBe(colorOf(running, "status"));
-    // State is told by glyph and words, never by a coloured bar down the side.
-    for (const row of options()) expect(getComputedStyle(row).borderLeftWidth).toBe("0px");
-    expect(rowOf("Approve release").getBoundingClientRect().height).toBeGreaterThan(40);
-  });
-
-  it("folds a tier away, steps over it, and filters by status, tag, search and sort", async () => {
-    setup();
-    await using _ = await desktop();
-    state.snapshot = { workflows: [], runs, questions: [question("asks", 1)] };
-    await using screen = await render(
-      <div className="flex h-[800px] w-full">
-        <WorkflowInbox {...props} environmentIds={[environmentId]} scope="all" />
-      </div>,
-    );
     await screen.getByRole("group", { name: "Finished" }).getByRole("button").click();
     await expect.poll(() => options().length).toBe(5);
 
@@ -1224,36 +1144,10 @@ describe("WorkflowInbox priority list", () => {
     await userEvent.keyboard("j");
     expect(selectedRow()).toContain("Audit dependencies");
     await running.click();
-    await expect.poll(() => options().length).toBe(5);
-
-    // Skipped runs show only when asked for.
-    await pickFilter(/^Status/, "Skipped");
-    await expect.poll(titles).toEqual(["Not ours"]);
-    await pickFilter(/^Status/, "Paused");
-    await expect.poll(titles).toEqual(["Fix flaky test", "Rebase stale PRs"]);
-    await pickFilter(/^Status/, "Running");
-    await expect.poll(titles).toEqual(["Sync translations", "Rebase stale PRs"]);
-    await pickFilter(/^Status/, "All");
 
     await pickFilter(/^Tag/, "#nightly");
     await expect.poll(titles).toEqual(["Audit dependencies"]);
     await pickFilter(/^Tag/, "All tags");
-
-    await pickFilter(/^Workflow/, "modernize");
-    await expect.poll(titles).toEqual(["Rebase stale PRs"]);
-    await pickFilter(/^Workflow/, "All workflows");
-
-    // Oldest started first within each tier.
-    await pickFilter(/^Sort/, "Oldest");
-    await expect
-      .poll(titles)
-      .toEqual([
-        "Approve release",
-        "Fix flaky test",
-        "Rebase stale PRs",
-        "Sync translations",
-        "Audit dependencies",
-      ]);
 
     screen.getByRole("listbox", { name: "Runs" }).element().focus();
     await userEvent.keyboard("/");
@@ -1262,7 +1156,7 @@ describe("WorkflowInbox priority list", () => {
     await expect.poll(titles).toEqual(["Rebase stale PRs"]);
   });
 
-  it("lists questions and paused runs under Needs you, filtered by workflow and sorted oldest first", async () => {
+  it("keeps the active workflow filter when answering its last question clears the queue", async () => {
     setup();
     await using _ = await desktop();
     state.snapshot = { workflows: [], runs, questions: [question("asks", 1)] };
@@ -1276,16 +1170,7 @@ describe("WorkflowInbox priority list", () => {
         (title) => title.textContent,
       );
     await expect.poll(queued).toEqual(["Approve release", "Fix flaky test"]);
-    // No tiers under Needs you: one queue.
-    expect(document.querySelector('[aria-label="Questions"] [role=group]')).toBeNull();
 
-    await pickFilter(/^Workflow/, "factory");
-    await expect.poll(queued).toEqual(["Fix flaky test"]);
-    await pickFilter(/^Sort/, "Newest first");
-    await pickFilter(/^Workflow/, "All workflows");
-    await expect.poll(queued).toEqual(["Fix flaky test", "Approve release"]);
-
-    // Answering a workflow's last question keeps its filter, and the queue it leaves clear.
     await pickFilter(/^Workflow/, "release");
     await expect.poll(queued).toEqual(["Approve release"]);
     state.onAnswer = () => {

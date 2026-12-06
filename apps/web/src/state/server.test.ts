@@ -4,12 +4,7 @@ import {
   type EnvironmentConnectionPhase,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import {
-  EnvironmentId,
-  type KeybindingRule,
-  type ServerConfig,
-  type WorkflowCounts,
-} from "@t3tools/contracts";
+import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import {
   DEFAULT_KEYBINDINGS,
@@ -27,7 +22,6 @@ import {
   createShortcutKeybindingsAtom,
   primaryRelayTracingAllowedAtom,
   serverEnvironment,
-  workflowCountsAtom,
   workflowEnvironmentIdsAtom,
 } from "./server";
 import { environmentSession } from "./session";
@@ -311,8 +305,8 @@ it("clears relay tracing permission when the primary session ends", () => {
   expect(answers).toEqual([true, null, false]);
 });
 
-describe("workflow counts across environments", () => {
-  it("adds only connected servers with Labs workflows on, live as either changes", () => {
+describe("workflow environments", () => {
+  it("lists only connected enabled servers with Labs workflows on, live as state changes", () => {
     const ids = [A, B];
     const connectionStates = new Map(
       ids.map((id) => [
@@ -336,10 +330,6 @@ describe("workflow counts across environments", () => {
     using _config = vi
       .spyOn(serverEnvironment, "configValueAtom")
       .mockImplementation((id) => configs.get(id!)!);
-    const counts: Record<string, WorkflowCounts> = {
-      [A]: { needsYou: 2, active: 3, total: 9 },
-      [B]: { needsYou: 1, active: 1, total: 4 },
-    };
     const catalogWith = (enabledB: boolean) => ({
       isReady: true,
       entries: new Map(
@@ -358,38 +348,20 @@ describe("workflow counts across environments", () => {
       ),
     });
     const catalog = Atom.make(catalogWith(true));
-    // A writable stand-in, so the test can disable a server in the catalog.
     using _catalog = vi
       .spyOn(environmentCatalog, "catalogValueAtom", "get")
       .mockReturnValue(catalog);
-    const registry = AtomRegistry.make({
-      // What each server's `workflows.counts` subscription last sent.
-      initialValues: ids.map(
-        (environmentId) =>
-          [
-            serverEnvironment.workflowCounts({ environmentId, input: {} }),
-            AsyncResult.success(counts[environmentId]!),
-          ] as const,
-      ),
-    });
+    const registry = AtomRegistry.make();
     registries.push(registry);
-    const badges: number[] = [];
-    registry.subscribe(workflowCountsAtom, ({ needsYou }) => badges.push(needsYou), {
-      immediate: true,
-    });
 
     expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([A, B]);
-    expect(registry.get(workflowCountsAtom)).toEqual({ needsYou: 3, active: 4, total: 13 });
 
-    // Turning Labs workflows off on one server drops what it counts.
     registry.set(configs.get(B)!, workflowsOn(false));
     expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([A]);
-    expect(registry.get(workflowCountsAtom)).toEqual({ needsYou: 2, active: 3, total: 9 });
 
     registry.set(configs.get(B)!, workflowsOn(true));
-    expect(registry.get(workflowCountsAtom).needsYou).toBe(3);
+    expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([A, B]);
 
-    // So does that server going away.
     registry.set(
       connectionStates.get(A)!,
       AsyncResult.success<SupervisorConnectionState>({
@@ -398,13 +370,9 @@ describe("workflow counts across environments", () => {
       }),
     );
     expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([B]);
-    expect(registry.get(workflowCountsAtom)).toEqual({ needsYou: 1, active: 1, total: 4 });
 
     // Disabling a server drops it before its supervisor reports the disconnect.
     registry.set(catalog, catalogWith(false));
     expect(registry.get(workflowEnvironmentIdsAtom)).toEqual([]);
-    expect(registry.get(workflowCountsAtom).needsYou).toBe(0);
-
-    expect(badges).toEqual([3, 2, 3, 1, 0]);
   });
 });

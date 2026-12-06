@@ -262,10 +262,7 @@ const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubje
  */
 export function WorkflowInbox({
   environmentIds,
-  header,
-  footer,
   scope,
-  onScopeChange: _onScopeChange,
   selectedRun,
   onOpenRun,
   pane,
@@ -273,10 +270,7 @@ export function WorkflowInbox({
   onOpenDefinitions,
 }: {
   readonly environmentIds: readonly [EnvironmentId, ...EnvironmentId[]];
-  readonly header: ReactNode;
-  readonly footer?: ReactNode;
   readonly scope: WorkflowsScope;
-  readonly onScopeChange: (scope: WorkflowsScope) => void;
   /** The run the address names: the list opens on it, and moves to it when it changes. */
   readonly selectedRun: {
     readonly environmentId: EnvironmentId | null;
@@ -1236,11 +1230,7 @@ export function WorkflowInbox({
         </div>
       );
     }
-    return (
-      <WorkflowsColumns header={header} footer={footer}>
-        {failedEmpty}
-      </WorkflowsColumns>
-    );
+    return <WorkflowsColumns>{failedEmpty}</WorkflowsColumns>;
   }
   // Why a sibling tab's item cannot show, once that is known; null while it loads or when it shows.
   const viewerProblem =
@@ -1323,19 +1313,7 @@ export function WorkflowInbox({
         </div>
       );
     }
-    return (
-      <WorkflowsColumns
-        header={
-          <>
-            {header}
-            {problemAlerts}
-          </>
-        }
-        footer={footer}
-      >
-        {emptyBody}
-      </WorkflowsColumns>
-    );
+    return <WorkflowsColumns sidebar={problemAlerts}>{emptyBody}</WorkflowsColumns>;
   }
 
   const listHidden =
@@ -1620,7 +1598,6 @@ export function WorkflowInbox({
             ),
       )}
     >
-      {sidebarHost.managed ? null : header}
       {/* Single control row matching SidebarThreadHeader: borderless search + filter + definitions. */}
       <div className="flex shrink-0 items-center gap-1 p-(--sidebar-content-inset)">
         <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
@@ -2046,7 +2023,6 @@ export function WorkflowInbox({
           />
         ) : null}
       </ScrollArea>
-      {sidebarHost.managed ? null : footer}
     </section>
   );
   return (
@@ -2200,21 +2176,18 @@ const WORKFLOWS_COLUMN_CLASS =
   "flex min-h-0 w-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar surface-grain text-sidebar-foreground md:w-(--sidebar-width)";
 
 function WorkflowsColumns({
-  header,
-  footer,
+  sidebar,
   children,
 }: {
-  readonly header: ReactNode;
-  readonly footer?: ReactNode;
+  readonly sidebar?: ReactNode;
   readonly children: ReactNode;
 }) {
   const sidebarOpen = useSidebarOpen();
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
       <div className={cn(WORKFLOWS_COLUMN_CLASS, !sidebarOpen && "md:hidden")}>
-        {header}
+        {sidebar}
         <div className="min-h-0 flex-1" />
-        {footer}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
     </div>

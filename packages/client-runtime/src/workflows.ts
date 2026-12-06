@@ -6,7 +6,6 @@ import {
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
-  type WorkflowCounts,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunDetail,
@@ -135,18 +134,6 @@ export function workflowRunChildren(
   const children = new Map((detail?.children ?? []).map((child) => [child.runId, child]));
   for (const { run } of node.children) children.set(run.runId, run);
   return [...children.values()];
-}
-
-/** Several environments' counts as one, for a badge over all of them. */
-export function sumWorkflowCounts(counts: ReadonlyArray<WorkflowCounts>): WorkflowCounts {
-  return counts.reduce(
-    (sum, next) => ({
-      needsYou: sum.needsYou + next.needsYou,
-      active: sum.active + next.active,
-      total: sum.total + next.total,
-    }),
-    { needsYou: 0, active: 0, total: 0 },
-  );
 }
 
 export interface WorkflowRunNode {

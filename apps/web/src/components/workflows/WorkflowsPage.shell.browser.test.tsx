@@ -94,9 +94,6 @@ it("lands on the unified runs list with what needs you selected beside a 256px s
   await page.viewport(1440, 900);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   using _environment = installFakeEnvironment([], { settings: { workflowsEnabled: true } });
-  using _counts = answerRpc(WS_METHODS.workflowsCounts, () =>
-    Stream.make({ needsYou: 1, active: 1, total: 2 }),
-  );
   using _runs = answerRpc(WS_METHODS.workflowsSubscribe, () => Stream.make(snapshot));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,

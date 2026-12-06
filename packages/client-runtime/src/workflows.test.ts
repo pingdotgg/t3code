@@ -14,7 +14,6 @@ import {
   defaultWorkflowRunId,
   groupWorkflowRuns,
   readWorkflowQuestion,
-  sumWorkflowCounts,
   workflowAgentSummary,
   workflowFlowFocus,
   workflowPausedBeat,
@@ -276,18 +275,6 @@ describe("the list of runs", () => {
       ),
     ).all;
     expect(ids(invoked.filter((node) => workflowRunInvolves(node, "check")))).toEqual(["parent"]);
-  });
-});
-
-describe("sumWorkflowCounts", () => {
-  it("adds every environment's counts into one badge, and none into nothing", () => {
-    expect(
-      sumWorkflowCounts([
-        { needsYou: 2, active: 3, total: 9 },
-        { needsYou: 1, active: 0, total: 4 },
-      ]),
-    ).toEqual({ needsYou: 3, active: 3, total: 13 });
-    expect(sumWorkflowCounts([])).toEqual({ needsYou: 0, active: 0, total: 0 });
   });
 });
 

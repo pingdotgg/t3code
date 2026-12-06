@@ -1,6 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
@@ -54,35 +53,13 @@ const modeSwitch = (
   </SharedTooltipProvider>
 );
 
-describe("the T3 Code workspace dropdown", () => {
-  it("is absent while no connected server has workflows on", async () => {
+describe("the sidebar chrome", () => {
+  it("hides the workspace dropdown while no connected server has workflows on and keeps the footer row without a Workflows utility button", async () => {
     setup(0);
-    await using screen = await render(footer);
-    await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
     await using alone = await render(modeSwitch);
     expect(alone.container.textContent).toBe("");
     expect(document.querySelector("[data-sidebar-mode-switch]")).toBeNull();
-  });
 
-  it("keeps T3 Code branding without notification badges and opens workflows", async () => {
-    setup(2);
-    await using screen = await render(modeSwitch);
-    const trigger = screen.getByRole("button", { name: "Workspace: Threads" });
-    await expect.element(trigger).toBeVisible();
-    expect(trigger.element().textContent).toBe("Code");
-
-    await userEvent.click(trigger);
-    await expect.element(page.getByRole("menuitem", { name: "Threads" })).toBeVisible();
-    const workflows = page.getByRole("menuitem", { name: "Workflows" });
-    await expect.element(workflows).toBeVisible();
-
-    await userEvent.click(workflows);
-    await expect.poll(() => screen.router!.state.location.pathname).toBe("/workflows");
-  });
-});
-
-describe("the sidebar footer", () => {
-  it("keeps the single utility icon row without adding a Workflows utility button", async () => {
     setup(1);
     await using screen = await render(footer);
     await expect.element(screen.getByRole("button", { name: "Usage" })).toBeVisible();

@@ -8,7 +8,6 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerProvider,
   type ServerSettings,
-  type WorkflowCounts,
 } from "@t3tools/contracts";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -190,11 +189,6 @@ export const workflowEnvironmentIdsAtom = Atom.make((get): ReadonlyArray<Environ
     ? previous
     : next;
 }).pipe(Atom.withLabel("web-workflow-environment-ids"));
-
-/** What waits on a person and what is under way, summed over those environments' count streams. */
-export const workflowCountsAtom = Atom.make((get): WorkflowCounts =>
-  get(serverEnvironment.workflowCountsAcross(JSON.stringify(get(workflowEnvironmentIdsAtom)))),
-).pipe(Atom.withLabel("web-workflow-counts"));
 
 export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   primaryEnvironmentIdAtom,
