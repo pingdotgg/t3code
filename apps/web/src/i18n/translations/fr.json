@@ -8545,6 +8545,12 @@
   "c45575c537bfaa12": ["Téléchargement de la mise à jour (", ["percent"], " %)"],
   "2a93fc6963cb16d8": "Téléchargement de la mise à jour",
   "0290bf8141e1211f": ["Échec de l’installation de ", ["version"], ". Cliquez pour réessayer."],
+  "ce309e6625046376": "Mise à jour téléchargée. Redémarrage discret lorsque l'application est inactive, ou cliquez pour redémarrer maintenant.",
+  "de0ac18b7b296caf": [
+    "Mise à jour ",
+    ["version"],
+    " téléchargée. Redémarrage discret lorsque l'application est inactive, ou cliquez pour redémarrer maintenant."
+  ],
   "4028a06ca7011326": "Mise à jour téléchargée. Cliquez pour redémarrer et l’installer.",
   "37c66d57c4c2cc2d": [
     "Mise à jour ",
@@ -8568,12 +8574,17 @@
     " et redémarrer T3 Code ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer."
   ],
   "3675d866837f3ca0": "Installer la mise à jour et redémarrer T3 Code ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer.",
+  "65f8fdf96ed9629b": "Interface mise à jour. Le serveur local terminera sa mise à jour lorsqu'il sera inactif.",
+  "39c352f070e3aa0e": "Prêt à redémarrer discrètement une fois masqué et inactif.",
   "592fa6b64e637926": "Les mises à jour automatiques ne sont pas disponibles dans cette version.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "785d723afe13e35d": "Rechercher des mises à jour",
   "f1db4339a19ab6c7": "Impossible d’ouvrir les notes de version",
+  "6eebe8447039aa81": "Redémarrage planifié",
+  "d996569f3163f887": "T3 Code redémarrera discrètement une fois masqué et inactif.",
   "bb8efb117b692fd9": "Mise à jour téléchargée",
   "cfd874b32f0c1855": "En savoir plus",
+  "48cd143cf0e102c1": "Redémarrer en cas d'inactivité",
   "9592253e7bd2bc04": "Redémarrez l’app depuis le bouton de mise à jour pour l’installer.",
   "d79fec3060cebf1f": "Lancer",
   "4bd6d5c945dae995": "Tester",
@@ -19008,6 +19019,12 @@
   "f6e315143348a1ff": "Bascule cette app et chaque machine connectée dont la base de données est prise en charge par la version cible.",
   "22ebda96e6e5d30b": "Canal de mise à jour",
   "8e331bd08e2e005e": "Change le canal de version de l’app hébergée.",
+  "3a75b06ebee2f320": "Détermine si les mises à jour sont téléchargées automatiquement et redémarrent discrètement une fois les fenêtres masquées et T3 Code inactif.",
+  "54ff502dfa545e92": "Impossible d'enregistrer l'automatisation des mises à jour",
+  "e3b0642656700892": "Automatisation des mises à jour",
+  "5929fe208d0e3a44": "Installer discrètement en cas d'inactivité",
+  "b5f91c7a720439e4": "Télécharger en arrière-plan",
+  "b776252b4525a5ba": "Notifier uniquement",
   "36c7621ada1896ee": "Éléments de navigation",
   "660d62a2c17be79f": "Thème",
   "0acdabe0cc54abe7": "Suivre le système",
@@ -19195,6 +19212,9 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Dernière",
+  "620489d36b4c5ae6": "Notifier uniquement",
+  "cc6717966f3e3945": "Télécharger en arrière-plan",
+  "7b36c357f3792717": "Installer discrètement en cas d'inactivité",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
@@ -21179,6 +21199,7 @@
   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
   "44d8a71d6a8af6ff": "canal de publication stable latest nightly préversion",
+  "bb88e17e22ee5351": "téléchargement automatique redémarrage discret inactif mises à jour automatiques arrière-plan",
   "57e546f4a6e5972e": "Commande t3",
   "53950e7deed2d40e": "cli terminal shell chemin installer ligne de commande",
   "91b2507cf21becbe": "App mobile",
@@ -22860,116 +22881,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "ce309e6625046376": "Mise à jour téléchargée. Redémarrage discret lorsque l'application est inactive, ou cliquez pour redémarrer maintenant.",
-  "de0ac18b7b296caf": [
-    "Mise à jour ",
-    [
-      "version"
-    ],
-    " téléchargée. Redémarrage discret lorsque l'application est inactive, ou cliquez pour redémarrer maintenant."
-  ],
-  "65f8fdf96ed9629b": "Interface mise à jour. Le serveur local terminera sa mise à jour lorsqu'il sera inactif.",
-  "39c352f070e3aa0e": "Prêt à redémarrer discrètement une fois masqué et inactif.",
-  "6eebe8447039aa81": "Redémarrage planifié",
-  "d996569f3163f887": "T3 Code redémarrera discrètement une fois masqué et inactif.",
-  "48cd143cf0e102c1": "Redémarrer en cas d'inactivité",
-  "3a75b06ebee2f320": "Détermine si les mises à jour sont téléchargées automatiquement et redémarrent discrètement une fois les fenêtres masquées et T3 Code inactif.",
-  "54ff502dfa545e92": "Impossible d'enregistrer l'automatisation des mises à jour",
-  "e3b0642656700892": "Automatisation des mises à jour",
-  "5929fe208d0e3a44": "Installer discrètement en cas d'inactivité",
-  "b5f91c7a720439e4": "Télécharger en arrière-plan",
-  "b776252b4525a5ba": "Notifier uniquement",
-  "620489d36b4c5ae6": "Notifier uniquement",
-  "cc6717966f3e3945": "Télécharger en arrière-plan",
-  "7b36c357f3792717": "Installer discrètement en cas d'inactivité",
-  "bb88e17e22ee5351": "téléchargement automatique redémarrage discret inactif mises à jour automatiques arrière-plan",
-  "7bae8ad099c8ab34": "Plus",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter pour envoyer",
-  "078f2b8cc66de67c": "Impossible de charger l’aperçu du fichier.",
-  "e08377f02017f8f7": "Ce fichier n’est pas disponible ou est trop volumineux pour l’aperçu.",
-  "1dee3d6aebe912dd": "Les aperçus de texte prennent en charge les fichiers jusqu’à 256 Mo.",
-  "46872f05bed2a4fa": "Aperçu des notebooks limité aux fichiers de moins de 8 Mo.",
-  "2f306aeccaa55cf6": "Aperçu du texte enrichi limité aux fichiers de moins de 8 Mo.",
-  "a2a27acd6d1908e1": [
-    "Plus de ",
-    [
-      "results"
-    ],
-    " résultats dans ",
-    [
-      "files"
-    ],
-    " fichiers"
-  ],
-  "bf85cd584645f3df": [
-    [
-      "results"
-    ],
-    " résultats dans ",
-    [
-      "files"
-    ],
-    " fichiers"
-  ],
-  "402ea76cc48ce536": "Chemin du binaire de la CLI Grok.",
-  "3525064e6cf55976": [
-    "La mémoire ralentit les agents sur ",
-    [
-      "count"
-    ],
-    " machines"
-  ],
-  "847ec2ad5b53f900": "La mémoire ralentit les agents",
-  "4da3405f90f44f9a": [
-    "La mémoire ralentit les agents sur ",
-    [
-      "name"
-    ]
-  ],
-  "d2332b6459392f0d": [
-    "Utilise ",
-    [
-      "usage"
-    ],
-    " alors que la mémoire ralentit les agents. L’arrêter aide les autres."
-  ],
-  "5fce5b793c892c28": [
-    "L’estimation API exclut",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " enregistrements sans prix."
-  ],
-  "eea8f9ab48458d90": "Ouvert à côté de l’exécution",
-  "fde4e843d123ffe2": "Fermer l’onglet",
-  "4d5b104acfa26dae": "Ouvrir comme fil complet",
-  "8d190462c2dd9550": "Fermer le panneau",
-  "695341c69ea20097": "Vous attendent",
-  "e26f7c696cf86423": "En cours",
-  "f50d5677e8133490": "Toutes",
-  "d7f98b25055ea418": "Rien n’est en cours.",
-  "bda714d03cbf0785": "Aucune exécution pour l’instant.",
-  "f299f44b785e5853": "Exécution du workflow",
-  "dad7e61158a4075a": "Quelles exécutions",
-  "a6db5719ad269d1a": [
-    "Les ",
-    [
-      "count"
-    ],
-    " workflows"
-  ],
-  "6502b0bb43939849": "Type de question",
-  "343254bd9478dcea": "Aucune question de ce type ne vous attend.",
-  "9dfd96ff959515b2": "Agent",
-  "994e0d1af89fc587": [
-    [
-      "step"
-    ],
-    " · transcription"
-  ],
-  "aef880ea5764d8c4": "Sélectionnez d’abord une exécution",
-  "f88774b9dfd9adb3": "À côté de l’exécution"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

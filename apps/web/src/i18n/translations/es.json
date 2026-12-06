@@ -8498,6 +8498,12 @@
   "c45575c537bfaa12": ["Descargando actualización (", ["percent"], " %)"],
   "2a93fc6963cb16d8": "Descargando actualización",
   "0290bf8141e1211f": ["Falló la instalación de ", ["version"], ". Haz clic para reintentarlo."],
+  "ce309e6625046376": "Actualización descargada. Se reiniciará en silencio cuando esté inactivo, o haz clic para reiniciar ahora.",
+  "de0ac18b7b296caf": [
+    "Actualización ",
+    ["version"],
+    " descargada. Se reiniciará en silencio cuando esté inactivo, o haz clic para reiniciar ahora."
+  ],
   "4028a06ca7011326": "Actualización descargada. Haz clic para reiniciar e instalar.",
   "37c66d57c4c2cc2d": [
     "Actualización ",
@@ -8521,12 +8527,17 @@
     " y reiniciar T3 Code?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar."
   ],
   "3675d866837f3ca0": "¿Instalar la actualización y reiniciar T3 Code?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar.",
+  "65f8fdf96ed9629b": "Interfaz actualizada. El servidor local terminará de actualizarse cuando esté inactivo.",
+  "39c352f070e3aa0e": "Listo para reiniciarse en silencio cuando esté oculto e inactivo.",
   "592fa6b64e637926": "Las actualizaciones automáticas no están disponibles en esta compilación.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "785d723afe13e35d": "Buscar actualizaciones",
   "f1db4339a19ab6c7": "No se pueden abrir las notas de la versión",
+  "6eebe8447039aa81": "Reinicio programado",
+  "d996569f3163f887": "T3 Code se reiniciará en silencio cuando esté oculto e inactivo.",
   "bb8efb117b692fd9": "Actualización descargada",
   "cfd874b32f0c1855": "Más información",
+  "48cd143cf0e102c1": "Reiniciar cuando esté inactivo",
   "9592253e7bd2bc04": "Reinicia la app desde el botón de actualización para instalarla.",
   "d79fec3060cebf1f": "Reproducir",
   "4bd6d5c945dae995": "Probar",
@@ -18908,6 +18919,12 @@
   "f6e315143348a1ff": "Cambia esta app y todas las máquinas conectadas cuya base de datos admita la versión de destino.",
   "22ebda96e6e5d30b": "Canal de actualizaciones",
   "8e331bd08e2e005e": "Cambia el canal de versiones de la app alojada.",
+  "3a75b06ebee2f320": "Controla si las actualizaciones se descargan automáticamente y se reinician en silencio cuando las ventanas están ocultas y T3 Code está inactivo.",
+  "54ff502dfa545e92": "No se pudo guardar la automatización de actualizaciones",
+  "e3b0642656700892": "Automatización de actualizaciones",
+  "5929fe208d0e3a44": "Instalar en silencio cuando esté inactivo",
+  "b5f91c7a720439e4": "Descargar en segundo plano",
+  "b776252b4525a5ba": "Solo notificar",
   "36c7621ada1896ee": "Elementos de navegación",
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Seguir al sistema",
@@ -19095,6 +19112,9 @@
   "7c0512387c3a42ea": "Estable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Última",
+  "620489d36b4c5ae6": "Solo notificar",
+  "cc6717966f3e3945": "Descargar en segundo plano",
+  "7b36c357f3792717": "Instalar en silencio cuando esté inactivo",
   "cbf6a6bbc17e75e1": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
@@ -21049,6 +21069,7 @@
   "d503b7b5c884e329": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
   "4a586e2689f2d497": "acerca de buscar actualizaciones descargar instalar actualizar versión",
   "44d8a71d6a8af6ff": "canal de versiones estable latest nightly preliminar",
+  "bb88e17e22ee5351": "descarga automática reinicio silencioso inactivo actualizaciones automáticas segundo plano",
   "57e546f4a6e5972e": "Comando t3",
   "53950e7deed2d40e": "cli terminal shell ruta instalar línea de comandos",
   "91b2507cf21becbe": "App móvil",
@@ -22749,116 +22770,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "ce309e6625046376": "Actualización descargada. Se reiniciará en silencio cuando esté inactivo, o haz clic para reiniciar ahora.",
-  "de0ac18b7b296caf": [
-    "Actualización ",
-    [
-      "version"
-    ],
-    " descargada. Se reiniciará en silencio cuando esté inactivo, o haz clic para reiniciar ahora."
-  ],
-  "65f8fdf96ed9629b": "Interfaz actualizada. El servidor local terminará de actualizarse cuando esté inactivo.",
-  "39c352f070e3aa0e": "Listo para reiniciarse en silencio cuando esté oculto e inactivo.",
-  "6eebe8447039aa81": "Reinicio programado",
-  "d996569f3163f887": "T3 Code se reiniciará en silencio cuando esté oculto e inactivo.",
-  "48cd143cf0e102c1": "Reiniciar cuando esté inactivo",
-  "3a75b06ebee2f320": "Controla si las actualizaciones se descargan automáticamente y se reinician en silencio cuando las ventanas están ocultas y T3 Code está inactivo.",
-  "54ff502dfa545e92": "No se pudo guardar la automatización de actualizaciones",
-  "e3b0642656700892": "Automatización de actualizaciones",
-  "5929fe208d0e3a44": "Instalar en silencio cuando esté inactivo",
-  "b5f91c7a720439e4": "Descargar en segundo plano",
-  "b776252b4525a5ba": "Solo notificar",
-  "620489d36b4c5ae6": "Solo notificar",
-  "cc6717966f3e3945": "Descargar en segundo plano",
-  "7b36c357f3792717": "Instalar en silencio cuando esté inactivo",
-  "bb88e17e22ee5351": "descarga automática reinicio silencioso inactivo actualizaciones automáticas segundo plano",
-  "7bae8ad099c8ab34": "Más",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter para enviar",
-  "078f2b8cc66de67c": "No se puede cargar la vista previa del archivo.",
-  "e08377f02017f8f7": "Este archivo no está disponible o es demasiado grande para previsualizarlo.",
-  "1dee3d6aebe912dd": "Las vistas previas de texto admiten archivos de hasta 256 MB.",
-  "46872f05bed2a4fa": "La vista previa de notebooks está limitada a archivos de menos de 8 MB.",
-  "2f306aeccaa55cf6": "La vista previa de texto enriquecido está limitada a archivos de menos de 8 MB.",
-  "a2a27acd6d1908e1": [
-    "Más de ",
-    [
-      "results"
-    ],
-    " resultados en ",
-    [
-      "files"
-    ],
-    " archivos"
-  ],
-  "bf85cd584645f3df": [
-    [
-      "results"
-    ],
-    " resultados en ",
-    [
-      "files"
-    ],
-    " archivos"
-  ],
-  "402ea76cc48ce536": "Ruta al binario de la CLI de Grok.",
-  "3525064e6cf55976": [
-    "La memoria está ralentizando los agentes en ",
-    [
-      "count"
-    ],
-    " máquinas"
-  ],
-  "847ec2ad5b53f900": "La memoria está ralentizando los agentes",
-  "4da3405f90f44f9a": [
-    "La memoria está ralentizando los agentes en ",
-    [
-      "name"
-    ]
-  ],
-  "d2332b6459392f0d": [
-    "Usa ",
-    [
-      "usage"
-    ],
-    " mientras la memoria ralentiza los agentes. Detenerlo ayuda al resto."
-  ],
-  "5fce5b793c892c28": [
-    "La estimación de API excluye",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " registros sin precio."
-  ],
-  "eea8f9ab48458d90": "Abierto junto a la ejecución",
-  "fde4e843d123ffe2": "Cerrar pestaña",
-  "4d5b104acfa26dae": "Abrir como hilo completo",
-  "8d190462c2dd9550": "Cerrar el panel",
-  "695341c69ea20097": "Te necesitan",
-  "e26f7c696cf86423": "En ejecución",
-  "f50d5677e8133490": "Todas",
-  "d7f98b25055ea418": "No hay nada en ejecución.",
-  "bda714d03cbf0785": "Aún no hay ejecuciones.",
-  "f299f44b785e5853": "Ejecución del flujo de trabajo",
-  "dad7e61158a4075a": "Qué ejecuciones",
-  "a6db5719ad269d1a": [
-    "Los ",
-    [
-      "count"
-    ],
-    " flujos de trabajo"
-  ],
-  "6502b0bb43939849": "Tipo de pregunta",
-  "343254bd9478dcea": "No hay preguntas de este tipo esperándote.",
-  "9dfd96ff959515b2": "Agente",
-  "994e0d1af89fc587": [
-    [
-      "step"
-    ],
-    " · transcripción"
-  ],
-  "aef880ea5764d8c4": "Selecciona primero una ejecución",
-  "f88774b9dfd9adb3": "Junto a la ejecución"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

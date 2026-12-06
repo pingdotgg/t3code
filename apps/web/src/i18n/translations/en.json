@@ -8352,6 +8352,12 @@
   "c45575c537bfaa12": ["Downloading update (", ["percent"], "%)"],
   "2a93fc6963cb16d8": "Downloading update",
   "0290bf8141e1211f": ["Install failed for ", ["version"], ". Click to retry."],
+  "ce309e6625046376": "Update downloaded. Will relaunch quietly when idle, or click to restart now.",
+  "de0ac18b7b296caf": [
+    "Update ",
+    ["version"],
+    " downloaded. Will relaunch quietly when idle, or click to restart now."
+  ],
   "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
   "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
   "048f1619c9b7a71d": "Update failed",
@@ -8371,12 +8377,17 @@
     " and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
   "3675d866837f3ca0": "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+  "65f8fdf96ed9629b": "UI updated. Local server will finish updating when idle.",
+  "39c352f070e3aa0e": "Armed to relaunch quietly once hidden and idle.",
   "592fa6b64e637926": "Automatic updates are not available in this build.",
   "21f3082feec7a4a3": "Updates unavailable",
   "785d723afe13e35d": "Check for updates",
   "f1db4339a19ab6c7": "Unable to open release notes",
+  "6eebe8447039aa81": "Relaunch scheduled",
+  "d996569f3163f887": "T3 Code will relaunch quietly once hidden and idle.",
   "bb8efb117b692fd9": "Update downloaded",
   "cfd874b32f0c1855": "Read more",
+  "48cd143cf0e102c1": "Relaunch when idle",
   "9592253e7bd2bc04": "Restart the app from the update button to install it.",
   "d79fec3060cebf1f": "Play",
   "4bd6d5c945dae995": "Test",
@@ -18688,6 +18699,12 @@
   "f6e315143348a1ff": "Switches this app and every connected machine whose database the target release supports.",
   "22ebda96e6e5d30b": "Update track",
   "8e331bd08e2e005e": "Switches the hosted app release channel.",
+  "3a75b06ebee2f320": "Controls whether updates download automatically and relaunch quietly once windows are hidden and T3 Code is idle.",
+  "54ff502dfa545e92": "Could not save update automation",
+  "e3b0642656700892": "Update automation",
+  "5929fe208d0e3a44": "Install quietly when idle",
+  "b5f91c7a720439e4": "Download in background",
+  "b776252b4525a5ba": "Notify only",
   "36c7621ada1896ee": "Navigation entries",
   "660d62a2c17be79f": "Theme",
   "0acdabe0cc54abe7": "Follow system",
@@ -18875,6 +18892,9 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Latest",
+  "620489d36b4c5ae6": "Notify only",
+  "cc6717966f3e3945": "Download in background",
+  "7b36c357f3792717": "Install quietly when idle",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -20803,6 +20823,7 @@
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
+  "bb88e17e22ee5351": "auto download quiet relaunch idle automatic updates background",
   "57e546f4a6e5972e": "t3 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "91b2507cf21becbe": "Mobile app",
@@ -22457,115 +22478,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "ce309e6625046376": "Update downloaded. Will relaunch quietly when idle, or click to restart now.",
-  "de0ac18b7b296caf": [
-    "Update ",
-    [
-      "version"
-    ],
-    " downloaded. Will relaunch quietly when idle, or click to restart now."
-  ],
-  "65f8fdf96ed9629b": "UI updated. Local server will finish updating when idle.",
-  "39c352f070e3aa0e": "Armed to relaunch quietly once hidden and idle.",
-  "6eebe8447039aa81": "Relaunch scheduled",
-  "d996569f3163f887": "T3 Code will relaunch quietly once hidden and idle.",
-  "48cd143cf0e102c1": "Relaunch when idle",
-  "3a75b06ebee2f320": "Controls whether updates download automatically and relaunch quietly once windows are hidden and T3 Code is idle.",
-  "54ff502dfa545e92": "Could not save update automation",
-  "e3b0642656700892": "Update automation",
-  "5929fe208d0e3a44": "Install quietly when idle",
-  "b5f91c7a720439e4": "Download in background",
-  "b776252b4525a5ba": "Notify only",
-  "620489d36b4c5ae6": "Notify only",
-  "cc6717966f3e3945": "Download in background",
-  "7b36c357f3792717": "Install quietly when idle",
-  "bb88e17e22ee5351": "auto download quiet relaunch idle automatic updates background",
-  "7bae8ad099c8ab34": "More",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter to send",
-  "078f2b8cc66de67c": "Unable to load file preview.",
-  "e08377f02017f8f7": "This file is unavailable or too large to preview.",
-  "1dee3d6aebe912dd": "Text previews support files up to 256 MB.",
-  "46872f05bed2a4fa": "Notebook preview limited to files under 8 MB.",
-  "2f306aeccaa55cf6": "Rich text preview limited to files under 8 MB.",
-  "a2a27acd6d1908e1": [
-    [
-      "results"
-    ],
-    "+ results in ",
-    [
-      "files"
-    ],
-    " files"
-  ],
-  "bf85cd584645f3df": [
-    [
-      "results"
-    ],
-    " results in ",
-    [
-      "files"
-    ],
-    " files"
-  ],
-  "402ea76cc48ce536": "Path to the Grok CLI binary.",
-  "3525064e6cf55976": [
-    "Memory is slowing agents on ",
-    [
-      "count"
-    ],
-    " machines"
-  ],
-  "847ec2ad5b53f900": "Memory is slowing agents down",
-  "4da3405f90f44f9a": [
-    "Memory is slowing agents on ",
-    [
-      "name"
-    ]
-  ],
-  "d2332b6459392f0d": [
-    "Using ",
-    [
-      "usage"
-    ],
-    " while memory is slowing agents down. Stopping it helps the rest."
-  ],
-  "5fce5b793c892c28": [
-    "API estimate excludes",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " unpriced records."
-  ],
-  "eea8f9ab48458d90": "Open beside the run",
-  "fde4e843d123ffe2": "Close tab",
-  "4d5b104acfa26dae": "Open as a full thread",
-  "8d190462c2dd9550": "Close the pane",
-  "695341c69ea20097": "Needs you",
-  "e26f7c696cf86423": "Running",
-  "f50d5677e8133490": "All",
-  "d7f98b25055ea418": "Nothing is running.",
-  "bda714d03cbf0785": "No runs yet.",
-  "f299f44b785e5853": "Workflow run",
-  "dad7e61158a4075a": "Which runs",
-  "a6db5719ad269d1a": [
-    "All ",
-    [
-      "count"
-    ],
-    " workflows"
-  ],
-  "6502b0bb43939849": "Kind of question",
-  "343254bd9478dcea": "No questions of this kind wait on you.",
-  "9dfd96ff959515b2": "Agent",
-  "994e0d1af89fc587": [
-    [
-      "step"
-    ],
-    " · transcript"
-  ],
-  "aef880ea5764d8c4": "Select a run first",
-  "f88774b9dfd9adb3": "Beside the run"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }
