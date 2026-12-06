@@ -5375,7 +5375,7 @@ describe("EnvironmentThreads", () => {
           ...makeStopCommandProjection([makeStopCommand(cmdId, 1, "running", t1)]),
           thread: {
             ...BASE_PROJECTION.thread,
-            title: "Incarnation 1",
+            title: "Same Title",
             createdAt: t1,
             updatedAt: t1,
           },
@@ -5385,11 +5385,11 @@ describe("EnvironmentThreads", () => {
           ...makeStopCommandProjection([makeStopCommand(cmdId, 1, "running", t1)]),
           thread: {
             ...BASE_PROJECTION.thread,
-            title: "Incarnation 2",
+            title: "Same Title",
             createdAt: t2,
-            updatedAt: t2,
+            updatedAt: t1,
           },
-          updatedAt: t2,
+          updatedAt: t1,
         };
 
         // Case 1: delayed Stop reply returns after a recreation snapshot replaces the thread without a deletion event.
@@ -5429,7 +5429,7 @@ describe("EnvironmentThreads", () => {
         yield* Scope.close(scope1, Exit.void);
 
         expect(disk1.snapshotSequence).toBe(10);
-        expect(disk1.projection.thread.title).toBe("Incarnation 2");
+        expect(DateTime.Equivalence(disk1.projection.thread.createdAt, t2)).toBe(true);
         expect(disk1.projection.turnItems[0]?.status).toBe("running");
 
         // Case 2: expanded-history remount with no retained baseline must not settle a newer disk incarnation.
@@ -5488,7 +5488,7 @@ describe("EnvironmentThreads", () => {
         yield* Scope.close(scope3, Exit.void);
 
         expect(disk2.snapshotSequence).toBe(10);
-        expect(disk2.projection.thread.title).toBe("Incarnation 2");
+        expect(DateTime.Equivalence(disk2.projection.thread.createdAt, t2)).toBe(true);
         expect(disk2.projection.turnItems[0]?.status).toBe("running");
       }),
   );
@@ -5658,11 +5658,20 @@ describe("EnvironmentThreads", () => {
           true,
         );
 
-        // Case 2: Tab A already saved seq 8 with waiting; Tab B closes with seq 7 completion.
+        // Case 2: Tab A already saved seq 8 with waiting subagent + running item; Tab B closes with seq 7 completion.
+        const subagentItemId = TurnItemId.make("subagent-turn-item-advancing");
+        const runningItem = makeStopCommand(subagentItemId, 1, "running", t1);
+        const completedItem = {
+          ...runningItem,
+          status: "completed" as const,
+          completedAt: t2,
+          updatedAt: t2,
+        };
+        const reopenedItem = makeStopCommand(subagentItemId, 1, "running", t3);
         diskSnapshot = {
           snapshotSequence: 8,
           projection: {
-            ...BASE_PROJECTION,
+            ...makeStopCommandProjection([runningItem]),
             thread: { ...BASE_PROJECTION.thread, title: "Renamed" },
             subagents: [waiting],
             updatedAt: t1,
@@ -5689,7 +5698,11 @@ describe("EnvironmentThreads", () => {
         yield* Queue.offer(harnessB.inputs, {
           kind: "snapshot",
           snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-          projection: { ...BASE_PROJECTION, subagents: [completed], updatedAt: t2 },
+          projection: {
+            ...makeStopCommandProjection([completedItem]),
+            subagents: [completed],
+            updatedAt: t2,
+          },
           historyCursor: "older-7",
           hasMoreHistory: true,
         });
@@ -5703,6 +5716,53 @@ describe("EnvironmentThreads", () => {
         expect(DateTime.Equivalence(diskSnapshot.projection.subagents[0]!.updatedAt, t2)).toBe(
           true,
         );
+        expect(diskSnapshot.projection.turnItems[0]?.status).toBe("completed");
+        expect(diskSnapshot.projection.visibleTurnItems[0]?.item.status).toBe("completed");
+        expect(pendingBackgroundTurnItems(diskSnapshot.projection)).toHaveLength(0);
+
+        // Case 2b: Lower-sequence stale completion must not overwrite a genuinely reopened item at seq 8.
+        diskSnapshot = {
+          snapshotSequence: 8,
+          projection: {
+            ...makeStopCommandProjection([reopenedItem]),
+            thread: { ...BASE_PROJECTION.thread, title: "Reopened" },
+            subagents: [reopened],
+            updatedAt: t3,
+          },
+          historyCursor: "older-8",
+          hasMoreHistory: true,
+        };
+        const scopeB2 = yield* Scope.make();
+        const harnessB2 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.none()),
+          completionMarker: true,
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.fromNullishOr(diskSnapshot));
+              if (Option.isSome(next)) diskSnapshot = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scopeB2));
+
+        yield* Queue.offer(harnessB2.inputs, {
+          kind: "snapshot",
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: {
+            ...makeStopCommandProjection([completedItem]),
+            subagents: [completed],
+            updatedAt: t2,
+          },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        });
+        yield* Queue.offer(harnessB2.inputs, synchronized());
+        yield* awaitThreadState(harnessB2.observed, (value) => value.status === "live");
+        yield* Scope.close(scopeB2, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(8);
+        expect(diskSnapshot.projection.subagents[0]?.status).toBe("running");
+        expect(diskSnapshot.projection.turnItems[0]?.status).toBe("running");
+        expect(diskSnapshot.projection.visibleTurnItems[0]?.item.status).toBe("running");
 
         // Case 3: Genuine reopening at seq 8 (newer startedAt) must not be reverted to seq 7 completion.
         diskSnapshot = {
@@ -5858,5 +5918,198 @@ describe("EnvironmentThreads", () => {
       expect(disk2.snapshotSequence).toBe(6);
       expect(disk2.projection.thread.title).toBe("Restored");
     }),
+  );
+
+  it.effect(
+    "prevents a previous mount's in-flight finalizer write from defeating an authoritative cursor reset",
+    () =>
+      Effect.gen(function* () {
+        const makeTitled = (title: string): OrchestrationV2ThreadProjection => ({
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title },
+        });
+
+        for (const closeSecondBeforeRelease of [false, true] as const) {
+          let disk: OrchestrationV2ThreadDetailSnapshot = {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeTitled("Base"),
+          };
+          const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+            snapshot: undefined,
+            owner: undefined,
+          };
+          const writeStarted = yield* Deferred.make<void>();
+          const releaseWrite = yield* Deferred.make<void>();
+          let pausedOnce = false;
+          const makeUpdateThread =
+            (): NonNullable<Persistence.EnvironmentCacheStore["Service"]["updateThread"]> =>
+            (_env, _threadId, update) =>
+              Effect.gen(function* () {
+                const next = update(Option.some(disk));
+                if (Option.isNone(next)) return Option.none();
+                if (!pausedOnce && next.value.snapshotSequence === 8) {
+                  pausedOnce = true;
+                  yield* Deferred.succeed(writeStarted, undefined);
+                  yield* Deferred.await(releaseWrite);
+                }
+                disk = next.value;
+                return next;
+              });
+
+          const scope1 = yield* Scope.make();
+          const harness1 = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            resumeCache,
+            updateThread: makeUpdateThread(),
+          }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+          yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+          yield* Queue.offer(harness1.inputs, titleUpdated("Stale", 8));
+          yield* awaitThreadState(harness1.observed, (value) => value.sequence === 8);
+
+          // Pause Mount 1's finalizer write at seq 8, then remount Mount 2.
+          const closing1 = yield* Scope.close(scope1, Exit.void).pipe(Effect.forkChild);
+          yield* Deferred.await(writeStarted);
+
+          const scope2 = yield* Scope.make();
+          const harness2 = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            resumeCache,
+            updateThread: makeUpdateThread(),
+          }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+          yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+          yield* Queue.offer(harness2.inputs, {
+            kind: "snapshot",
+            snapshotSequence: 6,
+            projection: makeTitled("Restored"),
+          });
+          yield* awaitThreadState(harness2.observed, (value) => value.sequence === 6);
+
+          if (closeSecondBeforeRelease) {
+            const closing2 = yield* Scope.close(scope2, Exit.void).pipe(Effect.forkChild);
+            yield* Deferred.succeed(releaseWrite, undefined);
+            yield* Fiber.join(closing1);
+            yield* Fiber.join(closing2);
+          } else {
+            yield* Deferred.succeed(releaseWrite, undefined);
+            yield* Fiber.join(closing1);
+            expect(disk.snapshotSequence).toBe(8);
+            expect(disk.projection.thread.title).toBe("Stale");
+            yield* Scope.close(scope2, Exit.void);
+          }
+
+          expect(disk.snapshotSequence).toBe(6);
+          expect(disk.projection.thread.title).toBe("Restored");
+        }
+      }),
+  );
+
+  it.effect(
+    "keeps timeline rows and pagination metadata paired during same-sequence authoritative merges",
+    () =>
+      Effect.gen(function* () {
+        const t1 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const t2 = DateTime.makeUnsafe("2026-06-20T00:05:00.000Z");
+        const t3 = DateTime.makeUnsafe("2026-06-20T00:10:00.000Z");
+        const olderCmd = makeStopCommand(TurnItemId.make("older-cmd"), 1, "completed", t1);
+        const recentCmdOld = makeStopCommand(TurnItemId.make("recent-cmd"), 2, "running", t1);
+        const recentCmdNew = {
+          ...recentCmdOld,
+          status: "completed" as const,
+          completedAt: t3,
+          updatedAt: t3,
+        };
+        const boundedBaseline: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: {
+            ...makeStopCommandProjection([recentCmdOld]),
+            updatedAt: t1,
+          },
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+          latestLocalTurnOrdinal: 2,
+        };
+        const completeDisk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: {
+            ...makeStopCommandProjection([olderCmd, recentCmdOld]),
+            updatedAt: t2,
+          },
+          historyCursor: null,
+          hasMoreHistory: false,
+          latestLocalTurnOrdinal: null,
+        };
+        const boundedReplacement: OrchestrationV2ThreadProjection = {
+          ...makeStopCommandProjection([recentCmdNew]),
+          updatedAt: t3,
+        };
+
+        let disk: OrchestrationV2ThreadDetailSnapshot = boundedBaseline;
+        const scope1 = yield* Scope.make();
+        const harness1 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          completionMarker: true,
+          updateThread: (_env, _threadId, update) =>
+            Effect.sync(() => {
+              const next = update(Option.some(disk));
+              if (Option.isSome(next)) disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+        // Another tab saves a complete disk snapshot at the same sequence.
+        disk = completeDisk;
+
+        // This tab receives a newer bounded authoritative replacement at the same sequence.
+        yield* Queue.offer(harness1.inputs, {
+          kind: "snapshot",
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: boundedReplacement,
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+          latestLocalTurnOrdinal: 2,
+        });
+        yield* Queue.offer(harness1.inputs, synchronized());
+        yield* awaitThreadState(
+          harness1.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.exists(value.data, (data) => data.turnItems[0]?.status === "completed"),
+        );
+        yield* Scope.close(scope1, Exit.void);
+
+        expect(disk.projection.visibleTurnItems).toHaveLength(1);
+        expect(disk.historyCursor).toBe("older-7");
+        expect(disk.hasMoreHistory).toBe(true);
+
+        // Reopen from disk and verify loadEarlier() actually loads the older row instead of returning noop.
+        const olderRow = makeStopCommandProjection([olderCmd]).visibleTurnItems[0]!;
+        const scope2 = yield* Scope.make();
+        const harness2 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          historyHttpClient: HttpClient.make((request, url) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                  items: url.searchParams.get("cursor") === "older-7" ? [olderRow] : [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            ),
+          ),
+        }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+        yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+        expect(yield* harness2.loadEarlier()).toEqual({ _tag: "loaded" });
+        const afterLoad = yield* SubscriptionRef.get(harness2.threadState);
+        expect(
+          Option.getOrThrow(afterLoad.data).visibleTurnItems.map((row) => row.sourceItemId),
+        ).toEqual([olderCmd.id, recentCmdNew.id]);
+        yield* Scope.close(scope2, Exit.void);
+      }),
   );
 });

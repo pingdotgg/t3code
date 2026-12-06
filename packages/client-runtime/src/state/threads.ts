@@ -256,11 +256,21 @@ function sameFullSnapshot(
 }
 
 function collectTerminalItems(
+  threadId: ThreadIdType,
   projection: OrchestrationV2ThreadProjection,
 ): Map<string, OrchestrationV2TurnItem> {
   const terminal = new Map<string, OrchestrationV2TurnItem>();
   for (const item of projection.turnItems) {
     if (!isOrchestrationV2WorkActive(item.status)) terminal.set(item.id, item);
+  }
+  for (const row of projection.visibleTurnItems) {
+    if (
+      row.sourceThreadId === threadId &&
+      !isOrchestrationV2WorkActive(row.item.status) &&
+      !terminal.has(row.sourceItemId)
+    ) {
+      terminal.set(row.sourceItemId, row.item);
+    }
   }
   return terminal;
 }
@@ -405,6 +415,19 @@ function mergeSameSequenceSubagents(
   return merged;
 }
 
+function historyWindowOf(snapshot: OrchestrationV2ThreadDetailSnapshot) {
+  return {
+    messages: snapshot.projection.messages,
+    plans: snapshot.projection.plans,
+    contextHandoffs: snapshot.projection.contextHandoffs,
+    turnItems: snapshot.projection.turnItems,
+    visibleTurnItems: snapshot.projection.visibleTurnItems,
+    historyCursor: snapshot.historyCursor,
+    hasMoreHistory: snapshot.hasMoreHistory,
+    latestLocalTurnOrdinal: snapshot.latestLocalTurnOrdinal,
+  };
+}
+
 function mergeAuthoritativeSameSequenceSnapshot(
   threadId: ThreadIdType,
   existing: OrchestrationV2ThreadDetailSnapshot,
@@ -425,6 +448,12 @@ function mergeAuthoritativeSameSequenceSnapshot(
   const baseProj = effectiveBaseline?.projection;
   const existingProj = existing.projection;
   const candProj = candidate.projection;
+  const historyWindow = pickSameSequenceField(
+    historyWindowOf(existing),
+    historyWindowOf(candidate),
+    effectiveBaseline === undefined ? undefined : historyWindowOf(effectiveBaseline),
+    preferDiskOnTie,
+  );
   const mergedBaseProjection: OrchestrationV2ThreadProjection = {
     thread: pickSameSequenceField(
       existingProj.thread,
@@ -474,24 +503,9 @@ function mergeAuthoritativeSameSequenceSnapshot(
       baseProj?.runtimeRequests,
       preferDiskOnTie,
     ),
-    messages: pickSameSequenceField(
-      existingProj.messages,
-      candProj.messages,
-      baseProj?.messages,
-      preferDiskOnTie,
-    ),
-    plans: pickSameSequenceField(
-      existingProj.plans,
-      candProj.plans,
-      baseProj?.plans,
-      preferDiskOnTie,
-    ),
-    turnItems: pickSameSequenceField(
-      existingProj.turnItems,
-      candProj.turnItems,
-      baseProj?.turnItems,
-      preferDiskOnTie,
-    ),
+    messages: historyWindow.messages,
+    plans: historyWindow.plans,
+    turnItems: historyWindow.turnItems,
     checkpointScopes: pickSameSequenceField(
       existingProj.checkpointScopes,
       candProj.checkpointScopes,
@@ -504,57 +518,35 @@ function mergeAuthoritativeSameSequenceSnapshot(
       baseProj?.checkpoints,
       preferDiskOnTie,
     ),
-    contextHandoffs: pickSameSequenceField(
-      existingProj.contextHandoffs,
-      candProj.contextHandoffs,
-      baseProj?.contextHandoffs,
-      preferDiskOnTie,
-    ),
+    contextHandoffs: historyWindow.contextHandoffs,
     contextTransfers: pickSameSequenceField(
       existingProj.contextTransfers,
       candProj.contextTransfers,
       baseProj?.contextTransfers,
       preferDiskOnTie,
     ),
-    visibleTurnItems: pickSameSequenceField(
-      existingProj.visibleTurnItems,
-      candProj.visibleTurnItems,
-      baseProj?.visibleTurnItems,
-      preferDiskOnTie,
-    ),
+    visibleTurnItems: historyWindow.visibleTurnItems,
     updatedAt: preferDiskOnTie ? existingProj.updatedAt : candProj.updatedAt,
   };
-  const combined = new Map(collectTerminalItems(existingProj));
-  for (const [id, item] of collectTerminalItems(candProj)) combined.set(id, item);
+  const combined = new Map(collectTerminalItems(threadId, existingProj));
+  for (const [id, item] of collectTerminalItems(threadId, candProj)) combined.set(id, item);
   for (const [id, item] of settledItems) combined.set(id, item);
   const projection =
     combined.size === 0
       ? mergedBaseProjection
       : settleTurnItems(threadId, mergedBaseProjection, combined);
-  const historyCursor = pickSameSequenceField(
-    existing.historyCursor,
-    candidate.historyCursor,
-    effectiveBaseline?.historyCursor,
-    preferDiskOnTie,
-  );
-  const hasMoreHistory = pickSameSequenceField(
-    existing.hasMoreHistory,
-    candidate.hasMoreHistory,
-    effectiveBaseline?.hasMoreHistory,
-    preferDiskOnTie,
-  );
-  const latestLocalTurnOrdinal = pickSameSequenceField(
-    existing.latestLocalTurnOrdinal,
-    candidate.latestLocalTurnOrdinal,
-    effectiveBaseline?.latestLocalTurnOrdinal,
-    preferDiskOnTie,
-  );
   return {
     snapshotSequence: candidate.snapshotSequence,
     projection,
-    ...(historyCursor === undefined ? {} : { historyCursor }),
-    ...(hasMoreHistory === undefined ? {} : { hasMoreHistory }),
-    ...(latestLocalTurnOrdinal === undefined ? {} : { latestLocalTurnOrdinal }),
+    ...(historyWindow.historyCursor === undefined
+      ? {}
+      : { historyCursor: historyWindow.historyCursor }),
+    ...(historyWindow.hasMoreHistory === undefined
+      ? {}
+      : { hasMoreHistory: historyWindow.hasMoreHistory }),
+    ...(historyWindow.latestLocalTurnOrdinal === undefined
+      ? {}
+      : { latestLocalTurnOrdinal: historyWindow.latestLocalTurnOrdinal }),
   };
 }
 
@@ -621,7 +613,7 @@ function mergeThreadSnapshotForDisk(
       mergedSubagents === candidate.projection.subagents
         ? candidate.projection
         : { ...candidate.projection, subagents: mergedSubagents };
-    const combined = new Map(collectTerminalItems(existing.projection));
+    const combined = new Map(collectTerminalItems(threadId, existing.projection));
     for (const [id, item] of settledItems) combined.set(id, item);
     const projection =
       combined.size === 0
@@ -631,42 +623,20 @@ function mergeThreadSnapshotForDisk(
       projection === candidate.projection ? candidate : { ...candidate, projection },
     );
   }
-  if (existing.snapshotSequence === candidate.snapshotSequence) {
-    if (authoritativeReplacement) {
-      const sameSeqBaseline = invalidatedDisks.find(
-        (inv) =>
-          inv.snapshotSequence === existing.snapshotSequence &&
-          DateTime.Equivalence(
-            inv.projection.thread.createdAt,
-            existing.projection.thread.createdAt,
-          ),
-      );
-      const next = mergeAuthoritativeSameSequenceSnapshot(
-        threadId,
-        existing,
-        candidate,
-        settledItems,
-        sameSeqBaseline,
-      );
-      return sameFullSnapshot(existing, next) ? Option.none() : Option.some(next);
-    }
-    const mergedSubagents = mergeAdvancingSubagents(
-      existing.projection.subagents,
-      candidate.projection.subagents,
+  if (existing.snapshotSequence === candidate.snapshotSequence && authoritativeReplacement) {
+    const sameSeqBaseline = invalidatedDisks.find(
+      (inv) =>
+        inv.snapshotSequence === existing.snapshotSequence &&
+        DateTime.Equivalence(inv.projection.thread.createdAt, existing.projection.thread.createdAt),
     );
-    const existingWithSubagents =
-      mergedSubagents === existing.projection.subagents
-        ? existing.projection
-        : { ...existing.projection, subagents: mergedSubagents };
-    const combined = new Map(collectTerminalItems(candidate.projection));
-    for (const [id, item] of settledItems) combined.set(id, item);
-    const mergedProjection =
-      combined.size === 0
-        ? existingWithSubagents
-        : settleTurnItems(threadId, existingWithSubagents, combined);
-    return mergedProjection === existing.projection
-      ? Option.none()
-      : Option.some({ ...existing, projection: mergedProjection });
+    const next = mergeAuthoritativeSameSequenceSnapshot(
+      threadId,
+      existing,
+      candidate,
+      settledItems,
+      sameSeqBaseline,
+    );
+    return sameFullSnapshot(existing, next) ? Option.none() : Option.some(next);
   }
   const mergedSubagents = mergeAdvancingSubagents(
     existing.projection.subagents,
@@ -676,13 +646,22 @@ function mergeThreadSnapshotForDisk(
     mergedSubagents === existing.projection.subagents
       ? existing.projection
       : { ...existing.projection, subagents: mergedSubagents };
+  const combined = new Map(collectTerminalItems(threadId, candidate.projection));
+  for (const [id, item] of settledItems) combined.set(id, item);
   const mergedProjection =
-    settledItems.size === 0
+    combined.size === 0
       ? existingWithSubagents
-      : settleTurnItems(threadId, existingWithSubagents, settledItems);
+      : settleTurnItems(threadId, existingWithSubagents, combined);
   return mergedProjection === existing.projection
     ? Option.none()
     : Option.some({ ...existing, projection: mergedProjection });
+}
+
+interface InFlightCacheWrite {
+  snapshot: OrchestrationV2ThreadDetailSnapshot;
+  committedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
+  done: boolean;
+  readonly finished: Deferred.Deferred<void>;
 }
 
 interface PendingStopRepair {
@@ -690,6 +669,7 @@ interface PendingStopRepair {
   readonly settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>;
   saved: boolean;
   persistedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
+  committedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
   inFlight: Deferred.Deferred<boolean> | undefined;
 }
 
@@ -698,6 +678,7 @@ interface PendingFinalizerSave {
   readonly settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>;
   saved: boolean;
   persistedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
+  committedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
   inFlight: Deferred.Deferred<boolean> | undefined;
 }
 
@@ -711,6 +692,7 @@ interface ThreadResumeSnapshot {
   readonly repairBaseline?: OrchestrationV2ThreadDetailSnapshot;
   readonly lastKnownDisk?: OrchestrationV2ThreadDetailSnapshot;
   readonly invalidatedDisks?: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>;
+  readonly invalidatedWrites?: ReadonlyArray<InFlightCacheWrite>;
   readonly authoritativeReplacement?: boolean;
   readonly unpersistedSettledItems?: ReadonlyMap<string, OrchestrationV2TurnItem>;
 }
@@ -718,6 +700,17 @@ interface ThreadResumeSnapshot {
 interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
+}
+
+const resumeCacheInFlightWrites = new WeakMap<ThreadResumeCache, Set<InFlightCacheWrite>>();
+
+function sharedInFlightWritesFor(resumeCache: ThreadResumeCache): Set<InFlightCacheWrite> {
+  let writes = resumeCacheInFlightWrites.get(resumeCache);
+  if (writes === undefined) {
+    writes = new Set();
+    resumeCacheInFlightWrites.set(resumeCache, writes);
+  }
+  return writes;
 }
 
 function matchesThreadSnapshot(
@@ -789,6 +782,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ? undefined
       : candidate;
   const owner = {};
+  const inheritedSharedWrites = new Set<InFlightCacheWrite>(
+    resumeCache === undefined ? [] : sharedInFlightWritesFor(resumeCache),
+  );
   if (resumeCache) resumeCache.owner = owner;
   const loaded =
     retained === undefined
@@ -853,6 +849,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const initialInvalidatedDisks: Array<OrchestrationV2ThreadDetailSnapshot> = inheritedSaveCompleted
     ? []
     : [...(retained?.invalidatedDisks ?? [])];
+  const initialInvalidatedWrites = new Set<InFlightCacheWrite>();
+  if (!inheritedSaveCompleted && retained?.invalidatedWrites !== undefined) {
+    for (const write of retained.invalidatedWrites) {
+      if (
+        write.committedSnapshot !== undefined &&
+        !initialInvalidatedDisks.some(
+          (existing) =>
+            existing.snapshotSequence === write.committedSnapshot!.snapshotSequence &&
+            sameFullSnapshot(existing, write.committedSnapshot!),
+        )
+      ) {
+        initialInvalidatedDisks.push(write.committedSnapshot);
+      }
+      if (!write.done) initialInvalidatedWrites.add(write);
+    }
+  }
   const initialAuthoritativeReplacement = inheritedSaveCompleted
     ? false
     : retained?.authoritativeReplacement === true;
@@ -908,6 +920,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     ...(initialInvalidatedDisks.length === 0
       ? {}
       : { invalidatedDisks: [...initialInvalidatedDisks] }),
+    ...(initialInvalidatedWrites.size === 0
+      ? {}
+      : { invalidatedWrites: [...initialInvalidatedWrites] }),
     ...(initialAuthoritativeReplacement ? { authoritativeReplacement: true } : {}),
     ...(initialUnpersistedSettledItems.size === 0
       ? {}
@@ -934,6 +949,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (!syncedInheritedRepairSave && inheritedRepair?.saved === true) {
       syncedInheritedRepairSave = true;
       invalidatedDisks = [];
+      invalidatedWrites.clear();
       authoritativeReplacement = false;
       lastKnownDisk = inheritedRepair.persistedSnapshot ?? inheritedRepair.snapshot;
       removePersistedSettlements(inheritedRepair.settledItems);
@@ -949,6 +965,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         syncedInheritedFinalizerSave = true;
       }
       invalidatedDisks = [];
+      invalidatedWrites.clear();
       authoritativeReplacement = false;
       lastKnownDisk = completedFinalizerSave.persistedSnapshot ?? completedFinalizerSave.snapshot;
       removePersistedSettlements(completedFinalizerSave.settledItems);
@@ -985,6 +1002,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const retainedPersistenceFields = (status: EnvironmentThreadState["status"]) => {
     if (status === "deleted") return {};
     syncInheritedSaveState();
+    syncInvalidatedWrites();
     const pendingRepair =
       queuedPersist !== undefined &&
       queuedPersist.generation === persistGeneration &&
@@ -1017,6 +1035,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ...(retainedRepairBaseline === undefined ? {} : { repairBaseline: retainedRepairBaseline }),
       ...(lastKnownDisk === undefined ? {} : { lastKnownDisk }),
       ...(invalidatedDisks.length === 0 ? {} : { invalidatedDisks: [...invalidatedDisks] }),
+      ...(invalidatedWrites.size === 0 ? {} : { invalidatedWrites: [...invalidatedWrites] }),
       ...(authoritativeReplacement ? { authoritativeReplacement: true } : {}),
       ...(unpersistedSettledItems.size === 0
         ? {}
@@ -1070,7 +1089,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let persistGeneration = 0;
   let lastKnownDisk: OrchestrationV2ThreadDetailSnapshot | undefined = initialLastKnownDisk;
   let invalidatedDisks: Array<OrchestrationV2ThreadDetailSnapshot> = initialInvalidatedDisks;
-  const inFlightLocalWrites = new Set<{ snapshot: OrchestrationV2ThreadDetailSnapshot }>();
+  const invalidatedWrites = initialInvalidatedWrites;
+  const inFlightLocalWrites = new Set<InFlightCacheWrite>();
   let authoritativeReplacement = initialAuthoritativeReplacement;
   let pendingFinalizerSave: PendingFinalizerSave | undefined = inheritedFinalizerSave;
   let inheritedInFlight: Deferred.Deferred<boolean> | undefined =
@@ -1099,6 +1119,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     expectedCreatedAt: DateTime.Utc,
   ): Effect.fn.Return<OrchestrationV2ThreadDetailSnapshot | undefined> {
     syncInheritedSaveState();
+    syncInvalidatedWrites();
     const disk = Option.getOrUndefined(
       yield* cache
         .loadThread(environmentId, threadId)
@@ -1151,13 +1172,50 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       invalidatedDisks.push(snapshot);
     }
   };
+  const syncInvalidatedWrites = () => {
+    for (const write of invalidatedWrites) {
+      if (write.committedSnapshot !== undefined) {
+        recordInvalidatedDisk(write.committedSnapshot);
+      }
+      if (write.done) {
+        invalidatedWrites.delete(write);
+      }
+    }
+  };
   const invalidatePendingPersistence = (options?: {
     readonly authoritativeReplacement?: boolean;
   }) =>
     Effect.sync(() => {
+      syncInheritedSaveState();
+      syncInvalidatedWrites();
       persistGeneration += 1;
       if (lastKnownDisk !== undefined) recordInvalidatedDisk(lastKnownDisk);
-      for (const active of inFlightLocalWrites) recordInvalidatedDisk(active.snapshot);
+      for (const active of inFlightLocalWrites) {
+        if (active.committedSnapshot !== undefined) recordInvalidatedDisk(active.committedSnapshot);
+        if (!active.done) invalidatedWrites.add(active);
+      }
+      for (const active of inheritedSharedWrites) {
+        if (active.committedSnapshot !== undefined) recordInvalidatedDisk(active.committedSnapshot);
+        if (!active.done) invalidatedWrites.add(active);
+      }
+      if (resumeCache !== undefined) {
+        for (const active of sharedInFlightWritesFor(resumeCache)) {
+          if (active.committedSnapshot !== undefined) {
+            recordInvalidatedDisk(active.committedSnapshot);
+          }
+          if (!active.done) invalidatedWrites.add(active);
+        }
+      }
+      for (const save of [
+        pendingFinalizerSave,
+        inheritedFinalizerSave,
+        inheritedRepair,
+        queuedPersist?.repair,
+      ]) {
+        if (save?.committedSnapshot !== undefined) {
+          recordInvalidatedDisk(save.committedSnapshot);
+        }
+      }
       authoritativeReplacement = options?.authoritativeReplacement === true;
       pendingFinalizerSave = undefined;
       queuedPersist = undefined;
@@ -1243,7 +1301,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           return;
         }
       }
+      for (const write of Array.from(invalidatedWrites)) {
+        if (!write.done) yield* Deferred.await(write.finished);
+      }
+      if (generation !== persistGeneration) return;
+      if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+      if (committed.state.status === "deleted" || repair?.saved === true) return;
+      if (
+        repair === undefined &&
+        finalizerSave === undefined &&
+        queuedPersist !== undefined &&
+        queuedPersist.generation === generation &&
+        queuedPersist.snapshot !== snapshot
+      ) {
+        return;
+      }
       syncInheritedSaveState();
+      syncInvalidatedWrites();
       if (
         committed.persisted &&
         !authoritativeReplacement &&
@@ -1260,8 +1334,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       }
       let observedDisk: OrchestrationV2ThreadDetailSnapshot | undefined;
       let skippedAsAlreadyCurrent = false;
-      const activeWrite = { snapshot };
+      const activeWrite: InFlightCacheWrite = {
+        snapshot,
+        done: false,
+        finished: yield* Deferred.make<void>(),
+      };
       inFlightLocalWrites.add(activeWrite);
+      const sharedWrites =
+        resumeCache === undefined ? undefined : sharedInFlightWritesFor(resumeCache);
+      sharedWrites?.add(activeWrite);
       const writeEffect: Effect.Effect<
         Option.Option<OrchestrationV2ThreadDetailSnapshot>,
         Persistence.ConnectionPersistenceError
@@ -1276,6 +1357,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               skippedAsAlreadyCurrent = false;
               return Option.none();
             }
+            syncInvalidatedWrites();
             observedDisk = Option.getOrUndefined(disk);
             const next = mergeThreadSnapshotForDisk(
               threadId,
@@ -1298,6 +1380,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             if (committed.state.status === "deleted" || repair?.saved === true) {
               return Option.none();
             }
+            syncInvalidatedWrites();
             observedDisk = Option.getOrUndefined(disk);
             const next = mergeThreadSnapshotForDisk(
               threadId,
@@ -1319,8 +1402,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.onExit((exit) =>
           Effect.gen(function* () {
             inFlightLocalWrites.delete(activeWrite);
+            sharedWrites?.delete(activeWrite);
+            const committedSnapshot = Exit.isSuccess(exit)
+              ? Option.getOrUndefined(exit.value)
+              : undefined;
+            if (committedSnapshot !== undefined) {
+              activeWrite.committedSnapshot = committedSnapshot;
+            }
+            activeWrite.done = true;
+            yield* Deferred.succeed(activeWrite.finished, undefined);
             if (Exit.isSuccess(exit)) {
-              const committedSnapshot = Option.getOrUndefined(exit.value);
               if (
                 generation !== persistGeneration &&
                 committedSnapshot !== undefined &&
@@ -1342,6 +1433,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
               if (sharedSave !== undefined) {
                 sharedSave.saved = true;
+                if (committedSnapshot !== undefined) {
+                  sharedSave.committedSnapshot = committedSnapshot;
+                }
                 if (persistedSnapshot !== undefined) {
                   sharedSave.persistedSnapshot = persistedSnapshot;
                 }
@@ -1353,6 +1447,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               if (generation !== persistGeneration) return;
               if (resumeCache !== undefined && resumeCache.owner !== owner) return;
               invalidatedDisks = [];
+              invalidatedWrites.clear();
+              inheritedSharedWrites.clear();
               authoritativeReplacement = false;
               if (persistedSnapshot !== undefined) lastKnownDisk = persistedSnapshot;
               removePersistedSettlements(includedSettlements);
@@ -1552,7 +1648,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* Deferred.await(inheritedRepair.inFlight).pipe(
         Effect.flatMap((succeeded) => {
           if (inheritedInFlight === inheritedRepair.inFlight) inheritedInFlight = undefined;
-          if (persistGeneration !== 0) return Effect.void;
+          syncInvalidatedWrites();
+          if (persistGeneration !== 0) {
+            if (authoritativeReplacement) syncRetainedPersistence();
+            return Effect.void;
+          }
           if (succeeded) {
             syncInheritedSaveState();
             if (queuedPersist === initialRepairPending) {
@@ -1577,8 +1677,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.andThen(
         Effect.sync(() => {
           if (inheritedInFlight === finalizerInFlight) inheritedInFlight = undefined;
+          syncInvalidatedWrites();
           syncInheritedSaveState();
-          if (persistGeneration === 0) syncRetainedPersistence();
+          if (persistGeneration === 0 || authoritativeReplacement) syncRetainedPersistence();
         }),
       ),
       Effect.forkScoped,
@@ -1833,6 +1934,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.sync(() => {
           lastKnownDisk = undefined;
           invalidatedDisks = [];
+          invalidatedWrites.clear();
+          inheritedSharedWrites.clear();
           authoritativeReplacement = false;
         }),
       ),
