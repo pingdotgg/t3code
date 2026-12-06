@@ -545,6 +545,150 @@ describe("IndexedDB connection recovery", () => {
       );
     }),
   );
+
+  it.effect(
+    "serializes subsequent thread updates behind an interrupted transaction committing after put",
+    () =>
+      Effect.gen(function* () {
+        vi.stubGlobal("window", {});
+        const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const environmentId = EnvironmentId.make("env-interrupt");
+        const threadId = ThreadId.make("thread-interrupt");
+        const projectId = ProjectId.make("project-interrupt");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const makeSnapshot = (
+          snapshotSequence: number,
+          title: string,
+        ): OrchestrationV2ThreadDetailSnapshot => ({
+          snapshotSequence,
+          projection: {
+            thread: {
+              id: threadId,
+              projectId,
+              title,
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+              forkedFrom: null,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            runs: [],
+            attempts: [],
+            nodes: [],
+            subagents: [],
+            providerSessions: [],
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+            messages: [],
+            plans: [],
+            turnItems: [],
+            checkpointScopes: [],
+            checkpoints: [],
+            contextHandoffs: [],
+            contextTransfers: [],
+            visibleTurnItems: [],
+            updatedAt: now,
+          },
+        });
+
+        const rows = new Map<string, unknown>();
+        const putIssued = yield* Deferred.make<void>();
+        let releaseStaleComplete: (() => void) | undefined;
+        let putCount = 0;
+
+        const db = Object.assign(new EventTarget(), {
+          close: vi.fn(),
+          transaction: (_storeName: string, mode?: IDBTransactionMode) => {
+            const tx = Object.assign(new EventTarget(), { error: null });
+            let pendingGet = false;
+            let stagedPut: { key: string; value: unknown } | undefined;
+            const commitTx = () => {
+              if (stagedPut !== undefined) rows.set(stagedPut.key, stagedPut.value);
+              tx.dispatchEvent(new Event("complete"));
+            };
+            const store = {
+              get: (key: IDBValidKey) => {
+                pendingGet = true;
+                const request = Object.assign(new EventTarget(), {
+                  result: rows.get(String(key)),
+                  error: null,
+                });
+                queueMicrotask(() => {
+                  request.result = rows.get(String(key));
+                  request.dispatchEvent(new Event("success"));
+                  if (mode === "readwrite") {
+                    if (stagedPut !== undefined && putCount === 2) {
+                      releaseStaleComplete = commitTx;
+                      Deferred.doneUnsafe(putIssued, Exit.void);
+                    } else {
+                      queueMicrotask(commitTx);
+                    }
+                  }
+                });
+                return request;
+              },
+              put: (value: unknown, key: IDBValidKey) => {
+                putCount += 1;
+                stagedPut = { key: String(key), value };
+                if (!pendingGet) queueMicrotask(commitTx);
+              },
+              delete: (key: IDBValidKey) => {
+                rows.delete(String(key));
+                if (!pendingGet) queueMicrotask(commitTx);
+              },
+            };
+            return Object.assign(tx, { objectStore: () => store });
+          },
+        }) as unknown as IDBDatabase;
+        vi.stubGlobal("indexedDB", {
+          open: vi.fn(() => {
+            const request = Object.assign(new EventTarget(), { result: db, error: null });
+            queueMicrotask(() => request.dispatchEvent(new Event("success")));
+            return request;
+          }),
+        });
+
+        yield* Effect.gen(function* () {
+          const cache = yield* Persistence.EnvironmentCacheStore;
+          yield* cache.saveThread(environmentId, makeSnapshot(7, "Base"));
+
+          const staleFiber = yield* cache.updateThread!(environmentId, threadId, () =>
+            Option.some(makeSnapshot(8, "Stale")),
+          ).pipe(Effect.forkChild);
+          yield* Deferred.await(putIssued);
+          yield* Fiber.interrupt(staleFiber);
+
+          // The next update must wait for the interrupted transaction's commit before reading disk.
+          let observedSeqDuringReset: number | undefined;
+          const resetFiber = yield* cache.updateThread!(environmentId, threadId, (disk) => {
+            observedSeqDuringReset = Option.getOrUndefined(disk)?.snapshotSequence;
+            return Option.some(makeSnapshot(6, "Restored"));
+          }).pipe(Effect.forkChild);
+
+          releaseStaleComplete?.();
+          yield* Fiber.join(resetFiber);
+
+          expect(observedSeqDuringReset).toBe(8);
+          const final = Option.getOrThrow(yield* cache.loadThread(environmentId, threadId));
+          expect(final.snapshotSequence).toBe(6);
+          expect(final.projection.thread.title).toBe("Restored");
+        }).pipe(Effect.provide(ConnectionStorage.layer));
+      }),
+  );
 });
 
 describe("browser GitHub routing permissions", () => {

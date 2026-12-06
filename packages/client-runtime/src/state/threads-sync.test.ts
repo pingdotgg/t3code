@@ -6112,4 +6112,277 @@ describe("EnvironmentThreads", () => {
         yield* Scope.close(scope2, Exit.void);
       }),
   );
+
+  it.effect(
+    "supersedes an interrupted autosave that still commits after put across single and overlapping mounts",
+    () =>
+      Effect.gen(function* () {
+        const makeTitled = (title: string): OrchestrationV2ThreadProjection => ({
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title },
+        });
+
+        for (const overlapping of [false, true] as const) {
+          let disk: OrchestrationV2ThreadDetailSnapshot = {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeTitled("Base"),
+          };
+          const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+            snapshot: undefined,
+            owner: undefined,
+          };
+          const putIssued = yield* Deferred.make<void>();
+          let releaseComplete: (() => void) | undefined;
+          let pendingCommit: Promise<void> | undefined;
+          let pausedOnce = false;
+          const makeUpdateThread =
+            (): NonNullable<Persistence.EnvironmentCacheStore["Service"]["updateThread"]> =>
+            (_env, _threadId, update) =>
+              Effect.gen(function* () {
+                if (pendingCommit !== undefined) {
+                  yield* Effect.promise(() => pendingCommit!);
+                }
+                const next = update(Option.some(disk));
+                if (Option.isNone(next)) return Option.none();
+                if (!pausedOnce && next.value.snapshotSequence === 8) {
+                  pausedOnce = true;
+                  const committedValue = next.value;
+                  let resolveCommit!: () => void;
+                  pendingCommit = new Promise<void>((res) => {
+                    resolveCommit = res;
+                  });
+                  releaseComplete = () => {
+                    disk = committedValue;
+                    pendingCommit = undefined;
+                    resolveCommit();
+                  };
+                  yield* Deferred.succeed(putIssued, undefined);
+                  yield* Effect.promise(() => pendingCommit!);
+                  return next;
+                }
+                disk = next.value;
+                return next;
+              });
+
+          const scope1 = yield* Scope.make();
+          const harness1 = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            resumeCache,
+            updateThread: makeUpdateThread(),
+          }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+          yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+          yield* Queue.offer(harness1.inputs, titleUpdated("Stale", 8));
+          yield* awaitThreadState(harness1.observed, (value) => value.sequence === 8);
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.await(putIssued);
+
+          if (overlapping) {
+            const scope2 = yield* Scope.make();
+            const harness2 = yield* makeHarness({
+              loadCached: Effect.sync(() => Option.some(disk)),
+              resumeCache,
+              updateThread: makeUpdateThread(),
+            }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+            yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+            yield* Queue.offer(harness2.inputs, {
+              kind: "snapshot",
+              snapshotSequence: 6,
+              projection: makeTitled("Restored"),
+            });
+            yield* awaitThreadState(harness2.observed, (value) => value.sequence === 6);
+
+            // Closing Mount 1 interrupts its autosave after put, before complete.
+            yield* Scope.close(scope1, Exit.void);
+            const closing2 = yield* Scope.close(scope2, Exit.void).pipe(Effect.forkChild);
+            releaseComplete?.();
+            yield* Fiber.join(closing2);
+          } else {
+            yield* Queue.offer(harness1.inputs, {
+              kind: "snapshot",
+              snapshotSequence: 6,
+              projection: makeTitled("Restored"),
+            });
+            yield* awaitThreadState(harness1.observed, (value) => value.sequence === 6);
+
+            const closing1 = yield* Scope.close(scope1, Exit.void).pipe(Effect.forkChild);
+            releaseComplete?.();
+            yield* Fiber.join(closing1);
+          }
+
+          expect(disk.snapshotSequence).toBe(6);
+          expect(disk.projection.thread.title).toBe("Restored");
+        }
+      }),
+  );
+
+  it.effect(
+    "persists an authoritative running replacement baseline even after expanding history",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const makeTitled = (title: string): OrchestrationV2ThreadProjection => ({
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title },
+        });
+        const runningRestored: OrchestrationV2ThreadProjection = {
+          ...makeTitled("Restored running"),
+          runs: [
+            {
+              id: RunId.make("run-expanded-reset"),
+              threadId: THREAD_ID,
+              ordinal: 1,
+              providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+              modelSelection: BASE_PROJECTION.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("msg-expanded-reset"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: at,
+              startedAt: at,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          ],
+        };
+
+        for (const closeSecondBeforeRelease of [false, true] as const) {
+          let disk: OrchestrationV2ThreadDetailSnapshot = {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+            projection: makeTitled("Base"),
+          };
+          const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+            snapshot: undefined,
+            owner: undefined,
+          };
+          const writeStarted = yield* Deferred.make<void>();
+          const releaseWrite = yield* Deferred.make<void>();
+          let pausedOnce = false;
+          const makeUpdateThread =
+            (): NonNullable<Persistence.EnvironmentCacheStore["Service"]["updateThread"]> =>
+            (_env, _threadId, update) =>
+              Effect.gen(function* () {
+                const next = update(Option.some(disk));
+                if (Option.isNone(next)) return Option.none();
+                if (!pausedOnce && next.value.snapshotSequence === 8) {
+                  pausedOnce = true;
+                  yield* Deferred.succeed(writeStarted, undefined);
+                  yield* Deferred.await(releaseWrite);
+                }
+                disk = next.value;
+                return next;
+              });
+
+          const scope1 = yield* Scope.make();
+          const harness1 = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            resumeCache,
+            updateThread: makeUpdateThread(),
+          }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+          yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+          yield* Queue.offer(harness1.inputs, titleUpdated("Stale", 8));
+          yield* awaitThreadState(harness1.observed, (value) => value.sequence === 8);
+
+          const closing1 = yield* Scope.close(scope1, Exit.void).pipe(Effect.forkChild);
+          yield* Deferred.await(writeStarted);
+
+          const scope2 = yield* Scope.make();
+          const harness2 = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            resumeCache,
+            historyHttpClient: emptyHistoryClient(6),
+            updateThread: makeUpdateThread(),
+          }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+          yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+          yield* Queue.offer(harness2.inputs, {
+            kind: "snapshot",
+            snapshotSequence: 6,
+            projection: runningRestored,
+            historyCursor: "older-6",
+            hasMoreHistory: true,
+          });
+          yield* awaitThreadState(harness2.observed, (value) => value.sequence === 6);
+
+          // Expanding history must not discard the bounded authoritative replacement baseline.
+          expect(yield* harness2.loadEarlier()).toEqual({ _tag: "loaded" });
+
+          if (closeSecondBeforeRelease) {
+            const closing2 = yield* Scope.close(scope2, Exit.void).pipe(Effect.forkChild);
+            yield* Deferred.succeed(releaseWrite, undefined);
+            yield* Fiber.join(closing1);
+            yield* Fiber.join(closing2);
+          } else {
+            yield* Deferred.succeed(releaseWrite, undefined);
+            yield* Fiber.join(closing1);
+            yield* Scope.close(scope2, Exit.void);
+          }
+
+          expect(disk.snapshotSequence).toBe(6);
+          expect(disk.projection.thread.title).toBe("Restored running");
+          expect(disk.historyCursor).toBe("older-6");
+          expect(disk.hasMoreHistory).toBe(true);
+        }
+      }),
+  );
+
+  it.effect(
+    "does not let a skipped autosave authorize a later delayed replacement to overwrite another tab's newer snapshot",
+    () =>
+      Effect.gen(function* () {
+        const makeTitled = (title: string): OrchestrationV2ThreadProjection => ({
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title },
+        });
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeTitled("Base"),
+        };
+        const skippedOnce = yield* Deferred.make<void>();
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          updateThread: (_env, _threadId, update) =>
+            Effect.gen(function* () {
+              const next = update(Option.some(disk));
+              if (Option.isNone(next)) {
+                yield* Deferred.succeed(skippedOnce, undefined);
+                return Option.none();
+              }
+              disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* Queue.offer(harness.inputs, titleUpdated("Tab A at 8", 8));
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 8);
+
+        // Another tab advances disk to sequence 10 before Tab A's seq 8 autosave runs.
+        disk = {
+          snapshotSequence: 10,
+          projection: makeTitled("Tab B at 10"),
+        };
+
+        // Tab A's seq 8 autosave runs and correctly skips Tab B's seq 10.
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(skippedOnce);
+
+        // A delayed authoritative replacement at sequence 9 arrives in Tab A and Tab A closes.
+        yield* Queue.offer(harness.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 9,
+          projection: makeTitled("Delayed 9"),
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 9);
+        yield* Scope.close(scope, Exit.void);
+
+        expect(disk.snapshotSequence).toBe(10);
+        expect(disk.projection.thread.title).toBe("Tab B at 10");
+      }),
+  );
 });

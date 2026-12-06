@@ -218,6 +218,7 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
 interface DatabaseHandle {
   readonly get: Effect.Effect<IDBDatabase, ConnectionTransientError>;
   readonly invalidate: (database: IDBDatabase) => Effect.Effect<void>;
+  readonly pendingMutations: Map<string, Set<Promise<void>>>;
 }
 
 const makeDatabaseHandle = Effect.fn("web.connectionStorage.makeDatabaseHandle")(function* () {
@@ -253,6 +254,7 @@ const makeDatabaseHandle = Effect.fn("web.connectionStorage.makeDatabaseHandle")
   const handle: DatabaseHandle = {
     get,
     invalidate: (database) => Effect.sync(() => forget(database)),
+    pendingMutations: new Map(),
   };
   return { handle, close };
 });
@@ -283,131 +285,306 @@ function withDatabase<A>(
   );
 }
 
-function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string, key: IDBValidKey) {
-  return Effect.callback<unknown, ConnectionTransientError>((resume) => {
-    try {
-      const request = database.transaction(storeName, "readonly").objectStore(storeName).get(key);
-      request.addEventListener("error", () => {
-        resume(
-          Effect.fail(
-            catalogError("read", request.error ?? m(msg("Unknown IndexedDB read error"))),
-          ),
-        );
-      });
-      request.addEventListener("success", () => {
-        resume(Effect.succeed(request.result));
-      });
-    } catch (cause) {
-      resume(Effect.fail(catalogError("read", cause)));
+function awaitPendingDatabaseStoreMutations(
+  pendingMutations: Map<string, Set<Promise<void>>>,
+  storeName: string,
+): Effect.Effect<void> {
+  return Effect.suspend(() => {
+    const prefix = `${storeName}\u0000`;
+    const matching: Array<Promise<void>> = [];
+    for (const [key, set] of pendingMutations) {
+      if (key.startsWith(prefix)) {
+        for (const promise of set) matching.push(promise);
+      }
     }
-  }).pipe(Effect.withSpan("web.connectionStorage.readDatabaseValue"));
+    if (matching.length === 0) return Effect.void;
+    return Effect.promise(() => Promise.all(matching)).pipe(
+      Effect.andThen(awaitPendingDatabaseStoreMutations(pendingMutations, storeName)),
+    );
+  });
+}
+
+function databaseMutationKey(storeName: string, key: IDBValidKey): string {
+  return `${storeName}\u0000${String(key)}`;
+}
+
+function awaitPendingDatabaseMutations(
+  pendingMutations: Map<string, Set<Promise<void>>>,
+  storeName: string,
+  key: IDBValidKey,
+): Effect.Effect<void> {
+  return Effect.suspend(() => {
+    const pending = pendingMutations.get(databaseMutationKey(storeName, key));
+    if (pending === undefined || pending.size === 0) return Effect.void;
+    return Effect.promise(() => Promise.all(Array.from(pending))).pipe(
+      Effect.andThen(awaitPendingDatabaseMutations(pendingMutations, storeName, key)),
+    );
+  });
+}
+
+function registerPendingDatabaseMutation(
+  pendingMutations: Map<string, Set<Promise<void>>>,
+  storeName: string,
+  key: IDBValidKey,
+): () => void {
+  const mKey = databaseMutationKey(storeName, key);
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  let set = pendingMutations.get(mKey);
+  if (set === undefined) {
+    set = new Set();
+    pendingMutations.set(mKey, set);
+  }
+  set.add(promise);
+  let settled = false;
+  return () => {
+    if (settled) return;
+    settled = true;
+    const current = pendingMutations.get(mKey);
+    if (current !== undefined) {
+      current.delete(promise);
+      if (current.size === 0) pendingMutations.delete(mKey);
+    }
+    resolve();
+  };
+}
+
+function readDatabaseValueOnConnection(
+  database: IDBDatabase,
+  pendingMutations: Map<string, Set<Promise<void>>>,
+  storeName: string,
+  key: IDBValidKey,
+) {
+  return awaitPendingDatabaseMutations(pendingMutations, storeName, key).pipe(
+    Effect.andThen(
+      Effect.callback<unknown, ConnectionTransientError>((resume) => {
+        try {
+          const request = database
+            .transaction(storeName, "readonly")
+            .objectStore(storeName)
+            .get(key);
+          request.addEventListener("error", () => {
+            resume(
+              Effect.fail(
+                catalogError("read", request.error ?? m(msg("Unknown IndexedDB read error"))),
+              ),
+            );
+          });
+          request.addEventListener("success", () => {
+            resume(Effect.succeed(request.result));
+          });
+        } catch (cause) {
+          resume(Effect.fail(catalogError("read", cause)));
+        }
+      }),
+    ),
+    Effect.withSpan("web.connectionStorage.readDatabaseValue"),
+  );
 }
 
 function writeDatabaseValueOnConnection(
   database: IDBDatabase,
+  pendingMutations: Map<string, Set<Promise<void>>>,
   storeName: string,
   key: IDBValidKey,
   value: unknown,
   shouldProceed?: () => boolean,
 ) {
-  return Effect.callback<void, ConnectionTransientError>((resume) => {
-    if (shouldProceed !== undefined && !shouldProceed()) {
-      resume(Effect.void);
-      return;
-    }
-    try {
-      const transaction = database.transaction(storeName, "readwrite");
-      // Commit failures can fire abort without error; every failed write fires abort.
-      transaction.addEventListener("abort", () => {
-        resume(
-          Effect.fail(
-            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
-          ),
-        );
-      });
-      transaction.addEventListener("complete", () => {
-        resume(Effect.void);
-      });
-      transaction.objectStore(storeName).put(value, key);
-    } catch (cause) {
-      resume(Effect.fail(catalogError("write", cause)));
-    }
-  }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue"));
+  return awaitPendingDatabaseMutations(pendingMutations, storeName, key).pipe(
+    Effect.andThen(
+      Effect.callback<void, ConnectionTransientError>((resume) => {
+        if (shouldProceed !== undefined && !shouldProceed()) {
+          resume(Effect.void);
+          return;
+        }
+        let cancelled = false;
+        let settled = false;
+        let finishMutation: (() => void) | undefined;
+        try {
+          const transaction = database.transaction(storeName, "readwrite");
+          // Commit failures can fire abort without error; every failed write fires abort.
+          transaction.addEventListener("abort", () => {
+            settled = true;
+            finishMutation?.();
+            if (cancelled) return;
+            resume(
+              Effect.fail(
+                catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+              ),
+            );
+          });
+          transaction.addEventListener("complete", () => {
+            settled = true;
+            finishMutation?.();
+            if (cancelled) return;
+            resume(Effect.void);
+          });
+          finishMutation = registerPendingDatabaseMutation(pendingMutations, storeName, key);
+          transaction.objectStore(storeName).put(value, key);
+          return Effect.sync(() => {
+            cancelled = true;
+            if (!settled && typeof transaction.abort === "function") {
+              try {
+                transaction.abort();
+              } catch {
+                // Transaction already committed or aborted.
+              }
+            }
+          });
+        } catch (cause) {
+          finishMutation?.();
+          resume(Effect.fail(catalogError("write", cause)));
+        }
+      }),
+    ),
+    Effect.withSpan("web.connectionStorage.writeDatabaseValue"),
+  );
 }
 
 function compareAndSwapDatabaseValueOnConnection(
   database: IDBDatabase,
+  pendingMutations: Map<string, Set<Promise<void>>>,
   storeName: string,
   key: IDBValidKey,
   expectedRaw: unknown,
   nextValue: Option.Option<string>,
   shouldProceed?: () => boolean,
 ) {
-  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
-    if (shouldProceed !== undefined && !shouldProceed()) {
-      resume(Effect.succeed(false));
-      return;
-    }
-    try {
-      const transaction = database.transaction(storeName, "readwrite");
-      let committed = false;
-      transaction.addEventListener("abort", () => {
-        resume(
-          Effect.fail(
-            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
-          ),
-        );
-      });
-      transaction.addEventListener("complete", () => {
-        resume(Effect.succeed(committed));
-      });
-      const store = transaction.objectStore(storeName);
-      const getRequest = store.get(key);
-      getRequest.addEventListener("success", () => {
-        if (shouldProceed !== undefined && !shouldProceed()) return;
-        const existing = typeof getRequest.result === "string" ? getRequest.result : undefined;
-        if (!Object.is(existing, expectedRaw)) return;
-        committed = true;
-        if (Option.isNone(nextValue)) {
-          if (getRequest.result !== undefined) store.delete(key);
-        } else if (!Object.is(nextValue.value, getRequest.result)) {
-          store.put(nextValue.value, key);
+  return awaitPendingDatabaseMutations(pendingMutations, storeName, key).pipe(
+    Effect.andThen(
+      Effect.callback<boolean, ConnectionTransientError>((resume) => {
+        if (shouldProceed !== undefined && !shouldProceed()) {
+          resume(Effect.succeed(false));
+          return;
         }
-      });
-    } catch (cause) {
-      resume(Effect.fail(catalogError("write", cause)));
-    }
-  }).pipe(Effect.withSpan("web.connectionStorage.compareAndSwapDatabaseValue"));
+        let cancelled = false;
+        let settled = false;
+        let finishMutation: (() => void) | undefined;
+        try {
+          const transaction = database.transaction(storeName, "readwrite");
+          let committed = false;
+          transaction.addEventListener("abort", () => {
+            settled = true;
+            finishMutation?.();
+            if (cancelled) return;
+            resume(
+              Effect.fail(
+                catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+              ),
+            );
+          });
+          transaction.addEventListener("complete", () => {
+            settled = true;
+            finishMutation?.();
+            if (cancelled) return;
+            resume(Effect.succeed(committed));
+          });
+          const store = transaction.objectStore(storeName);
+          const getRequest = store.get(key);
+          getRequest.addEventListener("success", () => {
+            if (cancelled || (shouldProceed !== undefined && !shouldProceed())) return;
+            const existing = typeof getRequest.result === "string" ? getRequest.result : undefined;
+            if (!Object.is(existing, expectedRaw)) return;
+            committed = true;
+            try {
+              if (Option.isNone(nextValue)) {
+                if (getRequest.result !== undefined) {
+                  finishMutation = registerPendingDatabaseMutation(
+                    pendingMutations,
+                    storeName,
+                    key,
+                  );
+                  store.delete(key);
+                }
+              } else if (!Object.is(nextValue.value, getRequest.result)) {
+                finishMutation = registerPendingDatabaseMutation(pendingMutations, storeName, key);
+                store.put(nextValue.value, key);
+              }
+            } catch (cause) {
+              finishMutation?.();
+              if (!cancelled) resume(Effect.fail(catalogError("write", cause)));
+            }
+          });
+          return Effect.sync(() => {
+            cancelled = true;
+            if (!settled && typeof transaction.abort === "function") {
+              try {
+                transaction.abort();
+              } catch {
+                // Transaction already committed or aborted.
+              }
+            }
+          });
+        } catch (cause) {
+          finishMutation?.();
+          resume(Effect.fail(catalogError("write", cause)));
+        }
+      }),
+    ),
+    Effect.withSpan("web.connectionStorage.compareAndSwapDatabaseValue"),
+  );
 }
 
 function removeDatabaseValueOnConnection(
   database: IDBDatabase,
+  pendingMutations: Map<string, Set<Promise<void>>>,
   storeName: string,
   key: IDBValidKey,
   shouldProceed?: () => boolean,
 ) {
-  return Effect.callback<void, ConnectionTransientError>((resume) => {
-    if (shouldProceed !== undefined && !shouldProceed()) {
-      resume(Effect.void);
-      return;
-    }
-    try {
-      const transaction = database.transaction(storeName, "readwrite");
-      transaction.addEventListener("abort", () => {
-        resume(
-          Effect.fail(
-            catalogError("remove", transaction.error ?? m(msg("Unknown IndexedDB remove error"))),
-          ),
-        );
-      });
-      transaction.addEventListener("complete", () => {
-        resume(Effect.void);
-      });
-      transaction.objectStore(storeName).delete(key);
-    } catch (cause) {
-      resume(Effect.fail(catalogError("remove", cause)));
-    }
-  }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValue"));
+  return awaitPendingDatabaseMutations(pendingMutations, storeName, key).pipe(
+    Effect.andThen(
+      Effect.callback<void, ConnectionTransientError>((resume) => {
+        if (shouldProceed !== undefined && !shouldProceed()) {
+          resume(Effect.void);
+          return;
+        }
+        let cancelled = false;
+        let settled = false;
+        let finishMutation: (() => void) | undefined;
+        try {
+          const transaction = database.transaction(storeName, "readwrite");
+          transaction.addEventListener("abort", () => {
+            settled = true;
+            finishMutation?.();
+            if (cancelled) return;
+            resume(
+              Effect.fail(
+                catalogError(
+                  "remove",
+                  transaction.error ?? m(msg("Unknown IndexedDB remove error")),
+                ),
+              ),
+            );
+          });
+          transaction.addEventListener("complete", () => {
+            settled = true;
+            finishMutation?.();
+            if (cancelled) return;
+            resume(Effect.void);
+          });
+          finishMutation = registerPendingDatabaseMutation(pendingMutations, storeName, key);
+          transaction.objectStore(storeName).delete(key);
+          return Effect.sync(() => {
+            cancelled = true;
+            if (!settled && typeof transaction.abort === "function") {
+              try {
+                transaction.abort();
+              } catch {
+                // Transaction already committed or aborted.
+              }
+            }
+          });
+        } catch (cause) {
+          finishMutation?.();
+          resume(Effect.fail(catalogError("remove", cause)));
+        }
+      }),
+    ),
+    Effect.withSpan("web.connectionStorage.removeDatabaseValue"),
+  );
 }
 
 function removeDatabaseValuesInRangeOnConnection(
@@ -526,7 +703,9 @@ function saveQueryOnConnection(
 }
 
 function readDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
-  return withDatabase(database, (opened) => readDatabaseValueOnConnection(opened, storeName, key));
+  return withDatabase(database, (opened) =>
+    readDatabaseValueOnConnection(opened, database.pendingMutations, storeName, key),
+  );
 }
 
 function writeDatabaseValue(
@@ -537,7 +716,14 @@ function writeDatabaseValue(
   shouldProceed?: () => boolean,
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueOnConnection(opened, storeName, key, value, shouldProceed),
+    writeDatabaseValueOnConnection(
+      opened,
+      database.pendingMutations,
+      storeName,
+      key,
+      value,
+      shouldProceed,
+    ),
   );
 }
 
@@ -552,6 +738,7 @@ function compareAndSwapDatabaseValue(
   return withDatabase(database, (opened) =>
     compareAndSwapDatabaseValueOnConnection(
       opened,
+      database.pendingMutations,
       storeName,
       key,
       expectedRaw,
@@ -568,7 +755,13 @@ function removeDatabaseValue(
   shouldProceed?: () => boolean,
 ) {
   return withDatabase(database, (opened) =>
-    removeDatabaseValueOnConnection(opened, storeName, key, shouldProceed),
+    removeDatabaseValueOnConnection(
+      opened,
+      database.pendingMutations,
+      storeName,
+      key,
+      shouldProceed,
+    ),
   );
 }
 
@@ -577,8 +770,12 @@ function removeDatabaseValuesInRange(
   storeName: string,
   range: IDBKeyRange,
 ) {
-  return withDatabase(database, (opened) =>
-    removeDatabaseValuesInRangeOnConnection(opened, storeName, range),
+  return awaitPendingDatabaseStoreMutations(database.pendingMutations, storeName).pipe(
+    Effect.andThen(
+      withDatabase(database, (opened) =>
+        removeDatabaseValuesInRangeOnConnection(opened, storeName, range),
+      ),
+    ),
   );
 }
 
