@@ -39,6 +39,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import {
   makeThreadTriageOutboxStore,
   ThreadTriageOutboxStore,
+  type ThreadTriageOutboxStoreShape,
 } from "../platform/threadTriageOutboxStore.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
@@ -97,6 +98,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
+  readonly store?: ThreadTriageOutboxStoreShape;
   readonly family?: (input: {
     threadId: ThreadId;
   }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
@@ -137,11 +139,13 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     session,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const storage = options?.storage ?? { value: null };
-  const store = makeThreadTriageOutboxStore((next) =>
-    Effect.sync(() => {
-      storage.value = next(storage.value) ?? storage.value;
-    }),
-  );
+  const store =
+    options?.store ??
+    makeThreadTriageOutboxStore((next) =>
+      Effect.sync(() => {
+        storage.value = next(storage.value) ?? storage.value;
+      }),
+    );
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
@@ -797,6 +801,247 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Deferred.succeed(req.reply, { sequence: 2 });
       yield* Fiber.join(promote);
       expect(yield* queued(tabA)).toEqual(newer);
+    }),
+  );
+
+  it.effect.each([false, true])(
+    "reconciles an abandoned suspension after restart (host promoted: %s)",
+    (hostPromoted) =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const hiddenThread = {
+          ...SNAPSHOT.threads[0]!,
+          lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
+        };
+        const before = yield* makeHarness({ connected: false, storage });
+        before.registry.set(before.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [hiddenThread],
+        });
+        yield* before.commands.settle.run(before.registry, target);
+        const [entry] = yield* queued(before);
+        yield* before.reconnect("synchronizing");
+
+        yield* Effect.forkChild(
+          before.commands.setWorkflowListed.run(before.registry, {
+            ...target,
+            input: { ...target.input, listed: true },
+          }),
+          { startImmediately: true },
+        );
+        const req = yield* Queue.take(before.requests);
+        expect(req.command.type).toBe("thread.workflow-listed.set");
+        expect(yield* queued(before)).toEqual([]);
+
+        // Simulate client termination before the promotion reply arrives.
+        const restarted = yield* makeHarness({ connected: false, storage });
+        restarted.registry.set(restarted.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [hostPromoted ? SNAPSHOT.threads[0]! : hiddenThread],
+        });
+        yield* restarted.reconnect();
+
+        if (hostPromoted) {
+          yield* expectNothingSent(restarted);
+          expect(yield* restarted.store.listAbandonedHolds(ENVIRONMENT_ID)).toEqual([]);
+        } else {
+          const replayed = yield* Queue.take(restarted.requests);
+          expect(replayed.command).toMatchObject({
+            type: "thread.settle",
+            commandId: entry!.commandId,
+          });
+          yield* Deferred.succeed(replayed.reply, { sequence: 2 });
+          yield* nothingPending(restarted);
+        }
+      }),
+  );
+
+  it.effect("preserves restore holds when an older tab overwrites the entries key", () =>
+    Effect.gen(function* () {
+      const entriesStorage = { value: null as string | null };
+      const holdsStorage = { value: null as string | null };
+      const store = makeThreadTriageOutboxStore(
+        (next) =>
+          Effect.sync(() => {
+            entriesStorage.value = next(entriesStorage.value) ?? entriesStorage.value;
+          }),
+        {
+          holds: {
+            read: () => holdsStorage.value,
+            write: (value) => {
+              holdsStorage.value = value;
+            },
+          },
+        },
+      );
+      const h = yield* makeHarness({ connected: false, store });
+      yield* h.commands.settle.run(h.registry, target);
+      const [entry] = yield* queued(h);
+      yield* h.reconnect("synchronizing");
+
+      const promote = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.setWorkflowListed.run(h.registry, {
+            ...target,
+            input: { ...target.input, listed: true },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      const req = yield* Queue.take(h.requests);
+
+      // Older tab writes only `{ entries }` for an unrelated thread to the main key.
+      const unrelated = {
+        ...entry!,
+        threadId: ThreadId.make("thread-2"),
+        commandId: CommandId.make("other-cmd"),
+      };
+      entriesStorage.value = JSON.stringify({
+        entries: [{ ...unrelated, queuedAt: "2026-12-01T12:00:00.000Z" }],
+      });
+
+      yield* Deferred.fail(req.reply, new Error("Promotion rejected"));
+      expect((yield* Fiber.join(promote))._tag).toBe("Failure");
+      expect((yield* queued(h)).map((item) => item.commandId)).toEqual([
+        unrelated.commandId,
+        entry!.commandId,
+      ]);
+    }),
+  );
+
+  it.effect("does not let an older triage reply clear a newer tab's hold", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const tabA = yield* makeHarness({ connected: true, storage });
+      const tabB = yield* makeHarness({ connected: false, storage });
+      const tabC = yield* makeHarness({ connected: true, storage });
+
+      const snoozeA = yield* Effect.forkChild(tabA.commands.snooze.run(tabA.registry, snooze), {
+        startImmediately: true,
+      });
+      const reqA = yield* Queue.take(tabA.requests);
+      expect(reqA.command.type).toBe("thread.snooze");
+
+      yield* tabB.commands.settle.run(tabB.registry, target);
+      const [queuedSettle] = yield* queued(tabB);
+
+      const promoteC = yield* Effect.forkChild(
+        Effect.exit(
+          tabC.commands.setWorkflowListed.run(tabC.registry, {
+            ...target,
+            input: { ...target.input, listed: true },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      const reqC = yield* Queue.take(tabC.requests);
+      expect(reqC.command.type).toBe("thread.workflow-listed.set");
+
+      // Older snooze reply arrives after tab C created its hold.
+      yield* Deferred.succeed(reqA.reply, { sequence: 2 });
+      yield* Fiber.join(snoozeA);
+
+      // Tab C's promotion fails; tab B's settle must still be restored.
+      yield* Deferred.fail(reqC.reply, new Error("Promotion rejected"));
+      expect((yield* Fiber.join(promoteC))._tag).toBe("Failure");
+      expect(yield* queued(tabB)).toEqual([queuedSettle!]);
+    }),
+  );
+
+  it.effect.each(["hide", "promote"] as const)(
+    "reconciles queued snooze across workflow visibility change (%s)",
+    (transition) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        const hiddenThread = {
+          ...SNAPSHOT.threads[0]!,
+          lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
+        };
+        const listedThread = SNAPSHOT.threads[0]!;
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [transition === "hide" ? listedThread : hiddenThread],
+        });
+        yield* h.commands.snooze.run(h.registry, snooze);
+        const [entry] = yield* queued(h);
+
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [transition === "hide" ? hiddenThread : listedThread],
+        });
+        yield* h.reconnect();
+
+        if (transition === "hide") {
+          const req = yield* Queue.take(h.requests);
+          expect(req.command).toMatchObject({
+            type: "thread.snooze",
+            commandId: entry!.commandId,
+          });
+          yield* Deferred.succeed(req.reply, { sequence: 3 });
+          yield* nothingPending(h);
+        } else {
+          yield* nothingPending(h);
+          yield* expectNothingSent(h);
+        }
+      }),
+  );
+
+  it.effect("restores a suspended entry if suspend is interrupted during an async write", () =>
+    Effect.gen(function* () {
+      let raw: string | null = null;
+      let writeQueue: Promise<void> = Promise.resolve();
+      let gateWrites = false;
+      let writeEntered!: () => void;
+      let releaseWrite!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        writeEntered = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+      const store = makeThreadTriageOutboxStore((next) =>
+        Effect.tryPromise({
+          try: () => {
+            const run = writeQueue.then(async () => {
+              const value = next(raw);
+              if (value === null) return;
+              if (gateWrites) {
+                gateWrites = false;
+                writeEntered();
+                await gate;
+              }
+              raw = value;
+            });
+            writeQueue = run.catch(() => undefined);
+            return run;
+          },
+          catch: (cause) => cause as never,
+        }),
+      );
+
+      const h = yield* makeHarness({ connected: false, store });
+      yield* h.commands.settle.run(h.registry, target);
+      const [entry] = yield* queued(h);
+      yield* h.reconnect("synchronizing");
+
+      gateWrites = true;
+      const promote = yield* Effect.forkChild(
+        h.commands.setWorkflowListed.run(h.registry, {
+          ...target,
+          input: { ...target.input, listed: true },
+        }),
+        { startImmediately: true },
+      );
+      yield* Effect.promise(() => entered);
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(promote), {
+        startImmediately: true,
+      });
+      releaseWrite();
+      yield* Fiber.join(interrupting);
+
+      expect(yield* queued(h)).toEqual([entry!]);
+      yield* expectNothingSent(h);
     }),
   );
 
