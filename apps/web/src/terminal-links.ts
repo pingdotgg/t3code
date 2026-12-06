@@ -47,14 +47,13 @@ const FILE_PATH_PATTERN =
 const QUOTED_PATH_CONTENT_PATTERN =
   /^\s*(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*[\\/])(?:[^\r\n]*[^\s])?|[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\s*$/u;
 const SINGLE_QUOTE_OPEN = String.raw`(?:(?<![\p{Script=Latin}\p{N}])|(?='(?:~[\\/]|\.{1,2}[\\/]|\/(?!')|[A-Za-z]:[\\/]|\\\\)))`;
-// Scan balanced spans per quote kind so closing quotes, escapes, and contractions cannot pair.
-const QUOTED_SPAN_PATTERNS = (['"', "'", "`"] as const).map((quote) => ({
-  quote,
-  pattern: new RegExp(
-    String.raw`\\[${quote}\\]|${quote === "'" ? SINGLE_QUOTE_OPEN : ""}${quote}(?:(?<path>(?:(?:[A-Za-z]:|~|\.{1,2})\\(?!\\)|\\\\[^${quote}\\\s]+\\(?![${quote}\\\s]))[^${quote}\r\n]*(?<!\s\\)|(?:\\[^${quote}\r\n]|[^${quote}\\\r\n])*)(?=${quote}(?![\p{Script=Latin}\p{N}]))|(?:\\.|[^${quote}\\\r\n])*)${quote}(?<position>(?::\d+){0,2})`,
-    "gu",
-  ),
-}));
+const NOT_QUOTE = String.raw`(?!\k<quote>)`;
+// One left-to-right scan over balanced spans of every quote kind, so a closing quote, an escaped
+// quote, a contraction, or a quote inside another kind's span cannot open a path span.
+const QUOTED_SPAN_PATTERN = new RegExp(
+  String.raw`\\["'\x60\\]|(?<quote>["\x60]|${SINGLE_QUOTE_OPEN}')(?:(?<path>(?:(?:[A-Za-z]:|~|[\p{L}\p{M}\p{N}._-]+)\\(?!\\)|\\\\(?:${NOT_QUOTE}[^\\\s])+\\(?!\k<quote>|[\\\s]))(?:${NOT_QUOTE}[^\r\n])*(?<!\s\\)|(?:\\${NOT_QUOTE}[^\r\n]|${NOT_QUOTE}[^\\\r\n])*)(?=\k<quote>(?![\p{Script=Latin}\p{N}]))|(?:\\.|${NOT_QUOTE}[^\\\r\n])*)\k<quote>(?<position>(?::\d+){0,2})`,
+  "gu",
+);
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
@@ -258,12 +257,7 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   }));
   const urlMatches = collectMatches(line, "url", URL_PATTERN, promptMatches);
   const existingMatches = [...promptMatches, ...urlMatches];
-  const quotedMatches: TerminalLinkMatch[] = [];
-  for (const match of QUOTED_SPAN_PATTERNS.flatMap(({ quote, pattern }) =>
-    line.includes(quote) ? collectMatches(line, "path", pattern, existingMatches) : [],
-  ).toSorted((a, b) => a.start - b.start)) {
-    if (match.start >= (quotedMatches.at(-1)?.end ?? -1)) quotedMatches.push(match);
-  }
+  const quotedMatches = collectMatches(line, "path", QUOTED_SPAN_PATTERN, existingMatches);
   const pathMatches = collectMatches(line, "path", FILE_PATH_PATTERN, [
     ...existingMatches,
     ...quotedMatches,
