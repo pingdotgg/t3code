@@ -3144,7 +3144,6 @@ it.live("a click on a native select offers its options to the viewer and takes i
 it.live("scrolling the page withdraws an offered select menu", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      // Its options are placed at the select's old spot, so a scroll must not leave them there.
       const { page, viewer, click, output } = yield* realSelectPage(
         `<div style="height: 3000px">
           <select style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
