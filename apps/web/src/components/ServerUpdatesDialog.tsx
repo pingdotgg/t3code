@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { managedUpdatesDenial } from "@l3tools/client-runtime/contract-labels";
-import { resolveServerUpdateOffer } from "@l3tools/client-runtime/state/server";
+import {
+  resolveServerUpdateOffer,
+  serverUpdateStateAtom,
+} from "@l3tools/client-runtime/state/server";
 import type { EnvironmentId } from "@l3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { CircleArrowUpIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -109,8 +113,22 @@ function restartsLocalDesktop(row: UpdateRow): boolean {
   return row.kind === "desktop" || (row.kind === "server" && row.candidate.desktopOwned);
 }
 
-type UpdateOutcome = "running" | "updated" | "failed" | "offer-changed";
+type UpdateOutcome = "running" | "updated" | "failed" | "offer-changed" | "up-to-date" | "skipped";
 type UpdateRowOutcome = UpdateOutcome | "reconfirm";
+
+function isPending(row: UpdateRow, outcome: UpdateRowOutcome | undefined) {
+  return (
+    canUpdate(row) && outcome !== "updated" && outcome !== "up-to-date" && outcome !== "skipped"
+  );
+}
+
+function canRunUpdate(row: UpdateRow, pending: readonly UpdateRow[]) {
+  if (row.kind === "desktop") return pending.every((other) => other.kind === "desktop");
+  return (
+    !restartsLocalDesktop(row) ||
+    !pending.some((other) => other.kind === "server" && !restartsLocalDesktop(other))
+  );
+}
 
 function UpdateProgressRow({
   row,
@@ -134,9 +152,11 @@ function UpdateProgressRow({
     detail = state.status === "running" ? <ServerUpdateProgress state={state} /> : gt`Updating…`;
   } else if (outcome === "updated") {
     detail = gt`Updated to ${{ version }}.`;
+  } else if (outcome === "up-to-date") {
+    detail = gt`You are up to date.`;
   } else if (outcome === "failed" || outcome === "offer-changed") {
     detail = state.status === "failed" ? <ServerUpdateProgress state={state} /> : gt`Update failed`;
-  } else if (row.kind === "unavailable") {
+  } else if (outcome === "skipped" || row.kind === "unavailable") {
     detail = gt`Unavailable`;
   } else if (row.kind === "manual-desktop") {
     detail = (
@@ -233,10 +253,10 @@ export function UpdateEverythingDialog({
   const restartsServers = progressRows.some(
     ({ row }) => row.kind === "server" && !restartsLocalDesktop(row) && canUpdate(row),
   );
-  const actionable = progressRows
-    .filter(
-      ({ row, outcome }) => canUpdate(row) && outcome !== "updated" && outcome !== "offer-changed",
-    )
+  const pendingRows = progressRows.filter(({ row, outcome }) => isPending(row, outcome));
+  const pending = pendingRows.map(({ row }) => row);
+  const actionable = pendingRows
+    .filter(({ outcome }) => outcome !== "offer-changed")
     .map(({ row }) => row);
 
   async function run(selected: readonly UpdateRow[]) {
@@ -261,14 +281,23 @@ export function UpdateEverythingDialog({
       let outcome: UpdateOutcome = succeeded ? "updated" : "failed";
       if (!succeeded && row.kind === "server") {
         const { environmentId } = row.candidate.environment;
-        const state = appAtomRegistry.get(serverEnvironment.updateStateAtom(environmentId));
+        // A config update can hide the failure once the server version changes.
+        const state = appAtomRegistry.get(serverUpdateStateAtom(environmentId));
         if (
           state.status === "failed" &&
           state.offerChanged &&
           state.targetVersion === row.candidate.offer.version
         ) {
           outcome = "offer-changed";
-          serverEnvironment.refreshUpdateStatus(appAtomRegistry, environmentId);
+          const query = serverEnvironment.refreshUpdateStatus(appAtomRegistry, environmentId);
+          const status = await Effect.runPromise(
+            AtomRegistry.getResult(appAtomRegistry, query, { suspendOnWaiting: true }),
+          ).catch(() => undefined);
+          if (status !== undefined) {
+            const offer = resolveServerUpdateOffer(AsyncResult.success(status), undefined, true);
+            if (offer.kind === "up-to-date") outcome = "up-to-date";
+            if (offer.kind === "no-release" || offer.kind === "manual") outcome = "skipped";
+          }
         }
       }
       finished.set(row.id, outcome);
@@ -279,19 +308,15 @@ export function UpdateEverythingDialog({
     await Promise.all(
       selected.filter((row) => row.kind === "server" && !restartsLocalDesktop(row)).map(runRow),
     );
-    for (const row of selected) {
-      if (row.kind === "server" && restartsLocalDesktop(row)) await runRow(row);
-    }
     // Keep the dialog available for retries before the desktop app quits.
-    const desktop = selected.find((row) => row.kind === "desktop");
-    if (
-      desktop &&
-      visibleRows.every(
-        (row) => row.kind === "desktop" || !canUpdate(row) || finished.get(row.id) === "updated",
-      )
-    ) {
-      await runRow(desktop);
+    const remaining = () => visibleRows.filter((row) => isPending(row, finished.get(row.id)));
+    const beforeRestart = remaining();
+    for (const row of selected) {
+      if (row.kind === "server" && restartsLocalDesktop(row) && canRunUpdate(row, beforeRestart))
+        await runRow(row);
     }
+    const desktop = selected.find((row) => row.kind === "desktop");
+    if (desktop && canRunUpdate(desktop, remaining())) await runRow(desktop);
     runningRef.current = false;
     setRunning(false);
   }
@@ -328,9 +353,7 @@ export function UpdateEverythingDialog({
               row={row}
               outcome={outcome}
               onRetry={
-                running ||
-                outcome === "offer-changed" ||
-                (row.kind === "desktop" && actionable.length > 1)
+                running || outcome === "offer-changed" || !canRunUpdate(row, pending)
                   ? undefined
                   : () => void run([row])
               }
@@ -343,7 +366,7 @@ export function UpdateEverythingDialog({
           </DialogClose>
           <Button
             size="sm"
-            disabled={running || actionable.length === 0}
+            disabled={running || !actionable.some((row) => canRunUpdate(row, pending))}
             onClick={() => void run(actionable)}
           >
             {gt`Update all`}

@@ -465,6 +465,8 @@ function serverUpdateOfferChanged(error: unknown, version: string): boolean {
   return (
     reason.startsWith(`l3@${version} is not the current L3 Code release (`) ||
     reason === `l3@${version} is not a published L3 Code release.` ||
+    (reason.startsWith(`l3@${version} is not newer than the running `) &&
+      reason.endsWith("; L3 Code never downgrades.")) ||
     (prepared !== undefined && reason === desktopUpdateVersionChangedReason(version, prepared))
   );
 }
@@ -1161,8 +1163,14 @@ export function createServerEnvironmentAtoms<R, E>(
   });
   const updateStatusAtom = (environmentId: EnvironmentId | null) =>
     environmentId === null ? EMPTY_SERVER_UPDATE_STATUS_ATOM : updateStatusFamily(environmentId);
-  const refreshUpdateStatus = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
-    registry.refresh(queryUpdateStatus({ environmentId, input: {} }));
+  const refreshUpdateStatus = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) => {
+    const query = queryUpdateStatus({ environmentId, input: {} });
+    registry.refresh(query);
+    return query;
+  };
 
   const updateServer = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:server:update-server",

@@ -258,6 +258,7 @@ describe("accepted server update recovery", () => {
     { loss: "interrupt", resumes: true },
     { loss: "socket", resumes: true },
     { loss: "server_error", resumes: false },
+    { loss: "already_installed", resumes: false },
     { loss: "track_mismatch", method: "desktop-managed", resumes: false },
     { loss: "track_mismatch", method: "desktop-managed", unary: true, resumes: false },
     { loss: "no_progress", resumes: false },
@@ -336,11 +337,16 @@ describe("accepted server update recovery", () => {
                           ? new ServerSelfUpdateError({
                               reason: "Archive verification failed.",
                             })
-                          : loss === "track_mismatch"
-                            ? trackMismatch
-                            : new RpcClientError.RpcClientError({
-                                reason: new Socket.SocketCloseError({ code: 1006 }),
-                              }),
+                          : loss === "already_installed"
+                            ? new ServerSelfUpdateError({
+                                reason:
+                                  "l3@0.0.31 is not newer than the running 0.0.31; L3 Code never downgrades.",
+                              })
+                            : loss === "track_mismatch"
+                              ? trackMismatch
+                              : new RpcClientError.RpcClientError({
+                                  reason: new Socket.SocketCloseError({ code: 1006 }),
+                                }),
                       ),
               ),
             ),
@@ -423,6 +429,7 @@ describe("accepted server update recovery", () => {
         expect(AsyncResult.isFailure(failure)).toBe(true);
         const failed = registry.get(serverUpdateStateAtom(TARGET.environmentId));
         expect(failed).toMatchObject({ status: "failed" });
+        if (loss === "already_installed") expect(failed).toMatchObject({ offerChanged: true });
         if (
           loss === "track_mismatch" &&
           AsyncResult.isFailure(failure) &&
