@@ -166,6 +166,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(config, "config.json"),
           JSON.stringify({
             plugins: {
+              on: { enabled: null },
               off: { enabled: false },
               "re-enabled": { enabled: true },
               "profile-blocked": { enabled: true },

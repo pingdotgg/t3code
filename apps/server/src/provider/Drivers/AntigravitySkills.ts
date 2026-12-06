@@ -84,7 +84,10 @@ const decodePluginPreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       plugins: Schema.optional(
-        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
+        ),
       ),
     }),
   ),
@@ -166,7 +169,7 @@ const readAntigravityPluginPreferences = Effect.fn("readAntigravityPluginPrefere
     Object.entries(
       (preferences?._tag === "Some" ? preferences.value.plugins : undefined) ?? {},
     ).flatMap(([name, plugin]) =>
-      plugin.enabled === undefined ? [] : [[name, plugin.enabled] as const],
+      plugin.enabled == null ? [] : [[name, plugin.enabled] as const],
     ),
   );
 });
@@ -247,6 +250,7 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
   const normalizeName = (name: string) => (platform === "darwin" ? name.toLowerCase() : name);
   const resolvedConfigDir = path.resolve(configDirectory);
   const pluginsDirectory = path.join(resolvedConfigDir, "plugins");
+  const configPath = path.join(resolvedConfigDir, "config.json");
   const plugins = new Map<string, AntigravityPluginEntry>();
   for (const [name, plugin] of options?.inherited ?? []) {
     // The profile linker carries a user's enabled override for a plugin that ships disabled.
@@ -254,9 +258,7 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
   }
   let preferences: ReadonlyMap<string, boolean> | undefined;
   if (plugins.size > 0) {
-    preferences = yield* readAntigravityPluginPreferences(
-      path.join(resolvedConfigDir, "config.json"),
-    );
+    preferences = yield* readAntigravityPluginPreferences(configPath);
     for (const [name, plugin] of plugins) {
       if (!isAntigravityPluginEnabled(plugin.disabledByDefault, preferences.get(name))) {
         plugins.delete(name);
@@ -283,9 +285,7 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
     }
     const info = yield* readIfPresent(fileSystem.stat(directory), directory);
     if (info?.type !== "Directory") continue;
-    preferences ??= yield* readAntigravityPluginPreferences(
-      path.join(resolvedConfigDir, "config.json"),
-    );
+    preferences ??= yield* readAntigravityPluginPreferences(configPath);
     const enabled = preferences.get(name);
     if (enabled === false) continue;
     const manifest = yield* readAntigravityPluginManifest(directory, budget);

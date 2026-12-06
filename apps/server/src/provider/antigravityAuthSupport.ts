@@ -472,8 +472,7 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
         if (plugin.disabledByDefault) enableByDefault.push(name);
         continue;
       }
-      yield* fs.remove(link).pipe(
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+      yield* fs.remove(link, { force: true }).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
             occupied.add(normalizeEntryName(name));

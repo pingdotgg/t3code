@@ -128,9 +128,7 @@ const isProfileClean = Effect.fn("AntigravityTextGeneration.isProfileClean")(fun
   if (!(yield* isConfigurationDirectoryClean(path.join(profileDirectory, "config")))) {
     return false;
   }
-  const plugins = yield* readPlugins.pipe(
-    Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.undefined }),
-  );
+  const plugins = yield* readPlugins.pipe(Effect.orElseSucceed(() => undefined));
   if (plugins === undefined) return false;
   for (const plugin of plugins) {
     // agy 1.5.12 reads plugin hooks and MCP servers only from these files at the plugin root.
