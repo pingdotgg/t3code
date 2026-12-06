@@ -66,6 +66,8 @@ class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyE
 // Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
 const MACOS_WORKSPACE_TOPBAR_HEIGHT = 52;
 const MACOS_WINDOW_BUTTON_RADIUS = 7;
+const POINTER_CONTEXT_MENU_SOURCES: ReadonlySet<Electron.ContextMenuParams["menuSourceType"]> =
+  new Set(["mouse", "touch", "longPress", "longTap", "stylus"]);
 
 function parseMailtoAddress(rawUrl: string): Option.Option<string> {
   let url: URL;
@@ -713,9 +715,7 @@ export const make = Effect.gen(function* () {
                 } else {
                   const isMainFrame = Boolean(params.frame && params.frame === contents.mainFrame);
                   const selectContextTarget =
-                    isMainFrame &&
-                    params.menuSourceType !== "keyboard" &&
-                    params.menuSourceType !== "none";
+                    isMainFrame && POINTER_CONTEXT_MENU_SOURCES.has(params.menuSourceType);
                   menuTemplate.push({
                     label: m(msg({ context: "verb, browser preview context menu item" })`Annotate`),
                     click: () => {

@@ -1089,6 +1089,10 @@ describe("DesktopWindow", () => {
             { frame: null },
             { menuSourceType: "keyboard" },
             { menuSourceType: "none" },
+            { menuSourceType: "adjustSelection" },
+            { menuSourceType: "adjustSelectionReset" },
+            { menuSourceType: "touchHandle" },
+            { menuSourceType: "touchMenu" },
           ]) {
             openMenu(guest, overrides);
             const item = (yield* Queue.take(menus)).template.find(

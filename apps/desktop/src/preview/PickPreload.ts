@@ -1994,8 +1994,11 @@ function startAnnotation(
   rootResizeObserver.observe(document.documentElement);
   refreshToolButtons();
   if (initialTarget?.isConnected) {
-    const rect = visibleElementRect(initialTarget);
-    if (rect.width > 0 && rect.height > 0) addSelected(initialTarget);
+    const visibility = getComputedStyle(initialTarget).visibility;
+    if (visibility !== "hidden" && visibility !== "collapse") {
+      const rect = visibleElementRect(initialTarget);
+      if (rect.width > 0 && rect.height > 0) addSelected(initialTarget);
+    }
   }
   updateStatus();
   sendVoice(document.hasFocus() ? "focus" : "sync");

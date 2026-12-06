@@ -285,6 +285,22 @@ it("pre-selects the right-clicked element when started from the context menu", (
   expect(collapsedAttach?.disabled).toBe(true);
   expect(collapsedRoot.textContent).not.toContain("div#ephemeral-tooltip");
 
+  // A DOM-connected target hidden via CSS visibility while the menu is open falls back to standard mode.
+  for (const visibility of ["hidden", "collapse"] as const) {
+    const hidden = document.body.appendChild(document.createElement("div"));
+    hidden.id = `hidden-${visibility}`;
+    hidden.getBoundingClientRect = button.getBoundingClientRect;
+    hitTest.mockReturnValue([hidden]);
+    invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 64, clientY: 96 });
+    hidden.style.visibility = visibility;
+    const hiddenRoot = startAnnotation(true);
+    const hiddenAttach = Array.from(hiddenRoot.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === "Attach",
+    );
+    expect(hiddenAttach?.disabled).toBe(true);
+    expect(hiddenRoot.textContent).not.toContain(`div#hidden-${visibility}`);
+  }
+
   // A right-click cleared by scrolling does not pre-select.
   hitTest.mockReturnValue([replacement]);
   invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 10, clientY: 20 });

@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
@@ -354,47 +354,70 @@ describe("PreviewView", () => {
   it("cancels an in-flight pick on the bridge when superseded and recovers if setup fails", async () => {
     setup();
     let resolveFirstPick: (value: unknown) => void = () => {};
-    mocks.pickElement.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFirstPick = resolve;
-        }),
-    );
+    const firstPick = new Promise((resolve) => {
+      resolveFirstPick = resolve;
+    });
+    mocks.pickElement.mockImplementationOnce(() => firstPick);
     await using _screen = await render(view());
 
-    for (const listener of mocks.annotateRequestListeners) {
-      listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
-    }
+    await act(async () => {
+      for (const listener of mocks.annotateRequestListeners) {
+        listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
+      }
+    });
     await vi.waitFor(() => expect(mocks.pickElement).toHaveBeenCalledOnce());
     await expect.element(page.getByRole("button", { name: "Cancel annotation" })).toBeVisible();
 
-    // Supersede the active pick while setAnnotationSendEnabled rejects on the replacement.
-    mocks.setAnnotationSendEnabled.mockRejectedValueOnce(new Error("bridge unavailable"));
-    for (const listener of mocks.annotateRequestListeners) {
-      listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
-    }
+    // Hold the replacement in `picking` while the superseded first pick resolves.
+    let rejectReplacementSetup: (reason?: unknown) => void = () => {};
+    let replacementSetupStarted: () => void = () => {};
+    const replacementSetupCalled = new Promise<void>((resolve) => {
+      replacementSetupStarted = resolve;
+    });
+    mocks.setAnnotationSendEnabled.mockImplementationOnce(() => {
+      replacementSetupStarted();
+      return new Promise<void>((_resolve, reject) => {
+        rejectReplacementSetup = reject;
+      });
+    });
+    await act(async () => {
+      for (const listener of mocks.annotateRequestListeners) {
+        listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
+      }
+    });
 
     await vi.waitFor(() =>
       expect(mocks.cancelPickElement).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID),
     );
+    await replacementSetupCalled;
+    await expect.element(page.getByRole("button", { name: "Cancel annotation" })).toBeVisible();
+
+    // A stale resolution from the superseded pick must be dropped while the replacement is still picking.
+    await act(async () => {
+      resolveFirstPick({
+        annotation: {
+          id: "stale-ann",
+          pageUrl: "http://example.com/",
+          comment: "stale",
+          elements: [],
+          regions: [],
+          strokes: [],
+          styleChanges: [],
+          screenshot: null,
+        },
+        submission: "attach",
+      });
+      await firstPick;
+    });
+    expect(mocks.addPreviewAnnotation).not.toHaveBeenCalled();
+    expect(mocks.addImage).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("button", { name: "Cancel annotation" })).toBeVisible();
+
+    // Failing replacement setup recovers back to idle without starting a second pick.
+    await act(async () => {
+      rejectReplacementSetup(new Error("bridge unavailable"));
+    });
     await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
     expect(mocks.pickElement).toHaveBeenCalledOnce();
-
-    // A stale resolution from the superseded pick must be dropped.
-    resolveFirstPick({
-      annotation: {
-        id: "stale-ann",
-        pageUrl: "http://example.com/",
-        comment: "stale",
-        elements: [],
-        regions: [],
-        strokes: [],
-        styleChanges: [],
-        screenshot: null,
-      },
-      submission: "attach",
-    });
-    await Promise.resolve();
-    expect(mocks.addPreviewAnnotation).not.toHaveBeenCalled();
   });
 });
