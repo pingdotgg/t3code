@@ -630,12 +630,24 @@ it("emits active snapshot state once and skips stale historical interactive card
     linkStatus: "pending",
   };
 
+  const laterUserMsg = makeMessage({
+    id: MessageId.make("msg-user-later"),
+    runId: activeRun.id,
+    createdBy: "user",
+    creationSource: "web",
+    role: "user",
+    text: "Continue",
+    createdAt: t1,
+    updatedAt: t1,
+  });
+
   const snap = reduce(
     makeSnapshotItem(
       5,
       makeProjection({
         runs: [activeRun],
         nodes: [node],
+        messages: [laterUserMsg],
         runtimeRequests: [resolvedReq, pendingReq],
         turnItems: [staleLinkCard, activeSecretCard, activeLinkCard],
       }),
@@ -701,6 +713,79 @@ it("emits active snapshot state once and skips stale historical interactive card
         occurredAt: t3,
         payload: activeSecretCard,
       }),
+    ),
+    { events: [], done: false },
+  );
+
+  // Pending link requests stay active after their own run completes until a later turn supersedes them.
+  const finishedRun = makeRun({
+    id: RunId.make("run-finished"),
+    status: "completed",
+    requestedAt: t0,
+    startedAt: t0,
+    completedAt: t1,
+  });
+  const initialUserMsg = makeMessage({
+    id: MessageId.make("msg-user-initial"),
+    runId: finishedRun.id,
+    createdBy: "user",
+    creationSource: "web",
+    role: "user",
+    text: "Link my VPS",
+    createdAt: t0,
+    updatedAt: t0,
+  });
+  const postRunLinkCard: OrchestrationV2TurnItem = {
+    ...activeLinkCard,
+    id: TurnItemId.make("item-link-post-run"),
+    runId: finishedRun.id,
+    startedAt: t1,
+    updatedAt: t1,
+  };
+  assert.deepStrictEqual(
+    makeThreadWatchReducer(threadId)(
+      makeSnapshotItem(
+        8,
+        makeProjection({
+          runs: [finishedRun],
+          messages: [initialUserMsg],
+          turnItems: [postRunLinkCard],
+        }),
+      ),
+    ),
+    {
+      events: [
+        {
+          type: "waiting_for_input",
+          threadId,
+          runId: finishedRun.id,
+          requestId: "item-link-post-run",
+          kind: "user_input",
+          requestKind: "link_request",
+          occurredAt: DateTime.formatIso(t1),
+        },
+      ],
+      done: false,
+    },
+  );
+
+  const laterCompletedRun = makeRun({
+    id: RunId.make("run-later"),
+    ordinal: 2,
+    status: "completed",
+    requestedAt: t2,
+    startedAt: t2,
+    completedAt: t3,
+  });
+  assert.deepStrictEqual(
+    makeThreadWatchReducer(threadId)(
+      makeSnapshotItem(
+        9,
+        makeProjection({
+          runs: [finishedRun, laterCompletedRun],
+          turnItems: [{ ...staleLinkCard, runId: finishedRun.id }],
+        }),
+      ),
     ),
     { events: [], done: false },
   );
