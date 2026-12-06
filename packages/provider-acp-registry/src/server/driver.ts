@@ -922,6 +922,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ) {
         const initialized = yield* makeAcpRegistryManagementRuntime({
           ...readinessInput,
+          environment: providerProbeEnvironment(readinessInput.environment),
           cwd: host.paths.cwd,
           terminalAuthentication,
         }).pipe(

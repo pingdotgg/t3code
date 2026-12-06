@@ -541,6 +541,7 @@ describe("acpRegistryEnrichmentCache", () => {
 const fakeAgentSource = `
 import { readFileSync, appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+if (process.argv[4]) appendFileSync(process.argv[3] + ".probe", (process.env.MISE_OFFLINE ?? "unset") + "\\n");
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
@@ -879,7 +880,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           version,
           distribution: "npx",
         }),
-        resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
+        resolve: (_settings, _cwd, env) =>
+          Effect.succeed({ distribution: "npx" as const, spawn: { ...spawn, env: env ?? {} } }),
       }),
     );
   const effortLevels = (snapshot: ServerProvider) =>
@@ -943,6 +945,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const snapshot = yield* Fiber.join(initialized);
         expect(Option.getOrThrow(snapshot).message).toBeUndefined();
         expect(Option.getOrThrow(snapshot).version).toBe("1.5.9");
+        expect((yield* fs.readFileString(credential + ".probe")).trim().split("\n").at(-1)).toBe(
+          "1",
+        );
         expect(yield* fs.exists(credential + ".created")).toBe(false);
         viewed = [
           { nativeId: "excluded", cwd },
