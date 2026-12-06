@@ -22765,5 +22765,116 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "ce309e6625046376": "Atualização baixada. O app será reiniciado silenciosamente quando estiver ocioso, ou clique para reiniciar agora.",
+  "de0ac18b7b296caf": [
+    "Atualização ",
+    [
+      "version"
+    ],
+    " baixada. O app será reiniciado silenciosamente quando estiver ocioso, ou clique para reiniciar agora."
+  ],
+  "65f8fdf96ed9629b": "Interface atualizada. O servidor local concluirá a atualização quando estiver ocioso.",
+  "39c352f070e3aa0e": "Pronto para reiniciar silenciosamente quando estiver oculto e ocioso.",
+  "6eebe8447039aa81": "Reinício agendado",
+  "d996569f3163f887": "O T3 Code será reiniciado silenciosamente quando estiver oculto e ocioso.",
+  "48cd143cf0e102c1": "Reiniciar quando ocioso",
+  "3a75b06ebee2f320": "Controla se as atualizações são baixadas automaticamente e reiniciadas silenciosamente quando as janelas estão ocultas e o T3 Code está ocioso.",
+  "54ff502dfa545e92": "Não foi possível salvar a automação de atualizações",
+  "e3b0642656700892": "Automação de atualizações",
+  "5929fe208d0e3a44": "Instalar silenciosamente quando ocioso",
+  "b5f91c7a720439e4": "Baixar em segundo plano",
+  "b776252b4525a5ba": "Apenas notificar",
+  "620489d36b4c5ae6": "Apenas notificar",
+  "cc6717966f3e3945": "Baixar em segundo plano",
+  "7b36c357f3792717": "Instalar silenciosamente quando ocioso",
+  "bb88e17e22ee5351": "download automático reinício silencioso ocioso atualizações automáticas segundo plano",
+  "7bae8ad099c8ab34": "Mais",
+  "40ef11933aa35e8e": "⌘/Ctrl Enter para enviar",
+  "078f2b8cc66de67c": "Não foi possível carregar a pré-visualização do arquivo.",
+  "e08377f02017f8f7": "Este arquivo não está disponível ou é grande demais para pré-visualizar.",
+  "1dee3d6aebe912dd": "As pré-visualizações de texto suportam arquivos de até 256 MB.",
+  "46872f05bed2a4fa": "Pré-visualização de notebooks limitada a arquivos com menos de 8 MB.",
+  "2f306aeccaa55cf6": "Pré-visualização de rich text limitada a arquivos com menos de 8 MB.",
+  "a2a27acd6d1908e1": [
+    "Mais de ",
+    [
+      "results"
+    ],
+    " resultados em ",
+    [
+      "files"
+    ],
+    " arquivos"
+  ],
+  "bf85cd584645f3df": [
+    [
+      "results"
+    ],
+    " resultados em ",
+    [
+      "files"
+    ],
+    " arquivos"
+  ],
+  "402ea76cc48ce536": "Caminho do binário da CLI do Grok.",
+  "3525064e6cf55976": [
+    "A memória está deixando os agentes lentos em ",
+    [
+      "count"
+    ],
+    " máquinas"
+  ],
+  "847ec2ad5b53f900": "A memória está deixando os agentes lentos",
+  "4da3405f90f44f9a": [
+    "A memória está deixando os agentes lentos em ",
+    [
+      "name"
+    ]
+  ],
+  "d2332b6459392f0d": [
+    "Usando ",
+    [
+      "usage"
+    ],
+    " enquanto a memória deixa os agentes lentos. Pará-lo ajuda os demais."
+  ],
+  "5fce5b793c892c28": [
+    "A estimativa da API exclui",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " registros sem preço."
+  ],
+  "eea8f9ab48458d90": "Aberto ao lado da execução",
+  "fde4e843d123ffe2": "Fechar aba",
+  "4d5b104acfa26dae": "Abrir como thread completa",
+  "8d190462c2dd9550": "Fechar o painel",
+  "695341c69ea20097": "Precisam de você",
+  "e26f7c696cf86423": "Em execução",
+  "f50d5677e8133490": "Todas",
+  "d7f98b25055ea418": "Nada em execução.",
+  "bda714d03cbf0785": "Nenhuma execução ainda.",
+  "f299f44b785e5853": "Execução do fluxo de trabalho",
+  "dad7e61158a4075a": "Quais execuções",
+  "a6db5719ad269d1a": [
+    "Todos os workflows (",
+    [
+      "count"
+    ],
+    ")"
+  ],
+  "6502b0bb43939849": "Tipo de pergunta",
+  "343254bd9478dcea": "Nenhuma pergunta desse tipo aguarda você.",
+  "9dfd96ff959515b2": "Agente",
+  "994e0d1af89fc587": [
+    [
+      "step"
+    ],
+    " · transcrição"
+  ],
+  "aef880ea5764d8c4": "Selecione uma execução primeiro",
+  "f88774b9dfd9adb3": "Ao lado da execução"
 }

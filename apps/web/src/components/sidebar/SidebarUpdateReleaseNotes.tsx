@@ -3,6 +3,7 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import {
+  getDesktopQuietRelaunchSummary,
   getDesktopUpdateCardTitle,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseHistoryUrl,
@@ -12,7 +13,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 
-type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
+type DesktopUpdateShell = Pick<DesktopBridge, "openExternal" | "armQuietRelaunch">;
 
 function keyReleaseNoteItems(items: ReadonlyArray<string>) {
   const occurrences = new Map<string, number>();
@@ -69,6 +70,11 @@ export function SidebarUpdateReleaseNotes({
   const gt = useGT();
   const m = useMessages();
   const version = getDesktopUpdateDownloadedVersion(state);
+  const quietRelaunchSummary = getDesktopQuietRelaunchSummary(state, m);
+  const canArmQuietRelaunch =
+    state.status === "downloaded" &&
+    Boolean(shell?.armQuietRelaunch) &&
+    !state.quietRelaunch?.armed;
   const releasedAt = state.releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
@@ -81,6 +87,19 @@ export function SidebarUpdateReleaseNotes({
           <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
             {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
           </div>
+        ) : null}
+        {quietRelaunchSummary ? (
+          <div className="mt-1 text-xs leading-4 text-muted-foreground">{quietRelaunchSummary}</div>
+        ) : canArmQuietRelaunch ? (
+          <button
+            className="mt-1 inline cursor-pointer text-xs leading-4 text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
+            onClick={() => {
+              void shell?.armQuietRelaunch?.();
+            }}
+            type="button"
+          >
+            <T>Relaunch when idle</T>
+          </button>
         ) : null}
       </div>
       <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1 pt-3 pb-1">

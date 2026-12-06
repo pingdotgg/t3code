@@ -22602,5 +22602,115 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "ce309e6625046376": "Uppdateringen har laddats ned. Startar om tyst vid inaktivitet, eller klicka för att starta om nu.",
+  "de0ac18b7b296caf": [
+    "Uppdatering ",
+    [
+      "version"
+    ],
+    " har laddats ned. Startar om tyst vid inaktivitet, eller klicka för att starta om nu."
+  ],
+  "65f8fdf96ed9629b": "Gränssnittet har uppdaterats. Den lokala servern slutför uppdateringen vid inaktivitet.",
+  "39c352f070e3aa0e": "Redo att starta om tyst när appen är dold och inaktiv.",
+  "6eebe8447039aa81": "Omstart schemalagd",
+  "d996569f3163f887": "T3 Code startar om tyst när den är dold och inaktiv.",
+  "48cd143cf0e102c1": "Starta om vid inaktivitet",
+  "3a75b06ebee2f320": "Styr om uppdateringar laddas ned automatiskt och startas om tyst när fönstren är dolda och T3 Code är inaktiv.",
+  "54ff502dfa545e92": "Det gick inte att spara uppdateringsautomatiken",
+  "e3b0642656700892": "Uppdateringsautomatik",
+  "5929fe208d0e3a44": "Installera tyst vid inaktivitet",
+  "b5f91c7a720439e4": "Ladda ned i bakgrunden",
+  "b776252b4525a5ba": "Endast avisera",
+  "620489d36b4c5ae6": "Endast avisera",
+  "cc6717966f3e3945": "Ladda ned i bakgrunden",
+  "7b36c357f3792717": "Installera tyst vid inaktivitet",
+  "bb88e17e22ee5351": "automatisk nedladdning tyst omstart inaktiv automatiska uppdateringar bakgrund",
+  "7bae8ad099c8ab34": "Mer",
+  "40ef11933aa35e8e": "⌘/Ctrl Enter för att skicka",
+  "078f2b8cc66de67c": "Det gick inte att läsa in förhandsvisningen av filen.",
+  "e08377f02017f8f7": "Den här filen är inte tillgänglig eller för stor för att förhandsvisas.",
+  "1dee3d6aebe912dd": "Textförhandsvisning stöder filer på upp till 256 MB.",
+  "46872f05bed2a4fa": "Förhandsvisning av notebooks är begränsad till filer under 8 MB.",
+  "2f306aeccaa55cf6": "Förhandsvisning av RTF är begränsad till filer under 8 MB.",
+  "a2a27acd6d1908e1": [
+    [
+      "results"
+    ],
+    "+ resultat i ",
+    [
+      "files"
+    ],
+    " filer"
+  ],
+  "bf85cd584645f3df": [
+    [
+      "results"
+    ],
+    " resultat i ",
+    [
+      "files"
+    ],
+    " filer"
+  ],
+  "402ea76cc48ce536": "Sökväg till Grok CLI-binären.",
+  "3525064e6cf55976": [
+    "Minnet gör agenterna långsamma på ",
+    [
+      "count"
+    ],
+    " datorer"
+  ],
+  "847ec2ad5b53f900": "Minnet gör agenterna långsamma",
+  "4da3405f90f44f9a": [
+    "Minnet gör agenterna långsamma på ",
+    [
+      "name"
+    ]
+  ],
+  "d2332b6459392f0d": [
+    "Använder ",
+    [
+      "usage"
+    ],
+    " medan minnet gör agenterna långsamma. Att stoppa den hjälper resten."
+  ],
+  "5fce5b793c892c28": [
+    "API-uppskattningen utesluter",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " poster utan pris."
+  ],
+  "eea8f9ab48458d90": "Öppet bredvid körningen",
+  "fde4e843d123ffe2": "Stäng flik",
+  "4d5b104acfa26dae": "Öppna som en hel tråd",
+  "8d190462c2dd9550": "Stäng panelen",
+  "695341c69ea20097": "Behöver dig",
+  "e26f7c696cf86423": "Körs",
+  "f50d5677e8133490": "Alla",
+  "d7f98b25055ea418": "Inget körs.",
+  "bda714d03cbf0785": "Inga körningar än.",
+  "f299f44b785e5853": "Arbetsflödeskörning",
+  "dad7e61158a4075a": "Vilka körningar",
+  "a6db5719ad269d1a": [
+    "Alla arbetsflöden (",
+    [
+      "count"
+    ],
+    ")"
+  ],
+  "6502b0bb43939849": "Typ av fråga",
+  "343254bd9478dcea": "Inga frågor av den här typen väntar på dig.",
+  "9dfd96ff959515b2": "Agent",
+  "994e0d1af89fc587": [
+    [
+      "step"
+    ],
+    " · transkript"
+  ],
+  "aef880ea5764d8c4": "Välj en körning först",
+  "f88774b9dfd9adb3": "Bredvid körningen"
 }

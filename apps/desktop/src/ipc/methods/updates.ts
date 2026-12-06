@@ -1,5 +1,6 @@
 import {
   DesktopUpdateActionResultSchema,
+  DesktopUpdateAutomationModeSchema,
   DesktopUpdateChannelSchema,
   DesktopUpdateCheckResultSchema,
   DesktopUpdateStateSchema,
@@ -31,6 +32,26 @@ export const setUpdateChannel = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.updates.setChannel")(function* ({ channel, minimumVersion }) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     return yield* updates.setChannel(channel, { minimumVersion });
+  }),
+});
+
+export const setUpdateAutomation = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_SET_AUTOMATION_CHANNEL,
+  payload: DesktopUpdateAutomationModeSchema,
+  result: DesktopUpdateStateSchema,
+  handler: Effect.fn("desktop.ipc.updates.setAutomation")(function* (mode) {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    return yield* updates.setAutomationMode(mode);
+  }),
+});
+
+export const armQuietRelaunch = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_ARM_QUIET_RELAUNCH_CHANNEL,
+  payload: Schema.Void,
+  result: DesktopUpdateStateSchema,
+  handler: Effect.fn("desktop.ipc.updates.armQuietRelaunch")(function* () {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    return yield* updates.armQuietRelaunch;
   }),
 });
 

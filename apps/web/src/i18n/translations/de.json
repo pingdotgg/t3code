@@ -22817,5 +22817,116 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "ce309e6625046376": "Update heruntergeladen. Wird im Leerlauf still neu gestartet, oder klicke, um jetzt neu zu starten.",
+  "de0ac18b7b296caf": [
+    "Update ",
+    [
+      "version"
+    ],
+    " heruntergeladen. Wird im Leerlauf still neu gestartet, oder klicke, um jetzt neu zu starten."
+  ],
+  "65f8fdf96ed9629b": "Oberfläche aktualisiert. Der lokale Server schließt das Update im Leerlauf ab.",
+  "39c352f070e3aa0e": "Bereit für einen stillen Neustart, sobald ausgeblendet und im Leerlauf.",
+  "6eebe8447039aa81": "Neustart geplant",
+  "d996569f3163f887": "T3 Code wird still neu gestartet, sobald es ausgeblendet und im Leerlauf ist.",
+  "48cd143cf0e102c1": "Im Leerlauf neu starten",
+  "3a75b06ebee2f320": "Legt fest, ob Updates automatisch heruntergeladen werden und T3 Code still neu startet, sobald die Fenster ausgeblendet sind und T3 Code im Leerlauf ist.",
+  "54ff502dfa545e92": "Update-Automatisierung konnte nicht gespeichert werden",
+  "e3b0642656700892": "Update-Automatisierung",
+  "5929fe208d0e3a44": "Im Leerlauf still installieren",
+  "b5f91c7a720439e4": "Im Hintergrund herunterladen",
+  "b776252b4525a5ba": "Nur benachrichtigen",
+  "620489d36b4c5ae6": "Nur benachrichtigen",
+  "cc6717966f3e3945": "Im Hintergrund herunterladen",
+  "7b36c357f3792717": "Im Leerlauf still installieren",
+  "bb88e17e22ee5351": "automatisch herunterladen still neu starten leerlauf automatische updates hintergrund",
+  "7bae8ad099c8ab34": "Mehr",
+  "40ef11933aa35e8e": "⌘/Ctrl Enter zum Senden",
+  "078f2b8cc66de67c": "Dateivorschau kann nicht geladen werden.",
+  "e08377f02017f8f7": "Diese Datei ist nicht verfügbar oder zu groß für die Vorschau.",
+  "1dee3d6aebe912dd": "Textvorschauen unterstützen Dateien bis 256 MB.",
+  "46872f05bed2a4fa": "Die Notebook-Vorschau ist auf Dateien unter 8 MB beschränkt.",
+  "2f306aeccaa55cf6": "Die Rich-Text-Vorschau ist auf Dateien unter 8 MB beschränkt.",
+  "a2a27acd6d1908e1": [
+    [
+      "results"
+    ],
+    "+ Ergebnisse in ",
+    [
+      "files"
+    ],
+    " Dateien"
+  ],
+  "bf85cd584645f3df": [
+    [
+      "results"
+    ],
+    " Ergebnisse in ",
+    [
+      "files"
+    ],
+    " Dateien"
+  ],
+  "402ea76cc48ce536": "Pfad zur Grok-CLI-Binärdatei.",
+  "3525064e6cf55976": [
+    "Arbeitsspeicher bremst Agents auf ",
+    [
+      "count"
+    ],
+    " Rechnern aus"
+  ],
+  "847ec2ad5b53f900": "Arbeitsspeicher bremst Agents aus",
+  "4da3405f90f44f9a": [
+    "Arbeitsspeicher bremst Agents auf ",
+    [
+      "name"
+    ],
+    " aus"
+  ],
+  "d2332b6459392f0d": [
+    "Belegt ",
+    [
+      "usage"
+    ],
+    ", während Arbeitsspeicher Agents ausbremst. Ihn zu stoppen hilft den übrigen."
+  ],
+  "5fce5b793c892c28": [
+    "Die API-Schätzung schließt",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Einträge ohne Preis aus."
+  ],
+  "eea8f9ab48458d90": "Neben der Ausführung geöffnet",
+  "fde4e843d123ffe2": "Tab schließen",
+  "4d5b104acfa26dae": "Als vollständigen Thread öffnen",
+  "8d190462c2dd9550": "Bereich schließen",
+  "695341c69ea20097": "Braucht dich",
+  "e26f7c696cf86423": "Läuft",
+  "f50d5677e8133490": "Alle",
+  "d7f98b25055ea418": "Es läuft nichts.",
+  "bda714d03cbf0785": "Noch keine Ausführungen.",
+  "f299f44b785e5853": "Workflow-Lauf",
+  "dad7e61158a4075a": "Welche Ausführungen",
+  "a6db5719ad269d1a": [
+    "Alle ",
+    [
+      "count"
+    ],
+    " Workflows"
+  ],
+  "6502b0bb43939849": "Art der Frage",
+  "343254bd9478dcea": "Keine Fragen dieser Art warten auf dich.",
+  "9dfd96ff959515b2": "Agent",
+  "994e0d1af89fc587": [
+    [
+      "step"
+    ],
+    " · Transkript"
+  ],
+  "aef880ea5764d8c4": "Wähle zuerst einen Lauf aus",
+  "f88774b9dfd9adb3": "Neben der Ausführung"
 }

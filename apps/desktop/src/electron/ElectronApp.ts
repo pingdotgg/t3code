@@ -50,6 +50,7 @@ export class ElectronApp extends Context.Service<
     readonly whenReady: Effect.Effect<void, ElectronAppWhenReadyError>;
     readonly requestSingleInstanceLock: Effect.Effect<boolean>;
     readonly quit: Effect.Effect<void>;
+    readonly hide: Effect.Effect<void>;
     readonly exit: (code: number) => Effect.Effect<void>;
     readonly relaunch: (options: Electron.RelaunchOptions) => Effect.Effect<void>;
     readonly setPath: (
@@ -72,6 +73,9 @@ export class ElectronApp extends Context.Service<
     readonly appendCommandLineSwitch: (switchName: string, value?: string) => Effect.Effect<void>;
     readonly onBeforeQuitForUpdate: (
       listener: () => void,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly onBrowserWindowCreated: (
+      listener: (window: Electron.BrowserWindow) => void,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly removeCommandLineSwitch: (switchName: string) => Effect.Effect<void>;
     readonly on: <Args extends ReadonlyArray<unknown>>(
@@ -168,6 +172,9 @@ export const make = ElectronApp.of({
   quit: Effect.sync(() => {
     Electron.app.quit();
   }),
+  hide: Effect.sync(() => {
+    Electron.app.hide?.();
+  }),
   exit: Effect.fn("ElectronApp.exit")(function (code) {
     return Effect.sync(() => {
       Electron.app.exit(code);
@@ -241,6 +248,20 @@ export const make = ElectronApp.of({
       () =>
         Effect.sync(() => {
           Electron.autoUpdater.removeListener("before-quit-for-update", listener);
+        }),
+    ).pipe(Effect.asVoid);
+  }),
+  onBrowserWindowCreated: Effect.fn("ElectronApp.onBrowserWindowCreated")(function (listener) {
+    const handler = (_event: Electron.Event, window: Electron.BrowserWindow) => {
+      listener(window);
+    };
+    return Effect.acquireRelease(
+      Effect.sync(() => {
+        Electron.app.on("browser-window-created", handler);
+      }),
+      () =>
+        Effect.sync(() => {
+          Electron.app.removeListener("browser-window-created", handler);
         }),
     ).pipe(Effect.asVoid);
   }),

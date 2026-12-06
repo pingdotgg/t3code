@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
+  getDesktopQuietRelaunchSummary,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
   installDesktopUpdate,
@@ -88,5 +89,42 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("quiet relaunch status helpers", () => {
+  it("describes armed quiet relaunch and pending detached backend rollover", () => {
+    const armedState: DesktopUpdateState = {
+      ...baseState,
+      status: "downloaded",
+      availableVersion: "1.1.0",
+      downloadedVersion: "1.1.0",
+      quietRelaunch: {
+        automation: "install-when-idle",
+        armed: true,
+        mode: null,
+        blockers: ["window_visible"],
+        detachedBackendVersion: null,
+        pendingBackendRollover: false,
+      },
+    };
+    expect(getDesktopQuietRelaunchSummary(armedState)).toContain("relaunch quietly");
+    expect(getDesktopUpdateButtonTooltip(armedState)).toContain("relaunch quietly when idle");
+
+    const rolloverState: DesktopUpdateState = {
+      ...baseState,
+      status: "idle",
+      quietRelaunch: {
+        automation: "install-when-idle",
+        armed: false,
+        mode: null,
+        blockers: [],
+        detachedBackendVersion: "1.0.0",
+        pendingBackendRollover: true,
+      },
+    };
+    expect(getDesktopQuietRelaunchSummary(rolloverState)).toContain(
+      "Local server will finish updating when idle",
+    );
   });
 });

@@ -53,6 +53,7 @@ import {
   SshLaunchError,
   SshPairingError,
   SshPasswordPromptError,
+  SshQuietInstallFenceError,
   SshReadinessError,
 } from "./errors.ts";
 
@@ -150,6 +151,7 @@ type SshEnvironmentEffectError =
   | SshInvalidTargetError
   | SshLaunchError
   | SshPairingError
+  | SshQuietInstallFenceError
   | SshReadinessError
   | SshPasswordPromptError
   | NetService.NetError;
@@ -194,6 +196,15 @@ export interface SshEnvironmentManagerShape {
   readonly disconnectEnvironment: (
     target: DesktopSshEnvironmentTarget,
   ) => Effect.Effect<void, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
+  /** Number of currently open SSH tunnels managed by this host. */
+  readonly activeTunnelCount: Effect.Effect<number>;
+  /**
+   * Atomically verifies no SSH tunnels are active or starting and raises a fence that rejects
+   * new tunnel creation until released.
+   */
+  readonly acquireQuietInstallFence: Effect.Effect<boolean>;
+  /** Releases the quiet-install fence, re-admitting new SSH tunnel creation. */
+  readonly releaseQuietInstallFence: Effect.Effect<void>;
   /** Closes every tunnel, as the manager's scope finalizer does. */
   readonly closeAllTunnels: Effect.Effect<void>;
 }
@@ -1858,6 +1869,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const targetLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
+  let pendingTunnelCreations = 0;
+  let quietInstallFenceHeld = false;
 
   // Keep one lock per target so reconnect cannot reuse a server while stop is pending.
   const withTargetLock = Effect.fn("ssh/tunnel.withTargetLock")(function* <A, E, R>(
@@ -2279,84 +2292,104 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     SshEnvironmentEffectError,
     SshEnvironmentEffectContext
   > {
-    yield* Effect.logInfo("ssh.environment.ensure.start", {
-      ...sshTargetLogFields(target),
-      issuePairingToken: requestOptions?.issuePairingToken === true,
-    });
-    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
-    const resolvedTarget: DesktopSshEnvironmentTarget = {
-      ...baseResolved,
-      ...(target.username !== null ? { username: target.username } : {}),
-      ...(target.port !== null ? { port: target.port } : {}),
-    };
-    const key = targetConnectionKey(resolvedTarget);
-    yield* Effect.logDebug("ssh.environment.target.resolved", {
-      ...sshTargetLogFields(resolvedTarget),
-      key,
-    });
-    const runner =
-      options.resolveCliRunner === undefined ? undefined : yield* options.resolveCliRunner;
-    yield* Effect.logDebug("ssh.environment.runner.resolved", {
-      ...sshTargetLogFields(resolvedTarget),
-      ...sshRunnerLogFields(runner),
-      key,
-    });
-    return yield* withTargetLock(
-      key,
-      Effect.gen(function* () {
-        const claim =
-          requestOptions?.claimTunnel === true
-            ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
-            : undefined;
-        const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
-        let pending = pendingClaims.get(entry);
-        if (claim !== undefined) {
-          if (pending === undefined) {
-            pending = { claims: new Set(), retained: previous === entry };
-            pendingClaims.set(entry, pending);
-          }
-          pending.claims.add(claim);
-          tunnelClaims.set(claim, entry);
-        } else if (pending !== undefined) {
-          pending.retained = true;
+    return yield* Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        if (quietInstallFenceHeld) {
+          return Effect.fail(
+            new SshQuietInstallFenceError({
+              message: "Cannot open an SSH tunnel while a quiet update install is in progress.",
+            }),
+          );
         }
-
-        const pairingResult = requestOptions?.issuePairingToken
-          ? yield* runWithSshAuth({
-              key,
-              target: entry.target,
-              operation: (authOptions) =>
-                issueRemotePairingToken(entry.target, authOptions, runner),
-            }).pipe(
-              Effect.onExit((exit) =>
-                Exit.isFailure(exit) && claim !== undefined
-                  ? settleTunnelClaim(entry, claim, false)
-                  : Effect.void,
-              ),
-            )
-          : null;
-        const pairingToken = pairingResult?.credential ?? null;
-
-        yield* Effect.logInfo("ssh.environment.ensure.succeeded", {
-          ...sshTargetLogFields(entry.target),
-          key,
-          localPort: entry.localPort,
-          remotePort: entry.remotePort,
-          remoteServerKind: entry.remoteServerKind,
-          issuedPairingToken: pairingToken !== null,
-        });
-        return {
-          // Callers save this target; a port ssh -G resolved would pin the alias's current Port.
-          target: { ...entry.target, port: target.port },
-          httpBaseUrl: entry.httpBaseUrl,
-          wsBaseUrl: entry.wsBaseUrl,
-          pairingToken,
-          ...(claim === undefined ? {} : { tunnelClaim: claim }),
-          remotePort: entry.remotePort,
-          ...(entry.remoteServerKind ? { remoteServerKind: entry.remoteServerKind } : {}),
-        };
+        pendingTunnelCreations += 1;
+        return Effect.void;
       }),
+      () =>
+        Effect.gen(function* () {
+          yield* Effect.logInfo("ssh.environment.ensure.start", {
+            ...sshTargetLogFields(target),
+            issuePairingToken: requestOptions?.issuePairingToken === true,
+          });
+          const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
+          const resolvedTarget: DesktopSshEnvironmentTarget = {
+            ...baseResolved,
+            ...(target.username !== null ? { username: target.username } : {}),
+            ...(target.port !== null ? { port: target.port } : {}),
+          };
+          const key = targetConnectionKey(resolvedTarget);
+          yield* Effect.logDebug("ssh.environment.target.resolved", {
+            ...sshTargetLogFields(resolvedTarget),
+            key,
+          });
+          const runner =
+            options.resolveCliRunner === undefined ? undefined : yield* options.resolveCliRunner;
+          yield* Effect.logDebug("ssh.environment.runner.resolved", {
+            ...sshTargetLogFields(resolvedTarget),
+            ...sshRunnerLogFields(runner),
+            key,
+          });
+          return yield* withTargetLock(
+            key,
+            Effect.gen(function* () {
+              const claim =
+                requestOptions?.claimTunnel === true
+                  ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
+                  : undefined;
+              const previous = tunnels.get(key);
+              const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+              let pending = pendingClaims.get(entry);
+              if (claim !== undefined) {
+                if (pending === undefined) {
+                  pending = { claims: new Set(), retained: previous === entry };
+                  pendingClaims.set(entry, pending);
+                }
+                pending.claims.add(claim);
+                tunnelClaims.set(claim, entry);
+              } else if (pending !== undefined) {
+                pending.retained = true;
+              }
+
+              const pairingResult = requestOptions?.issuePairingToken
+                ? yield* runWithSshAuth({
+                    key,
+                    target: entry.target,
+                    operation: (authOptions) =>
+                      issueRemotePairingToken(entry.target, authOptions, runner),
+                  }).pipe(
+                    Effect.onExit((exit) =>
+                      Exit.isFailure(exit) && claim !== undefined
+                        ? settleTunnelClaim(entry, claim, false)
+                        : Effect.void,
+                    ),
+                  )
+                : null;
+              const pairingToken = pairingResult?.credential ?? null;
+
+              yield* Effect.logInfo("ssh.environment.ensure.succeeded", {
+                ...sshTargetLogFields(entry.target),
+                key,
+                localPort: entry.localPort,
+                remotePort: entry.remotePort,
+                remoteServerKind: entry.remoteServerKind,
+                issuedPairingToken: pairingToken !== null,
+              });
+              return {
+                // Callers save this target; a port ssh -G resolved would pin the alias's current Port.
+                target: { ...entry.target, port: target.port },
+                httpBaseUrl: entry.httpBaseUrl,
+                wsBaseUrl: entry.wsBaseUrl,
+                pairingToken,
+                ...(claim === undefined ? {} : { tunnelClaim: claim }),
+                remotePort: entry.remotePort,
+                ...(entry.remoteServerKind ? { remoteServerKind: entry.remoteServerKind } : {}),
+              };
+            }),
+          );
+        }),
+      () =>
+        Effect.sync(() => {
+          pendingTunnelCreations = Math.max(0, pendingTunnelCreations - 1);
+        }),
     );
   });
 
@@ -2401,10 +2434,27 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     );
   });
 
+  const activeTunnelCount = Effect.sync(() => tunnels.size);
+
+  const acquireQuietInstallFence = Effect.sync(() => {
+    if (quietInstallFenceHeld || tunnels.size > 0 || pendingTunnelCreations > 0) {
+      return false;
+    }
+    quietInstallFenceHeld = true;
+    return true;
+  });
+
+  const releaseQuietInstallFence = Effect.sync(() => {
+    quietInstallFenceHeld = false;
+  });
+
   return SshEnvironmentManager.of({
     ensureEnvironment,
     finishTunnelClaim,
     disconnectEnvironment,
+    activeTunnelCount,
+    acquireQuietInstallFence,
+    releaseQuietInstallFence,
     closeAllTunnels,
   });
 });

@@ -78,6 +78,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
@@ -151,7 +152,7 @@ const MAX_TERMINAL_LABEL_LENGTH = 128;
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
-class TerminalSubprocessCheckError extends Schema.TaggedError<TerminalSubprocessCheckError>()(
+export class TerminalSubprocessCheckError extends Schema.TaggedError<TerminalSubprocessCheckError>()(
   "TerminalSubprocessCheckError",
   {
     cause: Schema.optional(Schema.Defect()),
@@ -241,13 +242,13 @@ export class TerminalManager extends Context.Service<
     readonly write: (
       input: TerminalWriteInput,
       viewerId?: string,
-    ) => Effect.Effect<void, TerminalError>;
+    ) => Effect.Effect<void, TerminalError | QuietRestartAdmission.QuietRestartDrainingError>;
 
     /** Checks permission after any wait. Returns true only when input reaches the PTY. */
     readonly writeAuthorized: (
       input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "data" | "expectedPid">,
       canWrite: Effect.Effect<boolean>,
-    ) => Effect.Effect<boolean, TerminalError>;
+    ) => Effect.Effect<boolean, TerminalError | QuietRestartAdmission.QuietRestartDrainingError>;
 
     readonly resize: (
       input: TerminalResizeInput,
@@ -349,6 +350,9 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
+  // Keeps metadata reporting busy after a write until two covering childless polls settle.
+  pendingSubprocessCheckInputCount: number | null;
+  pendingSubprocessCheckSnapshots: number;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
@@ -467,6 +471,13 @@ function snapshot(
   };
 }
 
+function effectiveHasRunningSubprocess(session: TerminalSessionState): boolean {
+  return (
+    session.hasRunningSubprocess ||
+    (session.status === "running" && session.pendingSubprocessCheckInputCount !== null)
+  );
+}
+
 function summary(session: TerminalSessionState): TerminalSummary {
   return {
     threadId: session.threadId,
@@ -477,7 +488,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     pid: session.pid,
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
-    hasRunningSubprocess: session.hasRunningSubprocess,
+    hasRunningSubprocess: effectiveHasRunningSubprocess(session),
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -1966,6 +1977,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
 export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(function* (
   options: TerminalManagerOptions,
 ) {
+  const restartAdmission = yield* QuietRestartAdmission.optional;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const context = yield* Effect.context<never>();
@@ -2967,6 +2979,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         releasePaste(process);
         session.pid = null;
         session.hasRunningSubprocess = false;
+        session.pendingSubprocessCheckInputCount = null;
+        session.pendingSubprocessCheckSnapshots = 0;
         session.childCommandLabel = null;
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
@@ -3040,6 +3054,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       releasePaste(process);
       session.pid = null;
       session.hasRunningSubprocess = false;
+      session.pendingSubprocessCheckInputCount = null;
+      session.pendingSubprocessCheckSnapshots = 0;
       session.childCommandLabel = null;
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
@@ -3194,6 +3210,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.exitCode = null;
       session.exitSignal = null;
       session.hasRunningSubprocess = false;
+      session.pendingSubprocessCheckInputCount = null;
+      session.pendingSubprocessCheckSnapshots = 0;
       session.childCommandLabel = null;
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
@@ -3205,107 +3223,111 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     let ptyProcess: PtyAdapter.PtyProcess | null = null;
     let startedShell: string | null = null;
 
-    const startResult = yield* Effect.result(
-      increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
-        Effect.andThen(
-          Effect.gen(function* () {
-            const shellCandidates = yield* resolveShellCandidates(
-              shellResolver,
+    const launchSession = increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          const shellCandidates = yield* resolveShellCandidates(
+            shellResolver,
+            platform,
+            baseEnv,
+            session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            withShellPreparationTimeout,
+          );
+          const terminalEnv = createTerminalSpawnEnv(
+            baseEnv,
+            session.runtimeEnv,
+            session.runtimeUnsetEnv,
+            platform,
+            yield* HostProcess.HomeDirectory,
+            session.threadId,
+          );
+          // Append managed install directories so agent commands resolve without shadowing user/system tools.
+          if (
+            options.managedBinaryCacheDir !== undefined &&
+            options.managedBinaryToolsDir !== undefined
+          ) {
+            const managedDirectories = yield* acpRegistryManagedBinaryDirectories({
+              cacheDir: options.managedBinaryCacheDir,
+              toolsDir: options.managedBinaryToolsDir,
               platform,
-              baseEnv,
-              session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
-            ).pipe(
+              architecture,
+            }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
               withShellPreparationTimeout,
+              Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
             );
-            const terminalEnv = createTerminalSpawnEnv(
-              baseEnv,
-              session.runtimeEnv,
-              session.runtimeUnsetEnv,
-              platform,
-              yield* HostProcess.HomeDirectory,
-              session.threadId,
-            );
-            // Append managed install directories so agent commands resolve without shadowing user/system tools.
-            if (
-              options.managedBinaryCacheDir !== undefined &&
-              options.managedBinaryToolsDir !== undefined
-            ) {
-              const managedDirectories = yield* acpRegistryManagedBinaryDirectories({
-                cacheDir: options.managedBinaryCacheDir,
-                toolsDir: options.managedBinaryToolsDir,
+            if (managedDirectories.length > 0) {
+              const delimiter = platform === "win32" ? ";" : ":";
+              const pathKey =
+                platform === "win32"
+                  ? (Object.keys(terminalEnv).find(
+                      (candidate) => candidate.toLowerCase() === "path",
+                    ) ?? "PATH")
+                  : "PATH";
+              const merged = mergePathEntries(
+                terminalEnv[pathKey],
+                managedDirectories.join(delimiter),
                 platform,
-                architecture,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-                withShellPreparationTimeout,
-                Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
               );
-              if (managedDirectories.length > 0) {
-                const delimiter = platform === "win32" ? ";" : ":";
-                const pathKey =
-                  platform === "win32"
-                    ? (Object.keys(terminalEnv).find(
-                        (candidate) => candidate.toLowerCase() === "path",
-                      ) ?? "PATH")
-                    : "PATH";
-                const merged = mergePathEntries(
-                  terminalEnv[pathKey],
-                  managedDirectories.join(delimiter),
-                  platform,
-                );
-                if (merged !== undefined) {
-                  terminalEnv[pathKey] = merged;
-                }
+              if (merged !== undefined) {
+                terminalEnv[pathKey] = merged;
               }
             }
-            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
-            ptyProcess = spawnResult.process;
-            startedShell = spawnResult.shellLabel;
+          }
+          const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+          ptyProcess = spawnResult.process;
+          startedShell = spawnResult.shellLabel;
 
-            const processPid = ptyProcess.pid;
-            let eventsActivated = false;
+          const processPid = ptyProcess.pid;
+          let eventsActivated = false;
 
-            let eventStamp: ReturnType<typeof advanceEventSequence> = {
-              updatedAt: session.updatedAt,
-              sequence: session.eventSequence,
-            };
-            yield* modifyManagerState((state) => {
-              session.process = ptyProcess;
-              session.shell = spawnResult.shell;
-              session.pid = processPid;
-              session.status = "running";
-              // onExit may replay an exit immediately; accept it before subscribing.
-              session.unsubscribeData = spawnResult.process.onData((data) => {
-                if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
-                  return;
-                }
-                if (eventsActivated) runFork(drainProcessEvents(session, processPid));
-              });
-              session.unsubscribeExit = spawnResult.process.onExit((event) => {
-                if (!enqueueProcessEvent(session, processPid, { type: "exit", event })) {
-                  return;
-                }
-                if (eventsActivated) runFork(drainProcessEvents(session, processPid));
-              });
-              eventStamp = advanceEventSequence(session);
-              return [undefined, state] as const;
+          let eventStamp: ReturnType<typeof advanceEventSequence> = {
+            updatedAt: session.updatedAt,
+            sequence: session.eventSequence,
+          };
+          yield* modifyManagerState((state) => {
+            session.process = ptyProcess;
+            session.shell = spawnResult.shell;
+            session.pid = processPid;
+            session.status = "running";
+            // A fresh shell counts as busy until post-startup subprocess polls settle.
+            session.pendingSubprocessCheckInputCount = session.inputCount;
+            session.pendingSubprocessCheckSnapshots = 0;
+            // onExit may replay an exit immediately; accept it before subscribing.
+            session.unsubscribeData = spawnResult.process.onData((data) => {
+              if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
+                return;
+              }
+              if (eventsActivated) runFork(drainProcessEvents(session, processPid));
             });
-
-            yield* publishEvent({
-              type: eventType,
-              threadId: session.threadId,
-              terminalId: session.terminalId,
-              sequence: eventStamp.sequence,
-              snapshot: snapshot(session),
+            session.unsubscribeExit = spawnResult.process.onExit((event) => {
+              if (!enqueueProcessEvent(session, processPid, { type: "exit", event })) {
+                return;
+              }
+              if (eventsActivated) runFork(drainProcessEvents(session, processPid));
             });
-            // Publish startup before draining any events replayed during subscription.
-            eventsActivated = true;
-            if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
-          }),
-        ),
+            eventStamp = advanceEventSequence(session);
+            return [undefined, state] as const;
+          });
+
+          yield* publishEvent({
+            type: eventType,
+            threadId: session.threadId,
+            terminalId: session.terminalId,
+            sequence: eventStamp.sequence,
+            snapshot: snapshot(session),
+          });
+          // Publish startup before draining any events replayed during subscription.
+          eventsActivated = true;
+          if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
+        }),
       ),
+    );
+    const startResult = yield* Effect.result(
+      restartAdmission?.admit("terminal_process", launchSession) ?? launchSession,
     );
 
     if (startResult._tag === "Success") {
@@ -3326,6 +3348,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.pid = null;
         session.process = null;
         session.hasRunningSubprocess = false;
+        session.pendingSubprocessCheckInputCount = null;
+        session.pendingSubprocessCheckSnapshots = 0;
         session.childCommandLabel = null;
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
@@ -3412,6 +3436,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   let quietSessions = new WeakMap<TerminalSessionState, QuietTerminalSession>();
   let skippedQuietTicks = 0;
   const quietSnapshotEveryTicks = (session: TerminalSessionState & { pid: number }) => {
+    if (session.pendingSubprocessCheckInputCount !== null) {
+      return 1;
+    }
     const quiet = quietSessions.get(session);
     if (
       quiet === undefined ||
@@ -3438,6 +3465,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalPid: session.pid,
         process: session.process,
         mark: terminalActivityMark(session),
+        inputCount: session.inputCount,
       }));
 
     if (runningSessions.length === 0) {
@@ -3508,10 +3536,39 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           liveSession.value !== session ||
           liveSession.value.status !== "running" ||
           liveSession.value.pid !== terminalPid ||
-          liveSession.value.process !== process ||
-          (liveSession.value.hasRunningSubprocess === next.hasRunningSubprocess &&
-            liveSession.value.childCommandLabel === nextChildLabel)
+          liveSession.value.process !== process
         ) {
+          return [Option.none(), state] as const;
+        }
+
+        const wasBusy = effectiveHasRunningSubprocess(liveSession.value);
+        if (
+          liveSession.value.pendingSubprocessCheckInputCount !== null &&
+          liveSession.value.pendingSubprocessCheckInputCount <= candidate.inputCount
+        ) {
+          if (next.hasRunningSubprocess) {
+            liveSession.value.pendingSubprocessCheckInputCount = null;
+            liveSession.value.pendingSubprocessCheckSnapshots = 0;
+          } else {
+            liveSession.value.pendingSubprocessCheckSnapshots += 1;
+            if (liveSession.value.pendingSubprocessCheckSnapshots >= 2) {
+              liveSession.value.pendingSubprocessCheckInputCount = null;
+              liveSession.value.pendingSubprocessCheckSnapshots = 0;
+            }
+          }
+        }
+
+        if (
+          liveSession.value.hasRunningSubprocess === next.hasRunningSubprocess &&
+          liveSession.value.childCommandLabel === nextChildLabel
+        ) {
+          if (wasBusy !== effectiveHasRunningSubprocess(liveSession.value)) {
+            enqueueMetadataChange({
+              type: "changed",
+              threadId: liveSession.value.threadId,
+              terminalId: liveSession.value.terminalId,
+            });
+          }
           return [Option.none(), state] as const;
         }
 
@@ -3546,6 +3603,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.status === "running" &&
         session.pid === terminalPid &&
         session.process === process &&
+        session.pendingSubprocessCheckInputCount === null &&
         terminalActivityMark(session) === mark
       ) {
         quietSessions.set(session, {
@@ -3694,6 +3752,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
+        pendingSubprocessCheckInputCount: null,
+        pendingSubprocessCheckSnapshots: 0,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
@@ -4206,6 +4266,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     viewerId: string | undefined,
     hold: { release?: (written: boolean) => void },
     canWrite: Effect.Effect<boolean> | undefined,
+    isPasteAbort: boolean,
   ) {
     const terminalId = input.terminalId;
     const phase = input.bracketedPaste ?? input.plainWrite;
@@ -4240,14 +4301,46 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalPid: process.pid,
         cause,
       });
-    const writeData = (data: string, binary?: boolean) =>
-      Effect.try({
-        try: () => {
-          session.inputCount += 1;
-          process.write(PtyAdapter.ptyInput(data, binary));
-        },
-        catch: writeError,
-      });
+    const writeData = (data: string, binary?: boolean, reservePendingCheck = !isPasteAbort) =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const writtenInputCount = yield* Effect.try({
+            try: () => {
+              session.inputCount += 1;
+              process.write(PtyAdapter.ptyInput(data, binary));
+              return session.inputCount;
+            },
+            catch: writeError,
+          });
+          if (!reservePendingCheck) return;
+          yield* modifyManagerState((state) => {
+            const liveSession = state.sessions.get(toSessionKey(input.threadId, terminalId));
+            if (
+              liveSession !== session ||
+              liveSession.status !== "running" ||
+              liveSession.process !== process
+            ) {
+              return [undefined, state] as const;
+            }
+            const wasBusy = effectiveHasRunningSubprocess(liveSession);
+            if (
+              liveSession.pendingSubprocessCheckInputCount === null ||
+              liveSession.pendingSubprocessCheckInputCount < writtenInputCount
+            ) {
+              liveSession.pendingSubprocessCheckInputCount = writtenInputCount;
+              liveSession.pendingSubprocessCheckSnapshots = 0;
+            }
+            if (!wasBusy) {
+              enqueueMetadataChange({
+                type: "changed",
+                threadId: liveSession.threadId,
+                terminalId: liveSession.terminalId,
+              });
+            }
+            return [undefined, state] as const;
+          });
+        }),
+      );
     if (
       phase &&
       (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
@@ -4378,7 +4471,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
             if (remaining <= 0) {
               if (bracketed) {
-                yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
+                yield* writeData(TERMINAL_BRACKETED_PASTE_END, false, false).pipe(
                   Effect.ignoreCause({ log: true }),
                 );
               }
@@ -4400,13 +4493,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     viewerId?: string,
     canWrite?: Effect.Effect<boolean>,
   ) {
-    const hold: { release?: (written: boolean) => void } = {};
-    // A held line lets later input through only once it is written or has failed.
-    return yield* writeInput(input, viewerId, hold, canWrite).pipe(
-      Effect.onExit((exit) =>
-        Effect.sync(() => hold.release?.(Exit.isSuccess(exit) && exit.value !== false)),
-      ),
-    );
+    const phase = input.bracketedPaste ?? input.plainWrite;
+    const bracketed = input.bracketedPaste !== undefined;
+    const isPasteAbort =
+      phase === "abort" &&
+      viewerId !== undefined &&
+      !input.binary &&
+      !input.reply &&
+      !(bracketed && input.plainWrite);
+    const run = Effect.suspend(() => {
+      const hold: { release?: (written: boolean) => void } = {};
+      // A held line lets later input through only once it is written or has failed.
+      return writeInput(input, viewerId, hold, canWrite, isPasteAbort).pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() => hold.release?.(Exit.isSuccess(exit) && exit.value !== false)),
+        ),
+      );
+    });
+    return yield* restartAdmission && !isPasteAbort
+      ? restartAdmission.admit("terminal_process", run)
+      : run;
   });
   const write: TerminalManager["Service"]["write"] = (input, viewerId) =>
     performWrite(input, viewerId).pipe(Effect.asVoid);
@@ -4604,10 +4710,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     // A failed process query falls back to the last poll's answer.
     const isActive = (session: (typeof running)[number]) =>
       Result.isFailure(inspector)
-        ? Effect.succeed(session.hasRunningSubprocess)
+        ? Effect.succeed(effectiveHasRunningSubprocess(session))
         : inspector.success(session.pid, session.shell).pipe(
             Effect.map((result) => result.hasRunningSubprocess),
-            Effect.orElseSucceed(() => session.hasRunningSubprocess),
+            Effect.orElseSucceed(() => effectiveHasRunningSubprocess(session)),
           );
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });

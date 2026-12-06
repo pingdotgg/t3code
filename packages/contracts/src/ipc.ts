@@ -277,6 +277,62 @@ export interface DesktopRuntimeInfo {
   runningUnderArm64Translation: boolean;
 }
 
+export type DesktopUpdateAutomationMode = "notify" | "download" | "install-when-idle";
+
+export const DesktopUpdateAutomationModeSchema = Schema.Literals([
+  "notify",
+  "download",
+  "install-when-idle",
+]);
+
+export type DesktopQuietRestartBlocker =
+  | "active_run"
+  | "remote_client"
+  | "terminal_process"
+  | "ssh_tunnel"
+  | "window_visible"
+  | "protocol_incompatible";
+
+export const DesktopQuietRestartBlockerSchema = Schema.Literals([
+  "active_run",
+  "remote_client",
+  "terminal_process",
+  "ssh_tunnel",
+  "window_visible",
+  "protocol_incompatible",
+]);
+
+export type DesktopQuietRestartMode = "full" | "ui-only";
+
+export const DesktopQuietRestartModeSchema = Schema.Literals(["full", "ui-only"]);
+
+export class QuietRestartDrainingError extends Schema.TaggedError<QuietRestartDrainingError>()(
+  "QuietRestartDrainingError",
+  {},
+) {
+  override get message(): string {
+    return "The server is restarting for an update. Try again shortly.";
+  }
+}
+
+export interface DesktopQuietRelaunchStatus {
+  readonly automation: DesktopUpdateAutomationMode;
+  readonly armed: boolean;
+  readonly mode: DesktopQuietRestartMode | null;
+  readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
+  readonly detachedBackendVersion: string | null;
+  readonly pendingBackendRollover: boolean;
+}
+
+export const DesktopQuietRelaunchStatusSchema = Schema.Struct({
+  automation: DesktopUpdateAutomationModeSchema,
+  armed: Schema.Boolean,
+  mode: Schema.NullOr(DesktopQuietRestartModeSchema),
+  blockers: Schema.Array(DesktopQuietRestartBlockerSchema),
+  detachedBackendVersion: Schema.NullOr(Schema.String),
+  pendingBackendRollover: Schema.Boolean,
+});
+
 export interface DesktopUpdateState {
   enabled: boolean;
   status: DesktopUpdateStatus;
@@ -299,6 +355,8 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  /** Quiet auto-relaunch policy, live multi-machine idle blockers, and detached backend rollover state. */
+  quietRelaunch?: DesktopQuietRelaunchStatus;
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -344,6 +402,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  quietRelaunch: Schema.optionalKey(DesktopQuietRelaunchStatusSchema),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({
@@ -1245,6 +1304,8 @@ export interface DesktopBridge {
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
+  setUpdateAutomation?: (mode: DesktopUpdateAutomationMode) => Promise<DesktopUpdateState>;
+  armQuietRelaunch?: () => Promise<DesktopUpdateState>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

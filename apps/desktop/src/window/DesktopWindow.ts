@@ -418,9 +418,22 @@ export const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
-  const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
-  );
+  const explicitMainRevealRequests = new WeakSet<Electron.BrowserWindow>();
+  const pendingMainMaximizes = new WeakSet<Electron.BrowserWindow>();
+  const revealMain = Effect.fn("desktop.window.revealMain")(function* (
+    window: Electron.BrowserWindow,
+  ) {
+    const pendingReveal = pendingMainReveals.get(window);
+    if (pendingReveal !== undefined) {
+      explicitMainRevealRequests.add(window);
+      yield* pendingReveal;
+      return;
+    }
+    if (pendingMainMaximizes.delete(window) && !window.isDestroyed()) {
+      window.maximize();
+    }
+    yield* electronWindow.reveal(window);
+  });
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
 
@@ -1061,7 +1074,19 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
+      const explicitRevealRequested = explicitMainRevealRequests.delete(window);
       window.webContents.setBackgroundThrottling(true);
+      const suppressInitialReveal = yield* Ref.getAndSet(desktopState.suppressInitialReveal, false);
+      if (suppressInitialReveal && !explicitRevealRequested) {
+        if (persistedSettings.mainWindowMaximized) {
+          pendingMainMaximizes.add(window);
+        }
+        if (environment.platform === "darwin") {
+          yield* electronApp.hide;
+        }
+        yield* dismissConnectingSplash;
+        return;
+      }
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
