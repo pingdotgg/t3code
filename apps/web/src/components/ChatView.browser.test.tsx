@@ -778,6 +778,5 @@ it("leaves a deleted thread's link when the environment has no other threads", a
     router: false,
   });
 
-  // On main nothing navigates, so this never settles and the test times out on the blank page.
   expect(await leftDeletedThread).toBe("/");
 });
