@@ -18,7 +18,6 @@ const decodeState = Schema.decodeUnknownEffect(
     Schema.Struct({
       binding: Schema.String,
       authenticated: Schema.Boolean,
-      sessionCredential: Schema.optionalKey(Schema.String),
       deniedSessions: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
@@ -94,16 +93,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       Effect.orElseSucceed(() => undefined),
     );
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
-    const token = input.processEnvironment.CONCORD_TOKEN;
-    const tokenArgument =
-      input.settings.source === "local" &&
-      input.settings.commandArgs.some((arg) => /^--(?:concord-)?token(?:=|$)/.test(arg));
-    const sessionCredential = token && !tokenArgument ? yield* hash([binding, token]) : undefined;
-    let denied = new Set(
-      saved?.binding === binding && saved.sessionCredential === sessionCredential
-        ? saved.deniedSessions
-        : [],
-    );
+    let denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
     const lock = yield* Semaphore.make(1);
     const persist = (authenticated: boolean) =>
       writeFileStringAtomically({
@@ -111,7 +101,6 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         contents: JSON.stringify({
           binding,
           authenticated,
-          sessionCredential,
           deniedSessions: [...denied],
         }),
       }).pipe(

@@ -100,42 +100,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
     }),
   );
 
-  it.effect("restores denied sessions on restart until the effective workspace token changes", () =>
+  it.effect("keeps denied sessions blocked until the provider instance credential changes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cacheDir = yield* fs.makeTempDirectoryScoped();
-      const restart = (token: string, commandArgs: string[]) =>
+      const restart = (credential: string, ambient: string) =>
         makeAcpRegistryAuthenticationState({
           cacheDir,
           instanceId: ProviderInstanceId.make("workspace"),
-          settings: { ...settings, source: "local", commandArgs },
-          environment: [],
-          processEnvironment: { CONCORD_TOKEN: token },
+          settings,
+          environment: [{ name: "ACCESS_KEY", value: credential, sensitive: true }],
+          processEnvironment: { ACCESS_KEY: credential, OTHER_TOKEN: ambient },
         });
-      for (const commandArgs of [[], ["--token=explicit"]]) {
-        const first = yield* restart("revoked", commandArgs);
-        yield* first
-          .guardSessionAccess(
-            "original",
-            Effect.fail(
-              new AcpRequestError({
-                method: "session/load",
-                code: -32000,
-                errorMessage: "Revoked",
-              }),
-            ),
-          )
-          .pipe(Effect.ignore);
-        const unchanged = yield* restart("revoked", commandArgs);
-        assert.isFalse(
-          yield* Effect.isSuccess(unchanged.guardSessionAccess("original", Effect.void)),
-        );
-        const changed = yield* restart("replacement", commandArgs);
-        assert.equal(
-          yield* Effect.isSuccess(changed.guardSessionAccess("original", Effect.void)),
-          commandArgs.length === 0,
-        );
-      }
+      const first = yield* restart("revoked", "before");
+      yield* first
+        .guardSessionAccess(
+          "original",
+          Effect.fail(
+            new AcpRequestError({
+              method: "session/load",
+              code: -32000,
+              errorMessage: "Revoked",
+            }),
+          ),
+        )
+        .pipe(Effect.ignore);
+      const unchanged = yield* restart("revoked", "after");
+      assert.isFalse(
+        yield* Effect.isSuccess(unchanged.guardSessionAccess("original", Effect.void)),
+      );
+      const changed = yield* restart("replacement", "after");
+      assert.isTrue(yield* Effect.isSuccess(changed.guardSessionAccess("original", Effect.void)));
     }),
   );
 });
