@@ -84,10 +84,7 @@ const decodePluginPreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       plugins: Schema.optional(
-        Schema.Record(
-          Schema.String,
-          Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
-        ),
+        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
       ),
     }),
   ),
@@ -169,7 +166,7 @@ const readAntigravityPluginPreferences = Effect.fn("readAntigravityPluginPrefere
     Object.entries(
       (preferences?._tag === "Some" ? preferences.value.plugins : undefined) ?? {},
     ).flatMap(([name, plugin]) =>
-      plugin.enabled == null ? [] : [[name, plugin.enabled] as const],
+      plugin.enabled === undefined ? [] : [[name, plugin.enabled] as const],
     ),
   );
 });
