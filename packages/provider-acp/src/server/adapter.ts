@@ -500,6 +500,7 @@ export interface AcpAdapterV2Flavor {
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
+  readonly projectAssistantText?: (text: string, completed: boolean) => string;
   /** Extract provider-specific context usage while preserving the original session update. */
   readonly extractContextUsage?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -1971,6 +1972,7 @@ export function acpUnnamedTextEndsInsideCode(text: string): boolean {
 
 interface ActiveTextSegment {
   readonly nativeItemId: string;
+  readonly index: number;
   readonly startedAt: DateTime.Utc;
   sourceMessageId: string | null;
   text: string;
@@ -2051,6 +2053,7 @@ interface ActiveAcpTurn {
   consumedPromptMessageId?: string;
   readonly user: ActiveTextStream;
   readonly assistant: ActiveTextStream;
+  assistantEcho?: { readonly index: number; readonly text: string };
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
@@ -4052,6 +4055,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? context.assistant
               : context.reasoning;
 
+        const projectAssistantText = (text: string, completed: boolean) =>
+          flavor.projectAssistantText?.(text, completed) ?? text;
+
+        const projectAssistantResult = (text: string | null | undefined) =>
+          text == null || flavor.projectAssistantText === undefined
+            ? text
+            : projectAssistantText(text, true) || null;
+
+        const assistantSegmentText = (
+          context: ActiveAcpTurn,
+          segment: ActiveTextSegment,
+          completed: boolean,
+        ) => {
+          const echo = context.assistantEcho;
+          if (echo === undefined || segment.index < echo.index) {
+            return projectAssistantText(segment.text, completed);
+          }
+          return segment.index === echo.index ? echo.text : "";
+        };
+
+        const assistantSegmentHasEcho = (segment: ActiveTextSegment) =>
+          projectAssistantText(segment.text, true) !== segment.text;
+
+        const assistantUpdatePrecedesEcho = (context: ActiveAcpTurn, messageId?: string | null) => {
+          if (context.assistantEcho === undefined || messageId == null) return false;
+          const previous = context.assistant.closedNamedSegments.get(messageId);
+          return previous !== undefined && previous.index < context.assistantEcho.index;
+        };
+
         const textEmissionPermit = yield* Semaphore.make(1);
         /**
          * Emits the stream's current segment. A `flushOf` call is a delayed
@@ -4077,15 +4109,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           segment: ActiveTextSegment,
           completed: boolean,
         ) {
-          // The node carries no text, so it changes only when the segment
-          // opens and when it completes.
-          const emitsNode = completed || !segment.emitted;
-          segment.emitted = true;
           segment.dirty = false;
           // Read the text in the same step that clears `dirty`. Chunks keep
           // appending while this emission yields; each one marks the segment
           // dirty again and reaches the next flush or the close.
-          const text = segment.text;
+          const text =
+            kind === "assistant" ? assistantSegmentText(context, segment, completed) : segment.text;
+          if (kind === "assistant" && text !== segment.text) {
+            // A confirmed echo can run through multiple provider message IDs in the same reply.
+            if (completed && context.assistantEcho === undefined) {
+              context.assistantEcho = { index: segment.index, text };
+            }
+            if (text.length === 0 && !segment.emitted) return;
+          }
+          // The node carries no text, so it changes only when the segment opens and completes.
+          const emitsNode = completed || !segment.emitted;
+          segment.emitted = true;
           const now = yield* DateTime.now;
           const ordinal = yield* resolveItemOrdinal(context, segment.nativeItemId);
           const nodeId = providerNodeId(segment.nativeItemId);
@@ -4266,15 +4305,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
         ) {
-          if (segment.finalAnswer === true) return;
+          if (
+            segment.finalAnswer === true ||
+            (flavor.projectAssistantText !== undefined &&
+              !assistantSegmentText(context, segment, true).trim())
+          )
+            return;
           segment.finalAnswer = true;
           yield* textEmissionPermit.withPermit(
             writeTextSegment(context, "assistant", segment, true),
           );
         });
 
-        const lastAssistantReply = (context: ActiveAcpTurn): ActiveTextSegment | null =>
-          context.assistant.current ?? context.closingAssistantSegments.at(-1) ?? null;
+        const lastAssistantReply = (context: ActiveAcpTurn): ActiveTextSegment | null => {
+          const reply =
+            context.assistant.current ?? context.closingAssistantSegments.at(-1) ?? null;
+          const echo = context.assistantEcho;
+          if (
+            echo === undefined ||
+            reply === null ||
+            assistantSegmentText(context, reply, true).trim()
+          ) {
+            return reply;
+          }
+          return (
+            context.closingAssistantSegments.findLast(
+              (segment) =>
+                segment.index <= echo.index && assistantSegmentText(context, segment, true).trim(),
+            ) ?? reply
+          );
+        };
 
         const closeTextStreams = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           yield* closeTextStream(context, "user");
@@ -4282,11 +4342,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* closeTextStream(context, "assistant");
         });
 
+        const resetAssistantEcho = (context: ActiveAcpTurn) => {
+          const echo = context.assistantEcho;
+          if (echo === undefined) return;
+          // Raw suppressed segments must not be reclassified as final answers at turn completion.
+          const closing = context.closingAssistantSegments;
+          const retained = closing.filter((segment) => segment.index <= echo.index);
+          for (const segment of retained) {
+            if (segment.index === echo.index) segment.text = echo.text;
+          }
+          closing.splice(0, closing.length, ...retained);
+          for (const [id, segment] of context.assistant.closedNamedSegments) {
+            if (segment.index === echo.index) segment.text = echo.text;
+            if (segment.index > echo.index) context.assistant.closedNamedSegments.delete(id);
+          }
+          delete context.assistantEcho;
+        };
+
         const finalizePreSteerReply = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
         ) {
-          const hasText = segment.text.trim().length > 0;
+          const hasText = assistantSegmentText(context, segment, true).trim().length > 0;
           if (hasText && context.assistant.current === segment) {
             segment.finalAnswer = true;
           }
@@ -4294,6 +4371,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (hasText) {
             yield* markAssistantSegmentFinal(context, segment);
           }
+          resetAssistantEcho(context);
         });
 
         const emitSteerStatus = (
@@ -4382,7 +4460,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
           if (action === "mark_reply_complete") {
             const reply = lastAssistantReply(context);
-            if (reply !== null && reply.text.trim().length > 0) {
+            if (
+              reply !== null &&
+              (assistantSegmentText(context, reply, true).trim().length > 0 ||
+                context.assistantEcho !== undefined ||
+                assistantSegmentHasEcho(reply))
+            ) {
               context.completedPreSteerReply = reply;
             }
           } else if (action === "release_deferred") {
@@ -4425,10 +4508,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
         // still an answer, except short pre-reasoning narration superseded by a full final reply.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          const lastTextLength = context.closingAssistantSegments.at(-1)?.text.trim().length ?? 0;
+          const last = context.closingAssistantSegments.at(-1);
+          const lastTextLength =
+            last === undefined ? 0 : assistantSegmentText(context, last, true).trim().length;
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
             if (segment.finalAnswer === true) continue;
-            const trimmed = segment.text.trim();
+            const trimmed = assistantSegmentText(context, segment, true).trim();
             if (trimmed.length === 0) continue;
             if (
               trimmed.length < 180 &&
@@ -4445,13 +4530,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const kind of ["assistant", "reasoning"] as const) {
             const segment = textStreamFor(context, kind).current;
             if (
-              segment?.sourceMessageId == null &&
-              !acpUnnamedTextEndsInsideCode(segment?.text ?? "")
+              (kind === "assistant" &&
+                (context.assistantEcho !== undefined ||
+                  (segment !== null && assistantSegmentHasEcho(segment)))) ||
+              (segment?.sourceMessageId == null &&
+                !acpUnnamedTextEndsInsideCode(segment?.text ?? ""))
             ) {
               yield* closeTextStream(context, kind);
             }
           }
           yield* closeTextStream(context, "user");
+          resetAssistantEcho(context);
           context.closingAssistantSegments.length = 0;
         });
 
@@ -4471,6 +4560,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     sourceMessageId === null
                       ? `${context.nativeTurnId}:${kind}:${stream.nextSegment}`
                       : `${context.nativeTurnId}:${kind}:message:${sourceMessageId}`,
+                  index: stream.nextSegment,
                   startedAt: yield* DateTime.now,
                   sourceMessageId,
                   text: "",
@@ -4503,6 +4593,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             yield* closeTextStream(context, kind);
           }
+          if (kind === "assistant" && assistantUpdatePrecedesEcho(context, sourceMessageId)) return;
           let segment = stream.current;
           if (segment === null) {
             segment = yield* openTextSegment(context, kind, sourceMessageId);
@@ -4526,6 +4617,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           let segment = textStreamFor(context, kind).current;
           if (segment?.sourceMessageId !== messageId) {
             yield* closeTextStream(context, kind);
+            if (kind === "assistant" && assistantUpdatePrecedesEcho(context, messageId)) return;
             segment = yield* openTextSegment(context, kind, messageId);
           }
           segment.text = text;
@@ -4543,7 +4635,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const previous = subagent.assistantMessages.get(nativeItemId);
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
           subagent.assistantMessages.set(nativeItemId, messageText);
-          subagent.assistantText = messageText;
+          subagent.assistantText = projectAssistantText(messageText, true);
           if (mode === "append" && previous !== undefined) {
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
@@ -4585,8 +4677,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           onlyIfPending: boolean,
         ) {
           if (onlyIfPending && !subagent.pendingAssistantMessages.delete(nativeItemId)) return;
-          const text = subagent.assistantMessages.get(nativeItemId);
-          if (text === undefined) return;
+          const rawText = subagent.assistantMessages.get(nativeItemId);
+          if (rawText === undefined) return;
+          const text = projectAssistantText(rawText, false);
+          if (!text && rawText.length > 0) return;
           const now = yield* DateTime.now;
           const ordinal = resolveSubagentChildOrdinal(subagent, nativeItemId);
           const artifacts = makeSubagentConversationArtifacts({
@@ -4802,6 +4896,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return true;
             }
             case "assistant_message": {
+              const text = projectAssistantText(entry.text, true);
               const artifacts = makeSubagentConversationArtifacts({
                 messageId: providerMessageId(nativeItemId),
                 turnItemId: providerTurnItemId(nativeItemId),
@@ -4811,12 +4906,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 providerTurnId: null,
                 nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
                 role: "assistant",
-                text: entry.text,
+                text,
                 ordinal,
                 now: entry.createdAt ?? now,
               });
               subagent.assistantMessages.set(nativeItemId, entry.text);
-              subagent.assistantText = entry.text;
+              subagent.assistantText = text;
+              if (!text && entry.text.length > 0) return true;
               yield* emitProviderEvent({
                 type: "message.updated",
                 driver,
@@ -5330,7 +5426,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }),
             model: update.model?.trim() || existing?.task.model || null,
             status: taskStatus,
-            result: update.result ?? existing?.task.result ?? null,
+            result: projectAssistantResult(update.result) ?? existing?.task.result ?? null,
             completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
             updatedAt: now,
           };
@@ -5480,7 +5576,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             yield* emitSubagentAssistant(subagent, update.result);
           }
-          const result = update.result ?? subagent.task.result ?? (subagent.assistantText || null);
+          const result =
+            projectAssistantResult(update.result) ??
+            subagent.task.result ??
+            (subagent.assistantText || null);
           subagent.task = {
             ...subagent.task,
             status: taskStatus,
@@ -7655,6 +7754,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.nativeThreadId === notification.sessionId
             ) {
               yield* applySteerBoundaryUpdate(context, notification);
+              if (
+                update.sessionUpdate === "usage_update" &&
+                flavor.replyEndsWithUsageUpdate === true
+              ) {
+                const assistant = context.assistant.current;
+                if (
+                  context.assistantEcho !== undefined ||
+                  (assistant !== null && assistantSegmentHasEcho(assistant))
+                ) {
+                  yield* closeTextStream(context, "assistant");
+                  resetAssistantEcho(context);
+                }
+              }
             }
             const stateEvent = parseSessionUpdateEvent(notification).events.find(
               (event) => event._tag === "UsageUpdated" || event._tag === "SessionInfoUpdated",
@@ -8529,9 +8641,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           resultOverride?: string | null,
         ) {
           const now = yield* DateTime.now;
+          const override = projectAssistantResult(resultOverride);
           const result =
-            resultOverride !== undefined && resultOverride !== null && resultOverride.length > 0
-              ? resultOverride
+            override !== undefined && override !== null && override.length > 0
+              ? override
               : (subagent.task.result ?? (subagent.assistantText || null));
           const completedAt = acpSubagentStatusIsTerminal(status) ? now : null;
           if (subagent.task.status !== status) {
@@ -12042,7 +12155,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       hasAssistantReply:
                         existingReply !== null &&
                         existingReply.finalAnswer !== true &&
-                        existingReply.text.trim().length > 0,
+                        (assistantSegmentText(context, existingReply, true).trim().length > 0 ||
+                          context.assistantEcho !== undefined ||
+                          assistantSegmentHasEcho(existingReply)),
                     });
                     if (decision === "finalize_prior_reply" && existingReply !== null) {
                       // Close and mark the finished prior reply before the steer prompt launches
@@ -13135,10 +13250,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const state = yield* Ref.get(snapshot);
                   const messages = state.order.flatMap((key) => {
                     const message = state.messages.get(key);
-                    return message === undefined ||
-                      (message.text.trim().length === 0 && message.attachments.length === 0)
+                    if (message === undefined) return [];
+                    const text =
+                      message.role === "assistant" && !state.reasoningIds.has(message.id)
+                        ? projectAssistantText(message.text, true)
+                        : message.text;
+                    return text.trim().length === 0 && message.attachments.length === 0
                       ? []
-                      : [message];
+                      : [text === message.text ? message : { ...message, text }];
                   });
                   const now = yield* DateTime.now;
                   return {
