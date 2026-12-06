@@ -13,16 +13,7 @@ import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntim
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 
-// Pick the unit after rounding, so a size just under 1 GiB reads "1.00 GiB", not "1024.0 MiB".
-const formatBytes = (bytes: number) => {
-  const mebibytes = (bytes / 1024 ** 2).toFixed(1);
-  const kibibytes = Math.ceil(bytes / 1024);
-  return Number(mebibytes) >= 1024
-    ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
-    : kibibytes >= 1024
-      ? `${mebibytes} MiB`
-      : `${kibibytes} KiB`;
-};
+const formatBytes = DatabaseMaintenance.formatDatabaseBytes;
 
 const formatElapsed = (nanos: bigint) => {
   const seconds = Number(nanos / 1_000_000_000n);
@@ -159,6 +150,19 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     return;
   }
   if (selected.includes("database")) {
+    // Check free space before pausing the background service or pruning the event store.
+    const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(
+      databasePath,
+      Math.max(0, status.databaseBytes - status.reclaimableBytes),
+    ).pipe(Effect.orElseSucceed(() => null));
+    if (shortfall !== null) {
+      return yield* new DatabaseMaintenance.DatabaseInsufficientSpaceError({
+        path: databasePath,
+        directory: shortfall.directory,
+        neededBytes: shortfall.neededBytes,
+        freeBytes: shortfall.freeBytes,
+      });
+    }
     const service = yield* BootService.BootService;
     yield* Console.log("\nReclaiming database space. Each step is shown as it starts.");
     const startedAt = yield* Clock.monotonicTimeNanos;
@@ -176,7 +180,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
           Clock.monotonicTimeNanos.pipe(
             Effect.flatMap((now) =>
               Console.log(
-                `Done in ${formatElapsed(now - startedAt)}: ${formatBytes(result.beforeBytes)} -> ${formatBytes(result.afterBytes)}, ${result.deletedEventCount} superseded events removed.`,
+                `Done in ${formatElapsed(now - startedAt)}: ${formatBytes(result.beforeBytes)} -> ${formatBytes(result.afterBytes)}, ${result.deletedEventCount} superseded ${result.deletedEventCount === 1 ? "event" : "events"} removed.`,
               ),
             ),
           ),
@@ -209,7 +213,9 @@ export const doctorCommand = Command.make("doctor", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const config = yield* resolveCliAuthConfig(flags, logLevel, {
+        prepareDirectories: !flags.dryRun,
+      });
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
       );

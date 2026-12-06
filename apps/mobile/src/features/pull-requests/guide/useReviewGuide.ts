@@ -35,7 +35,8 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
-  const running = starting || query.data?.run?._tag === "Running";
+  // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
+  const running = starting || (!query.error && query.data?.run?._tag === "Running");
   const refresh = query.refresh;
   useFocusEffect(() => {
     if (!enabled || !visible) return;

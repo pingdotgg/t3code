@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.realPath uses callback fs.realpath, which folds `..` before following links; only the native promise form resolves it like the kernel.
+import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -31,6 +33,27 @@ export const resolveSymlinkTarget = Effect.fn("symlink.resolveSymlinkTarget")(fu
     );
     if (Option.isNone(link)) {
       return current;
+    }
+    if (path.sep === "/") {
+      const rawTarget = path.isAbsolute(link.value)
+        ? link.value
+        : `${path.dirname(current)}/${link.value}`;
+      const traversal = /^.*\/\.\.(?=\/|$)/s.exec(rawTarget)?.[0];
+      if (traversal !== undefined) {
+        const directory = yield* Effect.tryPromise({
+          try: () => NodeFS.promises.realpath(traversal),
+          catch: (cause) =>
+            PlatformError.systemError({
+              _tag: "Unknown",
+              module: "FileSystem",
+              method: "realPath",
+              pathOrDescriptor: traversal,
+              cause,
+            }),
+        });
+        current = path.resolve(directory, `.${rawTarget.slice(traversal.length)}`);
+        continue;
+      }
     }
     // A relative target is relative to where the link really lives, which
     // differs from its lexical parent when that parent is itself a symlink.
