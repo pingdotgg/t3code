@@ -928,6 +928,17 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  // Android opens images in the ImagePreview screen instead; JS never calls these there.
+  override fun presentImageViewer(
+    items: Array<ImageViewerItem>,
+    selectedIndex: Double,
+    onDismiss: Callback<() -> Unit>,
+  ) {
+    onDismiss.callAndForget()
+  }
+
+  override fun updateImageViewer(index: Double, url: String) {}
+
   override fun impactHaptic() {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post

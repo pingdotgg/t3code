@@ -1,5 +1,5 @@
 import { Android, iOS, type HybridObject } from "nitro-core";
-import type { ViewController } from "nitro-ui-renderer/hybrids";
+import type { View, ViewController } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/T3UIKit";
 
@@ -58,6 +58,15 @@ export interface SecretPromptField {
 export interface AttachmentPickResult {
   readonly attachments: PickedAttachment[];
   readonly failedNames: string[];
+}
+
+/** One page of {@linkcode T3UIKit.presentImageViewer}. */
+export interface ImageViewerItem {
+  /** Empty while JS still mints it; {@linkcode T3UIKit.updateImageViewer} delivers it later. */
+  readonly url: string;
+  readonly title: string;
+  /** The thumbnail the viewer opens from and closes into; its pixels show until the original loads. */
+  readonly source?: View;
 }
 
 /** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
@@ -214,6 +223,16 @@ export declare class T3UIKit extends HybridObject {
    * swiping between them: images, videos, PDFs, text and other documents it can draw.
    */
   previewCacheFiles(paths: string[], names: string[], index: number): void;
+
+  /**
+   * apps/mobile's full-screen image gallery (iOS only): it grows out of the tapped thumbnail,
+   * pages, pinch- and double-tap-zooms, hides its bars on tap, closes on a vertical swipe and
+   * saves or shares the original. `onDismiss` fires once it is gone.
+   */
+  presentImageViewer(items: ImageViewerItem[], selectedIndex: number, onDismiss: () => void): void;
+
+  /** Delivers the open viewer a URL that was still resolving; an empty one marks the page failed. */
+  updateImageViewer(index: number, url: string): void;
 
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;

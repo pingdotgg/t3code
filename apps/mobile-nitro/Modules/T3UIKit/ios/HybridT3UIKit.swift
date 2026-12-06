@@ -648,7 +648,7 @@ private final class DatePickerController: UIViewController,
 }
 
 @MainActor
-private func topViewController() -> UIViewController? {
+func topViewController() -> UIViewController? {
   let window = UIApplication.shared.connectedScenes
     .compactMap { ($0 as? UIWindowScene)?.keyWindow }
     .first

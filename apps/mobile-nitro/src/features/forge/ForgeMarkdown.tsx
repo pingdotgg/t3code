@@ -30,6 +30,7 @@ import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
 import { forgeMediaSource, forgeMediaUri, type ForgeMediaLocation } from "./forgeMediaSource.ts";
+import { openImagePreview } from "../files/openImagePreview.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
@@ -110,7 +111,7 @@ function ForgeInlineImage(props: {
 
   const open = () => {
     if (props.location !== null && props.gallery.length > 1) {
-      navigation.push("ImagePreview", {
+      openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         items: props.gallery,
@@ -119,7 +120,7 @@ function ForgeInlineImage(props: {
       return;
     }
     if (props.location !== null && "resource" in media.source && media.proxied) {
-      navigation.push("ImagePreview", {
+      openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         resource: media.source.resource,
@@ -127,7 +128,7 @@ function ForgeInlineImage(props: {
       return;
     }
     if (media.uri !== null && props.location !== null) {
-      navigation.push("ImagePreview", {
+      openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         url: media.uri,
