@@ -141,7 +141,9 @@ const WINDOW: UsageSummaryInput = {
 const setup = Effect.gen(function* () {
   // macOS links the temp folder (/var -> /private/var); the service compares real paths.
   const home = yield* Effect.promise(() =>
-    NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-service-test-")).then(NodeFSP.realpath),
+    NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-service-test-")).then((made) =>
+      NodeFSP.realpath(made),
+    ),
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true })),
