@@ -2107,9 +2107,11 @@ export const make = Effect.gen(function* () {
     };
 
     const seenImportedKeys = new Set<string>();
-    const nativeSharedEventCounts = new Map<string, number>();
-    const nativeUnkeyedSharedEventCounts = new Map<string, number>();
     const nativeSharedExplicitKeys = new Set<string>();
+    const nativeSharedPools = new Map<
+      string,
+      { readonly keyed: Map<string, number>; keyedTotal: number; unkeyed: number }
+    >();
     const nativeSharedKeyCounts = new Map<string, number>();
 
     for (const [
@@ -2194,7 +2196,7 @@ export const make = Effect.gen(function* () {
         }
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
-        const importedNativeOverlap = new Map<string, number>();
+        const activeRecords: UsageRecord[] = [];
         for (const rawRecord of records) {
           const record = correctedRecord(rawRecord);
           // Enforce explicit imported provenance keys before shared-session synthesis can replace them.
@@ -2203,35 +2205,114 @@ export const make = Effect.gen(function* () {
             if (seenImportedKeys.has(importKey)) continue;
             seenImportedKeys.add(importKey);
           }
-          const isSharedSessionRecord =
-            sharedSessionProviders.has(record.provider) && crossFileSessions.has(record.sessionId);
-          const sharedEventIdentity = isSharedSessionRecord
-            ? encodeUsageRecordKey([
+          activeRecords.push(record);
+        }
+
+        // Match imported shared-session records against native keyed/unkeyed pools in priority order
+        // so suppression is order-independent: (1) exact explicit keys, (2) unmatched explicit keys
+        // against unkeyed native events only, (3) importId-only/unkeyed against remaining native slots.
+        const suppressedImportedIndices = new Set<number>();
+        if (imported && (nativeSharedPools.size > 0 || nativeSharedExplicitKeys.size > 0)) {
+          const remainingPools = new Map<
+            string,
+            { readonly keyed: Map<string, number>; keyedTotal: number; unkeyed: number }
+          >();
+          const getRemainingPool = (identity: string) => {
+            const existing = remainingPools.get(identity);
+            if (existing !== undefined) return existing;
+            const sourcePool = nativeSharedPools.get(identity);
+            if (sourcePool === undefined) return undefined;
+            const cloned = {
+              keyed: new Map(sourcePool.keyed),
+              keyedTotal: sourcePool.keyedTotal,
+              unkeyed: sourcePool.unkeyed,
+            };
+            remainingPools.set(identity, cloned);
+            return cloned;
+          };
+          const sharedCandidates: Array<{
+            readonly index: number;
+            readonly record: UsageRecord;
+            readonly identity: string;
+            readonly hasComparableExplicitKey: boolean;
+          }> = [];
+          for (const [recordIndex, record] of activeRecords.entries()) {
+            if (
+              !sharedSessionProviders.has(record.provider) ||
+              !crossFileSessions.has(record.sessionId)
+            ) {
+              continue;
+            }
+            sharedCandidates.push({
+              index: recordIndex,
+              record,
+              identity: encodeUsageRecordKey([
                 record.provider,
                 record.sessionId,
                 record.timestampMs,
                 record.model,
-              ])
-            : null;
-          if (imported && sharedEventIdentity !== null) {
-            const hasComparableExplicitKey =
-              record.dedupeKey !== null && !record.dedupeKey.startsWith("import:");
-            if (
-              hasComparableExplicitKey &&
-              nativeSharedExplicitKeys.has(`${record.provider}\u0000${record.dedupeKey}`)
-            ) {
+              ]),
+              hasComparableExplicitKey:
+                record.dedupeKey !== null && !record.dedupeKey.startsWith("import:"),
+            });
+          }
+
+          // Pass 1: exact explicit-key matches consume their matching native keyed slot first.
+          for (const candidate of sharedCandidates) {
+            if (!candidate.hasComparableExplicitKey || candidate.record.dedupeKey === null)
               continue;
-            }
-            const nativeCount =
-              (hasComparableExplicitKey
-                ? nativeUnkeyedSharedEventCounts.get(sharedEventIdentity)
-                : nativeSharedEventCounts.get(sharedEventIdentity)) ?? 0;
-            if (nativeCount > 0) {
-              const overlapIndex = (importedNativeOverlap.get(sharedEventIdentity) ?? 0) + 1;
-              importedNativeOverlap.set(sharedEventIdentity, overlapIndex);
-              if (overlapIndex <= nativeCount) continue;
+            const pool = getRemainingPool(candidate.identity);
+            const keyedCount = pool?.keyed.get(candidate.record.dedupeKey) ?? 0;
+            if (pool !== undefined && keyedCount > 0) {
+              pool.keyed.set(candidate.record.dedupeKey, keyedCount - 1);
+              pool.keyedTotal -= 1;
+              suppressedImportedIndices.add(candidate.index);
+            } else if (
+              nativeSharedExplicitKeys.has(
+                `${candidate.record.provider}\u0000${candidate.record.dedupeKey}`,
+              )
+            ) {
+              suppressedImportedIndices.add(candidate.index);
             }
           }
+
+          // Pass 2: unmatched explicit-key records can only mirror unkeyed native events.
+          for (const candidate of sharedCandidates) {
+            if (
+              !candidate.hasComparableExplicitKey ||
+              suppressedImportedIndices.has(candidate.index)
+            )
+              continue;
+            const pool = getRemainingPool(candidate.identity);
+            if (pool !== undefined && pool.unkeyed > 0) {
+              pool.unkeyed -= 1;
+              suppressedImportedIndices.add(candidate.index);
+            }
+          }
+
+          // Pass 3: importId-only/unkeyed records consume remaining keyed slots, then unkeyed slots.
+          for (const candidate of sharedCandidates) {
+            if (
+              candidate.hasComparableExplicitKey ||
+              suppressedImportedIndices.has(candidate.index)
+            )
+              continue;
+            const pool = getRemainingPool(candidate.identity);
+            if (pool === undefined) continue;
+            if (pool.keyedTotal > 0) {
+              pool.keyedTotal -= 1;
+              suppressedImportedIndices.add(candidate.index);
+            } else if (pool.unkeyed > 0) {
+              pool.unkeyed -= 1;
+              suppressedImportedIndices.add(candidate.index);
+            }
+          }
+        }
+
+        for (const [recordIndex, record] of activeRecords.entries()) {
+          if (suppressedImportedIndices.has(recordIndex)) continue;
+          const isSharedSessionRecord =
+            sharedSessionProviders.has(record.provider) && crossFileSessions.has(record.sessionId);
           let usageRecord = record;
           let sharedSynthesisKey: string | null = null;
           if (isSharedSessionRecord) {
@@ -2255,17 +2336,23 @@ export const make = Effect.gen(function* () {
           if (aggregator.add(usageRecord, dir, imported ? { fallback: true } : undefined)) {
             counted = true;
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
-            if (!imported && sharedEventIdentity !== null) {
-              nativeSharedEventCounts.set(
-                sharedEventIdentity,
-                (nativeSharedEventCounts.get(sharedEventIdentity) ?? 0) + 1,
-              );
+            if (!imported && isSharedSessionRecord) {
+              const sharedEventIdentity = encodeUsageRecordKey([
+                record.provider,
+                record.sessionId,
+                record.timestampMs,
+                record.model,
+              ]);
+              let pool = nativeSharedPools.get(sharedEventIdentity);
+              if (pool === undefined) {
+                pool = { keyed: new Map<string, number>(), keyedTotal: 0, unkeyed: 0 };
+                nativeSharedPools.set(sharedEventIdentity, pool);
+              }
               if (record.dedupeKey === null) {
-                nativeUnkeyedSharedEventCounts.set(
-                  sharedEventIdentity,
-                  (nativeUnkeyedSharedEventCounts.get(sharedEventIdentity) ?? 0) + 1,
-                );
+                pool.unkeyed += 1;
               } else {
+                pool.keyed.set(record.dedupeKey, (pool.keyed.get(record.dedupeKey) ?? 0) + 1);
+                pool.keyedTotal += 1;
                 nativeSharedExplicitKeys.add(`${record.provider}\u0000${record.dedupeKey}`);
               }
               if (sharedSynthesisKey !== null) {
