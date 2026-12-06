@@ -269,7 +269,11 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
-import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import {
+  SidebarChromeFooter,
+  SidebarChromeHeader,
+  SidebarModeSwitch,
+} from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -946,7 +950,13 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+export default function Sidebar({
+  routeReveal,
+  renderChrome = true,
+}: {
+  routeReveal: SidebarRouteReveal;
+  renderChrome?: boolean;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const {
@@ -3263,7 +3273,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      {renderChrome ? (
+        <>
+          <SidebarChromeHeader isElectron={isElectron} />
+          <SidebarModeSwitch />
+        </>
+      ) : null}
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -4042,7 +4057,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      {renderChrome ? <SidebarChromeFooter /> : null}
     </SidebarFolderDrop>
   );
 }

@@ -451,12 +451,14 @@ describe("readWorkflowQuestion", () => {
       title: "Ship it?",
       choices: [{ value: "yes", description: null, requireReason: false }],
       body: "Diff is small.",
+      html: null,
       links: [],
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
       choices: [],
       body: null,
+      html: null,
       links: [],
     });
   });
@@ -486,6 +488,7 @@ describe("readWorkflowQuestion", () => {
           { value: "No", description: "It is closed", requireReason: true },
         ],
         body: null,
+        html: null,
         links: [{ label: "The request", url: "https://example.com/1" }],
       });
     } finally {

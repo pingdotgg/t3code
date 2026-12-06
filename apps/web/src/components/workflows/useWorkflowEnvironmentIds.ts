@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId, WorkflowCounts, WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { useLocation } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -10,11 +10,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations, environmentUnreachableAtom } from "../../state/presentation";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { formatEnvironmentQueryError } from "../../state/query";
-import {
-  serverEnvironment,
-  workflowCountsAtom,
-  workflowEnvironmentIdsAtom,
-} from "../../state/server";
+import { serverEnvironment, workflowEnvironmentIdsAtom } from "../../state/server";
 import { expectsPrimaryEnvironment } from "../../state/shell";
 import { environmentStarting } from "./workflowsStartup.logic";
 
@@ -47,11 +43,6 @@ const workflowsStartingAtom = Atom.family((asked: EnvironmentId | null) =>
 /** The connected environments whose server has workflows turned on in Labs. */
 export function useWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return useAtomValue(workflowEnvironmentIdsAtom);
-}
-
-/** What waits on a person and what is under way, summed over those environments. */
-export function useWorkflowCounts(): WorkflowCounts {
-  return useAtomValue(workflowCountsAtom);
 }
 
 export interface WorkflowSnapshotSource {

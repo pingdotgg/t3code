@@ -41,6 +41,12 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import {
+  SidebarChromeFooter,
+  SidebarChromeHeader,
+  SidebarModeSwitch,
+} from "./sidebar/SidebarChrome";
+import { WorkflowSidebarSlotContext } from "./sidebar/workflowSidebarSlot";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -304,11 +310,11 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   const readSidebarVisible = () =>
     shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
     "expanded";
-  // Workflows mode hides the sidebar's host without collapsing it, notice included.
+  // Workflows mode hides the thread list body inside the shared sidebar, notice included.
   const readSidebarHidden = () =>
     shellElement
       .closest('[data-slot="sidebar-wrapper"]')
-      ?.querySelector(":scope > [data-thread-sidebar-host][hidden]") != null;
+      ?.querySelector("[data-thread-sidebar-host][hidden]") != null;
   const disposers = [
     registerThreadUndoCommands(router, readSidebarVisible, readSidebarHidden),
     registerNavigationHistoryCommands(router),
@@ -324,19 +330,12 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
-function SidebarControl({
-  showSidebar,
-  workflowsMode,
-}: {
-  readonly showSidebar: boolean;
-  readonly workflowsMode: boolean;
-}) {
+function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { isMobile, toggleSidebar } = useSidebar();
-  const controlVisible = showSidebar && !(workflowsMode && isMobile);
+  const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -348,7 +347,7 @@ function SidebarControl({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
   useEffect(() => {
     // A hidden sidebar would still save the toggle, so the shortcut does nothing without one.
-    if (!controlVisible) return;
+    if (!showSidebar) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (
@@ -391,7 +390,7 @@ function SidebarControl({
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [controlVisible, keybindings, router, toggleSidebar, usagePageOpen]);
+  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -409,7 +408,7 @@ function SidebarControl({
       )}
       data-sidebar-control=""
     >
-      {controlVisible ? (
+      {showSidebar ? (
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
@@ -442,8 +441,8 @@ export function AppSidebarLayout({
 }) {
   const gt = useGT();
   const workflowsMode = useWorkflowsMode();
-  const threadSidebarVisible = showSidebar && !workflowsMode;
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
+  const [workflowSidebarSlot, setWorkflowSidebarSlot] = useState<HTMLDivElement | null>(null);
+  const sidebarArea = workspaceAreaProps("sidebar", 0, workflowsMode ? gt`Workflows` : gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -497,22 +496,17 @@ export function AppSidebarLayout({
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
-        {showSidebar ? (
-          <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            {/* Kept mounted while Workflows hides it, so the threads come back where they were. */}
-            <div
-              data-thread-sidebar-host=""
-              hidden={!threadSidebarVisible}
-              className={threadSidebarVisible ? "contents" : undefined}
-            >
+        <WorkflowSidebarSlotContext value={{ slot: workflowSidebarSlot, managed: showSidebar }}>
+          {showSidebar ? (
+            <>
+              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
               <Sidebar
                 side="left"
                 collapsible="offcanvas"
                 data-app-sidebar=""
                 {...sidebarArea}
                 role="navigation"
-                aria-label={gt`Threads`}
+                aria-label={workflowsMode ? gt`Workflows` : gt`Threads`}
                 resizable={{
                   collapseOnResize: true,
                   maxWidth: sidebarMaximumWidth,
@@ -525,15 +519,31 @@ export function AppSidebarLayout({
                 }}
                 style={windowControlsInsetStyle}
               >
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                <SidebarChromeHeader isElectron={isElectron} />
+                <SidebarModeSwitch />
+                {/* Kept mounted while Workflows shows its own list, so threads keep their scroll. */}
+                <div
+                  data-thread-sidebar-host=""
+                  hidden={workflowsMode}
+                  className={workflowsMode ? undefined : "flex min-h-0 flex-1 flex-col"}
+                >
+                  <ThreadSidebar renderChrome={false} routeReveal={sidebarRouteReveal} />
+                </div>
+                <div
+                  ref={setWorkflowSidebarSlot}
+                  data-workflow-sidebar-slot=""
+                  hidden={!workflowsMode}
+                  className={workflowsMode ? "flex min-h-0 flex-1 flex-col" : undefined}
+                />
+                <SidebarChromeFooter />
                 <SidebarRail onDoubleClick={resetSidebarWidth} />
               </Sidebar>
-            </div>
-          </>
-        ) : null}
-        {children}
+            </>
+          ) : null}
+          {children}
+        </WorkflowSidebarSlotContext>
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} workflowsMode={workflowsMode} />
+        <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

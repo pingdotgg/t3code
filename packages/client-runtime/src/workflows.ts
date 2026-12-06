@@ -38,6 +38,7 @@ export interface WorkflowQuestionView {
   readonly title: string;
   readonly choices: ReadonlyArray<WorkflowQuestionChoice>;
   readonly body: string | null;
+  readonly html: string | null;
   readonly links: ReadonlyArray<WorkflowQuestionLink>;
 }
 
@@ -65,6 +66,7 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
   const links = field(question.request, "links");
   const detailOf = (value: string) =>
     Array.isArray(details) ? details.find((detail) => field(detail, "value") === value) : undefined;
+  const data = field(question.request, "data");
   return {
     title: text(field(question.request, "title")) ?? question.name,
     choices: Array.isArray(choices)
@@ -79,7 +81,11 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
             };
           })
       : [],
-    body: text(field(field(question.request, "data"), "body")),
+    body:
+      text(field(data, "body")) ??
+      text(field(data, "markdown")) ??
+      text(field(question.request, "body")),
+    html: text(field(data, "html")) ?? text(field(question.request, "html")),
     links: Array.isArray(links)
       ? links.flatMap((link) => {
           const label = text(field(link, "label"));

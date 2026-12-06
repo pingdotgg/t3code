@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-route
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, CopyIcon, FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -24,7 +25,7 @@ import {
 import { cn } from "../../lib/utils";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset, useSidebarOpen } from "../ui/sidebar";
+import { SidebarInset, useSidebarMobile } from "../ui/sidebar";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -32,9 +33,9 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { SidebarChromeFooter, SidebarChromeHeader } from "../sidebar/SidebarChrome";
+import { useWorkflowSidebarHost } from "../sidebar/workflowSidebarSlot";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
-import { WorkflowInbox, WorkflowsColumns } from "./WorkflowInbox";
+import { WorkflowInbox } from "./WorkflowInbox";
 import type { WorkflowPaneState } from "./workflowPane.logic";
 
 const COPY_PATH = "copy-path";
@@ -112,7 +113,8 @@ export function WorkflowsPage() {
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     definitionsEnvironmentId ?? (search.file === undefined || turnedOff ? null : asked);
-  const sidebarOpen = useSidebarOpen();
+  const sidebarHost = useWorkflowSidebarHost();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || !editing
@@ -253,8 +255,6 @@ export function WorkflowsPage() {
     search.file === undefined ? null : (
       <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
     );
-  const columnHeader = <SidebarChromeHeader isElectron={isElectron} ownTrigger={false} />;
-  const columnFooter = <SidebarChromeFooter />;
   const turnedOffMessage = (
     <WorkflowsEmpty
       title={gt`Workflows are off`}
@@ -322,104 +322,102 @@ export function WorkflowsPage() {
   if (editing || !workflowsMode) {
     const definitionFiles = definitions.data?.files ?? [];
     const definitionDir = definitions.data?.directory ?? null;
+    const definitionsSidebar = (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="shrink-0 p-(--sidebar-content-inset)">
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+              backToRuns();
+            }}
+            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <ArrowLeftIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">
+              <T>Back to runs</T>
+            </span>
+          </button>
+        </div>
+        <ScrollArea
+          hideScrollbars
+          scrollFade
+          scrollFadePadding={false}
+          viewportTabIndex={-1}
+          focusRing={false}
+          className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
+        >
+          {definitionFiles.length > 0 ? (
+            <ul
+              aria-label={gt`Workflow files`}
+              className="flex flex-col gap-0.5 px-(--sidebar-content-inset) pt-0 pb-2"
+            >
+              {definitionFiles.map((candidate) => {
+                const active = search.file === candidate.name;
+                return (
+                  <li key={candidate.name}>
+                    <button
+                      type="button"
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => {
+                        if (isMobile) setOpenMobile(false);
+                        openDefinitions(candidate.name, fileEnvironmentId ?? undefined);
+                      }}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        active
+                          ? "bg-sidebar-row-active text-sidebar-foreground"
+                          : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                      )}
+                    >
+                      <FileCode2Icon aria-hidden className="size-3.5 shrink-0 opacity-70" />
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                        {candidate.name}
+                      </span>
+                      {candidate.problems.length > 0 ? (
+                        <span
+                          aria-label={gt`Does not load`}
+                          className="size-1.5 shrink-0 rounded-full bg-destructive"
+                        />
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </ScrollArea>
+        {definitionDir === null ? null : (
+          <div className="flex shrink-0 items-center gap-1 px-3 py-1.5 text-2xs text-sidebar-muted-foreground/75">
+            <span className="min-w-0 flex-1 truncate font-mono">{definitionDir}</span>
+            <button
+              type="button"
+              aria-label={gt`Copy folder path`}
+              onClick={() => void navigator.clipboard.writeText(definitionDir)}
+              className="grid size-5 shrink-0 cursor-pointer place-items-center rounded hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+            >
+              <CopyIcon aria-hidden className="size-3" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
     return (
       <SidebarInset
         {...workspaceAreaProps("workflows", 1)}
         className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
       >
-        <div className="flex min-h-0 min-w-0 flex-1 bg-background">
-          {workflowsMode ? (
-            <aside
-              className={cn(
-                "hidden min-h-0 w-(--sidebar-width) shrink-0 flex-col border-r border-sidebar-border bg-sidebar surface-grain text-sidebar-foreground md:flex",
-                !sidebarOpen && "md:hidden",
-              )}
-            >
-              {columnHeader}
-              <div className="shrink-0 p-(--sidebar-content-inset)">
-                <button
-                  type="button"
-                  onClick={backToRuns}
-                  className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  <ArrowLeftIcon aria-hidden className="size-3.5 shrink-0" />
-                  <span className="truncate">
-                    <T>Back to runs</T>
-                  </span>
-                </button>
-              </div>
-              <ScrollArea
-                hideScrollbars
-                scrollFade
-                scrollFadePadding={false}
-                viewportTabIndex={-1}
-                focusRing={false}
-                className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
-              >
-                {definitionFiles.length > 0 ? (
-                  <ul
-                    aria-label={gt`Workflow files`}
-                    className="flex flex-col gap-0.5 px-(--sidebar-content-inset) pt-0 pb-2"
-                  >
-                    {definitionFiles.map((candidate) => {
-                      const active = search.file === candidate.name;
-                      return (
-                        <li key={candidate.name}>
-                          <button
-                            type="button"
-                            aria-current={active ? "page" : undefined}
-                            onClick={() =>
-                              openDefinitions(candidate.name, fileEnvironmentId ?? undefined)
-                            }
-                            className={cn(
-                              "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                              active
-                                ? "bg-sidebar-row-active text-sidebar-foreground"
-                                : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                            )}
-                          >
-                            <FileCode2Icon aria-hidden className="size-3.5 shrink-0 opacity-70" />
-                            <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                              {candidate.name}
-                            </span>
-                            {candidate.problems.length > 0 ? (
-                              <span
-                                aria-label={gt`Does not load`}
-                                className="size-1.5 shrink-0 rounded-full bg-destructive"
-                              />
-                            ) : null}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-              </ScrollArea>
-              {definitionDir === null ? null : (
-                <div className="flex shrink-0 items-center gap-1 px-3 py-1.5 text-2xs text-sidebar-muted-foreground/75">
-                  <span className="min-w-0 flex-1 truncate font-mono">{definitionDir}</span>
-                  <button
-                    type="button"
-                    aria-label={gt`Copy folder path`}
-                    onClick={() => void navigator.clipboard.writeText(definitionDir)}
-                    className="grid size-5 shrink-0 cursor-pointer place-items-center rounded hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <CopyIcon aria-hidden className="size-3" />
-                  </button>
-                </div>
-              )}
-              {columnFooter}
-            </aside>
-          ) : null}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <WorkspacePageHeader electron={isElectron}>
-              {breadcrumb}
-              {environmentPicker}
-              {fileActionsSlot}
-            </WorkspacePageHeader>
-            <div className="flex min-h-0 flex-1 flex-col">
-              {editing ? editorBody : (runsBody ?? offline)}
-            </div>
+        {workflowsMode && sidebarHost.slot !== null
+          ? createPortal(definitionsSidebar, sidebarHost.slot)
+          : null}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <WorkspacePageHeader data-chat-header electron={isElectron}>
+            {breadcrumb}
+            {environmentPicker}
+            {fileActionsSlot}
+          </WorkspacePageHeader>
+          <div className="flex min-h-0 flex-1 flex-col">
+            {editing ? editorBody : (runsBody ?? offline)}
           </div>
         </div>
       </SidebarInset>
@@ -431,16 +429,18 @@ export function WorkflowsPage() {
       {...workspaceAreaProps("workflows", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 bg-background">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {runsBody !== null || firstWorkflowId === undefined ? (
-          <WorkflowsColumns header={columnHeader} footer={columnFooter}>
-            {runsBody ?? offline}
-          </WorkflowsColumns>
+          <>
+            <WorkspacePageHeader data-chat-header electron={isElectron}>
+              {breadcrumb}
+            </WorkspacePageHeader>
+            <div className="flex min-h-0 flex-1 flex-col">{runsBody ?? offline}</div>
+          </>
         ) : (
           <WorkflowInbox
             environmentIds={[firstWorkflowId, ...otherWorkflowIds]}
-            header={columnHeader}
-            footer={columnFooter}
+            header={null}
             scope={queue ? "needs-you" : "all"}
             onScopeChange={(next) => switchView(next === "needs-you" ? "queue" : "all")}
             selectedRun={

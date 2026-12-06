@@ -13,6 +13,11 @@ import {
   type WorkflowRunReference,
   type WorkflowRunSubject,
 } from "@t3tools/contracts";
+import {
+  HTML_RENDER_MAX_HEIGHT,
+  HTML_RENDER_MIN_HEIGHT,
+  injectHtmlRenderBootstrap,
+} from "@t3tools/shared/htmlRender";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
@@ -26,7 +31,7 @@ import {
   MoonIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -41,6 +46,7 @@ import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTime, formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
+import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -241,6 +247,7 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
 export interface WorkflowRunFeedAsk {
   readonly title: string;
   readonly body: string | null;
+  readonly html?: string | null | undefined;
   readonly kindLabel: string;
   readonly askedAt: string;
 }
@@ -514,13 +521,7 @@ export function WorkflowRunFeed({
         </span>
       </span>
     );
-  const primaryExternal =
-    links.external.find((link) => link.label.trim().toLowerCase() === "preview") ?? null;
-  const secondaryExternal =
-    primaryExternal === null
-      ? links.external
-      : links.external.filter((link) => link.url !== primaryExternal.url);
-  const [evidenceOpen, setEvidenceOpen] = useState(() => ask !== null);
+  const [linksOpen, setLinksOpen] = useState(() => ask !== null);
 
   return (
     <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-7 pb-10">
@@ -544,16 +545,6 @@ export function WorkflowRunFeed({
         )}
         <div className="flex items-start gap-2">
           <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold break-words">{headline}</h2>
-          {primaryExternal === null ? null : (
-            <Button
-              size="compact"
-              variant="outline"
-              render={<a href={primaryExternal.url} target="_blank" rel="noreferrer" />}
-            >
-              {primaryExternal.label}
-              <ExternalLinkIcon aria-hidden className="size-3" />
-            </Button>
-          )}
           {ended || held ? null : (
             <Button
               size="compact"
@@ -599,7 +590,16 @@ export function WorkflowRunFeed({
           )}
         </p>
       </header>
-      {ask?.body ? <ChatMarkdown text={ask.body} cwd={undefined} className="mt-4 text-sm" /> : null}
+      {ask?.body ? (
+        <ChatMarkdown
+          text={ask.body}
+          cwd={undefined}
+          environmentId={environmentId}
+          previewMarkdownFences
+          className="mt-4 text-sm"
+        />
+      ) : null}
+      {ask?.html ? <WorkflowHtmlBlock key={ask.html} html={ask.html} title={headline} /> : null}
       {held && ask === null ? (
         <div className="mt-4 space-y-2 text-sm">
           {/* A failed step's own log opens under it; only a pause with no such step says why here. */}
@@ -616,11 +616,11 @@ export function WorkflowRunFeed({
           ) : null}
         </div>
       ) : null}
-      {secondaryExternal.length === 0 ? null : (
-        <ExternalEvidenceLinks
-          links={secondaryExternal}
-          open={evidenceOpen}
-          onToggle={() => setEvidenceOpen((current) => !current)}
+      {links.external.length === 0 ? null : (
+        <ExternalLinks
+          links={links.external}
+          open={linksOpen}
+          onToggle={() => setLinksOpen((current) => !current)}
         />
       )}
       <div className="mt-5 border-t" />
@@ -658,7 +658,7 @@ export function WorkflowRunFeed({
           <h3 className="text-xs font-medium text-muted-foreground">
             <T context="what a workflow run ended with">Result</T>
           </h3>
-          <ResultLines lines={resultLines} />
+          <ResultLines lines={resultLines} environmentId={environmentId} title={headline} />
         </section>
       ) : null}
       {references.length === 0 ? null : (
@@ -690,11 +690,39 @@ function MetaDot() {
   return <span aria-hidden>·</span>;
 }
 
+/** Sandboxed inline HTML render for any workflow ask or result that provides an HTML document. */
+function WorkflowHtmlBlock({ html, title }: { readonly html: string; readonly title: string }) {
+  const [height, setHeight] = useState(240);
+  const [blobUrl] = useState(() =>
+    URL.createObjectURL(
+      new Blob([injectHtmlRenderBootstrap(html)], { type: "text/html;charset=utf-8" }),
+    ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes the blob URL created for the sandboxed iframe on unmount
+  useEffect(() => () => URL.revokeObjectURL(blobUrl), [blobUrl]);
+  return (
+    <div
+      className="mt-4 overflow-hidden rounded-lg border border-border/60"
+      style={{
+        height: Math.max(HTML_RENDER_MIN_HEIGHT, Math.min(HTML_RENDER_MAX_HEIGHT, height)),
+      }}
+    >
+      <HtmlRenderDocument
+        src={blobUrl}
+        title={title}
+        containScroll
+        className="size-full"
+        onContentHeight={setHeight}
+      />
+    </div>
+  );
+}
+
 /**
- * Quiet presentation of external run links. A small handful render inline; larger evidence sets
- * collapse behind one disclosure and pair matching `before` / `after` captures into a calm matrix.
+ * Quiet presentation of workflow-provided external links. Up to three render inline; larger sets
+ * collapse behind a generic disclosure and pair matching `before` / `after` labels if present.
  */
-function ExternalEvidenceLinks({
+function ExternalLinks({
   links,
   open,
   onToggle,
@@ -760,7 +788,7 @@ function ExternalEvidenceLinks({
           aria-hidden
           className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")}
         />
-        <span>{gt`Evidence · ${{ count: links.length }}`}</span>
+        <span>{gt`Links · ${{ count: links.length }}`}</span>
       </button>
       {open ? (
         <ul className="mt-2 divide-y divide-border/50 text-xs">
@@ -1695,38 +1723,85 @@ function CardHead({
   );
 }
 
+const looksLikeMarkdown = (value: string) => /[\n`*_#[\]]|<[a-z][\w-]*[\s>]/i.test(value);
+
 function ResultLines({
   lines,
+  environmentId,
+  title,
 }: {
   readonly lines: ReadonlyArray<{ readonly label: string | null; readonly value: string }>;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly title?: string | undefined;
 }) {
+  const gt = useGT();
   if (lines.length === 0) return null;
-  if (lines.every((line) => line.label === null)) {
-    return (
-      <div className="mt-3 space-y-1 text-sm">
-        {lines.map((line) => (
-          <p key={line.value} className="break-words whitespace-pre-wrap">
-            {line.value}
-          </p>
-        ))}
-      </div>
-    );
-  }
-  return <Facts facts={lines.map((line) => ({ label: line.label ?? "", value: line.value }))} />;
+  const htmlLine = lines.find((line) => line.label?.toLowerCase() === "html") ?? null;
+  const remaining = htmlLine === null ? lines : lines.filter((line) => line !== htmlLine);
+  return (
+    <>
+      {remaining.length === 0 ? null : remaining.every((line) => line.label === null) ? (
+        <div className="mt-3 space-y-1 text-sm">
+          {remaining.map((line) =>
+            looksLikeMarkdown(line.value) ? (
+              <ChatMarkdown
+                key={line.value}
+                text={line.value}
+                cwd={undefined}
+                environmentId={environmentId}
+                previewMarkdownFences
+                className="text-sm"
+              />
+            ) : (
+              <p key={line.value} className="break-words whitespace-pre-wrap">
+                {line.value}
+              </p>
+            ),
+          )}
+        </div>
+      ) : (
+        <Facts
+          facts={remaining.map((line) => ({ label: line.label ?? "", value: line.value }))}
+          environmentId={environmentId}
+        />
+      )}
+      {htmlLine === null ? null : (
+        <WorkflowHtmlBlock
+          key={htmlLine.value}
+          html={htmlLine.value}
+          title={title ?? gt`Workflow result`}
+        />
+      )}
+    </>
+  );
 }
 
 /** What a step left behind, as a list of names and values. */
 function Facts({
   facts,
+  environmentId,
 }: {
   readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
+  readonly environmentId?: EnvironmentId | undefined;
 }) {
   return (
     <dl className="mt-3 grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
       {facts.map((fact) => (
         <div key={fact.label} className="contents">
           <dt className="truncate text-muted-foreground">{fact.label}</dt>
-          <dd className="break-words whitespace-pre-wrap">{fact.value}</dd>
+          <dd className="min-w-0 break-words whitespace-pre-wrap">
+            {looksLikeMarkdown(fact.value) ? (
+              <ChatMarkdown
+                text={fact.value}
+                cwd={undefined}
+                environmentId={environmentId}
+                previewMarkdownFences
+                className="text-sm"
+              />
+            ) : (
+              fact.value
+            )}
+          </dd>
         </div>
       ))}
     </dl>
@@ -1950,7 +2025,7 @@ function WorkflowBeatCard({
           detail={
             <>
               {beat.status === "failed" && beat.detail ? <FailureLog text={beat.detail} /> : null}
-              <ResultLines lines={lines} />
+              <ResultLines lines={lines} environmentId={environmentId} title={beat.name} />
             </>
           }
         >
@@ -2057,6 +2132,8 @@ function WorkflowAgentCard({
           <ChatMarkdown
             text={start !== null && !all ? start : summary.said}
             cwd={undefined}
+            environmentId={environmentId}
+            previewMarkdownFences
             className="text-sm"
           />
           {start !== null ? (
@@ -2071,7 +2148,9 @@ function WorkflowAgentCard({
           ) : null}
         </div>
       )}
-      {summary.facts.length === 0 ? null : <Facts facts={summary.facts} />}
+      {summary.facts.length === 0 ? null : (
+        <Facts facts={summary.facts} environmentId={environmentId} />
+      )}
     </FeedCard>
   );
 }

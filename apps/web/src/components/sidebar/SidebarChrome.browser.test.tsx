@@ -1,6 +1,6 @@
-import { EnvironmentId, type WorkflowCounts } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
@@ -11,12 +11,10 @@ import { SidebarChromeFooter, SidebarModeSwitch } from "./SidebarChrome";
 
 const state = vi.hoisted(() => ({
   environmentIds: [] as ReadonlyArray<EnvironmentId>,
-  counts: { needsYou: 0, active: 0, total: 0 } as WorkflowCounts,
   updateControl: false,
 }));
 vi.mock("../workflows/useWorkflowEnvironmentIds", () => ({
   useWorkflowEnvironmentIds: () => state.environmentIds,
-  useWorkflowCounts: () => state.counts,
 }));
 vi.mock("../../state/environments", () => ({
   usePullRequestsSupported: () => true,
@@ -39,12 +37,11 @@ const footer = (
   </SharedTooltipProvider>
 );
 
-function setup(environments: number, counts: Partial<WorkflowCounts> = {}, updateControl = false) {
+function setup(environments: number, updateControl = false) {
   state.updateControl = updateControl;
   state.environmentIds = Array.from({ length: environments }, (_, index) =>
     EnvironmentId.make(`environment-${index}`),
   );
-  state.counts = { needsYou: 0, active: 0, total: 0, ...counts };
 }
 
 const modeSwitch = (
@@ -57,9 +54,9 @@ const modeSwitch = (
   </SharedTooltipProvider>
 );
 
-describe("the Threads | Workflows workspace menu", () => {
+describe("the Threads | Workflows workspace strip", () => {
   it("is absent while no connected server has workflows on", async () => {
-    setup(0, { needsYou: 4 });
+    setup(0);
     await using screen = await render(footer);
     await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
     await using alone = await render(modeSwitch);
@@ -67,51 +64,24 @@ describe("the Threads | Workflows workspace menu", () => {
     expect(document.querySelector("[data-sidebar-mode-switch]")).toBeNull();
   });
 
-  it("stays quiet while runs only go on by themselves", async () => {
-    setup(1, { needsYou: 0, active: 5, total: 9 });
+  it("stays quiet without notification badges and opens workflows", async () => {
+    setup(2);
     await using screen = await render(modeSwitch);
-    const trigger = screen.getByRole("button", { name: "Workspace: Threads" });
-    await expect.element(trigger).toBeVisible();
-    expect(trigger.element().querySelector("[data-workspace-attention-dot]")).toBeNull();
-    await userEvent.click(trigger);
-    await expect.element(page.getByRole("menuitem", { name: "Threads" })).toBeVisible();
-    await expect.element(page.getByRole("menuitem", { name: "Workflows" })).toBeVisible();
-  });
+    const workflows = screen.getByRole("button", { name: "Workflows" });
+    await expect.element(workflows).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Threads" }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(screen.container.textContent).toBe("ThreadsWorkflows");
 
-  it("shows an attention dot and amber menu count for runs waiting on a person", async () => {
-    setup(2, { needsYou: 3, active: 4, total: 7 });
-    await using screen = await render(modeSwitch);
-    const trigger = screen.getByRole("button", {
-      name: "Workspace: Threads. Workflows has 3 waiting on you",
-    });
-    await expect.element(trigger).toBeVisible();
-    expect(trigger.element().querySelector("[data-workspace-attention-dot]")).not.toBeNull();
-    await userEvent.click(trigger);
-    const item = page.getByRole("menuitem", { name: /Workflows/ });
-    await expect.element(item).toBeVisible();
-    expect(item.element().textContent).toContain("3");
-  });
-
-  it("caps the menu count at 99+ and opens workflows", async () => {
-    setup(2, { needsYou: 150, active: 150, total: 150 });
-    await using screen = await render(modeSwitch);
-    const trigger = screen.getByRole("button", {
-      name: "Workspace: Threads. Workflows has 150 waiting on you",
-    });
-    await expect.element(trigger).toBeVisible();
-    await userEvent.click(trigger);
-    const workflowsItem = page.getByRole("menuitem", { name: /Workflows/ });
-    await expect.element(workflowsItem).toBeVisible();
-    expect(workflowsItem.element().textContent).toContain("99+");
-
-    await userEvent.click(workflowsItem);
+    await userEvent.click(workflows);
     await expect.poll(() => screen.router!.state.location.pathname).toBe("/workflows");
   });
 });
 
 describe("the sidebar footer", () => {
   it("keeps the single utility icon row without adding a Workflows utility button", async () => {
-    setup(1, { needsYou: 3 });
+    setup(1);
     await using screen = await render(footer);
     await expect.element(screen.getByRole("button", { name: "Usage" })).toBeVisible();
     expect(
@@ -120,7 +90,7 @@ describe("the sidebar footer", () => {
   });
 
   it("keeps every icon and a pending undo inside a sidebar at its narrowest", async () => {
-    setup(1, {}, true);
+    setup(1, true);
     // A sidebar's footer row at its 13rem minimum, just above it, and at its 16rem default.
     for (const width of [208, 220, 256]) {
       useThreadUndoNotice.setState({ notice: null });

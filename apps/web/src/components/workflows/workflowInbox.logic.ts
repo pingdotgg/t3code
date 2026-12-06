@@ -428,29 +428,25 @@ export function workflowInboxHeldRun(node: WorkflowRunNode): WorkflowRunNode | n
 const normalizeToken = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 /**
- * Strips leading status prefixes, redundant workflow-name prefixes, and compacts raw PR URLs
- * so titles read cleanly in both sidebar rows and detail headings.
+ * Strips leading run-status prefixes, exact duplicate workflow-name prefixes, and compacts raw
+ * GitHub/GitLab PR URLs so titles stay concise across any user workflow.
  */
 export function cleanRunTitle(raw: string, workflowName?: string): string {
   let title = raw.replace(
     /https?:\/\/(?:github\.com|gitlab\.com)\/[^/\s]+\/[^/\s]+\/(?:pull|pulls|merge_requests)\/(\d+)(?:[^\s]*)?/gi,
     "PR #$1",
   );
-  // Strip repeated leading status labels (e.g. "Waiting · ", "Notes · ", "Handoff · ").
-  for (let i = 0; i < 2; i++) {
-    const next = title.replace(
-      /^(?:Waiting|Finished|Handoff|Filed|Paused|Running|Completed|Notes)\s*[·:—-]\s*/i,
-      "",
-    );
-    if (next === title) break;
-    title = next;
-  }
+  title = title.replace(/^(?:Waiting|Finished|Paused|Running|Completed)\s*[·:—-]\s*/i, "");
   if (workflowName) {
     const normalizedWorkflow = normalizeToken(workflowName);
+    const trailingWorkflowPart = normalizeToken(workflowName.split(/[-_]/).at(-1) ?? "");
     const match = title.match(/^([^·:—-]+?)\s*[·:—-]\s*(.+)$/);
     if (match?.[1] && match[2]) {
       const prefixToken = normalizeToken(match[1]);
-      if (prefixToken.length >= 3 && normalizedWorkflow.includes(prefixToken)) {
+      if (
+        prefixToken.length >= 3 &&
+        (prefixToken === normalizedWorkflow || prefixToken === trailingWorkflowPart)
+      ) {
         title = match[2];
       }
     }
