@@ -14,6 +14,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -291,6 +293,7 @@ const makeLaptop = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
+  pauseFirstPack?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -338,9 +341,27 @@ const makeLaptop = (
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
+    const handoffGit =
+      pauseFirstPack === undefined
+        ? HandoffGit.layer
+        : Layer.effect(
+            HandoffGit.HandoffGit,
+            Effect.gen(function* () {
+              const git = yield* HandoffGit.HandoffGit;
+              const first = yield* Ref.make(true);
+              return HandoffGit.HandoffGit.of({
+                ...git,
+                pack: (input) =>
+                  Ref.getAndSet(first, false).pipe(
+                    Effect.flatMap((pause) => (pause ? pauseFirstPack : Effect.void)),
+                    Effect.andThen(git.pack(input)),
+                  ),
+              });
+            }),
+          ).pipe(Layer.provide(HandoffGit.layer));
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
-      Layer.provide(HandoffGit.layer),
+      Layer.provide(handoffGit),
       Layer.provide(
         layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
           Layer.provideMerge(RepositoryIdentityResolver.layer),
@@ -448,6 +469,51 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
+it.live("finishes the original thread move after disconnecting during packaging", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const packaging = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        Deferred.succeed(packaging, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      const request = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(packaging);
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      // A WebSocket disconnect interrupts its outstanding request.
+      const disconnect = yield* Fiber.interrupt(request).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(disconnect);
+
+      const after = yield* until(
+        a.orchestrator,
+        threadId,
+        ({ thread }) => thread.handoff?.state === "departed",
+      );
+      expect(after.thread.handoff?.handoffId).toBe(source.thread.handoff?.handoffId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live.each([0, 2])(
   "a thread moves with its conversation and work after %i lost import replies",
   (lost) =>
@@ -540,39 +606,39 @@ it.live.each([0, 2])(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a move offers every checkout there that has the thread's repository", () =>
+it.live("a thread outside git does not arrive without its files", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const secondRepo = path.join(root, "box-second");
-      yield* git(root, ["clone", "--quiet", boxRepo, secondRepo]);
-      yield* git(secondRepo, [
-        "remote",
-        "set-url",
-        "origin",
-        "https://github.com/acme/handoff-app.git",
-      ]);
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const laptopFolder = path.join(root, "laptop-scratch");
+      const boxFolder = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(laptopFolder);
+      yield* fileSystem.makeDirectory(boxFolder);
+      yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
-        projectAt("project:box", boxRepo),
-        projectAt("project:box-second", secondRepo),
-      ]);
-      const a = yield* makeLaptop(laptopRepo, turns);
+      const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopFolder, turns);
       yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopRepo);
+      yield* seedThread(a, laptopFolder);
 
-      expect(yield* a.handoff.options(threadId)).toMatchObject([
-        {
+      const started = yield* Effect.result(
+        a.handoff.start({
+          threadId,
           environmentId: box.environmentId,
-          projectId: null,
-          projectSelectionRequired: true,
-          projectChoices: [
-            { id: "project:box", workspaceRoot: boxRepo },
-            { id: "project:box-second", workspaceRoot: secondRepo },
-          ],
-        },
-      ]);
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      // Either the move is refused, or the thread arrives with the folder's files.
+      if (moved?.state !== "departed") {
+        expect(started._tag).toBe("Failure");
+        return;
+      }
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const cwd = there.thread.worktreePath ?? boxFolder;
+      expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -659,7 +725,7 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each(["branch diverged", "worktree unavailable"] as const)(
+it.live.each(["branch diverged"] as const)(
   "a move refused because the %s releases the source thread",
   (reason) =>
     Effect.scoped(

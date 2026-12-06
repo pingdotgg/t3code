@@ -11,7 +11,12 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
-  const rawFileOperation = change?.operation === "add" || change?.operation === "delete";
+  // Multi-file `Index:` (OpenCode) and `diff --git` (Codex) patches are never raw file contents.
+  const multiFilePatch =
+    (item.changes?.length ?? 0) > 1 &&
+    (patch.startsWith("Index: ") || patch.startsWith("diff --git "));
+  const rawFileOperation =
+    !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
   if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
     if (!rawFileOperation) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format");
@@ -56,25 +61,24 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
 }
 
 // Claude records absolute paths; name files under the workspace relative to it, as other diffs do.
-// Only header lines, from the start or a `diff --git` line up to the first hunk, are rewritten.
+// Only header lines, from the start, `diff --git`, or `Index:` up to the first hunk, are rewritten.
 function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | undefined) {
   const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(workspaceRoot ?? "");
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
   while (segments?.at(-1) === "") segments.pop();
   if (!patch || !segments?.some(Boolean)) return patch;
-  // Windows separates with / or \ (\\ in a quoted header); POSIX only with /, where a \ is part of
-  // a name and a quoted header doubles it.
   const separator = windows ? String.raw`[\\/]+` : "/+";
-  const root = segments
-    .map((segment) =>
-      segment
-        .split("\\")
-        .map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-        .join(String.raw`\\\\?`),
-    )
-    .join(separator);
-  const prefix = new RegExp(String.raw`^("?(?:[ab]/)?)${root}${separator}`, windows ? "i" : "");
-  const relative = (name: string) => name.replace(prefix, "$1");
+  const headerPrefix = (quoted: boolean) => {
+    const root = segments
+      .map((segment) => (quoted ? JSON.stringify(segment).slice(1, -1) : segment))
+      .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join(separator);
+    return new RegExp(`^(${quoted ? '"' : ""}(?:[ab]/)?)${root}${separator}`, windows ? "i" : "");
+  };
+  const rawPrefix = headerPrefix(false);
+  const quotedPrefix = headerPrefix(true);
+  const relative = (name: string) =>
+    name.replace(name.startsWith('"') ? quotedPrefix : rawPrefix, "$1");
   let inHeader = true;
   return patch
     .split("\n")
@@ -85,6 +89,10 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
         const names =
           /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(line);
         return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}` : line;
+      }
+      if (line.startsWith("Index: ")) {
+        inHeader = true;
+        return "Index: " + relative(line.slice("Index: ".length));
       }
       if (line.startsWith("@@")) inHeader = false;
       const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
@@ -130,10 +138,22 @@ export function toolCallDiff(
           { context: 3, maxEditLength: 1_000 },
         )
       : undefined;
+  // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
+  const lastHeader = Math.max(
+    diff.text?.lastIndexOf("\ndiff --git ") ?? -1,
+    diff.text?.lastIndexOf("\nIndex: ") ?? -1,
+  );
+  const diffText =
+    diff.truncated &&
+    (item.changes?.length ?? 0) > 1 &&
+    lastHeader >= 0 &&
+    !diff.text?.includes("\n@@", lastHeader)
+      ? diff.text?.slice(0, lastHeader + 1)
+      : diff.text;
   const patch =
     recordedPatch && recordedPatch.hunks.length > 0
       ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)
-      : toolCallPatch({ ...item, ...(diff.text === undefined ? {} : { diffStr: diff.text }) });
+      : toolCallPatch({ ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) });
   return {
     patch: relativeHeaderPaths(patch, workspaceRoot),
     content: patch?.trim()

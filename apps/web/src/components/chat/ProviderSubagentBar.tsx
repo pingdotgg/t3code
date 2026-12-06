@@ -43,7 +43,7 @@ export function ProviderSubagentBar(props: {
       actions={
         <>
           <span role="status" className="sr-only">
-            {gt("{model} subagent: {status}", { model: modelDescription, status: announcement })}
+            {gt`${{ model: modelDescription }} subagent: ${{ status: announcement }}`}
           </span>
           <span className="shrink-0 text-muted-foreground @max-[640px]/composer-surface:sr-only">
             <T>Runs on its own</T>
