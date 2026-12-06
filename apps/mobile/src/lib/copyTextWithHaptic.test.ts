@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const mocks = vi.hoisted(() => ({
   impactAsync: vi.fn(),
+  platform: { OS: "ios" },
   selectionAsync: vi.fn(),
   setStringAsync: vi.fn(),
 }));
@@ -9,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("expo-clipboard", () => ({
   setStringAsync: mocks.setStringAsync,
 }));
+
+vi.mock("react-native", () => ({ Platform: mocks.platform }));
 
 vi.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: {
@@ -18,12 +21,15 @@ vi.mock("expo-haptics", () => ({
   selectionAsync: mocks.selectionAsync,
 }));
 
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/media-actions";
+
 import { tryCopyTextWithHaptic } from "./copyTextWithHaptic";
 
 describe("copyTextWithHaptic", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.setStringAsync.mockReturnValue(new Promise<void>(() => undefined));
+    mocks.platform.OS = "ios";
+    mocks.setStringAsync.mockResolvedValue(undefined);
     mocks.impactAsync.mockResolvedValue(undefined);
     mocks.selectionAsync.mockResolvedValue(undefined);
   });
@@ -32,16 +38,16 @@ describe("copyTextWithHaptic", () => {
     vi.restoreAllMocks();
   });
 
-  it("reports structured failures without including clipboard contents", async () => {
+  it("reports a failed copy without haptics or clipboard contents in the log", async () => {
     const content = "https://accounts.google.com/auth?state=private-state&code=private-code";
-    const clipboardCause = new Error(`Cannot copy ${content}`);
-    const hapticCause = new Error(`Native failure for ${content}`);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    mocks.setStringAsync.mockRejectedValueOnce(clipboardCause);
-    mocks.impactAsync.mockRejectedValueOnce(hapticCause);
+    mocks.setStringAsync.mockRejectedValueOnce(new Error(`Cannot copy ${content}`));
 
-    await tryCopyTextWithHaptic(content, { target: "provider-sign-in-link" });
+    await expect(tryCopyTextWithHaptic(content, { target: "provider-sign-in-link" })).resolves.toBe(
+      false,
+    );
 
+    expect(mocks.impactAsync).not.toHaveBeenCalled();
     expect(consoleError).toHaveBeenCalledWith(
       "Failed to copy provider-sign-in-link to the clipboard.",
       expect.objectContaining({
@@ -49,13 +55,35 @@ describe("copyTextWithHaptic", () => {
         target: "provider-sign-in-link",
       }),
     );
-    expect(consoleError).toHaveBeenCalledWith(
-      "Failed to trigger light-impact haptic feedback after copying provider-sign-in-link.",
-      expect.objectContaining({ _tag: "CopyTextHapticFeedbackError", feedback: "light-impact" }),
-    );
     const diagnostics = JSON.stringify(consoleError.mock.calls);
     expect(diagnostics).not.toContain("private-state");
     expect(diagnostics).not.toContain("private-code");
     expect(diagnostics).not.toContain("cause");
+  });
+
+  it("logs a haptic failure after a successful copy without clipboard contents", async () => {
+    const content = "private-code";
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.impactAsync.mockRejectedValueOnce(new Error(`Native failure for ${content}`));
+
+    await expect(tryCopyTextWithHaptic(content, { target: "link" })).resolves.toBe(true);
+    await vi.waitFor(() =>
+      expect(consoleError).toHaveBeenCalledWith(
+        "Failed to trigger light-impact haptic feedback after copying link.",
+        expect.objectContaining({ _tag: "CopyTextHapticFeedbackError", feedback: "light-impact" }),
+      ),
+    );
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain("private-code");
+  });
+
+  it("refuses text past the Android clipboard budget instead of writing a cut-off copy", async () => {
+    const text = "a".repeat(ANDROID_CLIPBOARD_MAX_CHARS + 1);
+
+    await expect(tryCopyTextWithHaptic(text)).resolves.toBe(true);
+    mocks.platform.OS = "android";
+    await expect(tryCopyTextWithHaptic(text)).resolves.toBe(false);
+
+    expect(mocks.setStringAsync).toHaveBeenCalledTimes(1);
+    expect(mocks.impactAsync).toHaveBeenCalledTimes(1);
   });
 });
