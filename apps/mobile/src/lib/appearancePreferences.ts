@@ -216,19 +216,15 @@ export function resolveComposerTextRole(
   return { fontSize: role.fontSize * fontScale, lineHeight: role.lineHeight * fontScale };
 }
 
+/** Reading text sits a step above interface body text, so replies read like prose, not UI. */
 export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMarkdownTypography {
-  const fontSizes = resolveMarkdownFontSizes(baseFontSize);
+  const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
+  const size = (points: number) => Math.max(11, Math.round(points * scale));
+  const fontSize = size(17);
   return {
-    fontSize: fontSizes.m,
-    lineHeight: fontSizes.bodyLineHeight,
-    headingFontSizes: [
-      fontSizes.h1,
-      fontSizes.h2,
-      fontSizes.h3,
-      fontSizes.h4,
-      fontSizes.h5,
-      fontSizes.h6,
-    ],
+    fontSize,
+    lineHeight: Math.max(fontSize + 4, Math.round(25 * scale)),
+    headingFontSizes: [size(22), size(20), size(18), fontSize, fontSize, fontSize],
   };
 }
 

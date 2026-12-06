@@ -1570,7 +1570,7 @@ function MarkdownDetailsFold(props: {
 }
 
 function useMarkdownStyles(): MarkdownStyleSets {
-  const { appearance, themeAppearance } = useAppearancePreferences();
+  const { appearance } = useAppearancePreferences();
   const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
   const theme = useUniwindTheme();
   const markdownBodyColor = theme["--color-md-body"];
@@ -1579,11 +1579,11 @@ function useMarkdownStyles(): MarkdownStyleSets {
   const markdownBlockquoteBorder = theme["--color-md-blockquote-border"];
   const markdownCodeBg = theme["--color-md-code-bg"];
   const markdownCodeText = theme["--color-md-code-text"];
-  const markdownInlineCodeBg = themeColorWithAlpha(
-    markdownCodeText,
-    themeAppearance === "dark" ? 0.08 : 0.06,
+  // A step quieter than the prose, so identifiers don't outweigh the sentence around them.
+  const markdownInlineCodeText = flattenThemeColor(
+    themeColorWithAlpha(markdownBodyColor, 0.78),
+    theme["--color-thread-canvas"],
   );
-  const markdownInlineCodeText = markdownCodeText;
   const markdownHrColor = theme["--color-md-hr"];
   // Native chip drawing parses opaque hex only, and this role is translucent.
   const contextChipBorderColor = flattenThemeColor(
@@ -1591,7 +1591,6 @@ function useMarkdownStyles(): MarkdownStyleSets {
     theme["--color-user-bubble"],
   );
   const markdownUserBodyColor = theme["--color-user-bubble-foreground"];
-  const markdownUserCodeBg = theme["--color-md-user-code-bg"];
   const markdownUserCodeText = theme["--color-md-user-code-text"];
   const markdownUserInlineCodeText = theme["--color-user-bubble-foreground-muted"];
   const markdownUserFenceBg = theme["--color-md-user-fence-bg"];
@@ -1604,7 +1603,6 @@ function useMarkdownStyles(): MarkdownStyleSets {
         linkColor: themeColorWithContrast(markdownLinkColor, theme["--color-user-bubble"]),
         inlineCodeColor: markdownUserInlineCodeText,
         codeColor: markdownUserCodeText,
-        codeBackgroundColor: markdownUserCodeBg,
         codeBlockBackgroundColor: markdownUserFenceBg,
         fileTextColor: markdownUserBodyColor,
         quoteMarkerColor: markdownUserBodyColor,
@@ -1626,7 +1624,6 @@ function useMarkdownStyles(): MarkdownStyleSets {
         linkColor: markdownLinkColor,
         inlineCodeColor: markdownInlineCodeText,
         codeColor: markdownCodeText,
-        codeBackgroundColor: markdownInlineCodeBg,
         codeBlockBackgroundColor: markdownCodeBg,
         fileTextColor: markdownCodeText,
         quoteMarkerColor: markdownBlockquoteBorder,
@@ -2212,7 +2209,7 @@ function renderFeedEntry(
 
   if (entry.type === "sent-message") {
     return (
-      <View className="my-2.5 px-1">
+      <View className="my-4 px-1">
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={entry.text}
@@ -2479,6 +2476,14 @@ function renderFeedEntry(
         (foldRowId !== null ||
           presentation.text.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
+      const metaRowId = `meta:${message.id}`;
+      const pending = entry.pendingMessage !== undefined && !entry.acknowledged;
+      // The time and copy row stays hidden unless it carries state or the user holds the bubble.
+      const showsUserMeta =
+        pending ||
+        Boolean(intentBadge) ||
+        (foldRowId !== null && senderRef !== null) ||
+        props.expandedWorkRows[metaRowId] === true;
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
@@ -2539,7 +2544,9 @@ function renderFeedEntry(
             </View>
           ) : null}
           {hasBubble ? (
-            <View
+            <Pressable
+              accessibilityHint={m(msg("Tap to show the time and copy button"))}
+              onPress={() => props.onToggleWorkRow(metaRowId, entry.id)}
               className="min-w-0 rounded-[20px]"
               style={{
                 backgroundColor: userBubbleColor,
@@ -2670,9 +2677,9 @@ function renderFeedEntry(
                   ) : null}
                 </View>
               ) : null}
-            </View>
+            </Pressable>
           ) : null}
-          {bubbleBodyVisible ? (
+          {bubbleBodyVisible && showsUserMeta ? (
             <View className="mt-1.5 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
@@ -2761,8 +2768,8 @@ function renderFeedEntry(
       <Animated.View
         className={cn(
           showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
-            ? "mb-6 mt-1.5 px-1"
-            : "my-2.5 px-1",
+            ? "mb-6 mt-4 px-1"
+            : "my-4 px-1",
           hasWideBlock && "w-full",
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}

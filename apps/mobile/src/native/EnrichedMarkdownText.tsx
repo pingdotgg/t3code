@@ -70,7 +70,7 @@ function enrichedStyle(
     fontSize: style.fontSize,
     lineHeight: style.lineHeight,
     marginTop: 0,
-    marginBottom: 12,
+    marginBottom: 16,
   };
   const heading = (level: number) => {
     const fontSize = style.headingFontSizes?.[level - 1] ?? style.fontSize * (1.6 - level * 0.1);
@@ -106,20 +106,21 @@ function enrichedStyle(
       fontFamily: style.boldFontFamily,
       fontWeight: boldFontWeight ?? "normal",
     },
-    link: { color: style.linkColor, underline: false },
+    link: { color: style.linkColor, underline: true },
+    // Inline code stays in the sentence's flow: the native span cannot round or pad a fill.
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
-      backgroundColor: style.codeBackgroundColor,
+      backgroundColor: "transparent",
       borderColor: "transparent",
-      fontSize: style.fontSize * 0.86,
+      fontSize: style.fontSize * 0.84,
     },
     codeBlock: {
       ...body,
       color: style.codeColor,
       backgroundColor: style.codeBlockBackgroundColor,
       fontFamily: monospace,
-      fontSize: style.fontSize * 0.9,
+      fontSize: style.fontSize * 0.84,
       ...block,
       padding: 12,
       syntaxColors: dark
@@ -162,7 +163,7 @@ function enrichedStyle(
       markerColor: style.mutedColor,
       // The bullet is centred on the gap's edge and scales with the system text size; the gap must too.
       gapWidth: 12 * fontScale,
-      itemSpacing: 4,
+      itemSpacing: 8,
     },
     thematicBreak: { color: style.dividerColor, height: 1, marginTop: 12, marginBottom: 12 },
     table: {

@@ -8,7 +8,7 @@ import {
   inlineCodeFilePathCandidate,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { fileDisplayName, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -367,6 +367,14 @@ export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp):
   return transformNativeMarkdown(markdown, fileLink, false);
 }
 
+/** A file reference reads as its name and line, like the rest of the sentence: `ThreadFeed.tsx:42`. */
+export function fileLinkText(path: string): string {
+  const target = parseMarkdownFileLink(path);
+  const name = target ? fileDisplayName(target.path) || path : path;
+  const text = target?.line ? `${name}:${target.line}` : name;
+  return text.normalize("NFC").replace(/[\\[\]&|*_`<>]/g, "\\$&");
+}
+
 function transformNativeMarkdown(
   markdown: string,
   fileLink: RegExp | undefined,
@@ -403,7 +411,7 @@ function transformNativeMarkdown(
         const edit = {
           start,
           end,
-          content: `[${escaped}](<${escaped}>)`,
+          content: `[${fileLinkText(node.value)}](<${escaped}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -423,7 +431,7 @@ function transformNativeMarkdown(
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${escaped}](<${escaped}>)`,
+          content: `[${fileLinkText(path)}](<${escaped}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);

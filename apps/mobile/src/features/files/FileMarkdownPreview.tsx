@@ -70,7 +70,6 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
       linkColor: link,
       inlineCodeColor: codeText,
       codeColor: codeText,
-      codeBackgroundColor: codeBackground,
       codeBlockBackgroundColor: codeBackground,
       fileTextColor: codeText,
       quoteMarkerColor: blockquoteBorder,
