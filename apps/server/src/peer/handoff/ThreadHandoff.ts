@@ -9,6 +9,8 @@ import {
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
+  repositoryGroupingKeyOf,
+  type RepositoryIdentity,
   type RuntimeMode,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
@@ -204,11 +206,11 @@ const make = Effect.gen(function* () {
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
-    // The project's own identity reads blank while its cache is cold.
-    const key =
-      here === undefined
-        ? undefined
-        : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
+    // The project's own identity reads blank while its cache is cold. Clones match on the
+    // key clients group projects by, so a fork with an `upstream` remote still finds its copy.
+    const identity =
+      here === undefined ? undefined : yield* repositoryIdentities.resolve(here.workspaceRoot);
+    const key = identity ? repositoryGroupingKeyOf(identity) : undefined;
     if (key === undefined) {
       return {
         projectId: null,
@@ -222,7 +224,7 @@ const make = Effect.gen(function* () {
       const page: {
         readonly projects: ReadonlyArray<
           ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+            readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
           }
         >;
         readonly nextCursor: number | null;
@@ -230,7 +232,7 @@ const make = Effect.gen(function* () {
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
       for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
+        if (repositoryIdentity && repositoryGroupingKeyOf(repositoryIdentity) === key) {
           matchesById.set(id, { id, title, workspaceRoot });
         }
       }
@@ -422,11 +424,15 @@ const make = Effect.gen(function* () {
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
           messages: yield* conversation(threadId),
-          continuationPrompt:
-            handoff.continuationPrompt ??
-            (packed === undefined
-              ? "This thread was moved here with its conversation. Continue where it left off."
-              : DEFAULT_CONTINUATION),
+          ...(handoff.idle === true
+            ? {}
+            : {
+                continuationPrompt:
+                  handoff.continuationPrompt ??
+                  (packed === undefined
+                    ? "This thread was moved here with its conversation. Continue where it left off."
+                    : DEFAULT_CONTINUATION),
+              }),
           // Auto moves it, so turning Auto off for the next machine moves it again. A user's
           // move pins it where it lands.
           ...(handoff.autoPlaced === true ? { autoPlaced: true } : {}),
@@ -823,6 +829,8 @@ const make = Effect.gen(function* () {
           ...(input.autoPlaced === true && thread.autoPlaced === true
             ? { autoPlaced: true as const }
             : {}),
+          // Only an agent's own request carries on there; a move of an idle thread stays idle.
+          ...(request === undefined ? { idle: true as const } : {}),
         };
         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
         if (request === undefined) {

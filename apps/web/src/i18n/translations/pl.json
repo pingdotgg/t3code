@@ -3651,6 +3651,11 @@
   ],
   "0711643f9d3fb731": "Relay odrzuciło wygasły dowód publikacji aktywności agenta.",
   "57a2b2f0a8bbe64e": ["Relay odrzuciło dowód publikacji aktywności agenta (", ["reason"], ")."],
+  "60b223a4ed49fb07": "Klucz tego komputera się zmienił. Odśwież i ponownie porównaj kod.",
+  "93cd1976850fed52": ["Relay odrzucił żądanie komputera (", ["reason"], ")."],
+  "2bd26446508bc312": "To żądanie komputera już nie istnieje.",
+  "c68e969fff89a16e": "To żądanie komputera zostało już obsłużone.",
+  "6fc38d4f0413a5d5": "Na ten adres czeka zbyt wiele komputerów.",
   "95690dfe04bff138": ["Relay napotkało błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczyło limit czasu, zanim zakończyło żądanie (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli nadal się nie udaje, skopiuj Trace ID podczas zgłaszania.",
   "cd1b7f7fe4209f60": ["Relay zwróciło nieoczekiwany HTTP ", ["status"], "."],
@@ -3671,6 +3676,9 @@
   "aac81e62cf8cd19b": "Wyszukiwanie powiązania T3 Chat w relay przekroczyło limit czasu.",
   "fd16edb8e14be650": "Żądanie powiązania T3 Chat w relay przekroczyło limit czasu.",
   "3757a7e7e6614061": "Usuwanie powiązania T3 Chat z relay przekroczyło limit czasu.",
+  "ee5ae0984a30bebf": "Przekroczono czas wczytywania żądań komputerów.",
+  "d9496b9763a7f3b3": "Przekroczono czas dodawania komputera.",
+  "54466884913fc9fd": "Przekroczono czas odrzucania komputera.",
   "3972e190f347696f": "Adres URL relay musi być bezwzględnym, bezpiecznym originem HTTPS.",
   "ea5ada135b0ccf17": "Nie udało się wymienić tokena dostępu DPoP relay.",
   "737d3906ffff5cc6": "Nie udało się wymienić tokena dostępu DPoP relay:",
@@ -3702,6 +3710,12 @@
   "2a84feba2a5a0f50": "Nie udało się rozpocząć powiązania T3 Chat:",
   "2574c185a04794cc": "Nie udało się usunąć powiązania konta T3 Chat.",
   "9aede2e3f482a399": "Nie udało się usunąć powiązania konta T3 Chat:",
+  "3fee85a44fb6e14e": "Nie udało się wczytać żądań komputerów.",
+  "56aab9a5adf8bd92": "Nie udało się wczytać żądań komputerów:",
+  "64d07c90396d11ae": "Nie udało się dodać komputera.",
+  "d94081fe7365f85b": "Nie udało się dodać komputera:",
+  "a91876ba6f77c9da": "Nie udało się odrzucić komputera.",
+  "9d4f6d521e23b390": "Nie udało się odrzucić komputera:",
   "732a89aba392f0e2": "Relay przyznało nieoczekiwane zakresy tokena dostępu DPoP.",
   "5f452876d6f22e93": "Nie udało się utworzyć dowodu DPoP tokena relay.",
   "5ccb5d6ac62fb4c4": "Nie udało się utworzyć dowodu DPoP żądania relay.",
@@ -3711,6 +3725,7 @@
   "5dcd1920bf4390e5": "Zaloguj się do T3 Connect przed wyrejestrowaniem środowiska.",
   "90eecee7de5a621f": "Zaloguj się do T3 Connect przed powiązaniem T3 Chat.",
   "165d0f587b040a74": "Zaloguj się do T3 Connect przed usunięciem powiązania T3 Chat.",
+  "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
   "4ab74e5b04bcbbdb": "Zaloguj się do T3 Connect przed załadowaniem danych relay.",
   "f50c2c167df8c59e": "Nie udało się załadować danych T3 Connect.",
   "3d04fa76db44a4c8": ["To połączenie wymaga ", ["scope"], "."],
@@ -7045,86 +7060,6 @@
   "835eef455a42162d": "Rozłączono tutaj, ale T3 Connect nadal je wyświetla. Usuń je w sekcji Konto.",
   "05b23bfec4b2894d": "Zaloguj się do T3 Connect przed włączeniem tego.",
   "36d30c17a8318d98": "To połączenie wymaga uprawnienia konfiguracji relay, aby skonfigurować T3 Connect.",
-  "4dab407e4b5bb516": "Wybierz folder na drugim komputerze.",
-  "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
-  "26ae99e654c28a70": "Ten komputer",
-  "33571d2ca388952b": "brak plików",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["+ ", ["count"], " pliki"],
-        "many": ["+ ", ["count"], " plików"],
-        "one": ["+ ", ["count"], " plik"],
-        "other": ["+ ", ["count"], " plików"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Komputer, do którego dodać projekt",
-  "43679dd7aa6c6db3": "Brak dostępnego komputera",
-  "6406dacecc1569d7": "Protokół klonowania",
-  "b704172cf66b46a4": ["Folder na ", ["machine"]],
-  "e8e0c22eaa1306d4": "Folder na drugim komputerze",
-  "e713386e51caeebe": [["selected"], " z ", ["total"]],
-  "9af8c46d11370074": "Brak",
-  "cbc314e77b79f760": "Wszystkie",
-  "fb0893d6d8c80398": "Przeszukuj ignorowane pliki",
-  "5ca5c561a62a5daf": "Wyszukiwanie ignorowanych plików…",
-  "1332d1f048ab4a23": "Żadne ignorowane pliki nie pasują.",
-  "6f7e44be914c0df1": "Brak ignorowanych plików do skopiowania.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          "Wyświetlanie pierwszych ",
-          ["count"],
-          " plików. Użyj wyszukiwania, aby znaleźć resztę."
-        ],
-        "many": [
-          "Wyświetlanie pierwszych ",
-          ["count"],
-          " plików. Użyj wyszukiwania, aby znaleźć resztę."
-        ],
-        "one": "Wyświetlanie pierwszego pliku. Użyj wyszukiwania, aby znaleźć resztę.",
-        "other": [
-          "Wyświetlanie pierwszych ",
-          ["count"],
-          " plików. Użyj wyszukiwania, aby znaleźć resztę."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Wyświetlanie pierwszych ", ["count"], " plików."],
-        "many": ["Wyświetlanie pierwszych ", ["count"], " plików."],
-        "one": "Wyświetlanie pierwszego pliku.",
-        "other": ["Wyświetlanie pierwszych ", ["count"], " plików."]
-      }
-    ]
-  ],
-  "3d7a303d3e2151e2": "Uruchamianie…",
-  "e49538809b0d2537": ["Klonuj na ", ["machine"]],
-  "302c4be415537a44": "Klonuj na komputer",
-  "db8a12ebaa37d796": "Ponad 1 MB",
-  "dbb08d8033f0a1a8": "Dodaj na innym komputerze",
-  "4ce53b9fc5d1a8ac": [
-    "Sklonuj ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i przenieś lokalne pliki, których git nie śledzi."
-  ],
-  "77494a56d6315a2e": "Klonowanie przez",
-  "1c7a3992dd8e38af": "Kopiuj ignorowane pliki",
-  "7d4bb884e519b298": "Pliki są kopiowane po zakończeniu klonowania. Foldery ignorowane w całości przez gita, jak node_modules, są pomijane.",
   "10da7d087cc8511f": "Zamknij",
   "68c3fc91482c027e": "Zamknij (Esc)",
   "9cf217639b7829ef": "Przełącz główny pasek boczny",
@@ -7162,6 +7097,7 @@
   "a1ebe663f55465b5": "Uruchom na",
   "3ee53199085cd423": ["Kontekst uruchomienia: ", ["context"]],
   "e7fa4b36cd271dda": "Automatyczne balansowanie",
+  "897bd183292fee75": "Sklonuj tutaj",
   "0835c108d19201de": "Uruchom na",
   "b969a1b480d68ad4": "Workspace",
   "7c2184e604649f63": "Zatrzymaj bieżącą turę, aby przełączyć worktree.",
@@ -7209,7 +7145,6 @@
     "\""
   ],
   "d4b2f7ee5a355f8b": "Workspace",
-  "52fe31800606ec22": "Dodaj na innym komputerze",
   "73aa44f35aa128cb": "Spostrzeżenie",
   "2336aeedb9bb9c14": "Uwaga",
   "721ed4a6fdc2fd3a": "Porada",
@@ -9592,10 +9527,12 @@
   ],
   "48a27989d7021873": ["Nie udało się wylistować celów: ", ["cause"]],
   "973e4a358c53313f": ["Nie udało się wylistować wyłączonych celów: ", ["cause"]],
+  "90dc1a10c5f91071": ["Nie udało się wylistować przypiętych celów: ", ["cause"]],
   "85597037a07d509b": ["Nie udało się zarejestrować połączenia: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Nie udało się ustawić tras połączenia: ", ["cause"]],
   "a16c00b0b70123d2": ["Nie udało się usunąć połączenia: ", ["cause"]],
   "0aec0587f838a979": ["Nie udało się zmienić stanu włączenia połączenia: ", ["cause"]],
+  "a76c815f75905b7c": ["Nie udało się zmienić stanu przypięcia połączenia: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Nie udało się wczytać powłoki: ", ["cause"]],
   "63ad088bf0d29f54": ["Nie udało się zapisać powłoki: ", ["cause"]],
   "dca14d90e7fef651": ["Nie udało się wczytać wątku: ", ["cause"]],
@@ -9754,6 +9691,10 @@
   "609cb65aa4b24ee9": "Nie udało się skopiować tekstu do schowka.",
   "a2e88c6000ce259f": "Clipboard API jest niedostępne podczas odczytu tekstu.",
   "29e03bbf849d87e3": "Nie udało się odczytać tekstu ze schowka.",
+  "2738331b829934c0": "Nie udało się przypiąć środowiska",
+  "97f8c83ea826b655": "Nie udało się odpiąć środowiska",
+  "fd9d8d170c75cbb5": "Przypinanie środowiska nie powiodło się.",
+  "4836930a469c8a9c": "Odpinanie środowiska nie powiodło się.",
   "d0615e8d78797816": ["Nie udało się utworzyć repozytorium ", ["label"]],
   "5c159f439485e134": [["error"], " Użyj opcji Opublikuj repozytorium w menu Git, aby ponowić."],
   "2b0b172fde910204": ["Opublikowano na ", ["label"]],
@@ -9835,6 +9776,7 @@
   "73ea724d46b688d0": "Pasek boczny pokazany",
   "1ed74c01ee24f8c4": "Pasek boczny ukryty",
   "6df8a4887307f8cb": "Za duże do skopiowania.",
+  "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
   "749d60dc1975f103": [
     "Nie udało się skopiować ",
     [
@@ -9867,6 +9809,70 @@
   "e64864f32abc0e2c": "Przesłanego załącznika nie udało się zweryfikować. Ponów, gdy serwer połączy się ponownie.",
   "b22224bfce87b5d0": "Załącznik nadal przesyłany",
   "7ab0d7609f0957f2": "Załączniki nadal przesyłane",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek jest przenoszony na inny komputer."],
+        "other": [["count"], " wątku jest przenoszone na inne komputery."],
+        "few": [["count"], " wątki są przenoszone na inne komputery."],
+        "many": [["count"], " wątków jest przenoszonych na inne komputery."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek zostanie przeniesiony po zakończeniu tury."],
+        "other": [["count"], " wątku zostanie przeniesione po zakończeniu tur."],
+        "few": [["count"], " wątki zostaną przeniesione po zakończeniu tur."],
+        "many": [["count"], " wątków zostanie przeniesionych po zakończeniu tur."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " wątek zostaje: żaden inny komputer dostępny dla Auto nie może go przejąć."
+        ],
+        "other": [
+          ["count"],
+          " wątku zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ],
+        "few": [
+          ["count"],
+          " wątki zostają: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ],
+        "many": [
+          ["count"],
+          " wątków zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątku nie udało się przenieść."],
+        "other": [["count"], " wątku nie udało się przenieść."],
+        "few": [["count"], " wątków nie udało się przenieść."],
+        "many": [["count"], " wątków nie udało się przenieść."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Przenoszenie wątków Auto z ", ["machine"]],
+  "d78f8a5899b5fa86": ["Przenoszenie ", ["thread"], " na ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " zostaje na ", ["machine"]],
+  "867c76cfbe1c4f99": "Żaden inny komputer dostępny dla Auto nie może go przejąć.",
   "28d98f7503ffc06c": ["L", ["start"], " (przed)"],
   "f5891060a52467c2": ["L", ["start"], " do L", ["end"], " (przed)"],
   "f6297a96d28466a3": ["L", ["start"], " do L", ["end"]],
@@ -10610,6 +10616,7 @@
   "5f99025eb98f010d": "Skompaktuj",
   "10365074973908d6": "Wprowadzanie głosowe nie powiodło się",
   "0c9a4cf1a81a384e": ["Pobieranie modelu ", ["percent"], "%"],
+  "3d7a303d3e2151e2": "Uruchamianie…",
   "b40f317a248dc666": "Nagrywanie",
   "50fbd8d1734a2f2a": "Transkrybowanie…",
   "bcf43ae7b6c16ae5": "Czyszczenie…",
@@ -10707,6 +10714,7 @@
   ],
   "053874d81eaeaa89": "Limity użycia",
   "3cf5edff32d8b019": "Zamknij limity użycia",
+  "cf3de2fac97e66b9": ["Korzysta z ", ["model"], " w ", ["provider"]],
   "895bec2dd692227a": ["Wyczerpano użycie ", ["provider"], " · reset ", ["time"]],
   "617eacd73691e907": ["Wyczerpano użycie ", ["provider"]],
   "8e06c110d8bdbf7b": ["Użyj ", ["model"]],
@@ -12371,12 +12379,13 @@
   "d20f79d41609a48e": "Blok kodu w czacie",
   "31b60d3150b19482": "To pytanie nie może przyjmować załączników.",
   "ae7c801438d57a3c": ["Nie udało się odczytać '", ["name"], "' jako obrazu."],
-  "422734bb99eac85f": ["Możesz załączyć do ", ["max"], " plików na wiadomość."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' nie jest obsługiwanym typem obrazu. Załącz obrazy GIF, HEIC, HEIF, JPEG, PNG lub WebP."
   ],
+  "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
+  "422734bb99eac85f": ["Możesz załączyć do ", ["max"], " plików na wiadomość."],
   "d4e09351930b6f94": ["'", ["name"], "' jest pusty albo nie udało się go odczytać."],
   "c6ccb0295c76cfbb": ["Duże wklejenie załączono jako ", ["name"]],
   "e21de5544877528d": [
@@ -12385,7 +12394,6 @@
     ["shortcut"],
     ", aby zostawić duże wklejenie w treści."
   ],
-  "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
   "0fcedfe017ea763a": [
     "Nie udało się przywrócić ",
     ["names"],
@@ -12631,6 +12639,9 @@
   "e83195b8efce45d6": "Czat boczny nie jest już dostępny.",
   "9f2c6d51d49ab51c": "Nie udało się ustawić trybu uprawnień czatu bocznego.",
   "ca4a81232e0343af": "Nie udało się wysłać wiadomości czatu bocznego.",
+  "90b17f20363bfb5f": "Nie udało się oddać wątku automatycznemu balansowaniu",
+  "baef6ea15dbe8221": "Nie udało się przypiąć wątku do tej maszyny",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "31cc4741c77c0b87": "Nie udało się ponownie połączyć środowiska",
   "652f4d960cad23e0": "Nie udało się połączyć ponownie.",
   "491887c4084c9d9a": "Nie udało się rozłączyć serwera",
@@ -12860,6 +12871,46 @@
   "caaf2ca5395728f5": "Nie pokazuj tego ponownie",
   "fb4516dffeebe159": "Gotowe",
   "a4461ecfdea68985": "Żadne inne środowiska nie są jeszcze publikowane na Twoje konto. Opublikuj jedno z innego urządzenia, a pojawi się tutaj.",
+  "f86e7e678621647e": "Nie udało się dodać komputera",
+  "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
+  "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
+  "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
+  "d0f0ffdbc8828415": [
+    "Zgłoszone: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Widziane z ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Żądanie ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Odrzuć",
+  "826346d0d6895dd7": "Dodaj komputer",
+  "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
+  "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
+  "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
   "1a8f76b3aee18b3c": "Sprawdzanie bieżącej instalacji",
   "eff1b91c43c2b398": "Oczekiwanie na instalator",
   "5e9af86ca862bfd6": "Pobieranie klienta relay",
@@ -13218,6 +13269,7 @@
   "5795a0816a769bb2": "Pokaż źródło HTML",
   "e72b61666a3eb635": "Pokaż wyrenderowaną stronę",
   "66251caf5c62b282": "Nie udało się wczytać tego pliku.",
+  "13d102953829974d": "Nie udało się skopiować pliku",
   "17152036324b3d69": "Nie udało się wczytać pliku. Spróbuj ponownie.",
   "844e7289a3f27db4": "Nie udało się zapisać pliku",
   "6c987c36a20ce867": "Spróbuj ponownie.",
@@ -13228,7 +13280,6 @@
   "cd5b9b44450869c0": "Włącz zawijanie wierszy",
   "ee361b7450085f83": "Kopiuj podgląd",
   "537ec701af9e7cd6": "Kopiuj zawartość",
-  "13d102953829974d": "Nie udało się skopiować pliku",
   "54367c72c33f08aa": "Poczekaj na zakończenie wczytywania pliku przed kopiowaniem.",
   "194297f5a3784c22": "Przygotowywanie pliku…",
   "875b2caa1031dd9a": "Zapisz plik",
@@ -17792,8 +17843,11 @@
   "95fdc73f6ac30759": "Dostęp zdalny jest już skonfigurowany. Zmień ekspozycję sieciową tam, gdzie startuje serwer.",
   "a85d67300d52c648": "Tylko ten komputer może się połączyć. Uruchom ponownie z hostem bez loopback, aby parować zdalnie.",
   "4014c9f0505a6337": "Informacje o ekspozycji sieciowej są niedostępne.",
+  "26ae99e654c28a70": "Ten komputer",
   "49811d498a77ce28": "Główne środowisko",
   "7174ec78d27b54d4": "Więcej akcji dla tego komputera",
+  "70cf445fcddd0a13": "Odepnij",
+  "a0264063c718257f": "Przypnij",
   "32f50e2de26da758": "Wersja",
   "7bc4713b617218c1": "serwer",
   "a6fb12d3c1a0859c": "Ponów aktualizację",
@@ -17855,6 +17909,8 @@
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Podaj port z zakresu od 1 do 65535.",
   "82af9c66caf2f40c": "Punkt końcowy HTTPS",
+  "3f48a92617b7e6ce": "Przypięte",
+  "f505b62311ba6476": "Pozostałe środowiska",
   "7925ae502ce5cf55": "wartość",
   "ed9c8f4da4edf8e3": "Wartość wyboru",
   "05464c1206795a4e": "Etykieta wyboru",
@@ -18981,13 +19037,15 @@
   "9920fdb274a59504": "Preferuj",
   "ca272a649715dd4d": "Normalnie",
   "796905c02c52d80b": "Rzadziej",
-  "830cff6cd71685a3": "Tylko ręcznie",
   "96fd7b15a8863857": [["environment"], ": preferuj"],
   "bf2c60bedab84daa": [["environment"], ": rzadziej"],
   "5013d99244264f02": [["environment"], ": tylko ręcznie"],
+  "830cff6cd71685a3": "Tylko ręcznie",
   "cba32673d613be50": "Wyłączone",
   "7cbf6648fc51999c": "Automatycznie balansuj obciążenie",
   "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
+  "434efb7f70521f75": ["Używaj ", ["environment"], " przy automatycznym wyborze komputera"],
+  "a0c7af8a419328b4": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera. Wyłączenie komputera sprawia, że można go wybrać tylko ręcznie, a wątki uruchomione tam przez Auto przenoszą się na inny komputer; wątki uruchomione tam przez Ciebie zostają.",
   "eee9cceb562f819c": "Nie udało się zmienić tego ustawienia.",
   "d05c902c7595fac6": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać T3 Code tylko ze zdalnymi środowiskami.",
   "6dae9abc78e31699": "Wyłączono. Agenci uruchamiają się tylko w zdalnych środowiskach.",
@@ -19124,6 +19182,22 @@
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "a6f0345697704afa": "Wczytywanie uwag open source…",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Dodaj profil",
+  "f22bb8631f47ffde": "Wybrane środowiska mają różne profile. Zapisanie zastąpi je wszystkie profilami widocznymi tutaj.",
+  "0bc83b390a8f41f5": "Wątki w profilu działają na jego pierwszym koncie z pozostałym limitem i przechodzą na następne, gdy limit się wyczerpie. Każde środowisko planuje własne wątki.",
+  "39937882067f12f9": ["Usuń profil ", ["profile"]],
+  "970b485c0df86bbd": "Nazwa profilu",
+  "6e183ae25789105c": "Wybierz profil w selektorze modelu albo przekaż go delegowanemu zadaniu.",
+  "7e467df0d3bba2de": "Próbowane od góry. Profil na liście oznacza w tym miejscu własnych dostawców. Profile nie mogą zawierać siebie nawzajem w pętli.",
+  "88ce0bd78f578838": ["Otwórz profil ", ["profile"]],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "7eeff150da8f7623": ["Przesuń konto ", ["position"], " w górę"],
+  "9b8f90bcd32e99fd": ["Przesuń konto ", ["position"], " w dół"],
+  "50b71ec6e1ff3c06": ["Usuń konto ", ["position"]],
+  "d3e45c2eafa4337b": ["Używaj konta ", ["position"]],
+  "1e765590279b89b4": "Dodaj dostawcę",
+  "02e2a7c04488e413": "Brak profili",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [
     "Wyślij ",
@@ -19168,6 +19242,9 @@
   "c190142bc3ddfe92": "Model zapasowy",
   "367731ba52fe87d8": "Brak",
   "c79388eb51b3174d": "Nie zapisano modelu zapasowego",
+  "5152f6f8141e6866": "Gdy limit użycia się wyczerpie, kontynuuj na innym koncie z tym samym modelem, a potem u innego dostawcy. Nowe wątki najpierw próbują modelu zapasowego.",
+  "8bbaf8cae77f3cb0": "Przywróć domyślne przełączanie na dostępne konta",
+  "d92184121a0077d9": "Przełącz na konto z pozostałym limitem użycia",
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "557c56510769a334": "Uprawnienia nowych wątków w tym projekcie.",
   "68ed8b9e3bc92b69": "Domyślne uprawnienia nowych wątków. Projekty mogą je nadpisać.",
@@ -19890,6 +19967,8 @@
   ],
   "356a351409aa54b5": ["Serwer ", ["label"]],
   "7c16da895b8f6c2a": "Zaktualizuj",
+  "36fe056f9e13d36f": ["Odepnij ", ["label"]],
+  "b71568956ab7ff02": ["Przypnij ", ["label"]],
   "b0c86b3130480d20": ["Wyłącz ", ["label"]],
   "84cc62623bcaa084": ["Włącz ", ["label"]],
   "9e36adf4dc5897ed": "Wyłącz",
@@ -22430,6 +22509,7 @@
   "009cca2f3dd7fb4d": "Czat",
   "057b5e3a90013be0": "Diffy i pull requesty",
   "6cc80e231e32f6d3": "Skróty klawiszowe",
+  "c1686e1830394685": "Profile",
   "c1d65ff684515b18": "Zaplanowane zadania",
   "6d094f19f872ffda": "Narzędzia",
   "d539069ef50b4453": "Kontrola wersji i zgłoszenia",
@@ -22459,6 +22539,9 @@
   "6a8eb002d70c2a5f": "Domyślny model",
   "467875da50db85b7": "nowy wątek projekt dostawca wnioskowanie wysiłek",
   "7faaa0f1c83fec5b": "zapasowy agent dostawca wyczerpany limit użycia nowe wątki",
+  "95b9b6a1920371ac": "Profile przydziału",
+  "2e6eb08ec0f16c16": "konta kolejność użycie limit przełącz przenieś przydział harmonogram rotacja placement",
+  "46986d51bed82042": "automatycznie konto dostawca wyczerpany limit użycia nowe wątki",
   "6d8e3d01a4c7a48f": "nowy wątek domyślny tryb Nadzorowany Automatyczne akceptowanie zmian Auto Pełny dostęp",
   "07b88f0e514ec75b": "Schemat kolorów",
   "814fc53dfb629524": "wygląd jasny ciemny systemowy tryb",
@@ -24382,165 +24465,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "60b223a4ed49fb07": "Klucz tego komputera się zmienił. Odśwież i ponownie porównaj kod.",
-  "93cd1976850fed52": ["Relay odrzucił żądanie komputera (", ["reason"], ")."],
-  "2bd26446508bc312": "To żądanie komputera już nie istnieje.",
-  "c68e969fff89a16e": "To żądanie komputera zostało już obsłużone.",
-  "6fc38d4f0413a5d5": "Na ten adres czeka zbyt wiele komputerów.",
-  "ee5ae0984a30bebf": "Przekroczono czas wczytywania żądań komputerów.",
-  "d9496b9763a7f3b3": "Przekroczono czas dodawania komputera.",
-  "54466884913fc9fd": "Przekroczono czas odrzucania komputera.",
-  "3fee85a44fb6e14e": "Nie udało się wczytać żądań komputerów.",
-  "56aab9a5adf8bd92": "Nie udało się wczytać żądań komputerów:",
-  "64d07c90396d11ae": "Nie udało się dodać komputera.",
-  "d94081fe7365f85b": "Nie udało się dodać komputera:",
-  "a91876ba6f77c9da": "Nie udało się odrzucić komputera.",
-  "9d4f6d521e23b390": "Nie udało się odrzucić komputera:",
-  "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
-  "f86e7e678621647e": "Nie udało się dodać komputera",
-  "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
-  "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
-  "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
-  "d0f0ffdbc8828415": [
-    "Zgłoszone: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Widziane z ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Żądanie ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Odrzuć",
-  "826346d0d6895dd7": "Dodaj komputer",
-  "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
-  "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
-  "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
-  "90dc1a10c5f91071": ["Nie udało się wylistować przypiętych celów: ", ["cause"]],
-  "a76c815f75905b7c": ["Nie udało się zmienić stanu przypięcia połączenia: ", ["cause"]],
-  "2738331b829934c0": "Nie udało się przypiąć środowiska",
-  "97f8c83ea826b655": "Nie udało się odpiąć środowiska",
-  "fd9d8d170c75cbb5": "Przypinanie środowiska nie powiodło się.",
-  "4836930a469c8a9c": "Odpinanie środowiska nie powiodło się.",
-  "70cf445fcddd0a13": "Odepnij",
-  "a0264063c718257f": "Przypnij",
-  "3f48a92617b7e6ce": "Przypięte",
-  "f505b62311ba6476": "Pozostałe środowiska",
-  "36fe056f9e13d36f": ["Odepnij ", ["label"]],
-  "b71568956ab7ff02": ["Przypnij ", ["label"]],
-  "cf3de2fac97e66b9": ["Korzysta z ", ["model"], " w ", ["provider"]],
-  "a0c7af8a419328b4": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera. Wyłączenie komputera sprawia, że można go wybrać tylko ręcznie, a wątki uruchomione tam przez Auto przenoszą się na inny komputer; wątki uruchomione tam przez Ciebie zostają.",
-  "5152f6f8141e6866": "Gdy limit użycia się wyczerpie, kontynuuj na innym koncie z tym samym modelem, a potem u innego dostawcy. Nowe wątki najpierw próbują modelu zapasowego.",
-  "8bbaf8cae77f3cb0": "Przywróć domyślne przełączanie na dostępne konta",
-  "d92184121a0077d9": "Przełącz na konto z pozostałym limitem użycia",
-  "46986d51bed82042": "automatycznie konto dostawca wyczerpany limit użycia nowe wątki",
-  "0bc83b390a8f41f5": "Wątki w profilu działają na jego pierwszym koncie z pozostałym limitem i przechodzą na następne, gdy limit się wyczerpie. Każde środowisko planuje własne wątki.",
-  "970b485c0df86bbd": "Nazwa profilu",
-  "39937882067f12f9": ["Usuń profil ", ["profile"]],
-  "a68895c86816f620": ["Konto ", ["position"]],
-  "d3e45c2eafa4337b": ["Używaj konta ", ["position"]],
-  "7eeff150da8f7623": ["Przesuń konto ", ["position"], " w górę"],
-  "9b8f90bcd32e99fd": ["Przesuń konto ", ["position"], " w dół"],
-  "50b71ec6e1ff3c06": ["Usuń konto ", ["position"]],
-  "f22bb8631f47ffde": "Wybrane środowiska mają różne profile. Zapisanie zastąpi je wszystkie profilami widocznymi tutaj.",
-  "95b9b6a1920371ac": "Profile przydziału",
-  "2e6eb08ec0f16c16": "konta kolejność użycie limit przełącz przenieś przydział harmonogram rotacja placement",
-  "d78f8a5899b5fa86": ["Przenoszenie ", ["thread"], " na ", ["target"]],
-  "b7fd613d4c8484e4": [["thread"], " zostaje na ", ["machine"]],
-  "867c76cfbe1c4f99": "Żaden inny komputer dostępny dla Auto nie może go przejąć.",
-  "ed7e6315f7070b00": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wątek jest przenoszony na inny komputer."],
-        "other": [["count"], " wątku jest przenoszone na inne komputery."],
-        "few": [["count"], " wątki są przenoszone na inne komputery."],
-        "many": [["count"], " wątków jest przenoszonych na inne komputery."]
-      }
-    ]
-  ],
-  "d62771c7490d2619": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wątek zostanie przeniesiony po zakończeniu tury."],
-        "other": [["count"], " wątku zostanie przeniesione po zakończeniu tur."],
-        "few": [["count"], " wątki zostaną przeniesione po zakończeniu tur."],
-        "many": [["count"], " wątków zostanie przeniesionych po zakończeniu tur."]
-      }
-    ]
-  ],
-  "9f34d283af6ef987": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " wątek zostaje: żaden inny komputer dostępny dla Auto nie może go przejąć."
-        ],
-        "other": [
-          ["count"],
-          " wątku zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
-        ],
-        "few": [
-          ["count"],
-          " wątki zostają: żaden inny komputer dostępny dla Auto nie może ich przejąć."
-        ],
-        "many": [
-          ["count"],
-          " wątków zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
-        ]
-      }
-    ]
-  ],
-  "60525156d7915f01": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wątku nie udało się przenieść."],
-        "other": [["count"], " wątku nie udało się przenieść."],
-        "few": [["count"], " wątków nie udało się przenieść."],
-        "many": [["count"], " wątków nie udało się przenieść."]
-      }
-    ]
-  ],
-  "a1a771c26098257d": ["Przenoszenie wątków Auto z ", ["machine"]],
-  "434efb7f70521f75": ["Używaj ", ["environment"], " przy automatycznym wyborze komputera"],
-  "90b17f20363bfb5f": "Nie udało się oddać wątku automatycznemu balansowaniu",
-  "baef6ea15dbe8221": "Nie udało się przypiąć wątku do tej maszyny",
-  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
-  "9da6536d88c81f79": "Dodaj profil",
-  "02e2a7c04488e413": "Brak profili",
-  "c1686e1830394685": "Profile",
-  "b34bb790e2673ed6": "Profil",
-  "6e183ae25789105c": "Wybierz profil w selektorze modelu albo przekaż go delegowanemu zadaniu.",
-  "88ce0bd78f578838": ["Otwórz profil ", ["profile"]],
-  "7e467df0d3bba2de": "Próbowane od góry. Profil na liście oznacza w tym miejscu własnych dostawców. Profile nie mogą zawierać siebie nawzajem w pętli.",
-  "1e765590279b89b4": "Dodaj dostawcę"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

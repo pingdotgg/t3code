@@ -54,6 +54,7 @@ import {
 } from "./ChatView.logic";
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
+import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -1452,13 +1453,16 @@ export default function ChatView(props: ChatViewProps) {
   );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
   const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
+  // Machines without the project are offered too: picking one clones it there.
+  const cloneTargets = useAddProjectTargets(activeProject, logicalProjectEnvironments);
+  const hasOtherMachines = hasMultipleEnvironments || cloneTargets.length > 0;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
     ) ?? null;
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
+    canPickEnvironment: hasOtherMachines,
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
@@ -1541,7 +1545,7 @@ export default function ChatView(props: ChatViewProps) {
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
   const canChangeEnvironment =
-    hasMultipleEnvironments && !envLocked && draftId !== null && !draftThread?.promotedTo;
+    hasOtherMachines && !envLocked && draftId !== null && !draftThread?.promotedTo;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -1550,7 +1554,7 @@ export default function ChatView(props: ChatViewProps) {
   const startedThreadHost = useStartedThreadHost({
     thread: serverThread,
     envLocked,
-    hasMultipleEnvironments,
+    hasMultipleEnvironments: hasOtherMachines,
     autoAvailable: canAutoBalanceEnvironments && loadBalancingSettings.loadBalancingEnabled,
     machineLabel: logicalProjectEnvironments.find(
       (environment) => environment.environmentId === environmentId,
@@ -2141,6 +2145,7 @@ export default function ChatView(props: ChatViewProps) {
     envLocked,
     automaticEnvironment,
     logicalProjectEnvironments,
+    cloneTargets,
     environmentById,
     providersByEnvironment,
     loadBalancingSettings,

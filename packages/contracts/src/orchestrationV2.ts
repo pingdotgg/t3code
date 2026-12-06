@@ -202,6 +202,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     /** Auto machine selection makes this move; the thread stays Auto-placed where it lands. */
     autoPlaced: Schema.optionalKey(Schema.Literal(true)),
+    /** Nobody asked the agent to go on: the thread lands without starting a turn. */
+    idle: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),

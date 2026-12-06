@@ -2998,6 +2998,11 @@
     ["reason"],
     ")."
   ],
+  "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
+  "93cd1976850fed52": ["Relay avvisade datorbegäran (", ["reason"], ")."],
+  "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
+  "c68e969fff89a16e": "Den här datorbegäran har redan hanterats.",
+  "6fc38d4f0413a5d5": "För många datorer väntar på den här adressen.",
   "95690dfe04bff138": ["Reläet råkade ut för ett internt fel (", ["reason"], ")."],
   "451052f59781a678": "Reläet fick timeout innan begäran var klar (HTTP 504). Försök igen om några minuter. Om det fortsätter att misslyckas, kopiera spårnings-ID:t när du rapporterar det.",
   "cd1b7f7fe4209f60": ["Reläet returnerade en oväntad HTTP ", ["status"], "."],
@@ -3018,6 +3023,9 @@
   "aac81e62cf8cd19b": "Tidsgränsen nåddes vid uppslag av T3 Chat-länk hos reläet.",
   "fd16edb8e14be650": "Tidsgränsen nåddes för begäran om T3 Chat-länk hos reläet.",
   "3757a7e7e6614061": "Tidsgränsen nåddes vid borttagning av T3 Chat-länk hos reläet.",
+  "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
+  "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
+  "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
   "3972e190f347696f": "Reläets URL måste vara ett säkert, absolut HTTPS-ursprung.",
   "ea5ada135b0ccf17": "Kunde inte byta ut reläets DPoP-åtkomsttoken.",
   "737d3906ffff5cc6": "Kunde inte byta ut reläets DPoP-åtkomsttoken:",
@@ -3049,6 +3057,12 @@
   "2a84feba2a5a0f50": "Kunde inte starta länkning av T3 Chat:",
   "2574c185a04794cc": "Kunde inte ta bort länken till T3 Chat-kontot.",
   "9aede2e3f482a399": "Kunde inte ta bort länken till T3 Chat-kontot:",
+  "3fee85a44fb6e14e": "Det gick inte att läsa in datorbegäranden.",
+  "56aab9a5adf8bd92": "Det gick inte att läsa in datorbegäranden:",
+  "64d07c90396d11ae": "Det gick inte att lägga till datorn.",
+  "d94081fe7365f85b": "Det gick inte att lägga till datorn:",
+  "a91876ba6f77c9da": "Det gick inte att avvisa datorn.",
+  "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
   "732a89aba392f0e2": "Reläet beviljade oväntade omfång för DPoP-åtkomsttoken.",
   "5f452876d6f22e93": "Kunde inte skapa DPoP-bevis för relätoken.",
   "5ccb5d6ac62fb4c4": "Kunde inte skapa DPoP-bevis för relä-begäran.",
@@ -3058,6 +3072,7 @@
   "5dcd1920bf4390e5": "Logga in på T3 Connect innan du avregistrerar en miljö.",
   "90eecee7de5a621f": "Logga in på T3 Connect innan du länkar T3 Chat.",
   "165d0f587b040a74": "Logga in på T3 Connect innan du tar bort länken till T3 Chat.",
+  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
   "4ab74e5b04bcbbdb": "Logga in på T3 Connect innan du läser in reläets data.",
   "f50c2c167df8c59e": "Kunde inte läsa in data från T3 Connect.",
   "3d04fa76db44a4c8": ["Den här anslutningen kräver ", ["scope"], "."],
@@ -6278,68 +6293,6 @@
   "835eef455a42162d": "Frånkopplad här, men T3 Connect listar den fortfarande. Ta bort den under Konto.",
   "05b23bfec4b2894d": "Logga in på T3 Connect innan du aktiverar det här.",
   "36d30c17a8318d98": "Den här anslutningen behöver behörighet att konfigurera reläet för att konfigurera T3 Connect.",
-  "4dab407e4b5bb516": "Välj en mapp på den andra datorn.",
-  "36ece9a6a959f73c": "Kunde inte starta kloningen.",
-  "26ae99e654c28a70": "Den här datorn",
-  "33571d2ca388952b": "inga filer",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " fil"],
-        "other": ["+ ", ["count"], " filer"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Dator att lägga till projektet på",
-  "43679dd7aa6c6db3": "Ingen dator tillgänglig",
-  "6406dacecc1569d7": "Kloningsprotokoll",
-  "b704172cf66b46a4": ["Mapp på ", ["machine"]],
-  "e8e0c22eaa1306d4": "Mapp på den andra datorn",
-  "e713386e51caeebe": [["selected"], " av ", ["total"]],
-  "9af8c46d11370074": "Inga",
-  "cbc314e77b79f760": "Alla",
-  "fb0893d6d8c80398": "Sök ignorerade filer",
-  "5ca5c561a62a5daf": "Hittar ignorerade filer…",
-  "1332d1f048ab4a23": "Inga ignorerade filer matchar.",
-  "6f7e44be914c0df1": "Inga ignorerade filer att kopiera.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Visar den första filen. Sök för att hitta resten.",
-        "other": ["Visar de första ", ["count"], " filerna. Sök för att hitta resten."]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Visar den första filen.",
-        "other": ["Visar de första ", ["count"], " filerna."]
-      }
-    ]
-  ],
-  "3d7a303d3e2151e2": "Startar…",
-  "e49538809b0d2537": ["Klona till ", ["machine"]],
-  "302c4be415537a44": "Klona till dator",
-  "db8a12ebaa37d796": "Över 1 MB",
-  "dbb08d8033f0a1a8": "Lägg till på en annan dator",
-  "4ce53b9fc5d1a8ac": [
-    "Klona ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " och ta med de lokala filer som git inte spårar."
-  ],
-  "77494a56d6315a2e": "Klona via",
-  "1c7a3992dd8e38af": "Kopiera ignorerade filer",
-  "7d4bb884e519b298": "Filerna kopieras när kloningen är klar. Mappar som git ignorerar helt, som node_modules, utelämnas.",
   "10da7d087cc8511f": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
   "9cf217639b7829ef": "Växla huvudsidofält",
@@ -6377,6 +6330,7 @@
   "a1ebe663f55465b5": "Kör på",
   "3ee53199085cd423": ["Körkontext: ", ["context"]],
   "e7fa4b36cd271dda": "Balansera automatiskt",
+  "897bd183292fee75": "Klona hit",
   "0835c108d19201de": "Kör på",
   "b969a1b480d68ad4": "Arbetsyta",
   "7c2184e604649f63": "Stoppa den aktuella omgången för att byta worktree.",
@@ -6422,7 +6376,6 @@
     "”"
   ],
   "d4b2f7ee5a355f8b": "Arbetsyta",
-  "52fe31800606ec22": "Lägg till på en annan dator",
   "73aa44f35aa128cb": "Insikt",
   "2336aeedb9bb9c14": "Obs",
   "721ed4a6fdc2fd3a": "Tips",
@@ -8626,10 +8579,12 @@
   ],
   "48a27989d7021873": ["Kunde inte lista mål: ", ["cause"]],
   "973e4a358c53313f": ["Kunde inte lista inaktiverade mål: ", ["cause"]],
+  "90dc1a10c5f91071": ["Kunde inte lista fästa mål: ", ["cause"]],
   "85597037a07d509b": ["Kunde inte registrera anslutningen: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Kunde inte ange anslutningens rutter: ", ["cause"]],
   "a16c00b0b70123d2": ["Kunde inte ta bort anslutningen: ", ["cause"]],
   "0aec0587f838a979": ["Kunde inte aktivera eller inaktivera anslutningen: ", ["cause"]],
+  "a76c815f75905b7c": ["Kunde inte ändra fäststatus för anslutningen: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Kunde inte läsa in skalet: ", ["cause"]],
   "63ad088bf0d29f54": ["Kunde inte spara skalet: ", ["cause"]],
   "dca14d90e7fef651": ["Kunde inte läsa in tråden: ", ["cause"]],
@@ -8768,6 +8723,10 @@
   "609cb65aa4b24ee9": "Kunde inte kopiera text till urklipp.",
   "a2e88c6000ce259f": "Urklipps-API:t är inte tillgängligt vid läsning av text.",
   "29e03bbf849d87e3": "Kunde inte läsa text från urklipp.",
+  "2738331b829934c0": "Kunde inte fästa miljön",
+  "97f8c83ea826b655": "Kunde inte lossa miljön",
+  "fd9d8d170c75cbb5": "Det gick inte att fästa miljön.",
+  "4836930a469c8a9c": "Det gick inte att lossa miljön.",
   "d0615e8d78797816": ["Kunde inte skapa ", ["label"], "-repot"],
   "5c159f439485e134": [["error"], " Använd Publicera repo i Git-menyn för att försöka igen."],
   "2b0b172fde910204": ["Publicerat till ", ["label"]],
@@ -8846,6 +8805,7 @@
   "73ea724d46b688d0": "Sidofältet visas",
   "1ed74c01ee24f8c4": "Sidofältet är dolt",
   "6df8a4887307f8cb": "För stor för att kopiera.",
+  "36ece9a6a959f73c": "Kunde inte starta kloningen.",
   "749d60dc1975f103": [
     "Kunde inte kopiera ",
     [
@@ -8876,6 +8836,56 @@
   "e64864f32abc0e2c": "Den uppladdade bilagan kunde inte verifieras. Försök igen när servern återansluter.",
   "b22224bfce87b5d0": "Bilagan laddas fortfarande upp",
   "7ab0d7609f0957f2": "Bilagorna laddas fortfarande upp",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas till en annan dator."],
+        "other": [["count"], " trådar flyttas till andra datorer."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas när dess tur är klar."],
+        "other": [["count"], " trådar flyttas när deras turer är klara."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tråd stannar: ingen annan dator som är tillgänglig för Auto kan ta över den."
+        ],
+        "other": [
+          ["count"],
+          " trådar stannar: ingen annan dator som är tillgänglig för Auto kan ta över dem."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd kunde inte flyttas."],
+        "other": [["count"], " trådar kunde inte flyttas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Flyttar Auto-trådar från ", ["machine"]],
+  "d78f8a5899b5fa86": ["Flyttar ", ["thread"], " till ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " stannar på ", ["machine"]],
+  "867c76cfbe1c4f99": "Ingen annan dator som är tillgänglig för Auto kan ta över den.",
   "28d98f7503ffc06c": ["L", ["start"], " (före)"],
   "f5891060a52467c2": ["L", ["start"], " till L", ["end"], " (före)"],
   "f6297a96d28466a3": ["L", ["start"], " till L", ["end"]],
@@ -9601,6 +9611,7 @@
   "5f99025eb98f010d": "Komprimera",
   "10365074973908d6": "Röstinmatningen misslyckades",
   "0c9a4cf1a81a384e": ["Laddar ned modell ", ["percent"], " %"],
+  "3d7a303d3e2151e2": "Startar…",
   "b40f317a248dc666": "Spelar in",
   "50fbd8d1734a2f2a": "Transkriberar…",
   "bcf43ae7b6c16ae5": "Städar upp…",
@@ -9686,6 +9697,7 @@
   ],
   "053874d81eaeaa89": "Användningsgränser",
   "3cf5edff32d8b019": "Stäng användningsgränser",
+  "cf3de2fac97e66b9": ["Använder ", ["model"], " på ", ["provider"]],
   "895bec2dd692227a": [["provider"], " har slut på användning · återställs ", ["time"]],
   "617eacd73691e907": [["provider"], " har slut på användning"],
   "8e06c110d8bdbf7b": ["Använd ", ["model"]],
@@ -11303,12 +11315,13 @@
   "d20f79d41609a48e": "Kodblock i chatten",
   "31b60d3150b19482": "Den här frågan kan inte ta emot bilagor.",
   "ae7c801438d57a3c": ["”", ["name"], "” kunde inte läsas som en bild."],
-  "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' är inte en bildtyp som stöds. Bifoga GIF-, HEIC-, HEIF-, JPEG-, PNG- eller WebP-bilder."
   ],
+  "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
+  "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
   "d4e09351930b6f94": ["'", ["name"], "' är tom eller kunde inte läsas."],
   "c6ccb0295c76cfbb": ["Stor inklistring bifogad som ", ["name"]],
   "e21de5544877528d": [
@@ -11317,7 +11330,6 @@
     ["shortcut"],
     " för att behålla en stor inklistring i texten."
   ],
-  "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
   "0fcedfe017ea763a": [
     ["names"],
     " kunde inte återställas: inmatningsfältet har nått gränsen på ",
@@ -11532,6 +11544,9 @@
   "e83195b8efce45d6": "Sidochatten är inte längre tillgänglig.",
   "9f2c6d51d49ab51c": "Kunde inte ange sidochattens behörighetsläge.",
   "ca4a81232e0343af": "Kunde inte skicka sidochattens meddelande.",
+  "90b17f20363bfb5f": "Det gick inte att lämna tillbaka tråden till automatisk balansering",
+  "baef6ea15dbe8221": "Det gick inte att fästa tråden vid den här datorn",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "31cc4741c77c0b87": "Kunde inte återansluta miljön",
   "652f4d960cad23e0": "Det gick inte att återansluta.",
   "491887c4084c9d9a": "Kunde inte koppla från servern",
@@ -11761,6 +11776,46 @@
   "caaf2ca5395728f5": "Visa inte det här igen",
   "fb4516dffeebe159": "Klar",
   "a4461ecfdea68985": "Inga andra miljöer är publicerade på ditt konto än. Publicera en från en annan enhet så visas den här.",
+  "f86e7e678621647e": "Det gick inte att lägga till datorn",
+  "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
+  "d87189f4efe88d9a": "Försök igen om en stund.",
+  "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
+  "d0f0ffdbc8828415": [
+    "Rapporterat: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Sett från ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Begärd ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Avvisa",
+  "826346d0d6895dd7": "Lägg till dator",
+  "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
+  "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
+  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
   "1a8f76b3aee18b3c": "Kontrollerar aktuell installation",
   "eff1b91c43c2b398": "Väntar på installationsprogrammet",
   "5e9af86ca862bfd6": "Laddar ned reläklienten",
@@ -12116,6 +12171,7 @@
   "5795a0816a769bb2": "Visa HTML-källa",
   "e72b61666a3eb635": "Visa renderad sida",
   "66251caf5c62b282": "Kunde inte läsa in den här filen.",
+  "13d102953829974d": "Kunde inte kopiera filen",
   "17152036324b3d69": "Filen kunde inte läsas in. Försök igen.",
   "844e7289a3f27db4": "Kunde inte spara filen",
   "6c987c36a20ce867": "Försök igen.",
@@ -12126,7 +12182,6 @@
   "cd5b9b44450869c0": "Aktivera radbrytning",
   "ee361b7450085f83": "Kopiera förhandsvisning",
   "537ec701af9e7cd6": "Kopiera innehåll",
-  "13d102953829974d": "Kunde inte kopiera filen",
   "54367c72c33f08aa": "Vänta tills filen har lästs in innan du kopierar.",
   "194297f5a3784c22": "Förbereder fil…",
   "875b2caa1031dd9a": "Spara fil",
@@ -16330,8 +16385,11 @@
   "95fdc73f6ac30759": "Fjärråtkomst är redan konfigurerad. Ändra nätverksexponeringen där servern startas.",
   "a85d67300d52c648": "Bara den här datorn kan ansluta. Starta om med en värd som inte är loopback för fjärrparkoppling.",
   "4014c9f0505a6337": "Information om nätverksexponering är inte tillgänglig.",
+  "26ae99e654c28a70": "Den här datorn",
   "49811d498a77ce28": "Primär miljö",
   "7174ec78d27b54d4": "Fler åtgärder för den här datorn",
+  "70cf445fcddd0a13": "Lossa",
+  "a0264063c718257f": "Fäst",
   "32f50e2de26da758": "Version",
   "7bc4713b617218c1": "server",
   "a6fb12d3c1a0859c": "Försök uppdatera igen",
@@ -16393,6 +16451,8 @@
   "2a0148ea9068a814": "HTTPS-port",
   "7f4f2ba57d3d1c76": "Ange en port mellan 1 och 65535.",
   "82af9c66caf2f40c": "HTTPS-slutpunkt",
+  "3f48a92617b7e6ce": "Fästa",
+  "f505b62311ba6476": "Andra miljöer",
   "7925ae502ce5cf55": "värde",
   "ed9c8f4da4edf8e3": "Valets värde",
   "05464c1206795a4e": "Valets etikett",
@@ -17460,13 +17520,15 @@
   "9920fdb274a59504": "Föredra",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Mer sällan",
-  "830cff6cd71685a3": "Endast manuellt",
   "96fd7b15a8863857": [["environment"], " föredra"],
   "bf2c60bedab84daa": [["environment"], " mer sällan"],
   "5013d99244264f02": [["environment"], " endast manuellt"],
+  "830cff6cd71685a3": "Endast manuellt",
   "cba32673d613be50": "Av",
   "7cbf6648fc51999c": "Balansera belastningen automatiskt",
   "0437f14dc850d81d": ["Belastningsinställning för ", ["environment"]],
+  "434efb7f70521f75": ["Använd ", ["environment"], " för automatiskt val av dator"],
+  "a0c7af8a419328b4": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning. Om du stänger av en dator kan den bara väljas manuellt, och trådarna som Auto startade där flyttas till en annan dator; trådar som du själv startade där stannar.",
   "eee9cceb562f819c": "Det gick inte att ändra inställningen.",
   "d05c902c7595fac6": "Kör agenter på den här datorn. Stäng av för att bara använda T3 Code med fjärrmiljöer.",
   "6dae9abc78e31699": "Avstängd. Agenter körs bara i fjärrmiljöer.",
@@ -17601,6 +17663,22 @@
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Lägg till profil",
+  "f22bb8631f47ffde": "De valda miljöerna har olika profiler. När du sparar ersätts alla med profilerna som visas här.",
+  "0bc83b390a8f41f5": "Trådar i en profil körs på profilens första konto med användning kvar och flyttas till nästa när den tar slut. Varje miljö schemalägger sina egna trådar.",
+  "39937882067f12f9": ["Ta bort profilen ", ["profile"]],
+  "970b485c0df86bbd": "Profilnamn",
+  "6e183ae25789105c": "Välj en profil i modellväljaren eller skicka den till en delegerad uppgift.",
+  "7e467df0d3bba2de": "Prövas uppifrån. En profil i listan står för sina egna leverantörer på den platsen. Profiler kan inte lista varandra i en slinga.",
+  "88ce0bd78f578838": ["Öppna profilen ", ["profile"]],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "7eeff150da8f7623": ["Flytta konto ", ["position"], " uppåt"],
+  "9b8f90bcd32e99fd": ["Flytta konto ", ["position"], " nedåt"],
+  "50b71ec6e1ff3c06": ["Ta bort konto ", ["position"]],
+  "d3e45c2eafa4337b": ["Använd konto ", ["position"]],
+  "1e765590279b89b4": "Lägg till en leverantör",
+  "02e2a7c04488e413": "Inga profiler än",
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
@@ -17645,6 +17723,9 @@
   "c190142bc3ddfe92": "Reservmodell",
   "367731ba52fe87d8": "Ingen",
   "c79388eb51b3174d": "Reservmodellen sparades inte",
+  "5152f6f8141e6866": "När användningen tar slut, fortsätt med samma modell på ett annat konto och sedan hos en annan leverantör. Nya trådar provar reservmodellen först.",
+  "8bbaf8cae77f3cb0": "Återställ byte till tillgängliga konton",
+  "d92184121a0077d9": "Byt till ett konto med användning kvar",
   "bd96d1be6b0a3e4e": "Nya trådar",
   "557c56510769a334": "Behörigheter för nya trådar i det här projektet.",
   "68ed8b9e3bc92b69": "Standardbehörigheter för nya trådar. Projekt kan åsidosätta dem.",
@@ -18356,6 +18437,8 @@
   ],
   "356a351409aa54b5": ["Servern ", ["label"]],
   "7c16da895b8f6c2a": "Uppdatera",
+  "36fe056f9e13d36f": ["Lossa ", ["label"]],
+  "b71568956ab7ff02": ["Fäst ", ["label"]],
   "b0c86b3130480d20": ["Stäng av ", ["label"]],
   "84cc62623bcaa084": ["Slå på ", ["label"]],
   "9e36adf4dc5897ed": "Stäng av",
@@ -20825,6 +20908,7 @@
   "009cca2f3dd7fb4d": "Chatt",
   "057b5e3a90013be0": "Diffar och pull requests",
   "6cc80e231e32f6d3": "Kortkommandon",
+  "c1686e1830394685": "Profiler",
   "c1d65ff684515b18": "Schemalagda uppgifter",
   "6d094f19f872ffda": "Verktyg",
   "d539069ef50b4453": "Versionshantering och ärenden",
@@ -20854,6 +20938,9 @@
   "6a8eb002d70c2a5f": "Standardmodell",
   "467875da50db85b7": "ny tråd projekt leverantör resonemang ansträngning reasoning effort",
   "7faaa0f1c83fec5b": "reserv agent leverantör slut på användning nya trådar fallback",
+  "95b9b6a1920371ac": "Placeringsprofiler",
+  "2e6eb08ec0f16c16": "konton ordning användning gräns byta flytta kvot schemaläggare rotera placement",
+  "46986d51bed82042": "automatiskt konto leverantör användning gräns nya trådar",
   "6d8e3d01a4c7a48f": "ny tråd standard körläge övervakad godkännanden godkänn ändringar automatiskt full åtkomst",
   "07b88f0e514ec75b": "Färgschema",
   "814fc53dfb629524": "utseende ljust mörkt system läge",
@@ -22598,151 +22685,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
-  "93cd1976850fed52": ["Relay avvisade datorbegäran (", ["reason"], ")."],
-  "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
-  "c68e969fff89a16e": "Den här datorbegäran har redan hanterats.",
-  "6fc38d4f0413a5d5": "För många datorer väntar på den här adressen.",
-  "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
-  "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
-  "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
-  "3fee85a44fb6e14e": "Det gick inte att läsa in datorbegäranden.",
-  "56aab9a5adf8bd92": "Det gick inte att läsa in datorbegäranden:",
-  "64d07c90396d11ae": "Det gick inte att lägga till datorn.",
-  "d94081fe7365f85b": "Det gick inte att lägga till datorn:",
-  "a91876ba6f77c9da": "Det gick inte att avvisa datorn.",
-  "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
-  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
-  "f86e7e678621647e": "Det gick inte att lägga till datorn",
-  "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
-  "d87189f4efe88d9a": "Försök igen om en stund.",
-  "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
-  "d0f0ffdbc8828415": [
-    "Rapporterat: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Sett från ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Begärd ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Avvisa",
-  "826346d0d6895dd7": "Lägg till dator",
-  "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
-  "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
-  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
-  "90dc1a10c5f91071": ["Kunde inte lista fästa mål: ", ["cause"]],
-  "a76c815f75905b7c": ["Kunde inte ändra fäststatus för anslutningen: ", ["cause"]],
-  "2738331b829934c0": "Kunde inte fästa miljön",
-  "97f8c83ea826b655": "Kunde inte lossa miljön",
-  "fd9d8d170c75cbb5": "Det gick inte att fästa miljön.",
-  "4836930a469c8a9c": "Det gick inte att lossa miljön.",
-  "70cf445fcddd0a13": "Lossa",
-  "a0264063c718257f": "Fäst",
-  "3f48a92617b7e6ce": "Fästa",
-  "f505b62311ba6476": "Andra miljöer",
-  "36fe056f9e13d36f": ["Lossa ", ["label"]],
-  "b71568956ab7ff02": ["Fäst ", ["label"]],
-  "cf3de2fac97e66b9": ["Använder ", ["model"], " på ", ["provider"]],
-  "a0c7af8a419328b4": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning. Om du stänger av en dator kan den bara väljas manuellt, och trådarna som Auto startade där flyttas till en annan dator; trådar som du själv startade där stannar.",
-  "5152f6f8141e6866": "När användningen tar slut, fortsätt med samma modell på ett annat konto och sedan hos en annan leverantör. Nya trådar provar reservmodellen först.",
-  "8bbaf8cae77f3cb0": "Återställ byte till tillgängliga konton",
-  "d92184121a0077d9": "Byt till ett konto med användning kvar",
-  "46986d51bed82042": "automatiskt konto leverantör användning gräns nya trådar",
-  "0bc83b390a8f41f5": "Trådar i en profil körs på profilens första konto med användning kvar och flyttas till nästa när den tar slut. Varje miljö schemalägger sina egna trådar.",
-  "970b485c0df86bbd": "Profilnamn",
-  "39937882067f12f9": ["Ta bort profilen ", ["profile"]],
-  "a68895c86816f620": ["Konto ", ["position"]],
-  "d3e45c2eafa4337b": ["Använd konto ", ["position"]],
-  "7eeff150da8f7623": ["Flytta konto ", ["position"], " uppåt"],
-  "9b8f90bcd32e99fd": ["Flytta konto ", ["position"], " nedåt"],
-  "50b71ec6e1ff3c06": ["Ta bort konto ", ["position"]],
-  "f22bb8631f47ffde": "De valda miljöerna har olika profiler. När du sparar ersätts alla med profilerna som visas här.",
-  "95b9b6a1920371ac": "Placeringsprofiler",
-  "2e6eb08ec0f16c16": "konton ordning användning gräns byta flytta kvot schemaläggare rotera placement",
-  "d78f8a5899b5fa86": ["Flyttar ", ["thread"], " till ", ["target"]],
-  "b7fd613d4c8484e4": [["thread"], " stannar på ", ["machine"]],
-  "867c76cfbe1c4f99": "Ingen annan dator som är tillgänglig för Auto kan ta över den.",
-  "ed7e6315f7070b00": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd flyttas till en annan dator."],
-        "other": [["count"], " trådar flyttas till andra datorer."]
-      }
-    ]
-  ],
-  "d62771c7490d2619": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd flyttas när dess tur är klar."],
-        "other": [["count"], " trådar flyttas när deras turer är klara."]
-      }
-    ]
-  ],
-  "9f34d283af6ef987": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " tråd stannar: ingen annan dator som är tillgänglig för Auto kan ta över den."
-        ],
-        "other": [
-          ["count"],
-          " trådar stannar: ingen annan dator som är tillgänglig för Auto kan ta över dem."
-        ]
-      }
-    ]
-  ],
-  "60525156d7915f01": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd kunde inte flyttas."],
-        "other": [["count"], " trådar kunde inte flyttas."]
-      }
-    ]
-  ],
-  "a1a771c26098257d": ["Flyttar Auto-trådar från ", ["machine"]],
-  "434efb7f70521f75": ["Använd ", ["environment"], " för automatiskt val av dator"],
-  "90b17f20363bfb5f": "Det gick inte att lämna tillbaka tråden till automatisk balansering",
-  "baef6ea15dbe8221": "Det gick inte att fästa tråden vid den här datorn",
-  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
-  "9da6536d88c81f79": "Lägg till profil",
-  "02e2a7c04488e413": "Inga profiler än",
-  "c1686e1830394685": "Profiler",
-  "b34bb790e2673ed6": "Profil",
-  "6e183ae25789105c": "Välj en profil i modellväljaren eller skicka den till en delegerad uppgift.",
-  "88ce0bd78f578838": ["Öppna profilen ", ["profile"]],
-  "7e467df0d3bba2de": "Prövas uppifrån. En profil i listan står för sina egna leverantörer på den platsen. Profiler kan inte lista varandra i en slinga.",
-  "1e765590279b89b4": "Lägg till en leverantör"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

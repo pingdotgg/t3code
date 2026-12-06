@@ -177,8 +177,11 @@ function ThreadHandoffDialog({
           <Button
             size="sm"
             onClick={() => {
-              if (project.clone) project.clone(move);
-              else move(project.projectId);
+              if (project.clone) {
+                // The clone shows its progress in a toast; the thread moves once it is set up.
+                project.clone(move);
+                onClose();
+              } else move(project.projectId);
             }}
             disabled={
               chosen === undefined || (needsProject && !project.projectId && !project.clone)
