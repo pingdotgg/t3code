@@ -132,6 +132,7 @@ function ProviderAccount(props: {
     readonly id: string;
     readonly fields: Record<string, string>;
   }>({ id: "", fields: {} });
+  const [terminalReset, setTerminalReset] = useState({ id: "", count: 0 });
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const fields = values.id === draftId ? values.fields : {};
@@ -273,7 +274,7 @@ function ProviderAccount(props: {
         <>
           <TextBlock lines={[interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")]} />
           <FieldRow
-            key={`${draftId}:input`}
+            key={`${draftId}:input:${terminalReset.id === draftId ? terminalReset.count : 0}`}
             placeholder={m(msg("Terminal response"))}
             defaultValue=""
             onChange={(text) => setField("input", text)}
@@ -282,11 +283,19 @@ function ProviderAccount(props: {
             icon="arrow.up"
             title={m(msg("Send response"))}
             disabled={disabled}
-            onPress={() =>
+            onPress={() => {
+              const submittedDraftId = draftId;
               void send({ type: "terminal", data: `${fields.input ?? ""}\r` }).then((sent) => {
-                if (sent) setValues({ id: "", fields: {} });
-              })
-            }
+                if (!sent) return;
+                setValues((current) =>
+                  current.id === submittedDraftId ? { id: "", fields: {} } : current,
+                );
+                setTerminalReset((current) => ({
+                  id: submittedDraftId,
+                  count: current.id === submittedDraftId ? current.count + 1 : 1,
+                }));
+              });
+            }}
           />
         </>
       ) : null}
