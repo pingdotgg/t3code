@@ -100,6 +100,22 @@ export interface Step<R> {
   readonly serial?: boolean;
 }
 
+// effect-tsgo already spreads one package across every core, so typecheck
+// workers past a few don't shorten it (11 packages: 7.2 s at 8 workers and at 3).
+// Taking the whole budget made each later step wait for typecheck to finish.
+// Give it the slots the other steps leave free. Serial steps share one slot.
+export const typecheckWorkers = (
+  concurrency: number,
+  packages: number,
+  others: ReadonlyArray<Pick<Step<never>, "weight" | "serial">>,
+) => {
+  const reserved = others.reduce(
+    (slots, step) => slots + (step.serial ? 0 : Math.min(step.weight ?? 1, concurrency)),
+    others.some((step) => step.serial) ? 1 : 0,
+  );
+  return Math.max(1, Math.min(packages, concurrency - reserved));
+};
+
 // Interrupting a step at its timeout closes the scopes of the processes it
 // spawned, which kills each one's process group.
 export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
@@ -272,15 +288,22 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
         ref: name + "/main",
         rev: "refs/remotes/" + name + "/main",
       }));
+  const found = yield* Effect.forEach(
+    candidates,
+    Effect.fnUntraced(function* ({ ref, rev }) {
+      const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(
+        Effect.map((stdout) => stdout.toString().trim()),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (!base) return undefined;
+      const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
+      return { ref, base, ahead };
+    }),
+    { concurrency: "unbounded" },
+  );
   let closest: { ref: string; base: string; ahead: number } | undefined;
-  for (const { ref, rev } of candidates) {
-    const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(
-      Effect.map((stdout) => stdout.toString().trim()),
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (!base) continue;
-    const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
-    if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
+  for (const candidate of found) {
+    if (candidate && (!closest || candidate.ahead < closest.ahead)) closest = candidate;
   }
   if (!closest) {
     const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";
@@ -358,23 +381,28 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const lines = (...args: Array<string>) => gitLines(root, args);
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
-  // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
-  const listChangedFiles = Effect.gen(function* () {
-    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
-  });
-  let files = yield* listChangedFiles;
-
-  if (files.length === 0) {
-    yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
-    return true;
-  }
-  yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
-
   // Ignored generated sources, declarations, env files, and install state affect check results.
   // Hash each category separately so a post-run mismatch names which kind of input changed.
   const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
+  // Each git call waits on the filesystem, so they run side by side.
+  const readInputs = Effect.all(
+    {
+      // --no-renames lists a rename as its old and new path, as CI does.
+      changed: lines("diff", "--name-only", "--no-renames", base, "--"),
+      untracked: lines("ls-files", "--others", "--exclude-standard"),
+      diff: git(root, [
+        "diff",
+        "--binary",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        base,
+        "--",
+      ]),
+      ignored: ignoredCheckInputs(root),
+    },
+    { concurrency: "unbounded" },
+  );
   const hashFiles = Effect.fn("checkChanged.hashFiles")(function* (
     fileList: ReadonlyArray<string>,
     prefix?: Uint8Array,
@@ -391,22 +419,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return hash.digest("hex");
   });
-  const inputSnapshot = Effect.gen(function* () {
-    const diffBytes = yield* git(root, [
-      "diff",
-      "--binary",
-      "--no-renames",
-      "--no-ext-diff",
-      "--no-textconv",
-      base,
-      "--",
-    ]);
+  const hashInputs = Effect.fnUntraced(function* ({
+    changed,
+    untracked,
+    diff,
+    ignored,
+  }: Effect.Success<typeof readInputs>) {
     // Raw bytes of changed files too: .gitattributes normalizes line endings in
     // the diff, but the formatter reads the file as it is on disk.
-    const tracked = yield* hashFiles(yield* changedFiles, diffBytes);
-    const ignored = yield* ignoredCheckInputs(root);
+    const tracked = yield* hashFiles(changed, diff);
     const byCategory = {
-      untracked: [...(yield* untrackedFiles)],
+      untracked: [...untracked],
       generated: [] as Array<string>,
       declarations: [] as Array<string>,
       env: [] as Array<string>,
@@ -430,7 +453,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return { key: keyHash.digest("hex"), categories };
   });
-  let snapshot = yield* inputSnapshot;
+  const inputSnapshot = Effect.flatMap(readInputs, hashInputs);
+
+  const inputs = yield* readInputs;
+  let files = [...new Set([...inputs.changed, ...inputs.untracked])].sort();
+  if (files.length === 0) {
+    yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
+    return true;
+  }
+  yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
+  let snapshot = yield* hashInputs(inputs);
   const cachePath = inRoot("node_modules/.cache/check-changed.json");
   // A missing or unreadable cache is a miss, never a failure.
   const cached = yield* fs
@@ -481,12 +513,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         { concurrency: 1, timeoutSeconds, compact: input.compact },
       );
       if (formatted.every((result) => result.outcome === "pass")) {
-        snapshot = yield* inputSnapshot;
-        files = yield* listChangedFiles;
+        const refreshed = yield* readInputs;
+        files = [...new Set([...refreshed.changed, ...refreshed.untracked])].sort();
         if (files.length === 0) {
           yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
           return true;
         }
+        snapshot = yield* hashInputs(refreshed);
       } else {
         preResults = [...formatted];
       }
@@ -620,40 +653,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     affected.includes(app),
   );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
-  const typecheckWorkers = Math.min(concurrency, affected.length);
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
-  const steps: Array<Step<never>> = [
+  const checks: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
+    // Format and lint read only the changed files and finish in under a second, so they hold no budget.
     ...(preResults.length === 0 && present.length > 0
-      ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
+      ? [
+          {
+            ...command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present]),
+            weight: 0,
+          },
+        ]
       : []),
     ...(code.length > 0
-      ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
+      ? [{ ...command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code]), weight: 0 }]
       : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
-    ...(affected.length > 0
-      ? [
-          {
-            // `effect-tsgo tsrs --noEmit` writes nothing another package reads, so dependency order
-            // only made dependents wait: --parallel cut a contracts change from 13 s to 9 s.
-            ...command(`typecheck (${affected.length} packages)`, [
-              "run",
-              "--cache",
-              "--parallel",
-              "--concurrency-limit",
-              String(typecheckWorkers),
-              ...filters(affected),
-              "typecheck",
-            ]),
-            weight: typecheckWorkers,
-          },
-        ]
-      : []),
+  ];
+  const testSteps: Array<Step<never>> = [
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(vitestTests.length > 0
       ? [
@@ -692,6 +714,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
+  ];
+  const workers = typecheckWorkers(concurrency, affected.length, [...checks, ...testSteps]);
+  const steps: Array<Step<never>> = [
+    ...checks,
+    ...(affected.length > 0
+      ? [
+          {
+            // `effect-tsgo tsrs --noEmit` writes nothing another package reads, so dependency order
+            // only made dependents wait: --parallel cut a contracts change from 13 s to 9 s.
+            ...command(`typecheck (${affected.length} packages)`, [
+              "run",
+              "--cache",
+              "--parallel",
+              "--concurrency-limit",
+              String(workers),
+              ...filters(affected),
+              "typecheck",
+            ]),
+            weight: workers,
+          },
+        ]
+      : []),
+    ...testSteps,
   ];
 
   const results = [
