@@ -155,7 +155,7 @@ const factsMovingApp = Effect.gen(function* () {
           },
         ]);
       }
-      if (path === "/subagents") return answer([]);
+      if (path === "/subagents/status") return answer([]);
       return answer({ error: "not_found" }, 404);
     }),
   );
