@@ -179,10 +179,12 @@ export interface IdAllocatorV2Derive {
   readonly messageFromProviderItem: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeItemId: string;
+    readonly providerThreadId?: ProviderThreadId;
   }) => MessageId;
   readonly turnItemFromProviderItem: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeItemId: string;
+    readonly providerThreadId?: ProviderThreadId;
   }) => TurnItemId;
   readonly approvalNode: (input: { readonly requestId: RuntimeRequestId }) => NodeId;
   readonly approvalTurnItem: (input: { readonly requestId: RuntimeRequestId }) => TurnItemId;
@@ -200,6 +202,18 @@ const encodePart = (part: string | number): string => encodeURIComponent(String(
 
 const joinId = (prefix: string, ...parts: ReadonlyArray<string | number>): string =>
   [prefix, ...parts.map(encodePart)].join(":");
+
+const providerItemParts = (input: {
+  readonly driver: ProviderDriverKind;
+  readonly nativeItemId: string;
+  readonly providerThreadId?: ProviderThreadId;
+}) => [
+  "provider",
+  input.driver,
+  ...(input.providerThreadId === undefined ? [] : ["provider-thread", input.providerThreadId]),
+  "native-item",
+  input.nativeItemId,
+];
 
 export function deriveThreadFromProviderThread(input: {
   readonly driver: ProviderDriverKind;
@@ -316,11 +330,9 @@ export const derive: IdAllocatorV2Derive = {
   nodeFromProviderItem: (input) =>
     NodeId.make(joinId("node", "provider", input.driver, "native-item", input.nativeItemId)),
   messageFromProviderItem: (input) =>
-    MessageId.make(joinId("message", "provider", input.driver, "native-item", input.nativeItemId)),
+    MessageId.make(joinId("message", ...providerItemParts(input))),
   turnItemFromProviderItem: (input) =>
-    TurnItemId.make(
-      joinId("turn-item", "provider", input.driver, "native-item", input.nativeItemId),
-    ),
+    TurnItemId.make(joinId("turn-item", ...providerItemParts(input))),
   approvalNode: (input) => NodeId.make(joinId("node", "runtime-request", input.requestId)),
   approvalTurnItem: (input) =>
     TurnItemId.make(joinId("turn-item", "runtime-request", input.requestId)),
