@@ -4,9 +4,16 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
@@ -16,6 +23,8 @@ import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { focusActiveDrawerTerminal, terminalHoldsFocus } from "../../lib/terminalFocus";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
 
@@ -83,24 +92,29 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         }
       : null;
 
-  /** place mounts the destination before the server open resolves. */
+  /**
+   * place mounts the destination before the server open resolves; unplace undoes it when the
+   * server rejects the open, since it never lists that terminal for reconcile to drop.
+   */
   const launchTerminal = (input: {
     readonly place: (terminalId: string) => void;
+    readonly unplace?: (target: ScopedThreadRef, terminalId: string, error: unknown) => void;
     readonly terminalId?: string;
     readonly location?: TerminalLaunchLocation | null;
     readonly extraEnv?: Record<string, string>;
     readonly stopOnSettle?: boolean;
     readonly size?: { readonly cols: number; readonly rows: number };
   }) => {
-    if (!threadRef || !canWrite() || !project) return null;
+    const target = threadRef;
+    if (!target || !canWrite() || !project) return null;
     const location = input.location ?? defaultLaunchLocation();
     if (!location) return null;
     const terminalId = input.terminalId ?? allocateTerminalId();
     input.place(terminalId);
     const result = openTerminalCommand({
-      environmentId: threadRef.environmentId,
+      environmentId: target.environmentId,
       input: {
-        threadId: threadRef.threadId,
+        threadId: target.threadId,
         terminalId,
         cwd: location.cwd,
         ...(location.worktreePath !== null ? { worktreePath: location.worktreePath } : {}),
@@ -112,8 +126,40 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         ...input.size,
         ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
       },
+    }).then((openResult) => {
+      if (
+        input.unplace &&
+        openResult._tag === "Failure" &&
+        !isAtomCommandInterrupted(openResult) &&
+        !isAtomCommandOutcomeUnknown(openResult)
+      ) {
+        input.unplace(target, terminalId, squashAtomCommandFailure(openResult));
+      }
+      return openResult;
     });
     return { terminalId, result };
+  };
+
+  const dropDrawerTerminal = (target: ScopedThreadRef, terminalId: string) => {
+    const heldFocus = terminalHoldsFocus(target, terminalId);
+    useTerminalUiStateStore.getState().closeTerminal(target, terminalId);
+    if (heldFocus) focusActiveDrawerTerminal(target);
+  };
+
+  /** Drops a drawer pane whose shell failed to open and says why, since the pane can no longer. */
+  const dropFailedDrawerTerminal = (
+    target: ScopedThreadRef,
+    terminalId: string,
+    error: unknown,
+  ) => {
+    dropDrawerTerminal(target, terminalId);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg("Could not open terminal")),
+        description: thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
+      }),
+    );
   };
 
   /** Ends a session and deletes its history. A failed close falls back to typing `exit`. */
@@ -148,6 +194,8 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     canWrite: useStableCallback(canWrite),
     allocateTerminalId: useStableCallback(allocateTerminalId),
     launchTerminal: useStableCallback(launchTerminal),
+    dropDrawerTerminal: useStableCallback(dropDrawerTerminal),
+    dropFailedDrawerTerminal: useStableCallback(dropFailedDrawerTerminal),
     closeTerminalSession: useStableCallback(closeTerminalSession),
     writeToTerminal: useStableCallback(writeToTerminal),
   };

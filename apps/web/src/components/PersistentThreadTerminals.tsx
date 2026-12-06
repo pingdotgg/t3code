@@ -159,6 +159,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     if (!cwd) return;
     const launched = terminalActions.launchTerminal({
       place,
+      unplace: terminalActions.dropFailedDrawerTerminal,
       location: { cwd, worktreePath: effectiveWorktreePath },
     });
     if (!launched) return;
