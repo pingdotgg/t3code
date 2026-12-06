@@ -18,6 +18,7 @@ import type {
   IssueLabelCandidate,
   IssueLinkedPullRequest,
   IssueState,
+  IssueStatesResult,
   IssueTemplate,
   PullRequestState,
 } from "@t3tools/contracts";
@@ -153,6 +154,96 @@ const CLOSED: IssueState = { category: "closed", name: "Closed" };
 /** GitLab has exactly the two states and records no reason for a close. */
 export const ISSUE_STATES: ReadonlyArray<IssueState> = [OPEN, CLOSED];
 
+function toIssueState(state: string | null | undefined): IssueState {
+  return state?.trim().toLowerCase() === "closed" ? CLOSED : OPEN;
+}
+
+export const ISSUE_STATES_GRAPHQL_QUERY = `query($fullPath: ID!, $iids: [String!]!, $first: Int!) {
+  project(fullPath: $fullPath) {
+    issues(iids: $iids, first: $first) {
+      nodes { iid state updatedAt closedAt }
+    }
+  }
+}`;
+
+const decodeIssueStates = decodeJsonResult(
+  Schema.Struct({
+    errors: Schema.optional(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(0))),
+    data: Schema.Struct({
+      project: Schema.NullOr(
+        Schema.Struct({
+          issues: Schema.Struct({
+            nodes: Schema.Array(
+              Schema.Struct({
+                iid: Schema.String,
+                state: Schema.String,
+                updatedAt: Schema.String,
+                closedAt: Schema.NullOr(Schema.String),
+              }),
+            ),
+          }),
+        }),
+      ),
+    }),
+  }),
+);
+
+const decodeUnsupportedIssueStatesGraphql = decodeJsonResult(
+  Schema.Struct({
+    errors: Schema.NonEmptyArray(
+      Schema.Struct({
+        extensions: Schema.Struct({
+          code: Schema.Literals(["undefinedField", "argumentNotAccepted", "variableMismatch"]),
+        }),
+      }),
+    ),
+  }),
+);
+
+export const isUnsupportedIssueStatesGraphql = (raw: string): boolean =>
+  Result.isSuccess(decodeUnsupportedIssueStatesGraphql(raw));
+
+export function decodeIssueStatesJson(
+  raw: string,
+): Result.Result<IssueStatesResult | null, DecodeFailure> {
+  return Result.map(decodeIssueStates(raw), ({ data: { project } }) =>
+    project === null
+      ? null
+      : {
+          states: project.issues.nodes.map(({ iid, state, updatedAt, closedAt }) => ({
+            key: iid,
+            state: toIssueState(state),
+            updatedAt,
+            closedAt,
+          })),
+        },
+  );
+}
+
+const decodeRestIssueStates = decodeJsonResult(
+  Schema.Array(
+    Schema.Struct({
+      iid: RawIssueSchema.fields.iid,
+      state: Schema.String,
+      updated_at: RawIssueSchema.fields.updated_at,
+      closed_at: RawIssueSchema.fields.closed_at,
+    }),
+  ),
+);
+
+export function decodeRestIssueStatesJson(
+  raw: string,
+): Result.Result<IssueStatesResult, DecodeFailure> {
+  return Result.map(decodeRestIssueStates(raw), (issues) => ({
+    states: issues.map((issue) => ({
+      key: String(issue.iid),
+      state: toIssueState(issue.state),
+      updatedAt: issue.updated_at,
+      closedAt: trimmed(issue.closed_at),
+    })),
+  }));
+}
+
 function toSummary(raw: typeof RawIssueSchema.Type): TrackerIssueSummary {
   return {
     key: String(raw.iid),
@@ -160,8 +251,7 @@ function toSummary(raw: typeof RawIssueSchema.Type): TrackerIssueSummary {
     title: raw.title,
     url: raw.web_url,
     author: toActor(raw.author),
-    // GitLab calls the open one `opened`.
-    state: raw.state?.trim().toLowerCase() === "closed" ? CLOSED : OPEN,
+    state: toIssueState(raw.state),
     createdAt: raw.created_at,
     updatedAt: raw.updated_at,
     closedAt: trimmed(raw.closed_at),

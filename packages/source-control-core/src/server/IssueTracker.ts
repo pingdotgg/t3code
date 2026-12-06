@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type {
   IssueState,
+  IssueStatesResult,
   IssueCandidates,
   IssueCapabilities,
   IssueComment,
@@ -138,6 +139,10 @@ export interface IssueTrackerApi {
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
+
+  readonly getIssueStates?: (
+    input: IssueScopeTarget & { readonly keys: ReadonlyArray<string> },
+  ) => Effect.Effect<IssueStatesResult, IssueTrackerError>;
 
   /** Confirms an issue exists and names it for a thread link. */
   readonly getIssueLink?: (

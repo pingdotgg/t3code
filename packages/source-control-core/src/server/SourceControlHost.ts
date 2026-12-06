@@ -23,6 +23,8 @@ export interface SourceControlProcessInput {
   readonly onStdoutChunk?: (chunk: Uint8Array) => void;
   readonly env?: NodeJS.ProcessEnv;
   readonly allowNonZeroExit?: boolean;
+  /** Lets an adapter consume a specific API response even when its CLI exits with an error. */
+  readonly acceptNonZeroOutput?: (stdout: string, stderr: string) => boolean;
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
   readonly outputMode?: "error" | "truncate" | undefined;

@@ -282,6 +282,28 @@ export const IssueDetailInput = Schema.Struct({
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;
 
+export const ISSUE_STATE_BATCH_LIMIT = 64;
+export const IssueStatesInput = Schema.Struct({
+  ...IssueScopeRef.fields,
+  keys: Schema.Array(TrimmedNonEmptyString).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ISSUE_STATE_BATCH_LIMIT),
+  ),
+});
+export type IssueStatesInput = typeof IssueStatesInput.Type;
+
+const IssueStateSnapshot = Schema.Struct({
+  state: IssueState,
+  updatedAt: IsoDateTime,
+  closedAt: Schema.NullOr(IsoDateTime),
+});
+export type IssueStateSnapshot = typeof IssueStateSnapshot.Type;
+
+export const IssueStatesResult = Schema.Struct({
+  states: Schema.Array(Schema.Struct({ key: TrimmedNonEmptyString, ...IssueStateSnapshot.fields })),
+});
+export type IssueStatesResult = typeof IssueStatesResult.Type;
+
 /** Older comments, one page past a cursor the detail or a previous page handed over. */
 export const IssueCommentsPageInput = Schema.Struct({
   ...IssueRef.fields,

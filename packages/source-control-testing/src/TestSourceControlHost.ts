@@ -147,7 +147,11 @@ const runForReal = (
       { concurrency: "unbounded" },
     );
     const exitCode = yield* child.exitCode;
-    if (exitCode !== 0 && !input.allowNonZeroExit) {
+    if (
+      exitCode !== 0 &&
+      !input.allowNonZeroExit &&
+      !input.acceptNonZeroOutput?.(stdout.text, stderr.text)
+    ) {
       return yield* VcsProcessExitError.fromProcessExit(
         context,
         { exitCode, stderr: stderr.text, stderrTruncated: stderr.truncated },
