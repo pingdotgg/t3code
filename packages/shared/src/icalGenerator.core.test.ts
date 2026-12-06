@@ -9,6 +9,31 @@ import {
 } from "./icalGenerator.core.ts";
 
 describe("icalGenerator.core", () => {
+  it("keeps generated UIDs unique and stable when original IDs sanitize identically", () => {
+    const event = {
+      id: "wl-run-x/y",
+      provider: "codex",
+      title: "Run",
+      startedAt: "2026-11-22T09:00:00.000Z",
+      endedAt: "2026-11-22T10:00:00.000Z",
+    };
+    const events = [
+      { ...event, environmentId: "a" },
+      { ...event, environmentId: "b" },
+    ];
+    const extra = { ...event, id: "wl-run-x?y", environmentId: "b" };
+    const uids = (rows: typeof events) =>
+      generateWorklogIcalFeed(rows)
+        .replace(/\r\n /g, "")
+        .match(/^UID:.*$/gm)!;
+    const before = uids(events);
+    const during = uids([...events, extra]);
+    expect(new Set(during).size).toBe(3);
+    expect(during.slice(0, 2)).toEqual(before);
+    expect(uids(events)).toEqual(before);
+    expect(uids([extra, ...events]).toSorted()).toEqual(during.toSorted());
+  });
+
   it("preserves legacy UIDs and scopes only colliding environments, preferring local entries", () => {
     const event = {
       id: "shared",
@@ -22,24 +47,26 @@ describe("icalGenerator.core", () => {
       { ...event, environmentId: "env-z" },
       { ...event, id: "unique", environmentId: "env-b" },
     ];
-    const uids = (text: string) => text.match(/^UID:.*$/gm);
+    const uids = (text: string) => text.replace(/\r\n /g, "").match(/^UID:.*$/gm);
     const reserved = { ...event, id: "shared:env:0065006e0076002d007a", environmentId: "env-c" };
     const withoutReserved = uids(generateWorklogIcalFeed(events))!;
     const withReserved = uids(generateWorklogIcalFeed([...events, reserved]))!;
     expect(new Set(withReserved).size).toBe(4);
     expect(withReserved).toContain("UID:shared:env:0065006e0076002d007a@t3.codes");
     expect(withReserved.slice(0, events.length)).toEqual(withoutReserved);
-    expect(withReserved).toContain("UID:shared:env:0065006e0076002d007a@env.t3.codes");
+    expect(withReserved).toContain(
+      "UID:007300680061007200650064:env:0065006e0076002d007a@env.t3.codes",
+    );
     const local = generateWorklogIcalFeed(events, { localEnvironmentIds: ["env-z"] });
     expect(uids(local)).toEqual([
-      "UID:shared:env:0065006e0076002d0061@env.t3.codes",
+      "UID:007300680061007200650064:env:0065006e0076002d0061@env.t3.codes",
       "UID:shared@t3.codes",
       "UID:unique@t3.codes",
     ]);
     const remote = generateWorklogIcalFeed(events);
     expect(uids(remote)).toEqual([
       "UID:shared@t3.codes",
-      "UID:shared:env:0065006e0076002d007a@env.t3.codes",
+      "UID:007300680061007200650064:env:0065006e0076002d007a@env.t3.codes",
       "UID:unique@t3.codes",
     ]);
     expect(uids(generateWorklogIcalFeed(events.toReversed()))?.toSorted()).toEqual(

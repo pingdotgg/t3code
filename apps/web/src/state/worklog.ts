@@ -130,7 +130,10 @@ export function useMultiEnvironmentWorklog(params: {
       : environmentStatuses.filter((status) => selectedEnvIds.has(status.environmentId));
 
   const merged = mergeEnvironmentWorklogs({
-    entriesByEnvironment: activeStatuses.map((status) => status.entries),
+    entriesByEnvironment: activeStatuses.map(({ environmentId, entries }) => ({
+      environmentId,
+      entries,
+    })),
     mode: params.mode,
     gapToleranceMinutes: params.gapToleranceMinutes,
     timeZone: params.timeZone,

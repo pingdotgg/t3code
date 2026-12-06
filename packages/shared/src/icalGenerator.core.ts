@@ -183,6 +183,15 @@ function mapStatusToIcalStatus(
   return "CONFIRMED";
 }
 
+// Fixed-width UTF-16 encoding preserves every code unit, including lone surrogates.
+function encodeUidComponent(value: string): string {
+  let encoded = "";
+  for (let i = 0; i < value.length; i++) {
+    encoded += value.charCodeAt(i).toString(16).padStart(4, "0");
+  }
+  return encoded;
+}
+
 // Preserve imported identities; generated UIDs use a domain no legacy ID can produce.
 function resolveUids(
   events: ReadonlyArray<IcalWorklogEventInput>,
@@ -200,7 +209,7 @@ function resolveUids(
     if (group) group.push(index);
     else groups.set(id, [index]);
   }
-  for (const [id, indices] of groups) {
+  for (const indices of groups.values()) {
     if (new Set(indices.map((i) => events[i]!.environmentId)).size < 2) continue;
     indices.sort((a, b) => {
       const envA = events[a]!.environmentId!;
@@ -211,13 +220,13 @@ function resolveUids(
       );
     });
     for (const index of indices.slice(1)) {
-      // Encode UTF-16 code units so the legacy UID sanitizer cannot collapse distinct environment IDs.
-      const environmentId = events[index]!.environmentId!;
-      let encoded = "";
-      for (let i = 0; i < environmentId.length; i++) {
-        encoded += environmentId.charCodeAt(i).toString(16).padStart(4, "0");
-      }
-      uids[index] = `${id}:env:${encoded}@env.${uidDomain}`;
+      const event = events[index]!;
+      uids[index] =
+        encodeUidComponent(event.id) +
+        ":env:" +
+        encodeUidComponent(event.environmentId!) +
+        "@env." +
+        uidDomain;
     }
   }
   return uids;

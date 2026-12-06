@@ -1,5 +1,5 @@
 import {
-  type AgentWorklogEntry,
+  AgentWorklogEntry,
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   type AuthSessionState,
@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -56,6 +57,8 @@ import {
   shiftWorklogAnchorMs,
 } from "./worklog.ts";
 
+const decodeWorklogEntry = Schema.decodeUnknownSync(AgentWorklogEntry);
+
 function makeWorklogEntry(
   overrides: Partial<AgentWorklogEntry> & { readonly id: string },
 ): AgentWorklogEntry {
@@ -87,6 +90,49 @@ function makeWorklogEntry(
 }
 
 describe("client-runtime worklog state", () => {
+  it.each(["raw", "merged"] as const)(
+    "attributes local rows to the queried server before deduplication in %s mode",
+    (mode) => {
+      const response = () => ({
+        entries: [
+          decodeWorklogEntry(
+            makeWorklogEntry({
+              id: WorklogEntryId.make("wl-shared"),
+              runId: RunId.make("run-shared"),
+              environmentId: EnvironmentId.make("env-local"),
+            }),
+          ),
+        ],
+        blocks: [],
+        dailySummaries: [],
+        dayLayouts: {},
+      });
+      const first = response();
+      const second = response();
+      const sources = [
+        { environmentId: EnvironmentId.make("server-a"), entries: first.entries },
+        { environmentId: EnvironmentId.make("server-b"), entries: second.entries },
+      ];
+      const merged = mergeEnvironmentWorklogs({
+        entriesByEnvironment: sources,
+        mode,
+        timeZone: "UTC",
+      });
+      expect(merged.entries.map((entry) => entry.environmentId)).toEqual(["server-a", "server-b"]);
+      expect(merged.blocks).toHaveLength(2);
+      expect(new Set(merged.blocks.map((block) => block.id)).size).toBe(2);
+      expect(merged.stats.totalEntriesCount).toBe(2);
+      expect(first.entries[0]?.environmentId).toBe("env-local");
+      const filtered = mergeEnvironmentWorklogs({
+        entriesByEnvironment: sources,
+        mode,
+        timeZone: "UTC",
+        filter: { environmentIds: [EnvironmentId.make("server-b")] },
+      });
+      expect(filtered.entries.map((entry) => entry.environmentId)).toEqual(["server-b"]);
+    },
+  );
+
   it("merges entries across multiple environments, deduplicates overlapping imported CLI runs, and computes daily layout & stats", () => {
     const hubEntry = makeWorklogEntry({
       id: WorklogEntryId.make("wl-hub-1"),
@@ -121,7 +167,10 @@ describe("client-runtime worklog state", () => {
     });
 
     const merged = mergeEnvironmentWorklogs({
-      entriesByEnvironment: [[hubEntry, overlappingCli], [workerPcEntry]],
+      entriesByEnvironment: [
+        { environmentId: hubEntry.environmentId, entries: [hubEntry, overlappingCli] },
+        { environmentId: workerPcEntry.environmentId, entries: [workerPcEntry] },
+      ],
       mode: "merged",
       gapToleranceMinutes: 5,
       timeZone: "UTC",

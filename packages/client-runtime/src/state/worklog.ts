@@ -232,8 +232,13 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
   return true;
 }
 
+export interface EnvironmentWorklogEntries {
+  readonly environmentId: EnvironmentId;
+  readonly entries: ReadonlyArray<AgentWorklogEntry>;
+}
+
 export function mergeEnvironmentWorklogs(input: {
-  readonly entriesByEnvironment: ReadonlyArray<ReadonlyArray<AgentWorklogEntry>>;
+  readonly entriesByEnvironment: ReadonlyArray<EnvironmentWorklogEntries>;
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly timeZone: string;
@@ -243,9 +248,11 @@ export function mergeEnvironmentWorklogs(input: {
   readonly topProjectsLimit?: number | undefined;
 }): MergedWorklogViewModel {
   const byCompositeKey = new Map<string, WorklogCoreEntry>();
-  for (const envEntries of input.entriesByEnvironment) {
+  for (const { environmentId, entries: envEntries } of input.entriesByEnvironment) {
     for (const entry of envEntries) {
-      const core = agentWorklogEntryToCore(entry);
+      const core = agentWorklogEntryToCore(
+        entry.environmentId === "env-local" ? { ...entry, environmentId } : entry,
+      );
       if (!matchesClientWorklogFilter(core, input.filter)) {
         continue;
       }

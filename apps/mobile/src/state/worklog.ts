@@ -1,6 +1,9 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { createWorklogEnvironmentAtoms } from "@t3tools/client-runtime/state/worklog";
-import type { AgentWorklogEntry, EnvironmentId } from "@t3tools/contracts";
+import {
+  createWorklogEnvironmentAtoms,
+  type EnvironmentWorklogEntries,
+} from "@t3tools/client-runtime/state/worklog";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -15,7 +18,7 @@ export interface WorklogWindowQuery {
 }
 
 export interface WorklogWindowEntries {
-  readonly entriesByEnvironment: ReadonlyArray<ReadonlyArray<AgentWorklogEntry>>;
+  readonly entriesByEnvironment: ReadonlyArray<EnvironmentWorklogEntries>;
   readonly pending: boolean;
   readonly failedEnvironmentIds: ReadonlyArray<EnvironmentId>;
 }
@@ -40,9 +43,10 @@ const worklogWindows = Atom.family((key: string) => {
         result: get(machineQuery(environmentId)),
       }));
       return {
-        entriesByEnvironment: results.map(
-          ({ result }) => AsyncResult.getOrElse(result, () => null)?.entries ?? [],
-        ),
+        entriesByEnvironment: results.map(({ environmentId, result }) => ({
+          environmentId,
+          entries: AsyncResult.getOrElse(result, () => null)?.entries ?? [],
+        })),
         pending: results.some(({ result }) => result.waiting),
         failedEnvironmentIds: results
           .filter(({ result }) => result._tag === "Failure")

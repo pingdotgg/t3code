@@ -32,33 +32,36 @@ function setup() {
   const merged = mergeEnvironmentWorklogs({
     timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     entriesByEnvironment: [
-      [
-        {
-          id: WorklogEntryId.make("worklog-focus"),
-          source: "t3_run",
-          environmentId: EnvironmentId.make("env-1"),
-          projectId: ProjectId.make("project-1"),
-          projectTitle: TrimmedNonEmptyString.make("Worklog project"),
-          threadId: ThreadId.make("thread-1"),
-          runId: RunId.make("run-1"),
-          threadRole: "worker",
-          provider: ProviderDriverKind.make("codex"),
-          title: TrimmedNonEmptyString.make("Selected work"),
-          status: "completed",
-          startedAt: "2026-12-03T13:00:00.000Z",
-          endedAt: "2026-12-03T13:30:00.000Z",
-          durationMs: NonNegativeInt.make(1_800_000),
-          turnCount: PositiveInt.make(1),
-          stats: {
-            changedFilesCount: NonNegativeInt.make(0),
-            commandsCount: NonNegativeInt.make(0),
-            inputTokens: NonNegativeInt.make(0),
-            outputTokens: NonNegativeInt.make(0),
-            cachedTokens: NonNegativeInt.make(0),
-            estimatedCostUsd: 0,
+      {
+        environmentId: EnvironmentId.make("env-1"),
+        entries: [
+          {
+            id: WorklogEntryId.make("worklog-focus"),
+            source: "t3_run",
+            environmentId: EnvironmentId.make("env-1"),
+            projectId: ProjectId.make("project-1"),
+            projectTitle: TrimmedNonEmptyString.make("Worklog project"),
+            threadId: ThreadId.make("thread-1"),
+            runId: RunId.make("run-1"),
+            threadRole: "worker",
+            provider: ProviderDriverKind.make("codex"),
+            title: TrimmedNonEmptyString.make("Selected work"),
+            status: "completed",
+            startedAt: "2026-12-03T13:00:00.000Z",
+            endedAt: "2026-12-03T13:30:00.000Z",
+            durationMs: NonNegativeInt.make(1_800_000),
+            turnCount: PositiveInt.make(1),
+            stats: {
+              changedFilesCount: NonNegativeInt.make(0),
+              commandsCount: NonNegativeInt.make(0),
+              inputTokens: NonNegativeInt.make(0),
+              outputTokens: NonNegativeInt.make(0),
+              cachedTokens: NonNegativeInt.make(0),
+              estimatedCostUsd: 0,
+            },
           },
-        },
-      ],
+        ],
+      },
     ],
   });
   const worklog = { merged, environmentStatuses: [], isPending: false, isPartial: false };
