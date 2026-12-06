@@ -639,6 +639,7 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
+    if (options.background) agentTabsWindow = window;
 
     if (isWsl) WslImagePaste.trackWslImagePaste(window.webContents);
     pendingMainReveals.set(window, Effect.void);
@@ -1377,7 +1378,6 @@ export const make = Effect.gen(function* () {
     if (Option.isSome(yield* electronWindow.main)) return;
     const window = yield* createWindow({ background: true });
     if (Option.isNone(window)) return;
-    agentTabsWindow = window.value;
     yield* logWindowInfo("main window opened hidden for agent browser tabs");
   }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.hostAgentTabs"));
 
@@ -1392,6 +1392,11 @@ export const make = Effect.gen(function* () {
       onNone: () => Effect.interrupt,
       onSome: Effect.succeed,
     });
+
+  const revealCurrentMain = Effect.gen(function* () {
+    const window = yield* currentMainWindow;
+    if (Option.isSome(window)) yield* revealMain(window.value);
+  });
 
   const revealOrCreateMain = Effect.gen(function* () {
     const window = yield* ensureMain.pipe(Effect.flatMap(requireWindow));
@@ -1530,7 +1535,7 @@ export const make = Effect.gen(function* () {
       }
       if (mainClosedDuringStartup) {
         yield* ensureMain;
-        return;
+        return yield* revealCurrentMain;
       }
       const backendReady = yield* Ref.get(backendReadyRef);
       if (!backendReady) {
@@ -1541,6 +1546,8 @@ export const make = Effect.gen(function* () {
         }
       }
       yield* createMainIfBackendReady;
+      // A window opened for agent tabs while this waited stays hidden until revealed.
+      yield* revealCurrentMain;
     }).pipe(Effect.withSpan("desktop.window.activate")),
     hostAgentTabs,
     agentTabsIdle,
