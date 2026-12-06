@@ -5,6 +5,7 @@ import {
   type NodeId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -197,4 +198,65 @@ export function restoreSnapshotBodies(
 ): OrchestrationV2ThreadProjection {
   const source = snapshotBodySource(projection);
   return mapLocalTurnItems(projection, (item) => restoreTurnItemBodies(item, source));
+}
+
+function historyPageBodySource(
+  page: Pick<OrchestrationV2ThreadHistoryPage, "messages" | "subagents">,
+): DedupedBodySource {
+  let messages: Map<MessageId, string> | undefined;
+  let subagents: Map<NodeId, OrchestrationV2Subagent> | undefined;
+  return {
+    messageText: (id) =>
+      page.messages === undefined || page.messages.length === 0
+        ? undefined
+        : (messages ??= new Map(page.messages.map((message) => [message.id, message.text]))).get(
+            id,
+          ),
+    checkpointFiles: () => undefined,
+    subagent: (id) =>
+      page.subagents === undefined || page.subagents.length === 0
+        ? undefined
+        : (subagents ??= new Map(page.subagents.map((subagent) => [subagent.id, subagent]))).get(
+            id,
+          ),
+  };
+}
+
+function mapHistoryPageItems<
+  Page extends Pick<OrchestrationV2ThreadHistoryPage, "items" | "messages" | "subagents">,
+>(page: Page, map: (item: OrchestrationV2TurnItem) => OrchestrationV2TurnItem): Page {
+  let changed = false;
+  const items = page.items.map((row) => {
+    const item = map(row.item);
+    if (item === row.item) return row;
+    changed = true;
+    return { ...row, item };
+  });
+  return changed ? { ...page, items } : page;
+}
+
+export function dedupeHistoryPageBodies<
+  Page extends Pick<OrchestrationV2ThreadHistoryPage, "items" | "messages" | "subagents">,
+>(page: Page): Page {
+  if (
+    (page.messages === undefined || page.messages.length === 0) &&
+    (page.subagents === undefined || page.subagents.length === 0)
+  ) {
+    return page;
+  }
+  const source = historyPageBodySource(page);
+  return mapHistoryPageItems(page, (item) => dedupeTurnItemBodies(item, source));
+}
+
+export function restoreHistoryPageBodies<
+  Page extends Pick<OrchestrationV2ThreadHistoryPage, "items" | "messages" | "subagents">,
+>(page: Page): Page {
+  if (
+    (page.messages === undefined || page.messages.length === 0) &&
+    (page.subagents === undefined || page.subagents.length === 0)
+  ) {
+    return page;
+  }
+  const source = historyPageBodySource(page);
+  return mapHistoryPageItems(page, (item) => restoreTurnItemBodies(item, source));
 }
