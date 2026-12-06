@@ -378,8 +378,10 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             Effect.orElseSucceed(() => undefined),
           );
         const references = Option.getOrUndefined(decodeProfileSkillsConfig(current));
+        // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
         const isGenerated =
           references !== undefined &&
+          `${encodeProfileSkillsConfig(references)}\n` === current &&
           (references.inherits ?? []).every((entry) => entry.path === userSkillsJson) &&
           (references.entries ?? []).every((entry) =>
             userSkillDirectories.some((directory) => directory === entry.path),

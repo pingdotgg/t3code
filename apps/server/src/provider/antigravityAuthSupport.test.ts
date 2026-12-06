@@ -447,9 +447,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       expect(yield* fs.exists(profileSkillsJson)).toBe(false);
 
       yield* fs.makeDirectory(configSkills, { recursive: true });
-      yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/own"}]}');
+      yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
+      const filteredInheritance = `${JSON.stringify({
+        inherits: [{ path: userSkillsJson, include_only: ["safe"] }],
+      })}\n`;
+      yield* fs.writeFileString(profileSkillsJson, filteredInheritance);
       yield* prepareAntigravityProfile({ profileDirectory, userHome });
-      expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/own"}]}');
+      expect(yield* fs.readFileString(profileSkillsJson)).toBe(filteredInheritance);
     }),
   );
 
