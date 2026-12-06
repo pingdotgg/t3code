@@ -676,6 +676,8 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
   let duringNextPreparation: Effect.Effect<void, EffectAcpErrors.AcpError> = Effect.void;
   let nextPromptStopReason: "cancelled" | "refusal" | "error" | undefined;
   let duringNextPrompt: Effect.Effect<void, EffectAcpErrors.AcpError> = Effect.void;
+  let afterNextPromptCallback: Effect.Effect<void> = Effect.void;
+  let native: Runtime | undefined;
   const prepare = Effect.suspend(() => {
     const during = duringNextPreparation;
     duringNextPreparation = Effect.void;
@@ -708,6 +710,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
           handleSessionUpdate: (next) =>
             Effect.sync(() => {
               sessionUpdate = next;
+              native = runtime;
             }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
           handleExtNotification: (method, payload, next) =>
             Effect.sync(() => {
@@ -736,6 +739,13 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
       }),
     },
     selfInvocation,
+    testHooks: {
+      afterPromptCallback: () => {
+        const after = afterNextPromptCallback;
+        afterNextPromptCallback = Effect.void;
+        return after;
+      },
+    },
   });
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: "full-access",
@@ -794,6 +804,12 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
       Effect.sync(() => {
         nextPromptStopReason = stopReason;
       }),
+    exitAgentAfterNextPrompt: Effect.sync(() => {
+      afterNextPromptCallback = Effect.suspend(() => {
+        assert.isDefined(native);
+        return native.notify("_test/exit", {});
+      }).pipe(Effect.orDie);
+    }),
     sessionUpdateDuringNextPrompt: (update: EffectAcpSchema.SessionUpdate) =>
       Effect.sync(() => {
         duringNextPrompt = Effect.suspend(() => {
@@ -2569,27 +2585,36 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.live("ends open tool calls when the agent cancels a prompt nobody stopped", () =>
+  it.live.each([
+    { ending: "agent stays alive", agentExits: false },
+    { ending: "agent exits", agentExits: true },
+  ])("settles a prompt the agent cancels when nobody stopped it ($ending)", ({ agentExits }) =>
     Effect.gen(function* () {
-      const { runTurn, lastTurnEvents, reportNextPromptStopped, sessionUpdateDuringNextPrompt } =
-        yield* makeInstructionCompactionHarness({});
-      yield* sessionUpdateDuringNextPrompt({
+      const harness = yield* makeInstructionCompactionHarness({});
+      yield* harness.sessionUpdateDuringNextPrompt({
         sessionUpdate: "tool_call",
         toolCallId: "orphaned-tool",
         title: "sleep 300",
         kind: "execute",
         status: "in_progress",
       });
-      yield* reportNextPromptStopped("cancelled");
-      yield* runTurn("Start a long command.", "cancelled");
-      const statuses = lastTurnEvents().flatMap((event) =>
+      yield* harness.reportNextPromptStopped("cancelled");
+      if (agentExits) yield* harness.exitAgentAfterNextPrompt;
+      yield* harness.runTurn("Start a long command.", agentExits ? "failed" : "cancelled");
+      const events = harness.lastTurnEvents();
+      const terminal = events.at(-1);
+      assert.equal(
+        terminal?.type === "turn.terminal" ? terminal.failure?.class : undefined,
+        agentExits ? "transport_error" : undefined,
+      );
+      const statuses = events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.nativeItemRef?.nativeId === "orphaned-tool"
           ? [event.turnItem.status]
           : [],
       );
       assert.equal(statuses[0], "running");
-      assert.equal(statuses.at(-1), "interrupted");
+      assert.equal(statuses.at(-1), agentExits ? "failed" : "interrupted");
     }).pipe(Effect.provide(layerTest)),
   );
 
