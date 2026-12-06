@@ -2838,6 +2838,47 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.equal(patch.sources[0]!.files?.[0]?.fingerprint, stat.fingerprint);
           }
 
+          // A file that changes between its stat hash and its patch read carries no fingerprint, so
+          // restoring the hashed content cannot make a client keep the mismatched patch.
+          const delegate = yield* FileSystem.FileSystem;
+          const racing = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(
+              FileSystem.FileSystem,
+              FileSystem.FileSystem.of({
+                ...delegate,
+                open: (filePath, options) =>
+                  delegate
+                    .open(filePath, options)
+                    .pipe(
+                      Effect.tap(() =>
+                        Effect.addFinalizer(() =>
+                          delegate
+                            .writeFileString(filePath, "raced\n")
+                            .pipe(Effect.orElseSucceed(() => undefined)),
+                        ),
+                      ),
+                    ),
+              }),
+            ),
+            Effect.provide(layerServerConfig),
+          );
+          for (const stat of first.sources[0]!.files?.filter((file) =>
+            ["a.txt", "new.txt"].includes(file.path),
+          ) ?? []) {
+            const patch = yield* racing.getReviewDiffPreview({
+              cwd,
+              includeFileFingerprints: true,
+              file: {
+                sourceKind: "working-tree",
+                path: stat.path,
+                previousPath: null,
+                ...(stat.changeType ? { changeType: stat.changeType } : {}),
+              },
+            });
+            assert.include(patch.sources[0]!.diff, "+raced");
+            assert.isUndefined(patch.sources[0]!.files?.[0]?.fingerprint);
+          }
+
           // Same byte length and line counts within the same tick must still move a.txt's fingerprint only.
           yield* writeTextFile(cwd, "a.txt", "333\n");
           const afterEdit = yield* driver.getReviewDiffPreview({

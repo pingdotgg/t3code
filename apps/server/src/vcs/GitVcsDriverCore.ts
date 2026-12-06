@@ -7142,7 +7142,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...diffArgs, "--patch", stat.ref, "--", ...pathArgs],
         { maxOutputBytes: patchLimit, appendTruncationMarker: true, env },
       );
-      return { ...patch, files: stat.files };
+      if (input.file === undefined || stat.files.every((file) => file.fingerprint === undefined)) {
+        return { ...patch, files: stat.files };
+      }
+      // The patch reads the worktree again after the stat hashed it. Keep only fingerprints that
+      // an uncached stat taken after the patch still agrees with, so clients re-read the rest.
+      workingTreeHashCache.clear();
+      symlinkTargetHashCache.clear();
+      const after = yield* readStats(stat.ref, env);
+      const files = stat.files.map((file) => {
+        const confirmed = after.files.some(
+          (next) =>
+            next.path === file.path &&
+            next.previousPath === file.previousPath &&
+            next.fingerprint === file.fingerprint,
+        );
+        if (confirmed) return file;
+        const { fingerprint: _stale, ...unverified } = file;
+        return unverified;
+      });
+      return { ...patch, files };
     });
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
       const untracked =
