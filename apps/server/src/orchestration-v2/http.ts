@@ -5,6 +5,7 @@ import {
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
+import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -367,9 +368,11 @@ export const layer = HttpApiBuilder.group(
               Effect.map((page) => {
                 const compacted =
                   args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
+                const deduped =
+                  args.query.dedupeBodies === "1" ? dedupeHistoryPageBodies(compacted) : compacted;
                 return args.query.compactIds === "1"
-                  ? { ...compacted, idTable: true as const }
-                  : compacted;
+                  ? { ...deduped, idTable: true as const }
+                  : deduped;
               }),
               traceLocalHandlerWork,
               Effect.catch(

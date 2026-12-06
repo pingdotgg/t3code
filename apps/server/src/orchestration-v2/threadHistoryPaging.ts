@@ -97,6 +97,7 @@ const ThreadHistoryCursorPayloadSchema = Schema.Struct({
   o: Schema.optionalKey(NonNegativeInt),
   inclusive: Schema.optionalKey(Schema.Boolean),
   dt: Schema.optionalKey(Schema.Boolean),
+  ds: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ThreadHistoryCursorPayload = typeof ThreadHistoryCursorPayloadSchema.Type;
@@ -215,6 +216,7 @@ export function encodeThreadHistoryCursor(input: {
   readonly ordinal?: number | undefined;
   readonly inclusive?: boolean;
   readonly deferredTurn?: boolean;
+  readonly deferredSubagents?: boolean | undefined;
 }): string {
   return encodeCursorPayload({
     v: 1,
@@ -225,6 +227,9 @@ export function encodeThreadHistoryCursor(input: {
     ...(input.ordinal === undefined ? {} : { o: input.ordinal }),
     ...(input.inclusive ? { inclusive: true } : {}),
     ...(input.deferredTurn ? { dt: true } : {}),
+    ...(input.deferredTurn && input.deferredSubagents !== undefined
+      ? { ds: input.deferredSubagents }
+      : {}),
   });
 }
 
@@ -360,6 +365,7 @@ export type DeferredWorkGroup<Row extends HistoryRow> = {
   readonly anchor: Row;
   readonly rows: ReadonlyArray<Row>;
   readonly deferredTurn: boolean;
+  readonly deferredSubagents: boolean;
   readonly hasDeferredTurnContent: boolean;
 };
 
@@ -600,12 +606,14 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     readonly inlineLimit?: number | undefined;
     readonly mode?: DeferredWorkMode | undefined;
     readonly latestStartedRunId?: string | null | undefined;
+    readonly subagentMode?: "normal" | "include" | "exclude" | undefined;
     readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
   },
 ): ReadonlyArray<DeferredWorkGroup<Row>> {
   const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
   const mode = options?.mode ?? "work";
   const latestStartedRunId = options?.latestStartedRunId ?? null;
+  const subagentMode = options?.subagentMode ?? "normal";
   const blocked = blockedTurnFoldRunIds(items);
   const runInfoByKey =
     mode === "turn"
@@ -638,10 +646,14 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
             !runInfo.retainedAssistantIds.has(String(row.sourceItemId));
         } else if (item.type === "subagent") {
           eligible =
-            !runInfo.hasLiveSubagent &&
-            isTerminalSubagentStatus(item.status) &&
-            item.isWorkflowSubagent !== true &&
-            (latestStartedRunId === null || item.runId !== latestStartedRunId);
+            subagentMode === "exclude"
+              ? false
+              : subagentMode === "include"
+                ? item.isWorkflowSubagent !== true
+                : !runInfo.hasLiveSubagent &&
+                  isTerminalSubagentStatus(item.status) &&
+                  item.isWorkflowSubagent !== true &&
+                  (latestStartedRunId === null || item.runId !== latestStartedRunId);
         } else if (item.type === "checkpoint") {
           eligible = runInfo.hasTerminalAssistant;
         }
@@ -664,6 +676,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
       anchor: rows[0]!,
       rows,
       deferredTurn: mode === "turn" && rows.some((row) => !isDeferrableWorkItem(row.item)),
+      deferredSubagents: mode === "turn" && rows.some((row) => row.item.type === "subagent"),
       hasDeferredTurnContent:
         mode === "turn" &&
         rows.some((row) => row.item.type === "assistant_message" || row.item.type === "subagent"),
@@ -689,7 +702,13 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
   if (groups.length === 0) return [...items];
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
-  for (const { anchor: first, rows, deferredTurn, hasDeferredTurnContent } of groups) {
+  for (const {
+    anchor: first,
+    rows,
+    deferredTurn,
+    deferredSubagents,
+    hasDeferredTurnContent,
+  } of groups) {
     const last = rows.at(-1)!;
     for (const row of rows.slice(1)) {
       if (
@@ -719,7 +738,7 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
             sourceItemId: last.sourceItemId,
             position: last.item.ordinal ?? last.position,
             inclusive: true,
-            ...(deferredTurn ? { deferredTurn: true } : {}),
+            ...(deferredTurn ? { deferredTurn: true, deferredSubagents } : {}),
           }),
           itemCount: rows.length,
           lastOrdinal: last.item.ordinal ?? last.position,
@@ -738,7 +757,6 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   readonly anchor?: Pick<HistoryRow, "sourceThreadId" | "item"> | undefined;
   readonly snapshotSequence: number;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
-  readonly latestStartedRunId?: string | null | undefined;
 }): SelectTimelinePageResult<Row> {
   const cursor = decodeThreadHistoryCursor(input.cursor);
   const end = findCursorEndIndex(input.items, cursor);
@@ -749,13 +767,16 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
     throw new InvalidThreadHistoryCursorError();
   }
   let items: ReadonlyArray<Row>;
+  // Honor the cursor's issued subagent deferral flag rather than the moving latest run,
+  // so undoing a newer run cannot drop subagent rows omitted when this cursor was issued.
+  const deferredSubagents = cursor.dt === true ? cursor.ds !== false : undefined;
   if (cursor.dt === true) {
     if (anchorIndex < 0) throw new InvalidThreadHistoryCursorError();
     const anchorRow = input.items[anchorIndex]!;
     const group = planDeferredWorkGroups(input.items, {
       mode: "turn",
       inlineLimit: 0,
-      latestStartedRunId: input.latestStartedRunId,
+      subagentMode: deferredSubagents ? "include" : "exclude",
       turnFoldRunKeys:
         anchorRow.item.runId == null
           ? new Set<string>()
@@ -785,7 +806,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
     snapshotSequence: input.snapshotSequence,
     rowEncodedBytes: input.rowEncodedBytes,
     policy: OLDER_THREAD_HISTORY_PAGE_POLICY,
-    ...(cursor.dt === true ? { deferredTurn: true } : {}),
+    ...(cursor.dt === true ? { deferredTurn: true, deferredSubagents } : {}),
   });
 }
 
@@ -824,6 +845,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
   readonly deferredTurn?: boolean | undefined;
+  readonly deferredSubagents?: boolean | undefined;
 }): SelectTimelinePageResult<Row> {
   const policy: ThreadHistoryPagePolicy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
@@ -901,7 +923,9 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
           sourceItemId: oldest.sourceItemId,
           position: oldest.position,
           ordinal: oldest.visibility === "local" ? oldest.item.ordinal : undefined,
-          ...(input.deferredTurn === true ? { deferredTurn: true } : {}),
+          ...(input.deferredTurn === true
+            ? { deferredTurn: true, deferredSubagents: input.deferredSubagents }
+            : {}),
         })
       : null;
 
@@ -921,6 +945,7 @@ export function selectRecentTimelineWindow(input: {
   readonly rowEncodedBytes?: ((row: OrchestrationV2ProjectedTurnItem) => number) | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
   readonly deferredTurn?: boolean | undefined;
+  readonly deferredSubagents?: boolean | undefined;
 }): SelectTimelinePageResult {
   return selectOlderTimelinePage({
     items: input.items,
@@ -929,7 +954,9 @@ export function selectRecentTimelineWindow(input: {
     ...(input.policy === undefined ? {} : { policy: input.policy }),
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
     ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
-    ...(input.deferredTurn === true ? { deferredTurn: true } : {}),
+    ...(input.deferredTurn === true
+      ? { deferredTurn: true, deferredSubagents: input.deferredSubagents }
+      : {}),
   });
 }
 

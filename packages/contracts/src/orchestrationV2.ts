@@ -4786,6 +4786,8 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
     /** Records of the page's message items, which a bounded snapshot can omit. */
     messages: Schema.optionalKey(Schema.Array(OrchestrationV2ConversationMessage)),
+    /** Present when a `view=work` page honored a deferred-turn (`dt`) cursor. */
+    deferredTurn: Schema.optionalKey(Schema.Literal(true)),
     /** The page ends before the request's cursor: rows between them are not in it. */
     detached: Schema.optionalKey(Schema.Literal(true)),
     /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */

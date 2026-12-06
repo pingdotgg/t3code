@@ -1559,6 +1559,29 @@ describe("threadHistoryPaging", () => {
     const olderSubagentIds = new Set(olderRunFolded.map((row) => String(row.sourceItemId)));
     expect(olderSubagentIds.has("item-81")).toBe(false);
     expect(olderSubagentIds.has("item-82")).toBe(true);
+    const olderAnchor = olderRunFolded.find((row) => row.item.deferredWork !== undefined)!;
+    expect(decodeThreadHistoryCursor(olderAnchor.item.deferredWork!.cursor).ds).toBe(true);
+    // Expanding an issued ds=true cursor preserves the deferred subagent even across pages.
+    const olderExpanded: string[] = [];
+    let olderCursor: string | null = olderAnchor.item.deferredWork!.cursor;
+    while (olderCursor !== null) {
+      const page: SelectTimelinePageResult<(typeof withSubagents)[number]> = selectDeferredWorkPage(
+        {
+          items: withSubagents,
+          cursor: olderCursor,
+          throughEntryId: olderAnchor.sourceItemId,
+          snapshotSequence: 10,
+        },
+      );
+      olderExpanded.unshift(...page.items.map((row) => String(row.sourceItemId)));
+      if (page.nextCursor !== null) {
+        expect(decodeThreadHistoryCursor(page.nextCursor).ds).toBe(true);
+      }
+      olderCursor = page.nextCursor;
+    }
+    expect(olderExpanded).toHaveLength(olderAnchor.item.deferredWork!.itemCount);
+    expect(olderExpanded).toContain("item-81");
+    expect(olderExpanded).not.toContain("item-82");
 
     const latestRunFolded = deferWorkHistoryRows(withSubagents, undefined, undefined, "turn", RUN);
     const latestSubagentIds = new Set(latestRunFolded.map((row) => String(row.sourceItemId)));

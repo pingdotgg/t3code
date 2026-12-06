@@ -4035,7 +4035,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         string,
         NonNullable<OrchestrationV2TurnItem["deferredWork"]>
       >();
-      const omittedSubagentIdsByAnchorId = new Map<string, ReadonlyArray<string>>();
       if (deferTurnEnabled && !longTurn && boundary.latest !== null && window.rowLimit !== 0) {
         const candidateRuns = yield* sql<{ readonly run_id: string }>`
           ${eligible}, candidate_runs AS (
@@ -4096,7 +4095,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly assistant_delivery: string | null;
               readonly assistant_streaming: number | null;
               readonly assistant_has_attachments: number;
-              readonly subagent_id: string | null;
               readonly is_workflow_subagent: number;
               readonly tool_name: string | null;
               readonly has_question_answer: number;
@@ -4108,7 +4106,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 base.input_intent, base.created_by, base.message_id,
                 ${boundAssistantFoldTextSql(sql`base.assistant_raw_text`)} AS assistant_text,
                 base.assistant_phase, base.assistant_delivery, base.assistant_streaming,
-                base.assistant_has_attachments, base.subagent_id, base.is_workflow_subagent,
+                base.assistant_has_attachments, base.is_workflow_subagent,
                 base.tool_name, base.has_question_answer, base.is_workspace_preparation
               FROM (
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
@@ -4122,7 +4120,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.delivery') END AS assistant_delivery,
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
-                  CASE WHEN item.type = 'subagent' THEN json_extract(item.payload_json, '$.subagentId') END AS subagent_id,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
                   CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
@@ -4160,11 +4157,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
           const omittedIds: string[] = [];
           for (const [runId, metaRows] of runMetaByRunId) {
-            const subagentIdByItemId = new Map<string, string>();
             const rows = metaRows.map((row, position) => {
-              if (row.type === "subagent" && row.subagent_id !== null) {
-                subagentIdByItemId.set(row.turn_item_id, row.subagent_id);
-              }
               const phase = assistantPhase(row.assistant_phase);
               return {
                 position,
@@ -4216,18 +4209,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               const anchor = visibleRows[0]!;
               const last = visibleRows.at(-1)!;
-              const anchorOmittedSubagents: string[] = [];
               for (const deferredRow of visibleRows.slice(1)) {
-                const id = String(deferredRow.sourceItemId);
-                omittedIds.push(id);
-                const subagentId = subagentIdByItemId.get(id);
-                if (subagentId !== undefined) anchorOmittedSubagents.push(subagentId);
-              }
-              if (anchorOmittedSubagents.length > 0) {
-                omittedSubagentIdsByAnchorId.set(
-                  String(anchor.sourceItemId),
-                  anchorOmittedSubagents,
-                );
+                omittedIds.push(String(deferredRow.sourceItemId));
               }
               const groupDeferredTurn = visibleRows.some(
                 (row) =>
@@ -4235,6 +4218,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   row.item.type === "subagent" ||
                   row.item.type === "checkpoint",
               );
+              const groupDeferredSubagents = visibleRows
+                .slice(1)
+                .some((row) => row.item.type === "subagent");
               const groupHasDeferredTurnContent = visibleRows
                 .slice(1)
                 .some(
@@ -4247,7 +4233,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   sourceItemId: last.sourceItemId,
                   position: last.item.ordinal,
                   inclusive: true,
-                  ...(groupDeferredTurn ? { deferredTurn: true } : {}),
+                  ...(groupDeferredTurn
+                    ? { deferredTurn: true, deferredSubagents: groupDeferredSubagents }
+                    : {}),
                 }),
                 itemCount: visibleRows.length,
                 lastOrdinal: last.item.ordinal,
@@ -4357,7 +4345,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ORDER BY ordinal ASC, turn_item_id ASC
                 )
               `;
-      return { query, turnDeferredWorkByAnchorId, omittedSubagentIdsByAnchorId };
+      return { query, turnDeferredWorkByAnchorId };
     });
 
     const turnItemPredicates = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) =>
@@ -4783,23 +4771,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 };
           },
         );
-        let deferredSubagentIds: ReadonlyArray<string> = [];
-        if (windowPlan !== undefined && windowPlan.omittedSubagentIdsByAnchorId.size > 0) {
-          const retainedSubagentIds = new Set(
-            storedTurnItems.flatMap((item) =>
-              item.type === "subagent" ? [String(item.subagentId)] : [],
-            ),
-          );
-          const omittedSubagents = new Set<string>();
-          for (const item of storedTurnItems) {
-            const subagentIds = windowPlan.omittedSubagentIdsByAnchorId.get(String(item.id));
-            if (subagentIds === undefined) continue;
-            for (const subagentId of subagentIds) {
-              if (!retainedSubagentIds.has(subagentId)) omittedSubagents.add(subagentId);
-            }
-          }
-          deferredSubagentIds = [...omittedSubagents];
-        }
         const cohortJson = (field: string) =>
           JSON.stringify(
             storedTurnItems.flatMap((payload) => {
@@ -5185,20 +5156,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND (status IN ('pending','starting','running','waiting','idle')
                 OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
                 OR parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
-              ${
-                deferredSubagentIds.length === 0
-                  ? sql``
-                  : sql`AND NOT (status NOT IN ('pending','starting','running','waiting','idle')
-                AND json_extract(payload_json, '$.workflow') IS NULL
-                AND COALESCE(run_id, '') <> COALESCE((
-                  SELECT run_id FROM orchestration_v2_projection_runs
-                  WHERE thread_id = ${threadId}
-                    AND status <> 'rolled_back'
-                    AND json_extract(payload_json, '$.startedAt') IS NOT NULL
-                  ORDER BY ordinal DESC LIMIT 1
-                ), '')
-                AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(deferredSubagentIds)})))`
-              }
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `,
           fields !== undefined && !fields.includes("providerSessions")
@@ -9323,6 +9280,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               workMode === "work" &&
               Result.isSuccess(decodedCursor) &&
               decodedCursor.success.dt === true;
+            const deferredTurnSubagents = isDeferredTurnWork
+              ? decodedCursor.success.ds !== false
+              : undefined;
             const withWork = workMode !== undefined;
             const withTurnFoldMeta =
               (workMode === "deferred" && deferWorkMode === "turn") || isDeferredTurnWork;
@@ -9341,9 +9301,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM orchestration_events WHERE application_event_version = 2
           AND aggregate_kind = 'thread' AND stream_id = ${threadId}`;
             const snapshotSequence = revisions[0]?.sequence ?? 0;
-            const latestStartedRunId = withTurnFoldMeta
-              ? yield* readLatestStartedRunId(threadId)
-              : null;
+            const latestStartedRunId =
+              workMode === "deferred" && deferWorkMode === "turn"
+                ? yield* readLatestStartedRunId(threadId)
+                : null;
             const inlineLimit =
               throughEntryId === undefined || detach ? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT : 1;
             const loadedTurnFoldMetaByRun = new Map<
@@ -9463,7 +9424,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           anchor,
                           snapshotSequence,
                           rowEncodedBytes: () => 0,
-                          latestStartedRunId,
                         })
                       : selectHistoryPageFromCursor({
                           items: historyItems,
@@ -9748,7 +9708,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               policy,
               prefix: pass2Prefix,
               rowEncodedBytes: (row) => projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
-              ...(isDeferredTurnWork ? { deferredTurn: true } : {}),
+              ...(isDeferredTurnWork
+                ? { deferredTurn: true, deferredSubagents: deferredTurnSubagents }
+                : {}),
             });
             const requests =
               workMode === "work"
@@ -9812,6 +9774,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               nextCursor: bounded.hasMoreHistory ? bounded.nextCursor : page.nextCursor,
               hasMoreHistory,
               ...(hasEarlierUserMessage === true ? { hasEarlierUserMessage: true as const } : {}),
+              ...(isDeferredTurnWork ? { deferredTurn: true as const } : {}),
               ...(subagents.length === 0 ? {} : { subagents }),
               ...(messages.length === 0 ? {} : { messages }),
             };

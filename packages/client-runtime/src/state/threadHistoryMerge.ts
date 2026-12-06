@@ -8,6 +8,8 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Result from "effect/Result";
 
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
@@ -126,10 +128,34 @@ function interleavePage(
   return merged;
 }
 
+export function deferredWorkRequiresDeferredTurnPage(
+  deferred: NonNullable<OrchestrationV2TurnItem["deferredWork"]>,
+): boolean {
+  if (deferred.deferredTurn === true) return true;
+  // Checkpoint-only folds set `dt: true` on the cursor without setting `deferredTurn: true`.
+  const decoded = Base64Url.decodeString(deferred.cursor);
+  if (Result.isFailure(decoded)) return false;
+  try {
+    const parsed: unknown = JSON.parse(decoded.success);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "dt" in parsed &&
+      (parsed as { readonly dt?: unknown }).dt === true
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function mergeOlderHistoryIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  work?: { readonly anchorId: string; readonly nextCursor: string | null },
+  work?: {
+    readonly anchorId: string;
+    readonly nextCursor: string | null;
+    readonly deferredTurn?: boolean | undefined;
+  },
   /** The page may sit between rows already held, as one beside a gap does. */
   detached = false,
 ): OrchestrationV2ThreadProjection {
@@ -144,6 +170,14 @@ export function mergeOlderHistoryIntoProjection(
   const anchor = projection.visibleTurnItems[start];
   const deferred = anchor?.item.deferredWork;
   if (work !== undefined && deferred === undefined) return projection;
+  if (
+    work !== undefined &&
+    deferred !== undefined &&
+    deferredWorkRequiresDeferredTurnPage(deferred) &&
+    work.deferredTurn !== true
+  ) {
+    return projection;
+  }
   const currentByKey = new Map(
     projection.visibleTurnItems.map((row) => [projectedItemKey(row), row]),
   );

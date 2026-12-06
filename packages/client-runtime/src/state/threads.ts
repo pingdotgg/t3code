@@ -60,6 +60,7 @@ import {
   applyHistoryPageMeta,
   applyHistoryRangeMeta,
   clearActiveHistoryLoading,
+  deferredWorkRequiresDeferredTurnPage,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
   holdsHistoryCursor,
@@ -471,6 +472,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // replacement even when both snapshots share a cursor (including null), without
   // invalidating loads on incremental reconciliations that keep history.loading.
   let snapshotGeneration = 0;
+  // Set once a server ignores deferred-turn expansion (e.g. downgrade) so subsequent
+  // snapshots and history pages stop requesting `deferTurns` / `acceptDeferredTurns`.
+  const deferTurnsDisabled = yield* Ref.make(false);
 
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
@@ -940,14 +944,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const loadEarlier: ThreadHistoryController.ThreadHistoryHandler["loadEarlier"] = Effect.fn(
     "EnvironmentThreadState.loadEarlier",
   )(function* (throughEntryId, workAnchorId, range) {
-    const workCursorOf = (latest: EnvironmentThreadState, anchorId: string) =>
+    const workDeferredOf = (latest: EnvironmentThreadState, anchorId: string) =>
       Option.getOrNull(latest.data)?.visibleTurnItems.find((row) => row.sourceItemId === anchorId)
-        ?.item.deferredWork?.cursor ?? null;
+        ?.item.deferredWork;
+    const workCursorOf = (latest: EnvironmentThreadState, anchorId: string) =>
+      workDeferredOf(latest, anchorId)?.cursor ?? null;
     const workCursor = (latest: EnvironmentThreadState) =>
       workAnchorId === undefined ? null : workCursorOf(latest, workAnchorId);
     const [current, startGeneration] = yield* Effect.sync(
       () => [SubscriptionRef.getUnsafe(state), snapshotGeneration] as const,
     );
+    const initialDeferredWork =
+      workAnchorId === undefined ? undefined : workDeferredOf(current, workAnchorId);
+    const expectsDeferredTurn =
+      initialDeferredWork !== undefined &&
+      deferredWorkRequiresDeferredTurnPage(initialDeferredWork);
     const gaps = current.history.gaps ?? [];
     const gapSeamItemId = workAnchorId === undefined ? range?.gapSeamItemId : undefined;
     const detach =
@@ -1069,7 +1080,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (expanded._tag === "error") return yield* failLoad(expanded.message);
           if (expanded._tag === "loaded") expandedAnyDeferredTurn = true;
           latest = yield* SubscriptionRef.get(state);
-          if (!isCurrent(latest)) return staleResult(latest);
+          if (!isCurrent(latest)) {
+            return expanded._tag === "loaded" ? ({ _tag: "loaded" } as const) : staleResult(latest);
+          }
           if (
             latest.status !== "deleted" &&
             Option.isSome(latest.data) &&
@@ -1109,6 +1122,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
         if (Option.isNone(preparedOption) || Option.isNone(httpClient))
           return yield* failLoad("Environment is not connected.");
+        const deferTurns = !(yield* Ref.get(deferTurnsDisabled));
         const pageResult = yield* fetchEnvironmentThreadHistoryPage({
           prepared: preparedOption.value,
           threadId,
@@ -1116,12 +1130,59 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           throughEntryId: workAnchorId ?? throughEntryId,
           view: workAnchorId === undefined ? undefined : "work",
           detach,
+          deferTurns,
           signer: dpopSigner,
           remoteAuthorization,
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
         if (Result.isFailure(pageResult))
           return yield* failLoad(formatHistoryError(pageResult.failure));
         const page = pageResult.success;
+        if (workAnchorId !== undefined && expectsDeferredTurn && page.deferredTurn !== true) {
+          yield* Ref.set(deferTurnsDisabled, true);
+          const reloadResult = yield* snapshotLoader.load(preparedOption.value, threadId, {
+            deferTurns: false,
+          });
+          if (reloadResult._tag === "present") {
+            const applied = yield* applyLock.withPermits(1)(
+              Effect.gen(function* () {
+                const latest = yield* SubscriptionRef.get(state);
+                if (!isCurrent(latest)) return staleResult(latest);
+                if (latest.status === "deleted") return { _tag: "noop" } as const;
+                const previousSequence = yield* SubscriptionRef.get(lastSequence);
+                yield* SubscriptionRef.set(lastSequence, reloadResult.snapshot.snapshotSequence);
+                const history: ThreadHistoryMeta =
+                  reloadResult.history !== undefined
+                    ? historyMetaFromSnapshot({
+                        ...reloadResult.snapshot,
+                        ...reloadResult.history,
+                      })
+                    : EMPTY_THREAD_HISTORY_META;
+                yield* setThread(reloadResult.snapshot.projection, { history });
+                yield* remember;
+                if (reloadResult.snapshot.snapshotSequence < previousSequence) {
+                  yield* Queue.offer(resubscribes, undefined);
+                }
+                return { _tag: "loaded" } as const;
+              }),
+            );
+            const reloaded = yield* SubscriptionRef.get(state);
+            const reloadedDeferred = workDeferredOf(reloaded, workAnchorId);
+            if (reloadedDeferred !== undefined) {
+              if (!deferredWorkRequiresDeferredTurnPage(reloadedDeferred)) {
+                return yield* loadEarlier(undefined, workAnchorId);
+              }
+              return { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR } as const;
+            }
+            return applied;
+          }
+          if (reloadResult._tag === "missing") {
+            yield* applyLock.withPermits(1)(setDeleted());
+            return { _tag: "noop" } as const;
+          }
+          yield* Ref.set(forceSnapshot, true);
+          yield* Queue.offer(resubscribes, undefined);
+          return yield* failLoad(WORK_HISTORY_CHANGED_ERROR);
+        }
         const closesGap =
           fromGap &&
           gap !== undefined &&
@@ -1192,7 +1253,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                           entry.items,
                           workAnchorId === undefined
                             ? undefined
-                            : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
+                            : {
+                                anchorId: workAnchorId,
+                                nextCursor: entry.nextCursor,
+                                ...(entry.deferredTurn === true ? { deferredTurn: true } : {}),
+                              },
                           placed,
                         ),
                         entry.subagents,
@@ -1435,8 +1500,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }),
             ),
           );
+          const allowDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
-            yield* snapshotLoader.load(prepared, threadId);
+            yield* snapshotLoader.load(
+              prepared,
+              threadId,
+              allowDeferredTurns ? undefined : { deferTurns: false },
+            );
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
@@ -1483,6 +1553,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* Ref.set(resuming, canResume);
         const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
         const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
+        const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
 
         const input = {
           threadId,
@@ -1492,7 +1563,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? {
                 acceptBoundedSnapshot: true as const,
                 acceptDeferredWork: true as const,
-                acceptDeferredTurns: true as const,
+                ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
                 acceptCompactTurnItems: true as const,
                 acceptCompactIds: true as const,
                 acceptPrunedOffWindowMessages: true as const,

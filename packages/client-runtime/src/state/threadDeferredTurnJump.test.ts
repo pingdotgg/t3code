@@ -246,6 +246,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
                     snapshotSequence: 10,
                     items: projectRows([makeCommandItem("item-r1-anchor", run1, 1), mid1Item]),
                     messages: [mid1Message],
+                    deferredTurn: true,
                     nextCursor: null,
                     hasMoreHistory: false,
                   }),
@@ -259,6 +260,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
                     snapshotSequence: 10,
                     items: projectRows([makeCommandItem("item-r2-anchor", run2, 200), mid2Item]),
                     messages: [mid2Message],
+                    deferredTurn: true,
                     nextCursor: null,
                     hasMoreHistory: false,
                   }),
@@ -480,6 +482,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
                     matched.midItem,
                   ]),
                   messages: [matched.midMessage],
+                  deferredTurn: true,
                   nextCursor: null,
                   hasMoreHistory: false,
                 }),
@@ -689,6 +692,7 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
                       snapshotSequence: 30,
                       items: projectRows([makeCommandItem("item-rec-anchor", run1, 1), midItem]),
                       messages: [midMessage],
+                      deferredTurn: true,
                       nextCursor: null,
                       hasMoreHistory: false,
                     }),
@@ -806,6 +810,205 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
               { detach: true },
             );
             expect(followUp).toEqual({ _tag: "noop" });
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+
+  it.effect(
+    "reloads the bounded snapshot without deferTurns when a downgraded server ignores deferred-turn work expansion",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = RunId.make("run-downgrade-1");
+          const dtCursor = Buffer.from(
+            JSON.stringify({
+              v: 1,
+              seq: 0,
+              st: String(v2ThreadId),
+              si: "item-dg-work-2",
+              p: 3,
+              inclusive: true,
+              dt: true,
+            }),
+            "utf8",
+          ).toString("base64url");
+          const legacyCursor = Buffer.from(
+            JSON.stringify({
+              v: 1,
+              seq: 0,
+              st: String(v2ThreadId),
+              si: "item-dg-work-2",
+              p: 3,
+              inclusive: true,
+            }),
+            "utf8",
+          ).toString("base64url");
+          const dtAnchor = makeCommandItem("item-dg-anchor", run1, 1, {
+            cursor: dtCursor,
+            itemCount: 3,
+            lastOrdinal: 3,
+            deferredTurn: true,
+          });
+          const legacyAnchor = makeCommandItem("item-dg-anchor", run1, 1, {
+            cursor: legacyCursor,
+            itemCount: 2,
+            lastOrdinal: 3,
+          });
+          const midItem = makeAssistantItem(
+            "item-dg-mid",
+            "msg-dg-mid",
+            run1,
+            2,
+            "Mid-turn reply omitted under deferTurns.",
+          );
+          const midMessage = makeMessage(
+            "msg-dg-mid",
+            run1,
+            "Mid-turn reply omitted under deferTurns.",
+          );
+          const work2 = makeCommandItem("item-dg-work-2", run1, 3);
+          const finalItem = makeAssistantItem("item-dg-final", "msg-dg-final", run1, 4, "Done.");
+          const finalMessage = makeMessage("msg-dg-final", run1, "Done.");
+
+          const initialProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            messages: [finalMessage],
+            turnItems: [dtAnchor, finalItem],
+            visibleTurnItems: projectRows([dtAnchor, finalItem]),
+          };
+          const reloadedProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            messages: [midMessage, finalMessage],
+            turnItems: [legacyAnchor, midItem, finalItem],
+            visibleTurnItems: projectRows([legacyAnchor, midItem, finalItem]),
+          };
+
+          const snapshotCalls: Array<ThreadSnapshotLoader.ThreadSnapshotLoadOptions | undefined> =
+            [];
+          const historyUrls: URL[] = [];
+          const fetchFn = ((input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            historyUrls.push(url);
+            const cursor = url.searchParams.get("cursor");
+            if (cursor === dtCursor || cursor === legacyCursor) {
+              // Older server ignores `dt`, omits `deferredTurn`, and returns only work items.
+              return Promise.resolve(
+                Response.json(
+                  encodeHistoryPageJson({
+                    snapshotSequence: 40,
+                    items: projectRows([makeCommandItem("item-dg-anchor", run1, 1), work2]),
+                    nextCursor: null,
+                    hasMoreHistory: false,
+                  }),
+                ),
+              );
+            }
+            return Promise.resolve(
+              Response.json(
+                encodeHistoryPageJson({
+                  snapshotSequence: 40,
+                  items: [],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              ),
+            );
+          }) satisfies typeof fetch;
+
+          const rpcSession = {
+            client: {
+              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+                Stream.concat(
+                  Stream.make({ kind: "synchronized" as const, sequence: 40 }),
+                  Stream.never,
+                ),
+            },
+            initialConfig: Effect.succeed({}),
+            ready: Effect.void,
+            probe: Effect.void,
+            inboundFrames: Effect.succeed(0),
+            awaitingReply: Effect.succeed(false),
+            closed: Effect.never,
+          } as unknown as RpcSession.RpcSession;
+
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make(CONNECTED_STATE),
+            session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+            prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+              Option.some(PREPARED),
+            ),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+
+          const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+            load: (_prepared, _threadId, options) => {
+              snapshotCalls.push(options);
+              const withoutDeferTurns = options?.deferTurns === false;
+              return Effect.succeed({
+                _tag: "present",
+                snapshot: {
+                  snapshotSequence: 40,
+                  projection: withoutDeferTurns ? reloadedProjection : initialProjection,
+                },
+                history: {
+                  historyCursor: "older-cursor",
+                  hasMoreHistory: true,
+                  latestLocalTurnOrdinal: 4,
+                },
+              });
+            },
+          });
+
+          const layer = Layer.mergeAll(
+            Layer.succeed(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cacheStoreStub),
+            Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+            ThreadHistoryController.layer,
+            RpcHttp.layerRemoteHttpClient(fetchFn),
+          );
+
+          return yield* Effect.gen(function* () {
+            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const controller = yield* ThreadHistoryController.ThreadHistoryController;
+
+            yield* Stream.runHead(
+              Stream.filter(SubscriptionRef.changes(stateRef), (next) => Option.isSome(next.data)),
+            );
+
+            const expanded = yield* controller.loadEarlier(
+              TARGET.environmentId,
+              v2ThreadId,
+              undefined,
+              "item-dg-anchor",
+            );
+            expect(expanded).toEqual({ _tag: "loaded" });
+            expect(snapshotCalls).toEqual([undefined, { deferTurns: false }]);
+            expect(historyUrls.map((url) => url.searchParams.get("cursor"))).toEqual([
+              dtCursor,
+              legacyCursor,
+            ]);
+
+            const afterExpand = Option.getOrThrow((yield* SubscriptionRef.get(stateRef)).data);
+            expect(afterExpand.visibleTurnItems.map((row) => String(row.sourceItemId))).toEqual([
+              "item-dg-anchor",
+              "item-dg-mid",
+              "item-dg-work-2",
+              "item-dg-final",
+            ]);
+            expect(afterExpand.messages.map((message) => String(message.id))).toEqual([
+              "msg-dg-mid",
+              "msg-dg-final",
+            ]);
+            expect(afterExpand.visibleTurnItems[0]?.item.deferredWork).toBeUndefined();
+
+            // Subsequent older history paging stops requesting `deferTurns=1`.
+            const older = yield* controller.loadEarlier(TARGET.environmentId, v2ThreadId);
+            expect(older).toEqual({ _tag: "loaded" });
+            expect(historyUrls.at(-1)?.searchParams.get("deferTurns")).toBeNull();
           }).pipe(Effect.provide(layer));
         }),
       ),

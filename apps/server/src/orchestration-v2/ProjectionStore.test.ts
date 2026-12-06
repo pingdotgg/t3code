@@ -13500,9 +13500,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const emitSubagent = (
             subagentId: NodeId,
             status: "completed" | "running" | "idle",
-            options?: { readonly workflow?: true },
+            options?: { readonly workflow?: true; readonly remoteChild?: true },
           ) =>
             Effect.gen(function* () {
+              const remoteChild =
+                options?.remoteChild === true
+                  ? {
+                      environmentId: EnvironmentId.make("env:defer-v2:remote"),
+                      threadId: ThreadId.make(`thread:defer-v2:remote:${subagentId}`),
+                      label: "Remote host",
+                    }
+                  : undefined;
               yield* store.apply({
                 id: nextEventId(),
                 type: "subagent.updated",
@@ -13523,6 +13531,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                   providerInstanceId,
                   providerThreadId: null,
                   childThreadId: null,
+                  ...(remoteChild === undefined ? {} : { remoteChild }),
                   nativeTaskRef: null,
                   prompt: "Inspect module",
                   title: `Subagent ${subagentId}`,
@@ -13564,6 +13573,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                   driver,
                   providerInstanceId,
                   childThreadId: null,
+                  ...(remoteChild === undefined ? {} : { remoteChild }),
                   prompt: "Inspect module",
                   result: status === "completed" ? "Looks good" : null,
                   startedAt: now,
@@ -13692,6 +13702,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const subagentItem2 = yield* emitSubagent(
             subagentId2,
             input.liveSubagent ? "idle" : "completed",
+            input.liveSubagent ? undefined : { remoteChild: true },
           );
           const workflowSubagentId = NodeId.make(`subagent:defer-v2:${input.runIndex}:workflow`);
           const workflowSubagentItem = yield* emitSubagent(workflowSubagentId, "completed", {
@@ -13947,9 +13958,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const afterFollowupSubagentIds = new Set(
           afterFollowup.projection.subagents.map((subagent) => subagent.id),
         );
-        // Non-workflow, non-resumed completed subagent from older run1 is omitted,
-        // while resumed subagent1 and workflowSubagentId stay present.
-        assert.isFalse(afterFollowupSubagentIds.has(run1.subagentId2));
+        // Settled subagent records (including remote children with no local thread shell fallback)
+        // stay intact on the bounded snapshot so Previous agents never loses them.
+        assert.isTrue(afterFollowupSubagentIds.has(run1.subagentId2));
+        assert.isDefined(
+          afterFollowup.projection.subagents.find((subagent) => subagent.id === run1.subagentId2)
+            ?.remoteChild,
+        );
         assert.isTrue(afterFollowupSubagentIds.has(run1.subagentId1));
         assert.isTrue(afterFollowupSubagentIds.has(run1.workflowSubagentId));
 
@@ -13959,6 +13974,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.item.runId === run1.runId && row.item.deferredWork !== undefined,
         );
         assert.isDefined(afterFollowupAnchor?.item.deferredWork);
+        assert.isTrue(decodeThreadHistoryCursor(afterFollowupAnchor!.item.deferredWork!.cursor).ds);
         const restoredItemIds = new Set<string>();
         const restoredMessageIds = new Set<string>();
         const restoredSubagentIds = new Set<string>();
@@ -13976,6 +13992,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             false,
             "work",
           );
+          assert.isTrue(page.deferredTurn);
           for (const row of page.items) {
             assert.isFalse(restoredItemIds.has(String(row.sourceItemId)));
             restoredItemIds.add(String(row.sourceItemId));
@@ -13990,6 +14007,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           }
           if (page.nextCursor !== null) {
             assert.isTrue(decodeThreadHistoryCursor(page.nextCursor).dt);
+            assert.isTrue(decodeThreadHistoryCursor(page.nextCursor).ds);
           }
           pageCursor = page.nextCursor;
         }
@@ -14010,6 +14028,55 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(restoredSubagentIds.has(String(run1.subagentId1)));
         assert.isTrue(restoredSubagentIds.has(String(run1.subagentId2)));
         assert.isFalse(restoredSubagentIds.has(String(run1.workflowSubagentId)));
+
+        // Undoing the subsequent run makes run1 the latest started run again, but expanding the
+        // previously issued cursor must still honor its issued eligibility and restore every row.
+        yield* store.apply({
+          id: nextEventId(),
+          type: "run.updated",
+          threadId,
+          runId: followupRunId,
+          nodeId: followupRootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: followupRunId,
+            threadId,
+            ordinal: 2,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: followupPromptId,
+            rootNodeId: followupRootNodeId,
+            activeAttemptId: null,
+            status: "rolled_back",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        const afterUndoRestoredIds = new Set<string>();
+        let undoCursor: string | null = afterFollowupAnchor!.item.deferredWork!.cursor;
+        while (undoCursor !== null) {
+          const page: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
+            threadId,
+            undoCursor,
+            String(afterFollowupAnchor!.sourceItemId),
+            false,
+            "work",
+          );
+          assert.isTrue(page.deferredTurn);
+          for (const row of page.items) {
+            afterUndoRestoredIds.add(String(row.sourceItemId));
+          }
+          undoCursor = page.nextCursor;
+        }
+        assert.equal(afterUndoRestoredIds.size, afterFollowupAnchor!.item.deferredWork!.itemCount);
+        assert.isTrue(afterUndoRestoredIds.has(String(run1.subagentItem1)));
+        assert.isTrue(afterUndoRestoredIds.has(String(run1.subagentItem2)));
 
         // An idle/live subagent in a completed run prevents subagent deferral and keeps its subagent record,
         // even once a newer run has started so run3 is no longer the latest started run.

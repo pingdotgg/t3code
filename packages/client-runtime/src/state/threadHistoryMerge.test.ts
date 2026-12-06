@@ -1241,7 +1241,7 @@ describe("threadHistoryMerge", () => {
         ...anchorBase.item,
         id: "item-work-1" as never,
         ordinal: 2,
-        deferredWork: { cursor: "work-v2", itemCount: 3, lastOrdinal: 4 },
+        deferredWork: { cursor: "work-v2", itemCount: 3, lastOrdinal: 4, deferredTurn: true },
       },
     };
     const midAssistantRow = makeMessageRow(
@@ -1282,10 +1282,41 @@ describe("threadHistoryMerge", () => {
     expect(mergeOlderMessagesIntoProjection(initial, [])).toBe(initial);
     expect(mergeOlderMessagesIntoProjection(initial, [finalMsg])).toBe(initial);
 
+    // A downgraded server's non-deferred work page must not clear a deferred-turn anchor
+    // (whether marked via deferredWork.deferredTurn or a checkpoint-only cursor with dt=true).
+    expect(
+      mergeOlderHistoryIntoProjection(initial, [anchorRow], {
+        anchorId: anchorRow.sourceItemId,
+        nextCursor: null,
+      }),
+    ).toBe(initial);
+    const dtCursorOnlyAnchor: OrchestrationV2ProjectedTurnItem = {
+      ...anchorRow,
+      item: {
+        ...anchorRow.item,
+        deferredWork: {
+          cursor: Buffer.from(JSON.stringify({ v: 1, dt: true }), "utf8").toString("base64url"),
+          itemCount: 3,
+          lastOrdinal: 4,
+        },
+      },
+    };
+    const dtCursorOnlyInitial: OrchestrationV2ThreadProjection = {
+      ...initial,
+      turnItems: [userRow.item, dtCursorOnlyAnchor.item, finalAssistantRow.item],
+      visibleTurnItems: [userRow, dtCursorOnlyAnchor, finalAssistantRow],
+    };
+    expect(
+      mergeOlderHistoryIntoProjection(dtCursorOnlyInitial, [dtCursorOnlyAnchor], {
+        anchorId: dtCursorOnlyAnchor.sourceItemId,
+        nextCursor: null,
+      }),
+    ).toBe(dtCursorOnlyInitial);
+
     const expandedItems = mergeOlderHistoryIntoProjection(
       initial,
       [anchorRow, midAssistantRow, midAssistantRow2],
-      { anchorId: anchorRow.sourceItemId, nextCursor: null },
+      { anchorId: anchorRow.sourceItemId, nextCursor: null, deferredTurn: true },
     );
     const expanded = mergeOlderMessagesIntoProjection(expandedItems, [
       midMsg2,

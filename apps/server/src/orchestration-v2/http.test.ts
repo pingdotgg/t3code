@@ -34,6 +34,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { restoreHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
@@ -1435,6 +1436,30 @@ it.effect(
           },
         })),
         {
+          id: EventId.make("compat-mid-msg"),
+          type: "message.updated",
+          threadId: thread.id,
+          runId,
+          nodeId,
+          driver,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: midMsgId,
+            threadId: thread.id,
+            runId,
+            nodeId,
+            role: "assistant",
+            text: "Mid-turn progress update",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: "agent",
+            creationSource: "web",
+          },
+        },
+        {
           id: EventId.make("compat-mid"),
           type: "turn-item.updated",
           threadId: thread.id,
@@ -1563,8 +1588,54 @@ it.effect(
       ).toBe(false);
       const turnAnchor = turnDefer.projection.visibleTurnItems.find(
         (r) => r.item.deferredWork !== undefined,
-      );
+      ) as
+        | {
+            readonly sourceItemId: string;
+            readonly item: {
+              readonly deferredWork?: { readonly cursor: string; readonly deferredTurn?: true };
+            };
+          }
+        | undefined;
       expect(turnAnchor?.item.deferredWork?.deferredTurn).toBe(true);
+
+      // view=work&dedupeBodies=1 marks deferredTurn=true and omits duplicated assistant_message.text
+      // in page.items while preserving full text in page.messages and restoring losslessly.
+      const fetchWorkPage = (extraQuery: string) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(
+              `http://localhost/api/orchestration/threads/${thread.id}/history?cursor=${encodeURIComponent(turnAnchor!.item.deferredWork!.cursor)}&view=work&throughEntryId=${encodeURIComponent(turnAnchor!.sourceItemId)}${extraQuery}`,
+              {
+                headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+              },
+            ),
+          );
+          expect(response.status).toBe(200);
+          return decodeHistoryPage(await response.json());
+        });
+      const dedupedWork = yield* fetchWorkPage("&dedupeBodies=1");
+      expect(dedupedWork.deferredTurn).toBe(true);
+      const dedupedMid = dedupedWork.items.find((r) => r.sourceItemId === "item:compat:mid")?.item;
+      expect(dedupedMid?.type === "assistant_message" && dedupedMid.text).toBe("");
+      expect(dedupedMid?.type === "assistant_message" && dedupedMid.textOmitted).toBe(true);
+      expect(dedupedWork.messages?.find((m) => m.id === midMsgId)?.text).toBe(
+        "Mid-turn progress update",
+      );
+      const restoredMid = restoreHistoryPageBodies(dedupedWork).items.find(
+        (r) => r.sourceItemId === "item:compat:mid",
+      )?.item;
+      expect(restoredMid?.type === "assistant_message" && restoredMid.text).toBe(
+        "Mid-turn progress update",
+      );
+      expect(restoredMid?.type === "assistant_message" && restoredMid.textOmitted).toBeUndefined();
+      // Without dedupeBodies=1, older parsers still receive inline text on both items and messages.
+      const legacyWork = yield* fetchWorkPage("");
+      expect(legacyWork.deferredTurn).toBe(true);
+      const legacyMid = legacyWork.items.find((r) => r.sourceItemId === "item:compat:mid")?.item;
+      expect(legacyMid?.type === "assistant_message" && legacyMid.text).toBe(
+        "Mid-turn progress update",
+      );
+      expect(legacyMid?.type === "assistant_message" && legacyMid.textOmitted).toBeUndefined();
 
       // Without deferWork=1, deferTurns=1 alone does not defer.
       const turnsAlone = yield* bounded("?deferTurns=1");
