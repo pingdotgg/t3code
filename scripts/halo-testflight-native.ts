@@ -602,8 +602,10 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     const installedLock = yield* fs.readFileString(path.join(ios, "Pods", "Manifest.lock"));
     const committedLock = yield* fs.readFileString(path.join(projectSource, "Podfile.lock"));
     if (!matchesHaloPodLock(committedLock, lock)) {
+      const staged = path.join(input.releaseDir, "Podfile.lock");
+      yield* fs.writeFileString(staged, lock);
       return yield* failure(
-        `The staged CocoaPods dependencies changed. Review and sync ${path.join(ios, "Podfile.lock")} with the native project.`,
+        `The native pods changed since apps/mobile/native/ios/Podfile.lock was committed, usually after an upstream sync. Review and commit the new lock, then release again:\n  cp '${staged}' '${path.join(input.repoRoot, "apps", "mobile", "native", "ios", "Podfile.lock")}'`,
       );
     }
     if (lock !== installedLock || !workspaceData.includes("Pods/Pods.xcodeproj")) {
