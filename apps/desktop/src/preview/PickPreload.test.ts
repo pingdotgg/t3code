@@ -9,15 +9,30 @@ const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 const windowListeners = vi.hoisted(() => {
   const map = new Map<string, Array<EventListenerOrEventListenerObject>>();
-  const original = window.addEventListener.bind(window);
+  const originalAdd = window.addEventListener.bind(window);
+  const originalRemove = window.removeEventListener.bind(window);
   window.addEventListener = ((
     type: string,
     listener: EventListenerOrEventListenerObject,
     options?: boolean | AddEventListenerOptions,
   ) => {
     map.set(type, [...(map.get(type) ?? []), listener]);
-    return original(type, listener, options);
+    return originalAdd(type, listener, options);
   }) as typeof window.addEventListener;
+  window.removeEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ) => {
+    const existing = map.get(type);
+    if (existing) {
+      map.set(
+        type,
+        existing.filter((entry) => entry !== listener),
+      );
+    }
+    return originalRemove(type, listener, options);
+  }) as typeof window.removeEventListener;
   return map;
 });
 
@@ -215,7 +230,7 @@ it("pre-selects the right-clicked element when started from the context menu", (
       y: 60,
       toJSON: () => ({}),
     }) as DOMRect;
-  const hitTest = vi.fn(() => [button]);
+  const hitTest = vi.fn<() => Element[]>(() => [button]);
   document.elementsFromPoint = hitTest;
   const invokeWindowListeners = (type: string, event: unknown) => {
     for (const listener of windowListeners.get(type) ?? []) {
@@ -246,7 +261,32 @@ it("pre-selects the right-clicked element when started from the context menu", (
   expect(replacedAttach?.disabled).toBe(true);
   expect(replacedRoot.textContent).not.toContain("button#replacement");
 
+  // A DOM-connected target that collapses to 0x0 before Annotate starts falls back to standard mode.
+  const tooltip = document.body.appendChild(document.createElement("div"));
+  tooltip.id = "ephemeral-tooltip";
+  tooltip.getBoundingClientRect = () =>
+    ({
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  hitTest.mockReturnValue([tooltip]);
+  invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 64, clientY: 96 });
+  const collapsedRoot = startAnnotation(true);
+  const collapsedAttach = Array.from(collapsedRoot.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === "Attach",
+  );
+  expect(collapsedAttach?.disabled).toBe(true);
+  expect(collapsedRoot.textContent).not.toContain("div#ephemeral-tooltip");
+
   // A right-click cleared by scrolling does not pre-select.
+  hitTest.mockReturnValue([replacement]);
   invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 10, clientY: 20 });
   hitTest.mockClear();
   invokeWindowListeners("scroll", { isTrusted: true });

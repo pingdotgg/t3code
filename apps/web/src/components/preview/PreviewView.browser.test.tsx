@@ -350,4 +350,51 @@ describe("PreviewView", () => {
     resolvePick(null);
     await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
   });
+
+  it("cancels an in-flight pick on the bridge when superseded and recovers if setup fails", async () => {
+    setup();
+    let resolveFirstPick: (value: unknown) => void = () => {};
+    mocks.pickElement.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstPick = resolve;
+        }),
+    );
+    await using _screen = await render(view());
+
+    for (const listener of mocks.annotateRequestListeners) {
+      listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
+    }
+    await vi.waitFor(() => expect(mocks.pickElement).toHaveBeenCalledOnce());
+    await expect.element(page.getByRole("button", { name: "Cancel annotation" })).toBeVisible();
+
+    // Supersede the active pick while setAnnotationSendEnabled rejects on the replacement.
+    mocks.setAnnotationSendEnabled.mockRejectedValueOnce(new Error("bridge unavailable"));
+    for (const listener of mocks.annotateRequestListeners) {
+      listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
+    }
+
+    await vi.waitFor(() =>
+      expect(mocks.cancelPickElement).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID),
+    );
+    await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
+    expect(mocks.pickElement).toHaveBeenCalledOnce();
+
+    // A stale resolution from the superseded pick must be dropped.
+    resolveFirstPick({
+      annotation: {
+        id: "stale-ann",
+        pageUrl: "http://example.com/",
+        comment: "stale",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: null,
+      },
+      submission: "attach",
+    });
+    await Promise.resolve();
+    expect(mocks.addPreviewAnnotation).not.toHaveBeenCalled();
+  });
 });

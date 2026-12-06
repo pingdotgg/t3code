@@ -1083,8 +1083,13 @@ describe("DesktopWindow", () => {
             selectContextTarget: true,
           });
 
-          // Subframe and keyboard invocations open annotation mode without selecting a point.
-          for (const overrides of [{ frame: subframe }, { menuSourceType: "keyboard" }]) {
+          // Subframe, missing frame, and non-pointer invocations open annotation mode without selecting a point.
+          for (const overrides of [
+            { frame: subframe },
+            { frame: null },
+            { menuSourceType: "keyboard" },
+            { menuSourceType: "none" },
+          ]) {
             openMenu(guest, overrides);
             const item = (yield* Queue.take(menus)).template.find(
               (entry) => entry.label === "Annotate",

@@ -711,10 +711,11 @@ export const make = Effect.gen(function* () {
                     },
                   });
                 } else {
-                  const isSubframe = Boolean(
-                    params.frame && contents.mainFrame && params.frame !== contents.mainFrame,
-                  );
-                  const selectContextTarget = !isSubframe && params.menuSourceType !== "keyboard";
+                  const isMainFrame = Boolean(params.frame && params.frame === contents.mainFrame);
+                  const selectContextTarget =
+                    isMainFrame &&
+                    params.menuSourceType !== "keyboard" &&
+                    params.menuSourceType !== "none";
                   menuTemplate.push({
                     label: m(msg({ context: "verb, browser preview context menu item" })`Annotate`),
                     click: () => {

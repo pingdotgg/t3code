@@ -197,14 +197,15 @@ const applyAnnotationTheme = (
   }
 };
 
-let lastContextMenuTarget: Element | null = null;
+let lastContextMenuTarget: WeakRef<Element> | null = null;
 const clearContextMenuTarget = (): void => {
   lastContextMenuTarget = null;
 };
 const recordContextMenuTarget = (event: MouseEvent): void => {
   if (!event.isTrusted) return;
-  lastContextMenuTarget =
+  const target =
     document.contentType === "application/pdf" ? null : pickFromPoint(event.clientX, event.clientY);
+  lastContextMenuTarget = target ? new WeakRef(target) : null;
 };
 
 const reportHumanPointerInput = (event: PointerEvent): void => {
@@ -593,10 +594,11 @@ function startAnnotation(
   voice: DesktopPreviewAnnotationVoiceConfig | undefined,
   selectContextTarget = false,
 ): void {
-  const initialTarget = selectContextTarget ? lastContextMenuTarget : null;
+  const isPdf = document.contentType === "application/pdf";
+  const initialTarget =
+    selectContextTarget && !isPdf ? (lastContextMenuTarget?.deref() ?? null) : null;
   lastContextMenuTarget = null;
   activeSession?.teardown(false);
-  const isPdf = document.contentType === "application/pdf";
   let finished = false;
   const host = document.createElement("div");
   host.setAttribute(OVERLAY_ATTRIBUTE, "");
@@ -1991,7 +1993,10 @@ function startAnnotation(
   detachObserver.observe(document.documentElement, { childList: true, subtree: true });
   rootResizeObserver.observe(document.documentElement);
   refreshToolButtons();
-  if (initialTarget?.isConnected) addSelected(initialTarget);
+  if (initialTarget?.isConnected) {
+    const rect = visibleElementRect(initialTarget);
+    if (rect.width > 0 && rect.height > 0) addSelected(initialTarget);
+  }
   updateStatus();
   sendVoice(document.hasFocus() ? "focus" : "sync");
   activeSession = {
