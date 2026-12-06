@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { AtomRegistry } from "effect/reactivity";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
@@ -24,7 +24,7 @@ export function usageSummaryInput(
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
 export function resetCreditFailureText(
   result: { readonly cause: Cause.Cause<unknown> },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   // Squashing an interrupt-only cause invents Effect's own "All fibers interrupted" text.
   const failed = Cause.hasFails(result.cause) || Cause.hasDies(result.cause);
@@ -32,6 +32,12 @@ export function resetCreditFailureText(
     (failed ? errorDisplayMessage(squashAtomCommandFailure(result), resolve) : null) ??
     resolve(msg("Could not use the reset credit."))
   );
+}
+
+/** One key per environment selection; JSON keeps an id containing a comma whole. */
+export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
+  const sorted = [...environmentIds].sort();
+  return sorted.length === 0 ? "" : JSON.stringify(sorted);
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();

@@ -81,12 +81,16 @@ function moduleName(path: string): string {
   return stripModuleExtension(path.split("/").at(-1) ?? "");
 }
 
-function resolveRelative(fromPath: string, specifier: string): string {
+function resolveRelative(fromPath: string, specifier: string): string | null {
   const segments = fromPath.split("/").slice(0, -1);
   for (const part of specifier.split("/")) {
     if (part === "." || part === "") continue;
-    if (part === "..") segments.pop();
-    else segments.push(part);
+    if (part === "..") {
+      if (segments.length === 0) return null;
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
   }
   return segments.join("/");
 }
@@ -102,21 +106,22 @@ function importedPaths(
 ): ReadonlySet<string> {
   const imported = new Set<string>();
   for (const line of lines) {
-    IMPORT_SPECIFIER.lastIndex = 0;
-    let match = IMPORT_SPECIFIER.exec(line);
-    while (match !== null) {
+    for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const specifier = (match[1] ?? "").replace(/\?.*$/, "");
       const isRelative = specifier.startsWith(".");
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
+      if (specifier === "" || resolvedPath === null) continue;
       const resolved = stripModuleExtension(resolvedPath);
+      // `.` or `..` that lands on the repository root can only mean its index file.
       const target =
-        (exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
-        byModulePath.get(resolved) ??
-        byModulePath.get(`${resolved}/index`) ??
-        (isRelative ? undefined : byModuleName.get(moduleName(resolved)));
+        resolvedPath === ""
+          ? byModulePath.get("index")
+          : ((exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
+            byModulePath.get(resolved) ??
+            byModulePath.get(`${resolved}/index`) ??
+            (isRelative ? undefined : byModuleName.get(moduleName(resolved))));
       if (target !== undefined && target !== path) imported.add(target);
-      match = IMPORT_SPECIFIER.exec(line);
     }
   }
   return imported;
@@ -211,15 +216,32 @@ function orderByImports(
 }
 
 // `a.logic.test.ts` covers `a.logic.ts` while `a.browser.test.ts` covers `a.ts`, so the longest
-// dotted prefix that names a source file wins.
-function testedSourcePosition(path: string, sourcePositions: ReadonlyMap<string, number>): number {
-  let name = (path.split("/").at(-1) ?? "").replace(/\.(?:test|spec)\..*$/, "");
-  while (true) {
-    const position = sourcePositions.get(name);
+// dotted prefix that names a source file wins, and a source beside the test wins over a same-named
+// one in another folder.
+function testedSourcePosition(
+  path: string,
+  sourcePositions: ReadonlyMap<string, number>,
+  pathPositions: ReadonlyMap<string, number>,
+): number {
+  const directory = path.slice(0, path.lastIndexOf("/") + 1);
+  const name = (path.split("/").at(-1) ?? "").replace(/\.(?:test|spec)\..*$/, "");
+  return (
+    longestPrefixPosition(name, (prefix) => pathPositions.get(directory + prefix)) ??
+    longestPrefixPosition(name, (prefix) => sourcePositions.get(prefix)) ??
+    Number.MAX_SAFE_INTEGER
+  );
+}
+
+function longestPrefixPosition(
+  name: string,
+  positionOf: (prefix: string) => number | undefined,
+): number | undefined {
+  for (let prefix = name; ;) {
+    const position = positionOf(prefix);
     if (position !== undefined) return position;
-    const dot = name.lastIndexOf(".");
-    if (dot <= 0) return Number.MAX_SAFE_INTEGER;
-    name = name.slice(0, dot);
+    const dot = prefix.lastIndexOf(".");
+    if (dot <= 0) return undefined;
+    prefix = prefix.slice(0, dot);
   }
 }
 
@@ -259,16 +281,18 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   const orderedSource = orderByImports(sourcePaths, imports);
 
   const sourcePositions = new Map<string, number>();
+  const pathPositions = new Map<string, number>();
   orderedSource.forEach((path, index) => {
     const base = baseName(path);
     if (!sourcePositions.has(base)) sourcePositions.set(base, index);
+    pathPositions.set(stripExtension(path), index);
   });
   const orderedTests = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "test")
     .sort((left, right) => {
       return (
-        testedSourcePosition(left, sourcePositions) -
-          testedSourcePosition(right, sourcePositions) || left.localeCompare(right)
+        testedSourcePosition(left, sourcePositions, pathPositions) -
+          testedSourcePosition(right, sourcePositions, pathPositions) || left.localeCompare(right)
       );
     });
 

@@ -54,7 +54,7 @@ it("keeps the Day breakdown when an empty read becomes pending and settles", asy
     selectedEnvironments: [answered],
     isPending: false,
     isPartial: false,
-    shown: { merged, window },
+    shown: { merged, window, environments: [answered] },
     refresh: async () => {},
   });
   fixture.useUsage.mockImplementation(useView);
@@ -64,13 +64,17 @@ it("keeps the Day breakdown when an empty read becomes pending and settles", asy
     .element(screen.getByRole("button", { name: "Day", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
 
-  fixture.useUsage.mockImplementation((window) => ({
-    ...useView(window),
-    selectedEnvironments: [
+  fixture.useUsage.mockImplementation((window) => {
+    const pendingEnvironments = [
       answered,
       { ...answered, environmentId: EnvironmentId.make("waiting"), summary: null, isPending: true },
-    ],
-  }));
+    ];
+    return {
+      ...useView(window),
+      selectedEnvironments: pendingEnvironments,
+      shown: { merged, window, environments: pendingEnvironments },
+    };
+  });
   await screen.rerender(<UsagePage />);
   await expect
     .element(screen.getByRole("button", { name: "Day", exact: true }))
