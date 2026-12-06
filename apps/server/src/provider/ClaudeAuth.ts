@@ -147,8 +147,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     // Anything else gets claude.ai's code page, and the client pastes the code back.
     const sameMachine = context.callbackMode === "server";
     // A helper stands in for the browser and records the link the CLI wanted to open, so no
-    // browser ever opens on this machine. Windows has no portable helper; there the CLI opens the
-    // browser itself when the client runs on this machine.
+    // browser ever opens on this machine. Windows has no portable helper, so it always gets the
+    // pasted-code flow; a CLI that ignores BROWSER=true there opens the browser as it did before.
     const capturesBrowser = platform !== "win32";
     const directory = yield* fileSystem
       .makeTempDirectoryScoped({ prefix: "t3-claude-login-" })
@@ -191,7 +191,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         Effect.forkScoped,
       );
       yield* Deferred.await(watching);
-    } else if (!sameMachine) {
+    } else {
       // The CLI reads BROWSER=true as "no browser" and only prints its link.
       env.BROWSER = "true";
     }

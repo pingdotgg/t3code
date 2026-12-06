@@ -156,9 +156,16 @@ describe("withVendorCliInstallPath", () => {
       expected: "/home/ada/.local/bin/:/usr/bin",
     },
     { label: "fills an empty PATH", path: "", expected: "/home/ada/.local/bin" },
-  ])("puts vendor CLI install folders on PATH: $label", ({ path, expected }) =>
+    {
+      label: "follows the instance's HOME, where its installer writes",
+      path: "/usr/bin",
+      home: "/srv/work",
+      expected: "/usr/bin:/srv/work/.local/bin",
+    },
+  ])("puts vendor CLI install folders on PATH: $label", ({ path, home, expected }) =>
     Effect.gen(function* () {
-      expect((yield* withVendorCliInstallPath({ PATH: path })).PATH).toBe(expected);
+      const env = home === undefined ? { PATH: path } : { PATH: path, HOME: home };
+      expect((yield* withVendorCliInstallPath(env)).PATH).toBe(expected);
       // No PATH means the platform default; adding one would hide it.
       expect(yield* withVendorCliInstallPath({})).toEqual({});
     }).pipe(
