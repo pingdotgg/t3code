@@ -58,6 +58,52 @@ describe("chooseByLoad", () => {
   });
 });
 
+describe("chooseByLoad by free RAM in GB", () => {
+  it("prefers a big host with more free GB over a small one with a higher free share", () => {
+    // 48 GB host with 30 GB free (62 %) against a 16 GB host with 12 GB free (75 %), same CPU.
+    const chosen = chooseByLoad(
+      [
+        { environmentId: "pc", resources: sample(12, 0.3, 30, 48), weight: NEUTRAL_LOAD_WEIGHT },
+        {
+          environmentId: "laptop",
+          resources: sample(12, 0.3, 12, 16),
+          weight: NEUTRAL_LOAD_WEIGHT,
+        },
+      ],
+      NOW,
+    );
+    assert.strictEqual(chosen, "pc");
+  });
+
+  it("stops counting free RAM above 32 GB, so CPU decides between two roomy hosts", () => {
+    const big = scoreLoad(
+      { environmentId: "big", resources: sample(12, 0.5, 60, 128), weight: NEUTRAL_LOAD_WEIGHT },
+      NOW,
+    );
+    const capped = scoreLoad(
+      { environmentId: "capped", resources: sample(12, 0.5, 32, 48), weight: NEUTRAL_LOAD_WEIGHT },
+      NOW,
+    );
+    assert.strictEqual(big.score, capped.score);
+    const chosen = chooseByLoad(
+      [
+        {
+          environmentId: "huge-busy",
+          resources: sample(12, 0.6, 90, 128),
+          weight: NEUTRAL_LOAD_WEIGHT,
+        },
+        {
+          environmentId: "roomy-idle",
+          resources: sample(12, 0.2, 33, 48),
+          weight: NEUTRAL_LOAD_WEIGHT,
+        },
+      ],
+      NOW,
+    );
+    assert.strictEqual(chosen, "roomy-idle");
+  });
+});
+
 describe("scoreLoad", () => {
   it("skips a machine under 2 GB free even when the share looks fine", () => {
     const result = scoreLoad(
