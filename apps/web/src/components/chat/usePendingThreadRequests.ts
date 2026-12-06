@@ -74,7 +74,9 @@ import { toastManager } from "../ui/toast";
 
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
+  countPreparingComposerImages,
   getPreparingComposerImages,
+  movedPreparingImageThread,
   returnPreparingComposerImagesFromThread,
 } from "./preparingComposerImages";
 
@@ -703,13 +705,37 @@ export function usePendingThreadRequests(input: {
           ? [composerDraftTarget]
           : [composerDraftTarget, thread];
       const ids = new Set(displaced.attachmentIds);
-      const preparingReturningCount = getPreparingComposerImages(composerTargetKey(thread)).filter(
-        ({ id }) => ids.has(id),
+      const store = useComposerDraftStore.getState();
+      const liveReturningIds = new Set<string>();
+      for (const source of sources) {
+        const draft = store.getComposerDraft(source);
+        if (!draft) continue;
+        for (const image of draft.images) {
+          if (ids.has(image.id)) liveReturningIds.add(image.id);
+        }
+        for (const file of draft.files) {
+          if (ids.has(file.id)) liveReturningIds.add(file.id);
+        }
+      }
+      const returningPreparingCount = getPreparingComposerImages(composerTargetKey(thread)).filter(
+        (image) =>
+          ids.has(image.id) &&
+          !liveReturningIds.has(image.id) &&
+          movedPreparingImageThread(image) !== undefined,
       ).length;
+      const requestQuestionKeys = pendingUserInputDraftKeys(draftScope).questionKeys;
+      const otherQuestionsCount = countQuestionAttachments(
+        requestQuestionKeys.filter((questionKey) => questionKey !== questionTarget),
+      );
+      const targetDraft = store.getComposerDraft(questionTarget);
+      const targetLiveCount = (targetDraft?.images.length ?? 0) + (targetDraft?.files.length ?? 0);
+      const targetPreparingCount = Math.max(
+        useQuestionAttachmentPreparation.getState().counts[questionTarget] ?? 0,
+        countPreparingComposerImages(questionTarget),
+      );
       if (
-        preparingReturningCount > 0 &&
-        countQuestionAttachments([questionTarget]) + preparingReturningCount >
-          PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+        otherQuestionsCount + targetLiveCount + targetPreparingCount + returningPreparingCount >
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
       ) {
         toastManager.add({
           type: "error",
@@ -720,11 +746,16 @@ export function usePendingThreadRequests(input: {
         });
         return false;
       }
-      const moved = moveDraftAttachments(
-        sources,
-        questionTarget,
-        ids,
-        nextPrompt !== currentPrompt || removedThreadContextIds.size > 0
+      const maxDestinationAttachments = Math.max(
+        0,
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
+          otherQuestionsCount -
+          targetPreparingCount -
+          returningPreparingCount,
+      );
+      const moved = moveDraftAttachments(sources, questionTarget, ids, {
+        maxDestinationAttachments,
+        ...(nextPrompt !== currentPrompt || removedThreadContextIds.size > 0
           ? {
               promptByTarget: [
                 {
@@ -736,8 +767,8 @@ export function usePendingThreadRequests(input: {
                 },
               ],
             }
-          : undefined,
-      );
+          : {}),
+      });
       if (typeof moved === "string") {
         toastManager.add({
           type: "error",

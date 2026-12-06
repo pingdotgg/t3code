@@ -92,7 +92,12 @@ export function countQuestionAttachments(keys: ReadonlyArray<DraftId>): number {
   const { counts } = useQuestionAttachmentPreparation.getState();
   return keys.reduce((total, key) => {
     const draft = store.getComposerDraft(key);
-    return total + (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + (counts[key] ?? 0);
+    return (
+      total +
+      (draft?.images.length ?? 0) +
+      (draft?.files.length ?? 0) +
+      Math.max(counts[key] ?? 0, countPreparingComposerImages(key))
+    );
   }, 0);
 }
 
@@ -141,6 +146,7 @@ export function moveDraftAttachments(
   to: ComposerThreadTarget,
   ids?: ReadonlySet<string>,
   options?: {
+    readonly maxDestinationAttachments?: number;
     readonly promptByTarget?: ReadonlyArray<{
       readonly target: ComposerThreadTarget;
       readonly prompt: string;
@@ -153,6 +159,9 @@ export function moveDraftAttachments(
     from: sources,
     to,
     ...(ids !== undefined ? { ids } : {}),
+    ...(options?.maxDestinationAttachments !== undefined
+      ? { maxDestinationAttachments: options.maxDestinationAttachments }
+      : {}),
     ...(options?.promptByTarget !== undefined ? { promptByTarget: options.promptByTarget } : {}),
   });
   if (!result.ok) return result.failureReason ?? "storage";
@@ -210,14 +219,10 @@ function hasRetainedBackupForThread(
   draft: ComposerThreadDraftState,
   threadDraft: ComposerThreadDraftState | null,
 ): boolean {
-  if (
-    draft.images.length > 0 ||
-    draft.files.length > 0 ||
-    draft.persistedAttachments.length === 0 ||
-    !threadDraft
-  ) {
+  if (draft.persistedAttachments.length === 0 || !threadDraft) {
     return false;
   }
+  const liveOnDraft = new Set(draft.images.map((image) => image.id));
   const liveInThread = new Set(threadDraft.images.map((image) => image.id));
   const persistedInThread = new Set(
     threadDraft.persistedAttachments.map((attachment) => attachment.id),
@@ -225,6 +230,7 @@ function hasRetainedBackupForThread(
   const nonPersistedInThread = new Set(threadDraft.nonPersistedImageIds);
   return draft.persistedAttachments.some(
     (attachment) =>
+      !liveOnDraft.has(attachment.id) &&
       liveInThread.has(attachment.id) &&
       (!persistedInThread.has(attachment.id) || nonPersistedInThread.has(attachment.id)),
   );
@@ -306,14 +312,7 @@ function returnUnsentAnswersToThreadDraft(
     movePreparingComposerImagesToThread(key, target);
   }
   const questionDrafts = Object.entries(store.draftsByThreadKey).filter(
-    ([key, draft]) =>
-      wasUnanswered(key) &&
-      !(
-        draft.images.length === 0 &&
-        draft.files.length === 0 &&
-        draft.prompt.length === 0 &&
-        draft.persistedAttachments.length > 0
-      ),
+    ([key, draft]) => wasUnanswered(key) && (draft.images.length > 0 || draft.files.length > 0),
   );
   const retainedOverflowKeys = new Set<string>();
   const questionKeys = questionDrafts.map(([key]) => DraftId.make(key));

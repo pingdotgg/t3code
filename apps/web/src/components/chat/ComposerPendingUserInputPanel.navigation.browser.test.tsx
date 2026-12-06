@@ -35,6 +35,7 @@ import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { toastManager } from "../ui/toast";
 import {
   addPreparingComposerImages,
+  getPreparingComposerImages,
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
@@ -647,4 +648,134 @@ it("withdraws displaced thread mentions atomically on undo under tight quota and
   ]);
   await useComposerDraftStore.persist.rehydrate();
   expect(useComposerDraftStore.getState().getComposerDraft(threadDraft)).toBeNull();
+});
+
+it("enforces the request-wide attachment limit across questions and preparing images on undo", async () => {
+  const environmentId = EnvironmentId.make("undo-request-limit-env");
+  const projection = questionProjection(threadRef.threadId, ["req-limit"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const threadKey = scopedThreadKey(threadDraft);
+  const questionA = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "req-limit",
+    "question-0",
+  );
+  const questionB = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "req-limit",
+    "question-1",
+  );
+  const makeFillerImages = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      type: "image" as const,
+      id: `${prefix}-${index}`,
+      name: `${prefix}-${index}.png`,
+      mimeType: "image/png",
+      sizeBytes: 4,
+      previewUrl: `blob:${prefix}-${index}`,
+      file: new File([new Uint8Array(4).fill((index + 1) % 250)], `${prefix}-${index}.png`, {
+        type: "image/png",
+        lastModified: 10_000 + index,
+      }),
+    }));
+  const savedFile = new File([new Uint8Array(8).fill(7)], "saved-a.png", { type: "image/png" });
+  const savedPhoto = {
+    id: "saved-a",
+    name: "saved-a.png",
+    mimeType: "image/png",
+    sizeBytes: savedFile.size,
+    dataUrl: "data:image/png;base64,BwcHBwcHBwc=",
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  using _timers = fakeTimers();
+  using toastAdd = vi.spyOn(toastManager, "add");
+  const store = useComposerDraftStore.getState();
+
+  // Case 1: 1 saved image set aside from question A, 100 attached to question B -> undo rejects.
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "answer A"));
+  store.addImages(questionA, [
+    {
+      type: "image",
+      id: savedPhoto.id,
+      name: savedPhoto.name,
+      mimeType: savedPhoto.mimeType,
+      sizeBytes: savedPhoto.sizeBytes,
+      previewUrl: "blob:saved-a",
+      file: savedFile,
+    },
+  ]);
+  await store.syncPersistedAttachments(questionA, [savedPhoto]);
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  expect(store.getComposerDraft(threadDraft)?.persistedAttachments).toEqual([savedPhoto]);
+
+  store.addImages(questionB, makeFillerImages("qb", PROVIDER_SEND_TURN_MAX_ATTACHMENTS));
+  toastAdd.mockClear();
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "answer A"));
+  expect(toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "The attachment limit has been reached.",
+    }),
+  );
+  expect(store.getComposerDraft(questionA)).toBeNull();
+  expect(store.getComposerDraft(threadDraft)?.persistedAttachments).toEqual([savedPhoto]);
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe("answer A");
+
+  // Removing one attachment from question B lets undo succeed cleanly.
+  store.removeImage(questionB, "qb-0");
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "answer A"));
+  expect(store.getComposerDraft(questionA)?.images.map((image) => image.id)).toEqual([
+    savedPhoto.id,
+  ]);
+  expect(store.getComposerDraft(threadDraft)).toBeNull();
+  store.clearComposerContent(questionB);
+
+  // Case 2: 1 saved + 1 preparing image set aside from question A, then 99 added to question A -> undo rejects before mutating.
+  const preparingImage = {
+    id: "preparing-a",
+    name: "preparing-a.png",
+    file: new File([new Uint8Array(6).fill(3)], "preparing-a.png", { type: "image/png" }),
+    hidden: false,
+  };
+  addPreparingComposerImages(questionA, [preparingImage]);
+  changeQuestionAttachmentPreparation(questionA, 1);
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  expect(getPreparingComposerImages(threadKey).map((image) => image.id)).toEqual([
+    preparingImage.id,
+  ]);
+
+  store.addImages(questionA, makeFillerImages("qa", PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1));
+  toastAdd.mockClear();
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "answer A"));
+  expect(toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "The attachment limit has been reached.",
+    }),
+  );
+  expect(store.getComposerDraft(questionA)?.images).toHaveLength(
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+  );
+  expect(getPreparingComposerImages(questionA)).toEqual([]);
+  expect(getPreparingComposerImages(threadKey).map((image) => image.id)).toEqual([
+    preparingImage.id,
+  ]);
+  expect(store.getComposerDraft(threadDraft)?.persistedAttachments).toEqual([savedPhoto]);
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe("answer A");
+
+  // Removing one attachment from question A (98 + 1 saved + 1 preparing = 100) lets undo succeed.
+  store.removeImage(questionA, "qa-0");
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "answer A"));
+  expect(store.getComposerDraft(questionA)?.images).toHaveLength(
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+  );
+  expect(getPreparingComposerImages(questionA).map((image) => image.id)).toEqual([
+    preparingImage.id,
+  ]);
+  expect(store.getComposerDraft(threadDraft)).toBeNull();
+  removePreparingComposerImages(questionA, new Set([preparingImage.id]));
 });

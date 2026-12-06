@@ -138,7 +138,15 @@ export function reconcileAttachmentContextReferences(input: {
   const annotationsToRestore = [...input.referencedContextIds].flatMap((contextId) => {
     if (liveAnnotationContextIds.has(contextId)) return [];
     const retained = input.retained.previewAnnotations.get(contextId);
-    return retained ? [retained] : [];
+    if (!retained) return [];
+    // Deleting the annotation revoked its blob URL, so re-mint one from the retained file.
+    const image =
+      retained.image &&
+      !imagesById.has(retained.image.id) &&
+      retained.image.previewUrl.startsWith("blob:")
+        ? { ...retained.image, previewUrl: URL.createObjectURL(retained.image.file) }
+        : retained.image;
+    return [{ ...retained, image }];
   });
 
   return {
