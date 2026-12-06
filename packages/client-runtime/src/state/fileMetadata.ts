@@ -296,6 +296,34 @@ export function createFileMetadataAtoms<R, E>(
     }
   });
 
+  const invalidateSubtree = Effect.fnUntraced(function* (path: string) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const session = yield* SubscriptionRef.get(supervisor.session);
+    if (session._tag === "Some") {
+      invalidationVersions.set(session.value, (invalidationVersions.get(session.value) ?? 0) + 1);
+      const key = normalizeFileMetadataPath(path);
+      const prefix = key.endsWith("/") ? key : `${key}/`;
+      const includes = (candidate: string) => candidate === key || candidate.startsWith(prefix);
+      for (const [candidate, tokens] of inFlight.get(session.value) ?? []) {
+        if (!includes(candidate)) continue;
+        for (const token of tokens) token.valid = false;
+      }
+      const cached = cache.get(session.value);
+      if (cached) {
+        const stale: string[] = [];
+        for (const candidate of cached.keys()) if (includes(candidate)) stale.push(candidate);
+        for (const candidate of stale) cached.delete(candidate);
+      }
+      for (const thread of retainedThreads.values()) {
+        const retained = thread.sessions.get(session.value);
+        if (!retained) continue;
+        const stale: string[] = [];
+        for (const candidate of retained.keys()) if (includes(candidate)) stale.push(candidate);
+        for (const candidate of stale) retained.delete(candidate);
+      }
+    }
+  });
+
   const rememberFile = Effect.fnUntraced(function* (
     cwd: string,
     file: { relativePath: string; byteLength: number },
@@ -362,6 +390,7 @@ export function createFileMetadataAtoms<R, E>(
     rememberFile,
     seedAfterRead,
     invalidate,
+    invalidateSubtree,
     refreshPath,
   };
 }

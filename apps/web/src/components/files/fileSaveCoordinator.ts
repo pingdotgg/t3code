@@ -21,7 +21,9 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private lastChangeAt = 0;
   private saving = false;
   private disposed = false;
+  private discarded = false;
   private flushing = false;
+  private settleWaiters: Array<() => void> = [];
   /** Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once. */
   private retryFailedWrite = false;
 
@@ -42,11 +44,22 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */
-  flush(): void {
+  flush(): Promise<void> {
     this.clearTimer();
     this.flushing = true;
     this.retryFailedWrite = this.saving;
+    const settled = new Promise<void>((resolve) => this.settleWaiters.push(resolve));
     void this.persistLatest();
+    return settled;
+  }
+
+  /** Drops the pending draft without writing it, for a file that was deleted. */
+  discard(): void {
+    this.discarded = true;
+    this.disposed = true;
+    this.clearTimer();
+    this.options.onPendingChange(false);
+    this.settle();
   }
 
   dispose(): void {
@@ -71,6 +84,10 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   private async persistLatest(): Promise<void> {
+    if (this.discarded) {
+      this.settle();
+      return;
+    }
     if (this.saving) return;
     if (this.latestRevision === this.confirmedRevision || this.options.canPersist?.() === false) {
       this.settle();
@@ -115,6 +132,9 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private settle(): void {
     this.flushing = false;
     this.retryFailedWrite = false;
+    const waiters = this.settleWaiters;
+    this.settleWaiters = [];
+    for (const resolve of waiters) resolve();
     this.options.onSettled?.();
   }
 }

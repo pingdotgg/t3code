@@ -78,6 +78,7 @@ interface FileBrowserPanelProps {
   hostFolder?: boolean;
   onRefreshSelectedFile?: () => void;
   onEntryDeleted?: (relativePath: string) => void;
+  onBeforeDelete?: (relativePath: string) => void | Promise<void>;
   onOpenTerminalAtFolder?: (absolutePath: string) => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
@@ -204,6 +205,7 @@ export default function FileBrowserPanel({
   onOpenFilePreview,
   onRefreshSelectedFile,
   onEntryDeleted,
+  onBeforeDelete,
   onOpenTerminalAtFolder,
   workspaceMutationId,
   hostFolder = false,
@@ -221,6 +223,7 @@ export default function FileBrowserPanel({
   const [newEntry, setNewEntry] = useState<NewEntryDraft | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteEntryTarget | null>(null);
   const selectAfterCreateRef = useRef<string | null>(null);
+  const creatingEntryRef = useRef(false);
   const canManageEntries = entryActions.canWrite && !hostFolder;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canOpenTerminal = canOperateTerminal && onOpenTerminalAtFolder !== undefined;
@@ -496,7 +499,13 @@ export default function FileBrowserPanel({
       setNewEntry({ ...draft, error: gt`That name already exists.` });
       return;
     }
-    const outcome = await entryActions.createEntry({ cwd, relativePath, kind: draft.kind });
+    if (creatingEntryRef.current) return;
+    creatingEntryRef.current = true;
+    const outcome = await entryActions
+      .createEntry({ cwd, relativePath, kind: draft.kind })
+      .finally(() => {
+        creatingEntryRef.current = false;
+      });
     if (outcome === "exists") {
       setNewEntry({ ...draft, error: gt`That name already exists.` });
       return;
@@ -511,6 +520,7 @@ export default function FileBrowserPanel({
     }
   };
   const deletePath = async (target: DeleteEntryTarget, permanent: boolean) => {
+    await onBeforeDelete?.(target.relativePath);
     const deleted = await entryActions.deleteEntry({
       cwd,
       relativePath: target.relativePath,
@@ -878,7 +888,14 @@ export default function FileBrowserPanel({
         const overRow = event.nativeEvent
           .composedPath()
           .some((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
-        if (overRow || !canManageEntries) return;
+        const inEditable = event.nativeEvent
+          .composedPath()
+          .some(
+            (node) =>
+              node instanceof HTMLElement &&
+              (node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.isContentEditable),
+          );
+        if (overRow || inEditable || !canManageEntries) return;
         const api = readLocalApi();
         if (!api) return;
         event.preventDefault();

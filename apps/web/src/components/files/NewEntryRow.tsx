@@ -40,6 +40,7 @@ export function NewEntryRow(props: {
           aria-invalid={props.draft.error !== null}
           onValueChange={props.onValueChange}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             event.stopPropagation();
             if (event.key === "Enter") {
               event.preventDefault();

@@ -178,6 +178,7 @@ interface FilePreviewPanelProps {
   folderTrail: string | undefined;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   onEntryDeleted?: (relativePath: string) => void;
+  onBeforeDelete?: (relativePath: string) => void | Promise<void>;
   onOpenTerminalAtFolder?: (absolutePath: string) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -1354,6 +1355,7 @@ function FilePreviewPanelContent({
   folderTrail,
   onPendingChange,
   onEntryDeleted,
+  onBeforeDelete,
   onOpenTerminalAtFolder,
   selectedFilePending,
   workspaceMutationId,
@@ -2106,6 +2108,7 @@ function FilePreviewPanelContent({
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
                 {...(onEntryDeleted ? { onEntryDeleted } : {})}
+                {...(onBeforeDelete ? { onBeforeDelete } : {})}
                 {...(onOpenTerminalAtFolder ? { onOpenTerminalAtFolder } : {})}
                 {...(previewPath
                   ? {

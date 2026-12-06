@@ -1,8 +1,6 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -40,8 +38,6 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { cycleThreadTerminal } from "../../lib/cycleThreadTerminal";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
 import { findReusableProjectScriptTerminal } from "../../lib/projectScriptTerminal";
-import { sameTerminalCwd } from "../../lib/terminalCwd";
-import { isWindowsPlatform } from "../../lib/utils";
 import { closingTerminalIds } from "../terminal/closingTerminals";
 import { type TerminalContextSelection } from "../../lib/terminalContext";
 import {
@@ -58,7 +54,6 @@ import {
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
-import { terminalEnvironment } from "../../state/terminal";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 const SCRIPT_TERMINAL_COLS = 120;
@@ -128,9 +123,6 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const storeNewTerminal = useTerminalUiStateStore((s) => s.newTerminal);
   const storeCloseTerminal = useTerminalUiStateStore((s) => s.closeTerminal);
   const terminalActions = useThreadTerminalActions(activeThreadRef);
-  const terminalMetadata = useAtomValue(
-    terminalEnvironment.metadata({ environmentId, input: null }),
-  );
 
   const activeTerminalGroup =
     terminalUiState.terminalGroups.find(
@@ -207,24 +199,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     void launched.result;
   };
   const createNewTerminalStable = useStableCallback(createNewTerminal);
-  /** Opens the folder in the bottom drawer, reusing a tab already there. */
+  /** Opens the folder in the bottom drawer as a new tab. */
   const openTerminalAtFolder = (folderPath: string) => {
     if (!activeThreadRef || !hasTerminalWriteAccess()) return;
-    const platform = isWindowsPlatform(navigator.platform) ? "win32" : "";
-    const closing = new Set(closingTerminalIds(activeThreadRef));
-    const summaries = AsyncResult.isSuccess(terminalMetadata) ? terminalMetadata.value : [];
-    const existing = summaries.find(
-      (session) =>
-        session.threadId === activeThreadRef.threadId &&
-        !panelTerminalIds.has(session.terminalId) &&
-        !closing.has(session.terminalId) &&
-        sameTerminalCwd(session.cwd, folderPath, platform),
-    );
-    if (existing !== undefined) {
-      storeEnsureTerminal(activeThreadRef, existing.terminalId, { open: true, active: true });
-      focusActiveDrawerTerminal(activeThreadRef);
-      return;
-    }
     const launched = terminalActions.launchTerminal({
       place: (terminalId) => storeNewTerminal(activeThreadRef, terminalId),
       location: { cwd: folderPath, worktreePath: activeThread?.worktreePath ?? null },

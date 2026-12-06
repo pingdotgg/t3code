@@ -1790,7 +1790,8 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  const filesPanelRoot = activeThread?.worktreePath ?? currentProjectCwd;
+  const filesPanelRoot =
+    activeThread?.worktreePath ?? activeDraftThread?.worktreePath ?? currentProjectCwd;
   const filesPanelKey =
     currentProjectEnvironmentId !== null && filesPanelRoot !== null
       ? `${currentProjectEnvironmentId}:${filesPanelRoot}`

@@ -60,6 +60,8 @@ interface FileSaveSession {
   leases: number;
   /** The last release flushed, and the session stays open until that settles. */
   flushingOnRelease: boolean;
+  /** The file was deleted; drop pending contents instead of writing them back. */
+  discarded: boolean;
 }
 
 /**
@@ -124,6 +126,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       unsubscribeWritable,
       leases: 0,
       flushingOnRelease: false,
+      discarded: false,
     };
     return session;
   };
@@ -151,6 +154,11 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         else session.listeners.delete(onPendingChange);
         return;
       }
+      if (session.discarded) {
+        if (sessions.get(key) === session) sessions.delete(key);
+        session.unsubscribeWritable();
+        return;
+      }
       session.flushingOnRelease = true;
       session.coordinator.flush();
     };
@@ -159,6 +167,18 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   return {
     /** Holds the file's session open until the returned release runs. */
     acquire,
+    /** Waits for queued edits to reach the server before a destructive action. */
+    flush(target: FileSaveTarget): Promise<void> {
+      const session = sessions.get(fileSaveKey(target));
+      return session ? session.coordinator.flush() : Promise.resolve();
+    },
+    /** Drops edits for a file that no longer exists, so its editor cannot recreate it. */
+    discard(target: FileSaveTarget): void {
+      const session = sessions.get(fileSaveKey(target));
+      if (!session) return;
+      session.discarded = true;
+      session.coordinator.discard();
+    },
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
       const session = sessions.get(fileSaveKey(target));
@@ -223,4 +243,12 @@ export function useFileSaveSession(
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
   fileSaveSessions.change(target, contents);
+}
+
+export function flushFileSaveSession(target: FileSaveTarget): Promise<void> {
+  return fileSaveSessions.flush(target);
+}
+
+export function discardFileSaveSession(target: FileSaveTarget): void {
+  fileSaveSessions.discard(target);
 }

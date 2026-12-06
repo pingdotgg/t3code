@@ -283,7 +283,7 @@ export function createProjectEnvironmentAtoms<R, E>(
       execute: (input) =>
         requestGuarded(WS_METHODS.projectsDeleteEntry, input).pipe(
           Effect.tap(() =>
-            fileMetadata.invalidate(resolveWorkspaceFilePath(input.relativePath, input.cwd)),
+            fileMetadata.invalidateSubtree(resolveWorkspaceFilePath(input.relativePath, input.cwd)),
           ),
         ),
     }),

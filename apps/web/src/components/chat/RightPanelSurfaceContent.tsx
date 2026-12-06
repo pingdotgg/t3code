@@ -37,6 +37,7 @@ import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
+import { discardFileSaveSession, flushFileSaveSession } from "../files/fileSaveSessions";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -297,6 +298,18 @@ export function RightPanelSurfaceContent(props: {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+      const openFileSaveTarget =
+        surface.kind === "file" && files.workspaceRoot
+          ? {
+              environmentId: props.environmentId,
+              cwd: files.workspaceRoot,
+              relativePath: surface.relativePath,
+            }
+          : null;
+      const deletesOpenFile = (deletedPath: string) =>
+        openFileSaveTarget !== null &&
+        (openFileSaveTarget.relativePath === deletedPath ||
+          openFileSaveTarget.relativePath.startsWith(`${deletedPath}/`));
       return (
         <Suspense fallback={null}>
           <FilePreviewPanel
@@ -325,17 +338,16 @@ export function RightPanelSurfaceContent(props: {
             }
             folderTrail={surface.folderTrail}
             onPendingChange={files.onPendingChange}
+            onBeforeDelete={async (deletedPath) => {
+              if (openFileSaveTarget === null || !deletesOpenFile(deletedPath)) return;
+              await flushFileSaveSession(openFileSaveTarget);
+            }}
             {...(files.onOpenTerminalAtFolder
               ? { onOpenTerminalAtFolder: files.onOpenTerminalAtFolder }
               : {})}
             onEntryDeleted={(deletedPath) => {
-              if (surface.kind !== "file") return;
-              if (
-                surface.relativePath !== deletedPath &&
-                !surface.relativePath.startsWith(`${deletedPath}/`)
-              ) {
-                return;
-              }
+              if (surface.kind !== "file" || !deletesOpenFile(deletedPath)) return;
+              if (openFileSaveTarget !== null) discardFileSaveSession(openFileSaveTarget);
               // Keep the file surface mounted as the root explorer instead of dropping the Files panel.
               useRightPanelStore.getState().navigateFolder(threadRef, surface.id, "", "", false);
             }}
