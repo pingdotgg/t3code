@@ -91,6 +91,8 @@ const STOP_TIMEOUT = Duration.seconds(30);
 const STOP_CONCURRENCY = 4;
 const LOOK_EVERY = Duration.minutes(1);
 const LOOK_AT_MOST = 100;
+/** How often a pull request look reads all the way back to the trigger's mark. */
+const LOOK_BACK_EVERY = Duration.minutes(5);
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
@@ -507,6 +509,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     } while (cursors !== undefined);
     return read;
   });
+  /**
+   * The mark only moves when one opens, so reading back to it each look rereads every old one
+   * updated since. Most looks stop after the newest update seen two looks ago instead, which gives
+   * a host one look to list a row late; every `LOOK_BACK_EVERY` one reads back to the mark for rows
+   * listed later still. Kept in the host's time and in memory: a restart reads back to the mark.
+   */
+  const pullRequestLooks = new Map<
+    string,
+    { readonly readSince: number; readonly newest: number; readonly lookedBackAt: number }
+  >();
 
   /**
    * Start a run for each issue or pull request opened since the trigger last looked. The first
@@ -528,6 +540,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
         const sinceMillis = millisOf(since) ?? at;
+        const looked = pullRequestLooks.get(id);
+        const lookBack =
+          looked === undefined || at - looked.lookedBackAt >= Duration.toMillis(LOOK_BACK_EVERY);
         const found =
           trigger.kind === "issues"
             ? forge.issues.list({
@@ -539,7 +554,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 labels: trigger.labels,
                 query: trigger.query,
               })
-            : pullRequestsUpdatedSince(trigger, sinceMillis);
+            : pullRequestsUpdatedSince(
+                trigger,
+                // Past that moment, not from it: any number of rows can share it, all read twice.
+                lookBack ? sinceMillis : Math.max(sinceMillis, looked.readSince + 1),
+              );
         yield* found.pipe(
           Effect.flatMap(
             Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
@@ -591,7 +610,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                // A look that did not read every row back to the mark may be missing an earlier
+                // opening: the mark stays.
+                if (trigger.kind === "issues" || lookBack) {
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                }
+              }
+              if (trigger.kind === "pullRequests") {
+                const before = looked?.newest ?? sinceMillis;
+                pullRequestLooks.set(id, {
+                  readSince: before,
+                  newest: Math.max(
+                    before,
+                    ...entries.flatMap((entry) => millisOf(entry.updatedAt) ?? []),
+                  ),
+                  lookedBackAt: lookBack ? at : looked.lookedBackAt,
+                });
               }
             }),
           ),
