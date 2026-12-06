@@ -226,7 +226,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
 
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
   const markdown =
-    "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | 12 passed |";
+    "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | Run tests<br>Fix lint |";
   await using screen = await render(
     <div
       ref={readAloudHighlightRoot("reply")}
@@ -257,9 +257,19 @@ it("reads from a clicked block or a selected point only while that reply is read
 
   const part = screen.getByText("part").element().firstChild;
   expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
-  // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
+  // Cells and `<br>` breaks hold no whitespace; adjacent words must not run together.
   const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
   expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
+  const resultCell = screen.getByText("Run tests", { exact: false }).element();
+  const [beforeBreak, afterBreak] = Array.from(resultCell.childNodes).filter(
+    (child): child is Text => child instanceof Text,
+  );
+  expect(beforeBreak && readAloudSourceAt("reply", markdown, beforeBreak, 0)).toBe(
+    markdown.indexOf("Run"),
+  );
+  expect(afterBreak && readAloudSourceAt("reply", markdown, afterBreak, 0)).toBe(
+    markdown.indexOf("Fix"),
+  );
   expect(readAloudSourceAt("other", markdown, document.body, 0)).toBeNull();
   readAloudController.stop();
   await reading;

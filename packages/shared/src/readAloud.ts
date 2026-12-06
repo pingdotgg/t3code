@@ -15,6 +15,8 @@ const parser = unified().use(remarkParse).use(remarkGfm);
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
 const SENTENCE_END = /[.!?…:;。！？：；]["'”’)\]]*$/u;
 const SPACE = /\s/;
+// The renderer keeps `<br>` as a line break; any other inline html shows no text of its own.
+const HTML_BREAK = /^<br(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*\/?>$/i;
 const PAUSE = /[,.;:!?…]/;
 
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */
@@ -296,7 +298,8 @@ export function readAloudSpeech(
       blocks.push({ spokenStart, spokenEnd: text.length, sourceStart, sourceEnd });
   };
   const inline = (node: RootContent): Run => {
-    if (node.type === "break") return added("\n");
+    if (node.type === "break" || (node.type === "html" && HTML_BREAK.test(node.value)))
+      return added("\n");
     if (node.type === "html" || node.type === "image" || node.type === "imageReference")
       return added("");
     if (node.type === "inlineMath") return spread(` ${formula(node.value, node)} `, node);

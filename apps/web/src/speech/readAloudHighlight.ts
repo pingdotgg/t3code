@@ -360,19 +360,29 @@ type SpokenText = {
 function spokenText(block: HTMLElement): SpokenText {
   const nodes: Array<{ node: Text; at: number }> = [];
   let value = "";
+  let trailingSpace = true;
   let previous: Element | null = null;
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof HTMLBRElement) {
+      if (trailingSpace) continue;
+      const unspoken = node.closest(UNSPOKEN_SELECTOR);
+      if (unspoken && block.contains(unspoken)) continue;
+      value += "\n";
+      trailingSpace = true;
+      continue;
+    }
     if (!(node instanceof Text)) continue;
     const unspoken = node.parentElement?.closest(UNSPOKEN_SELECTOR);
     if (unspoken && block.contains(unspoken)) continue;
     // Table cells and blocks render apart but hold no whitespace between them, which would run
     // "Edit" and "edit" together into one word no spoken word matches.
     const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
-    if (container !== previous && value && !/\s$/.test(value)) value += "\n";
+    if (container !== previous && !trailingSpace) value += "\n";
     previous = container;
     nodes.push({ node, at: value.length });
     value += node.data;
+    if (node.data) trailingSpace = /\s/.test(node.data.charAt(node.data.length - 1));
   }
   return { value, nodes };
 }

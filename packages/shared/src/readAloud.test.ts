@@ -21,9 +21,12 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   );
   expect(readAloudText(text, false)).toContain("secret();");
   expect(readAloudText("![image](https://example.com/image)\n\n<!-- hidden -->", true)).toBe("");
-  expect(readAloudText("Hello  \nworld.\n\n> First.\n>\n> Second.", true)).toBe(
-    "Hello.\nworld.\nFirst.\nSecond.",
-  );
+  expect(
+    readAloudText(
+      'Hello  \nworld.\n\nFirst<br>Second<br title="A > B">Third\n\n> First.\n>\n> Second.',
+      true,
+    ),
+  ).toBe("Hello.\nworld.\nFirst.\nSecond.\nThird.\nFirst.\nSecond.");
 });
 
 it("never reads diagram source, and reads formulas as the words it is given for them", () => {
@@ -87,11 +90,11 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   const text = [
     "## Next steps",
     "1. Run the tests\n2. Push the branch:\n   - check CI",
-    "| File | Change |\n| --- | --- |\n| a.ts | Adds `x` |",
+    "| File | Change |\n| --- | --- |\n| a.ts | Adds `x`<br>Fixes `y` |",
     "See (the docs)",
   ].join("\n\n");
   expect(readAloudText(text, true)).toBe(
-    "Next steps.\nRun the tests.\nPush the branch:\ncheck CI.\nFile, Change.\na.ts, Adds x.\nSee (the docs).",
+    "Next steps.\nRun the tests.\nPush the branch:\ncheck CI.\nFile, Change.\na.ts, Adds x.\nFixes y.\nSee (the docs).",
   );
 });
 
