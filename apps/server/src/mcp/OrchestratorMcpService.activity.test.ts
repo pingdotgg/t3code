@@ -1397,11 +1397,12 @@ it("requestSecret waits for active steer delivery when a steer cancels its card,
             Effect.forkChild({ startImmediately: true }),
           );
         yield* Deferred.await(steerEntered);
+        yield* TestClock.adjust("6 seconds");
         expect(yield* Deferred.isDone(done)).toBe(false);
         if (mode === "delivered") {
           yield* Deferred.succeed(releaseSteer, undefined);
         } else {
-          yield* TestClock.adjust("1 second");
+          yield* TestClock.adjust("10 seconds");
         }
         return yield* Fiber.join(request);
       }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())));

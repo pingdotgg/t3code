@@ -165,7 +165,7 @@ const TASK_WAKE_EVENTS = [
   { thread: "child", eventType: "runtime-request.updated" },
 ] as const;
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
-const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
+const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 15_000;
 const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
@@ -2885,28 +2885,28 @@ const make = Effect.gen(function* () {
               const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
               const current = projection.runs.find((candidate) => candidate.id === runId);
               if (item?.type === "secret_request" && item.secretStatus !== "pending") {
-                return {
-                  status: item.secretStatus,
-                  awaitSteer:
-                    item.secretStatus === "cancelled" &&
-                    current !== undefined &&
-                    !ThreadManagementService.isTerminalRunStatus(current.status) &&
-                    current.rootNodeId === nodeId,
-                };
+                if (item.secretStatus !== "cancelled") {
+                  return { kind: "answered" as const, status: item.secretStatus };
+                }
+                return current !== undefined &&
+                  !ThreadManagementService.isTerminalRunStatus(current.status) &&
+                  current.rootNodeId === nodeId
+                  ? { kind: "cancelled_in_run" as const }
+                  : { kind: "cancelled" as const };
               }
               if (
                 current === undefined ||
                 ThreadManagementService.isTerminalRunStatus(current.status)
               ) {
                 yield* record("cancelled");
-                return { status: "cancelled" as const, awaitSteer: false };
+                return { kind: "cancelled" as const };
               }
               // A steering restart replaced the run's root, so this request belonged to
               // the superseded attempt: its card can never be answered into that attempt,
               // and the call must stop blocking the agent's turn.
               if (current.rootNodeId !== nodeId) {
                 yield* record("cancelled");
-                return { status: "cancelled" as const, awaitSteer: false };
+                return { kind: "cancelled" as const };
               }
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
@@ -2922,15 +2922,17 @@ const make = Effect.gen(function* () {
           ),
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
-      if (Option.isSome(answered) && answered.value.awaitSteer) {
-        // Let an in-flight steer reach the provider before this tool returns so the agent
-        // reads it with the cancelled result; bounded so steers waiting on tool return cannot stall.
+      if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
+        // Wait for in-flight steers to be submitted so the agent reads the redirect with the
+        // cancelled result; adapters that hold `steerTurn` open signal submission separately.
         yield* threadManagement
           .awaitActiveSteerDelivery(threadId)
           .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
       }
       const status = Option.isSome(answered)
-        ? answered.value.status
+        ? answered.value.kind === "answered"
+          ? answered.value.status
+          : ("cancelled" as const)
         : yield* threadManagement
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemTypes: ["secret_request"],

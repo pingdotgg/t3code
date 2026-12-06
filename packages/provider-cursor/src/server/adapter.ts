@@ -3604,7 +3604,19 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const outcome =
                 context.run.steer === undefined
                   ? "revert_to_followup"
-                  : yield* context.run.steer(text);
+                  : turnInput.onSubmitted === undefined
+                    ? yield* context.run.steer(text)
+                    : yield* Effect.scoped(
+                        Effect.gen(function* () {
+                          // `Run.steer` stays open through `confirm_steering` until the turn reads
+                          // it after an active tool returns; release waiters once the RPC is in flight.
+                          yield* Effect.sleep("500 millis").pipe(
+                            Effect.andThen(turnInput.onSubmitted!),
+                            Effect.forkScoped,
+                          );
+                          return yield* context.run.steer!(text);
+                        }),
+                      );
               if (outcome === "complete_delivered") {
                 return;
               }

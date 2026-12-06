@@ -224,6 +224,7 @@ function sendPromptWhenIdle<A>(
   turn: { readonly interrupted: boolean; readonly finalized: boolean },
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
   superseded: () => boolean = () => false,
+  onBusy?: Effect.Effect<void>,
 ): Effect.Effect<A, EffectAcpErrors.AcpError> {
   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
   const stopped = () => turn.interrupted || turn.finalized || superseded();
@@ -231,7 +232,8 @@ function sendPromptWhenIdle<A>(
     Effect.catchIf(
       (error) => isAgentBusyPromptError(error) && !stopped(),
       (error) =>
-        Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL).pipe(
+        (onBusy ?? Effect.void).pipe(
+          Effect.andThen(Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL)),
           Effect.andThen(
             Effect.suspend(() =>
               stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded),
@@ -12078,6 +12080,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             ),
                           ),
                         superseded,
+                        turnInput.onSubmitted,
                       ).pipe(
                         Effect.tapError(() =>
                           trackSteer && context.steerBoundary !== undefined && superseded()
@@ -12515,6 +12518,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 steerText,
                 images,
               );
+              if (turnInput.onSubmitted !== undefined) yield* turnInput.onSubmitted;
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);

@@ -23,6 +23,8 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -3225,6 +3227,7 @@ describe("CursorAdapterV2", () => {
         const steered: string[] = [];
         let cancelled = 0;
         let outcome: "complete_delivered" | "revert_to_followup" = "complete_delivered";
+        let steerGate: Deferred.Deferred<void> | undefined;
         const finished = yield* Deferred.make<{
           readonly id: string;
           readonly requestId: string;
@@ -3270,8 +3273,9 @@ describe("CursorAdapterV2", () => {
                       ),
                     ),
                     steer: (text) =>
-                      Effect.sync(() => {
+                      Effect.gen(function* () {
                         steered.push(text);
+                        if (steerGate !== undefined) yield* Deferred.await(steerGate);
                         return outcome;
                       }),
                   }),
@@ -3371,6 +3375,34 @@ describe("CursorAdapterV2", () => {
         });
         // Cursor hides `disable-model-invocation` skills from the model, so the SDK prompt must carry them.
         assert.include(steered.at(-1), "Ask one question at a time.");
+
+        // When `run.steer` stays open waiting on tool return, the fallback signals `onSubmitted`.
+        const pendingSteerGate = yield* Deferred.make<void>();
+        const pendingSteerSubmitted = yield* Deferred.make<void>();
+        steerGate = pendingSteerGate;
+        const heldSteer = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: turn.runId,
+            providerThread,
+            providerTurnId,
+            message: {
+              messageId: MessageId.make("cursor-steer-held"),
+              createdBy: "user",
+              creationSource: "web",
+              text: "Wait for tool return.",
+              attachments: [],
+            },
+            onSubmitted: Deferred.succeed(pendingSteerSubmitted, undefined).pipe(Effect.asVoid),
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        assert.isFalse(yield* Deferred.isDone(pendingSteerSubmitted));
+        yield* TestClock.adjust("500 millis");
+        yield* Deferred.await(pendingSteerSubmitted);
+        assert.isUndefined(heldSteer.pollUnsafe());
+        steerGate = undefined;
+        yield* Deferred.succeed(pendingSteerGate, undefined);
+        yield* Fiber.join(heldSteer);
 
         outcome = "revert_to_followup";
         const declined = yield* runtime
