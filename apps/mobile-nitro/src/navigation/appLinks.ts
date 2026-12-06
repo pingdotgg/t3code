@@ -296,6 +296,7 @@ export function parseAppLink(href: string): AppLink | null {
       );
     }
     case "issues": {
+      if (segments.length !== 6) return null;
       const [environmentId, projectId, tracker, scope, issueKey] = segments.slice(1, 6).map(decode);
       if (!environmentId || !projectId || !tracker || !scope || !issueKey) return null;
       return withHost(
