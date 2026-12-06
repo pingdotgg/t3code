@@ -10,9 +10,10 @@ import { commandError, formatQueryError, pullRequests } from "../../state/forge.
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   getCachedPullRequestDiffPages,
-  retainPullRequestDiffPage,
+  reconcilePullRequestDiffState,
   withWithheldFiles,
   type PullRequestDiffPage,
+  type PullRequestDiffState,
 } from "../review/pullRequestDiffPages.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
@@ -40,36 +41,39 @@ const NO_LOADS = new Map();
 export function usePullRequestDiff(params: PullRequestParams) {
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const key = JSON.stringify(target);
-  const [state, setState] = useState<{
-    readonly key: string;
-    readonly cursor: string | null;
-    readonly pages: ReadonlyArray<PullRequestDiffPage>;
-  }>({ key, cursor: null, pages: NO_PAGES });
+  const [state, setState] = useState<PullRequestDiffState>({ key, cursor: null, pages: NO_PAGES });
+  const firstPageAtom = pullRequests.diff(target);
+  const firstPage = useAtomValue(firstPageAtom);
   const cursor = state.key === key ? state.cursor : null;
-  const pageAtom = pullRequests.diff({
-    ...target,
-    input: { ...target.input, ...(cursor ? { cursor } : {}) },
-  });
-  const result = useAtomValue(pageAtom);
-  const page = AsyncResult.getOrElse(result, () => null);
-  const pages = useMemo(() => {
-    const loaded = state.key === key ? state.pages : NO_PAGES;
-    return page ? retainPullRequestDiffPage(loaded, cursor, page) : loaded;
-  }, [cursor, key, page, state.key, state.pages]);
-  if (state.key !== key || state.pages !== pages) setState({ key, cursor, pages });
+  const pageAtom = cursor
+    ? pullRequests.diff({ ...target, input: { ...target.input, cursor } })
+    : firstPageAtom;
+  const pageResult = useAtomValue(pageAtom);
+  const nextState = useMemo(
+    () => reconcilePullRequestDiffState(state, key, firstPage, pageResult),
+    [firstPage, key, pageResult, state],
+  );
+  if (nextState !== state) setState(nextState);
+  const { pages } = nextState;
   const parsed = useMemo(
     () => withWithheldFiles(getCachedPullRequestDiffPages(pages, key), NO_LOADS, false, key),
     [key, pages],
   );
+  const result = nextState.cursor === null ? firstPage : pageResult;
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   const pending = result.waiting || result._tag === "Initial";
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
   const loadMore = useCallback(() => {
-    if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
-    setState({ key, cursor: nextCursor, pages });
-  }, [cursor, error, key, nextCursor, pages, pending]);
+    if (nextCursor === null || nextCursor === nextState.cursor || pending || error !== null) return;
+    // Cursors are page numbers, so a cached page after reload or reconnect may hold an older head.
+    if (nextState.staleContinuations)
+      appAtomRegistry.refresh(
+        pullRequests.diff({ ...target, input: { ...target.input, cursor: nextCursor } }),
+      );
+    setState({ ...nextState, cursor: nextCursor });
+  }, [error, nextCursor, nextState, pending, target]);
   const refresh = useCallback(() => {
-    setState({ key, cursor: null, pages: NO_PAGES });
+    setState({ key, cursor: null, pages: NO_PAGES, staleContinuations: true });
     appAtomRegistry.refresh(pullRequests.diff(target));
   }, [key, target]);
   return useMemo(

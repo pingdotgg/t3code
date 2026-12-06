@@ -1,5 +1,6 @@
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import type { PullRequestDiffResult } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 
 import { msg } from "gt-i18n";
 
@@ -78,6 +79,46 @@ export function retainPullRequestDiffPage(
   )
     return pages;
   return [...pages.slice(0, index), { cursor, result }];
+}
+
+type DiffAsyncResult = AsyncResult.AsyncResult<PullRequestDiffResult, unknown>;
+const settled = (r: DiffAsyncResult) => (r._tag === "Success" && !r.waiting ? r.value : null);
+
+export interface PullRequestDiffState {
+  readonly key: string;
+  readonly cursor: string | null;
+  readonly pages: ReadonlyArray<PullRequestDiffPage>;
+  readonly staleContinuations?: boolean;
+}
+
+export function reconcilePullRequestDiffState(
+  state: PullRequestDiffState,
+  key: string,
+  firstPage: DiffAsyncResult,
+  result: DiffAsyncResult,
+): PullRequestDiffState {
+  const sameKey = state.key === key;
+  const stored = sameKey ? state.pages : [];
+  const cursor = sameKey ? state.cursor : null;
+  // Past page one only a settled read counts; a refetch still holds an older head's page.
+  const pageData = cursor === null ? AsyncResult.getOrElse(result, () => null) : settled(result);
+  const pageRetained = pageData ? retainPullRequestDiffPage(stored, cursor, pageData) : stored;
+  const first = stored.length > 0 ? settled(firstPage) : null;
+  const firstRetained = first ? retainPullRequestDiffPage(stored, null, first) : stored;
+  const firstChanged = firstRetained !== stored;
+  // Changed pages (e.g. after reconnect) may come from a newer head, so restart from page one.
+  const restarted =
+    cursor !== null &&
+    (firstChanged || (pageRetained !== stored && stored.some((page) => page.cursor === cursor)));
+  const nextCursor = restarted ? null : cursor;
+  const staleContinuations = sameKey && (restarted || firstChanged || !!state.staleContinuations);
+  const pages = restarted ? (firstChanged ? firstRetained : stored.slice(0, 1)) : pageRetained;
+  return sameKey &&
+    state.cursor === nextCursor &&
+    state.pages === pages &&
+    !!state.staleContinuations === staleContinuations
+    ? state
+    : { key, cursor: nextCursor, pages, staleContinuations };
 }
 
 export function combinePullRequestDiffPages(

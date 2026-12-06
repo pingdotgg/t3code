@@ -4,11 +4,18 @@ import {
   ProjectId,
   type PullRequestActivity,
   type PullRequestComment,
+  type PullRequestDiffResult,
   type PullRequestListEntry,
   type PullRequestListResult,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { mFallback } from "gt-i18n";
+
+import {
+  reconcilePullRequestDiffState,
+  type PullRequestDiffState,
+} from "../review/pullRequestDiffPages.ts";
 
 import {
   appendPullRequestListPage,
@@ -315,5 +322,66 @@ describe("pull request actions", () => {
     expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
+  });
+});
+
+function diffPage(path: string, nextCursor: string | null, added: string): PullRequestDiffResult {
+  return {
+    patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+${added}\n`,
+    truncated: false,
+    nextCursor,
+  };
+}
+
+describe("reconcilePullRequestDiffState", () => {
+  it("restarts on changed pages and ignores unsettled continuations", () => {
+    const key = "pr:1";
+    const firstOld = diffPage("first.ts", "second", "before");
+    const secondOld = diffPage("second.ts", null, "before");
+    const firstNew = diffPage("first.ts", "second", "after");
+    const secondNew = diffPage("second.ts", null, "after");
+    const ok = (value: PullRequestDiffResult) => AsyncResult.success(value);
+    const busy = (value: PullRequestDiffResult) => AsyncResult.success(value, { waiting: true });
+    const reconcile = reconcilePullRequestDiffState;
+    const view = (s: PullRequestDiffState) => [s.cursor, s.staleContinuations, s.pages];
+
+    const loaded: PullRequestDiffState = {
+      key,
+      cursor: "second",
+      pages: [
+        { cursor: null, result: firstOld },
+        { cursor: "second", result: secondOld },
+      ],
+    };
+    expect(reconcile(loaded, key, busy(firstOld), busy(secondNew))).toBe(loaded);
+
+    const pageOneFirst = reconcile(loaded, key, ok(firstNew), busy(secondOld));
+    expect(view(pageOneFirst)).toEqual([null, true, [{ cursor: null, result: firstNew }]]);
+
+    const pageTwoFirst = reconcile(loaded, key, busy(firstOld), ok(secondNew));
+    expect(view(pageTwoFirst)).toEqual([null, true, [{ cursor: null, result: firstOld }]]);
+
+    const settled = reconcile(pageTwoFirst, key, ok(firstNew), ok(firstNew));
+    expect(view(settled)).toEqual([null, true, [{ cursor: null, result: firstNew }]]);
+
+    const changedOnFirst = reconcile(
+      { key, cursor: null, pages: [{ cursor: null, result: firstOld }] },
+      key,
+      ok(firstNew),
+      ok(firstNew),
+    );
+    expect(view(changedOnFirst)).toEqual([null, true, [{ cursor: null, result: firstNew }]]);
+
+    const waitingSecond = reconcile(
+      { ...changedOnFirst, cursor: "second" },
+      key,
+      ok(firstNew),
+      busy(secondOld),
+    );
+    expect(waitingSecond.pages).toEqual([{ cursor: null, result: firstNew }]);
+    expect(reconcile(waitingSecond, key, ok(firstNew), ok(secondNew)).pages).toEqual([
+      { cursor: null, result: firstNew },
+      { cursor: "second", result: secondNew },
+    ]);
   });
 });
