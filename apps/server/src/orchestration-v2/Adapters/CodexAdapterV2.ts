@@ -2280,6 +2280,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
       );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
+  /** Whether the server was given an Authorization header, which Codex sends instead of a login. */
+  const sendsAuthorizationHeader = (threadId: ThreadId, server: string) =>
+    readMcpSession(threadId).pipe(
+      Effect.map((session) => {
+        const transport = session?.tools?.servers.find(
+          (candidate) => candidate.name === server,
+        )?.transport;
+        return (
+          transport?.type === "http" &&
+          transport.headers.some((header) => header.name.toLowerCase() === "authorization")
+        );
+      }),
+    );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
@@ -2931,8 +2944,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               shown.set(name, failure.message);
               // A server T3 relays fails its handshake when T3 must sign it in again; Codex can't
               // tell that from any other failure, so the gateway says.
-              const signIn =
-                failure.signIn || (yield* gatewaySignInRequired(context.projectionThreadId, name));
+              const gatewaySignIn = yield* gatewaySignInRequired(context.projectionThreadId, name);
+              // Codex calls a refused header "not logged in"; a sign-in wouldn't replace it.
+              const headerRefused =
+                failure.signIn &&
+                !gatewaySignIn &&
+                (yield* sendsAuthorizationHeader(context.projectionThreadId, name));
+              const signIn = gatewaySignIn || (failure.signIn && !headerRefused);
               const nativeItemId = `mcp-startup-failed:${context.providerTurnId}:${name}`;
               const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
               yield* emitProviderEvent({
@@ -2954,7 +2972,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   type: "system_notice",
                   status: "completed",
                   title: `MCP server ${name} failed to start`,
-                  message: failure.message,
+                  message: headerRefused
+                    ? `The ${name} MCP server refused the Authorization header saved for it. Check its token in Settings → Tools.`
+                    : failure.message,
                   ...(signIn ? { mcpSignIn: { server: name } } : {}),
                   startedAt,
                   completedAt: startedAt,

@@ -248,7 +248,8 @@ export class McpClientOAuth extends Context.Service<
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
-     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * `noSignIn`: it answers but offers no OAuth sign-in T3 can start, such as one that needs a
+     * client registered by hand and has none in settings; `unreachable`: nothing answered.
      * Undefined for a server with no address, which runs as a command.
      */
     readonly status: (
@@ -751,7 +752,14 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    const discovery = yield* discover(url);
+    if (discovery !== null) {
+      // Without a client from settings or registration, `start` can't begin a sign-in.
+      return configuredOAuth(server)?.clientId !== undefined ||
+        discovery.registrationEndpoint !== undefined
+        ? ("signedOut" as const)
+        : ("noSignIn" as const);
+    }
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);

@@ -34,6 +34,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** No dynamic client registration: a client must be registered by hand. */
+    readonly noRegistration?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -90,7 +92,9 @@ const oauthServer = (
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
-                  registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(options.noRegistration
+                    ? {}
+                    : { registration_endpoint: `${options.tokenEndpointBase ?? base}/register` }),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -414,6 +418,25 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("offers no sign-in where it can't get a client", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ noRegistration: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const unregistered: ResolvedMcpServer = {
+      name: "unregistered",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(unregistered), "noSignIn");
+    const refused = yield* Effect.flip(oauth.start(unregistered));
+    assert.include(refused.detail, "needs a client you register");
+    const configured: ResolvedMcpServer = {
+      name: "configured",
+      transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "mine" } },
+    };
+    assert.strictEqual(yield* oauth.status(configured), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
