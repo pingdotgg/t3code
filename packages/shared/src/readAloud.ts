@@ -35,6 +35,8 @@ export interface ReadAloudSpeech {
   readonly blocks: ReadonlyArray<ReadAloudBlock>;
   /** Markdown ranges of formulas read as words; renderers show them as math, not as text. */
   readonly formulas: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+  /** Markdown ranges of symbols read as names, such as emoji and key glyphs; renderers show the symbol. */
+  readonly named: ReadonlyArray<{ readonly start: number; readonly end: number }>;
 }
 
 type Run = { text: string; sources: number[] };
@@ -139,7 +141,12 @@ const EMOJI =
   /\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)*/gu;
 
 /** Says each match of `pattern` that `wordsFor` has words for, spread over the match's source. */
-function sayAs(run: Run, pattern: RegExp, wordsFor: (match: string) => string | undefined): Run {
+function sayAs(
+  run: Run,
+  pattern: RegExp,
+  wordsFor: (match: string) => string | undefined,
+  named: Array<{ start: number; end: number }>,
+): Run {
   const parts: Run[] = [];
   let from = 0;
   for (const match of run.text.matchAll(pattern)) {
@@ -147,6 +154,8 @@ function sayAs(run: Run, pattern: RegExp, wordsFor: (match: string) => string | 
     if (!said) continue;
     const words = ` ${said} `;
     const sources = run.sources.slice(match.index, match.index + match[0].length);
+    const shown = sources.filter((source) => source !== ADDED);
+    if (shown.length) named.push({ start: Math.min(...shown), end: Math.max(...shown) + 1 });
     parts.push(
       { text: run.text.slice(from, match.index), sources: run.sources.slice(from, match.index) },
       {
@@ -248,6 +257,7 @@ export function readAloudSpeech(
   const sources: number[] = [];
   const blocks: ReadAloudBlock[] = [];
   const formulas: Array<{ start: number; end: number }> = [];
+  const named: Array<{ start: number; end: number }> = [];
   // The formula's words, noting where it is when they replace what the reply shows.
   const formula = (tex: string, node: Positioned) => {
     const spoken = speakMath?.(tex);
@@ -316,9 +326,9 @@ export function readAloudSpeech(
     }
     if ("children" in node) return concat(node.children.map(inline));
     if (node.type === "text" || node.type === "inlineCode") {
-      const keys = sayAs(located(markdown, node.value, node), KEYS, sayKeys);
+      const keys = sayAs(located(markdown, node.value, node), KEYS, sayKeys, named);
       const emoji = words.emoji;
-      return node.type === "text" && emoji ? sayAs(keys, EMOJI, emoji) : keys;
+      return node.type === "text" && emoji ? sayAs(keys, EMOJI, emoji, named) : keys;
     }
     return "value" in node ? located(markdown, node.value, node) : added("");
   };
@@ -348,7 +358,7 @@ export function readAloudSpeech(
       ? parseMarkdownWithMath(markdown)
       : parser.parse(markdown),
   );
-  return { text, sources, blocks, formulas };
+  return { text, sources, blocks, formulas, named };
 }
 
 export function readAloudText(markdown: string, skipCodeBlocks: boolean, words?: ReadAloudWords) {
@@ -445,13 +455,11 @@ export function readAloudPosition(
     (entry) => spokenStart >= entry.spokenStart && spokenStart < entry.spokenEnd,
   );
   if (!block) return null;
-  // A rendered formula is no text a renderer can search, so cues leave its words out.
+  // A rendered formula or a named symbol is no text a renderer can search, so cues leave it out.
+  const hidden = [...speech.formulas, ...speech.named];
   const shownAt = (index: number) => {
     const source = speech.sources[index] ?? ADDED;
-    return (
-      source !== ADDED &&
-      !speech.formulas.some((range) => source >= range.start && source < range.end)
-    );
+    return source !== ADDED && !hidden.some((range) => source >= range.start && source < range.end);
   };
   const shown = (start: number, end: number) => {
     let result = "";
