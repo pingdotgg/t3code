@@ -3892,3 +3892,46 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("a run cancelled while its start is in flight never executes a step", () =>
+  Effect.gen(function* () {
+    const executed = yield* Deferred.make<void>();
+    const written = yield* Deferred.make<string>();
+    const gate = yield* Deferred.make<void>();
+    let gated = false;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runStarted: (run) =>
+            Effect.tap(real.runStarted(run), () => {
+              if (gated) return Effect.void;
+              gated = true;
+              return Effect.andThen(Deferred.succeed(written, run.runId), Deferred.await(gate));
+            }),
+        }),
+      ),
+    );
+    const effects = workflow("effects", { version: 1, payload: Schema.Struct({}) }, () =>
+      step("act", { returns: Schema.Void, ...once }, Deferred.succeed(executed, undefined)),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const starting = yield* Effect.forkChild(
+          workflows.start("effects", {}, { idempotencyKey: "e1" }),
+        );
+        const runId = yield* Deferred.await(written);
+        yield* workflows.cancel(runId, "not wanted");
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.await(starting);
+        const ran = yield* Deferred.await(executed).pipe(Effect.timeoutOption("30 seconds"));
+        assert.isTrue(Option.isNone(ran), "workflow step executed after the run was cancelled");
+      }),
+      [effects],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
