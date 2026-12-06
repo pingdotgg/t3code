@@ -186,7 +186,7 @@ function Wizard({
             </Button>
           ) : null}
           {step === 2 ? (
-            <Button onClick={close}>
+            <Button onClick={closeUseInAnotherApp}>
               <T>Done</T>
             </Button>
           ) : (
