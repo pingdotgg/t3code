@@ -289,40 +289,50 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
    */
   function cancelQueued<I extends { readonly threadId: ThreadId }, CE>(
     command: AtomCommand<Target<I>, { readonly sequence: number }, CE>,
-    cancels: PendingThreadTriage["action"]["type"],
+    cancels:
+      | PendingThreadTriage["action"]["type"]
+      | readonly PendingThreadTriage["action"]["type"][],
+    options?: { readonly when?: (input: I) => boolean; readonly alwaysSend?: boolean },
   ) {
     const cancelled = { sequence: 0, cancelledOnDevice: true } as const;
     return {
       label: command.label,
-      run: (registry: AtomRegistry.AtomRegistry, target: Target<I>) =>
-        Effect.suspend(() => {
-          const { environmentId } = target;
-          const { threadId } = target.input;
-          const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
-          let removed = false;
-          const remove = update(registry, (stored) => {
-            const kept = stored.filter(
-              (entry) =>
-                entry.environmentId !== environmentId ||
-                entry.threadId !== threadId ||
-                entry.action.type !== cancels,
-            );
-            removed = kept.length !== stored.length;
-            return removed ? kept : stored;
-          }).pipe(provideAtomRuntime(registry, input.runtime));
-          const sent = command.run(registry, target).pipe(
-            Effect.tap(() =>
-              forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
-            ),
-            // The connection dropped before the shell noticed, so nothing was sent.
-            Effect.catchIf(isUnavailable, (unavailable) =>
-              removed ? Effect.succeed(cancelled) : Effect.fail(unavailable),
-            ),
+      run: Effect.fn("ThreadTriageOutbox.cancelQueued")(function* (
+        registry: AtomRegistry.AtomRegistry,
+        target: Target<I>,
+      ) {
+        if (options?.when && !options.when(target.input))
+          return yield* command.run(registry, target);
+        const { environmentId } = target;
+        const { threadId } = target.input;
+        const actionTypes = typeof cancels === "string" ? [cancels] : cancels;
+        const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
+        let removed = false;
+        const remove = update(registry, (stored) => {
+          const kept = stored.filter(
+            (entry) =>
+              entry.environmentId !== environmentId ||
+              entry.threadId !== threadId ||
+              !actionTypes.includes(entry.action.type),
           );
-          return remove.pipe(
-            Effect.flatMap(() => (removed && !live ? Effect.succeed(cancelled) : sent)),
-          );
-        }),
+          removed = kept.length !== stored.length;
+          return removed ? kept : stored;
+        }).pipe(provideAtomRuntime(registry, input.runtime));
+        const sent = command.run(registry, target).pipe(
+          Effect.tap(() =>
+            forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
+          ),
+          // The connection dropped before the shell noticed, so nothing was sent.
+          Effect.catchIf(isUnavailable, (unavailable) =>
+            removed && !options?.alwaysSend ? Effect.succeed(cancelled) : Effect.fail(unavailable),
+          ),
+        );
+        return yield* remove.pipe(
+          Effect.flatMap(() =>
+            removed && !live && !options?.alwaysSend ? Effect.succeed(cancelled) : sent,
+          ),
+        );
+      }),
     };
   }
 

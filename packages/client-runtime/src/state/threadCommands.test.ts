@@ -586,6 +586,33 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  it.effect.each(["settle", "snooze"] as const)(
+    "promoting during synchronization cancels a queued %s and still sends the promotion",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        yield* h.commands[action].run(h.registry, snooze);
+        expect(yield* queued(h)).toHaveLength(1);
+        yield* h.reconnect("synchronizing");
+
+        const promote = yield* Effect.forkChild(
+          h.commands.setWorkflowListed.run(h.registry, {
+            ...target,
+            input: { ...target.input, listed: true },
+          }),
+          { startImmediately: true },
+        );
+        const request = yield* Queue.take(h.requests);
+        expect(request.command.type).toBe("thread.workflow-listed.set");
+        expect(yield* queued(h)).toEqual([]);
+        yield* Deferred.succeed(request.reply, { sequence: 2 });
+        yield* Fiber.join(promote);
+        h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
+        yield* nothingPending(h);
+        yield* expectNothingSent(h);
+      }),
+  );
+
   it.effect("sends a settle queued before a restart", () =>
     Effect.gen(function* () {
       const storage = { value: null as string | null };
@@ -628,6 +655,22 @@ describe("settle and snooze while the environment is offline", () => {
         });
         const key = scopedThreadKey({ environmentId: ENVIRONMENT_ID, threadId: THREAD_ID });
         const pinUndo = ThreadUndo.begin("pin", key);
+        const promoteSteps: string[] = [];
+        let finishPromoteUnsettle!: () => void;
+        const promoteUndo = ThreadUndo.executeThreadUndo(
+          [{ action: "unsettle" }, { action: "snooze", snoozedUntil: "2099-01-01T00:00:00.000Z" }],
+          async (step) => {
+            promoteSteps.push(step.action);
+            if (step.action === "unsettle") {
+              await new Promise<void>((resolve) => {
+                finishPromoteUnsettle = resolve;
+              });
+            }
+            return true;
+          },
+          (result) => result,
+          key,
+        );
 
         const promote = yield* Effect.forkChild(
           h.commands.setWorkflowListed.run(h.registry, {
@@ -654,6 +697,9 @@ describe("settle and snooze while the environment is offline", () => {
         yield* Deferred.succeed(request.reply, { sequence: 2 });
         yield* Fiber.join(promote);
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBeUndefined();
+        finishPromoteUnsettle();
+        yield* Effect.promise(() => promoteUndo);
+        expect(promoteSteps).toEqual(["unsettle"]);
 
         const steps: string[] = [];
         let finishUnsettle!: () => void;

@@ -358,7 +358,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       label: "environment-data:commands:thread:set-workflow-listed",
       execute: (input: Parameters<typeof setThreadWorkflowListed>[0], registry, environmentId) => {
         const key = scopedThreadKey({ environmentId, threadId: input.threadId });
-        if (!input.listed) ThreadUndo.cancelRunning(key);
+        ThreadUndo.cancelRunning(key);
         for (const kind of input.listed ? ["settle", "snooze"] : ["pin", "settle", "snooze"]) {
           ThreadUndo.invalidate(kind, key);
         }
@@ -708,32 +708,36 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
     })),
-    setWorkflowListed: optimistic.wrap(commands.setWorkflowListed, (thread, input, now) => {
-      if (input.listed) {
-        const { workflowStep: _workflowStep, ...lineage } = thread.lineage;
+    setWorkflowListed: triage.cancelQueued(
+      optimistic.wrap(commands.setWorkflowListed, (thread, input, now) => {
+        if (input.listed) {
+          const { workflowStep: _workflowStep, ...lineage } = thread.lineage;
+          return {
+            ...thread,
+            lineage,
+            ...(thread.settledOverride === "settled"
+              ? {
+                  settledOverride: "active" as const,
+                  settledAt: null,
+                  unsettledAt: now,
+                }
+              : {}),
+            snoozedUntil: null,
+            snoozedAt: null,
+            updatedAt: now,
+          };
+        }
         return {
           ...thread,
-          lineage,
-          ...(thread.settledOverride === "settled"
-            ? {
-                settledOverride: "active" as const,
-                settledAt: null,
-                unsettledAt: now,
-              }
-            : {}),
-          snoozedUntil: null,
-          snoozedAt: null,
+          lineage: { ...thread.lineage, workflowStep: true },
+          pinnedAt: null,
+          pinOrderKey: null,
           updatedAt: now,
         };
-      }
-      return {
-        ...thread,
-        lineage: { ...thread.lineage, workflowStep: true },
-        pinnedAt: null,
-        pinOrderKey: null,
-        updatedAt: now,
-      };
-    }),
+      }),
+      ["settle", "snooze"],
+      { when: (input) => input.listed, alwaysSend: true },
+    ),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,
       pinnedAt: thread.pinnedAt ?? now,
