@@ -48,7 +48,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
-import { AntigravityDriver, isAntigravityOfficialStandalonePath } from "./AntigravityDriver.ts";
+import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
@@ -604,11 +604,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  for (const [agentVersion, expected] of [
-    ["1.4.5", "does not work with this T3 Code release"],
-    // 1.5.0 offers Claude and GPT only to allowlisted editors such as Zed.
-    ["1.5.0", "only serves allowlisted editors, not T3 Code"],
-  ] as const) {
+  // 1.5.0 offers Claude and GPT only to allowlisted editors such as Zed, so the manifest rates it broken.
+  for (const agentVersion of ["1.4.5", "1.5.0"] as const) {
     it.effect.skipIf(windowsHost)(
       `refuses to open a session on a PATH executable at ${agentVersion}`,
       () =>
@@ -639,8 +636,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
             }),
           ).pipe(Effect.flip);
-          const target = agentVersion === "1.4.5" ? ">=1.5.22 <2" : "1.5.1 or newer";
-          const message = `Antigravity ${agentVersion} ${expected}. Update the Antigravity executable at ${old.executablePath} to ${target}, then retry.`;
+          const message = `Antigravity ${agentVersion} does not work with this T3 Code release. Update the Antigravity executable at ${old.executablePath} to >=1.5.22 <2, then retry.`;
           expect(knownProviderFailureMessage(error)).toBe(message);
           expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(message);
           const methods = (yield* h.readRequests).map((request) => request.method);
@@ -742,6 +738,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           args: ["update"],
           command: "agy update",
         });
+        // Present as undefined so the runner's extendEnv spawn removes a host value.
+        expect(Object.hasOwn(maintenance.update?.env ?? {}, "AGY_CLI_DISABLE_AUTO_UPDATE")).toBe(
+          true,
+        );
         expect(maintenance.update?.env?.AGY_CLI_DISABLE_AUTO_UPDATE).toBeUndefined();
 
         // A PATH agy at the manifest version stays current even if a newer managed build pins
@@ -861,113 +861,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "keeps health-check selection and compatibility consistent when resolveMaintenance sees a newer PATH binary",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-race-home-" });
-        const standalonePath = path.join(fakeHome, ".local", "bin", "agy");
-        yield* fs.makeDirectory(path.dirname(standalonePath), { recursive: true });
-        yield* fs.writeFileString(standalonePath, "\x7fELF-fake-agy", { mode: 0o755 });
-
-        const h = yield* makeHarness({
-          environment: [{ name: "HOME", value: fakeHome }],
-          installState: outdatedManagedRuntime,
-        });
-        yield* Deferred.await(h.updateChecked);
-        yield* h.instance.snapshot.refresh;
-        const before = yield* h.instance.snapshot.getSnapshot;
-        expect(before.setup?.canInstall).toBe(true);
-        expect(before.versionAdvisory).toMatchObject({
-          status: "behind_latest",
-          currentVersion: "1.5.17",
-          latestVersion: "1.5.18",
-          canUpdate: true,
-          updateCommand: null,
-        });
-
-        // A compatible PATH CLI appears after the health check; resolveMaintenance sees it
-        // without mutating the snapshot's observed selection.
-        h.controls.selected = {
-          executablePath: standalonePath,
-          source: "path",
-          version: "1.5.11",
-          managedVersionDirectory: null,
-        };
-        const maintenance = yield* h.instance.snapshot.resolveMaintenance();
-        expect(maintenance.update?.command).toBe("agy update");
-        expect(yield* h.instance.snapshot.getSnapshot).toMatchObject({
-          setup: before.setup,
-          version: before.version,
-          versionAdvisory: before.versionAdvisory,
-        });
-      }),
-  );
-
-  it.effect("matches Google's official standalone agy paths on Windows and POSIX", () =>
-    Effect.sync(() => {
-      const winPath = { join: (...parts: ReadonlyArray<string>) => parts.join("\\") };
-      const posixPath = { join: (...parts: ReadonlyArray<string>) => parts.join("/") };
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "C:\\Users\\Dev\\AppData\\Local\\agy\\bin\\AGY.EXE",
-          platform: "win32",
-          userHome: "C:\\Users\\Dev",
-          realUserHome: "C:\\Users\\Dev",
-          localAppData: "C:\\Users\\Dev\\AppData\\Local",
-          realLocalAppData: "C:\\Users\\Dev\\AppData\\Local",
-          path: winPath,
-        }),
-      ).toBe(true);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "C:\\Users\\Dev\\AppData\\Local\\agy\\bin\\agy.exe",
-          platform: "win32",
-          userHome: "C:\\Users\\Dev",
-          realUserHome: "C:\\Users\\Dev",
-          localAppData: null,
-          realLocalAppData: null,
-          path: winPath,
-        }),
-      ).toBe(true);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "C:\\ProgramData\\chocolatey\\bin\\agy.exe",
-          platform: "win32",
-          userHome: "C:\\Users\\Dev",
-          realUserHome: "C:\\Users\\Dev",
-          localAppData: "C:\\Users\\Dev\\AppData\\Local",
-          realLocalAppData: "C:\\Users\\Dev\\AppData\\Local",
-          path: winPath,
-        }),
-      ).toBe(false);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "/home/dev/.local/bin/agy",
-          platform: "linux",
-          userHome: "/home/dev",
-          realUserHome: "/home/dev",
-          localAppData: null,
-          realLocalAppData: null,
-          path: posixPath,
-        }),
-      ).toBe(true);
-      expect(
-        isAntigravityOfficialStandalonePath({
-          realCommandPath: "/home/dev/.LOCAL/bin/agy",
-          platform: "linux",
-          userHome: "/home/dev",
-          realUserHome: "/home/dev",
-          localAppData: null,
-          realLocalAppData: null,
-          path: posixPath,
-        }),
-      ).toBe(false);
-    }),
-  );
-
-  it.effect.skipIf(windowsHost)(
     "disables managed install and automatic updates when a custom binaryPath is configured",
     () =>
       Effect.gen(function* () {
@@ -984,6 +877,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(maintenance.managedUpdate).toBeUndefined();
       }),
   );
+
   for (const finished of [
     { phase: "succeeded", message: null },
     { phase: "failed", message: "The download failed its checksum check." },

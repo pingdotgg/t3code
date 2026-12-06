@@ -464,6 +464,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         source: beforeFailed.source,
         installedVersion: beforeFailed.installedVersion,
         executablePath: beforeFailed.executablePath,
+        // The withdrawn release is no longer offered once its install fails.
+        version: beforeFailed.installedVersion,
       });
       yield* expectPreviousRelease(first.installation);
       withdrawn = false;
@@ -892,9 +894,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           source: "override",
           version: null,
         });
-        expect(
-          yield* enoexecInstallation.resolve(undefined, { PATH: shims }).pipe(Effect.flip),
-        ).toMatchObject({ operation: "resolve" });
+        // An unprobeable PATH agy stays usable as an unversioned fallback, as before probing.
+        expect(yield* enoexecInstallation.resolve(undefined, { PATH: shims })).toMatchObject({
+          executablePath: path.join(shims, "agy"),
+          source: "path",
+          version: null,
+        });
 
         const { installation: windows } = yield* makeHarness({ baseDir, platform: "win32" });
         for (const name of ["agy.EXE", "agy.cmd"]) {
@@ -1104,18 +1109,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           baseDir,
           spawner: retryingSpawner,
         });
+        const unversioned = { source: "path", executablePath: slowAgy, version: null };
         const firstAttempt = yield* retryInstallation
           .resolve(undefined, { PATH: slowBinDir })
-          .pipe(Effect.flip, Effect.forkScoped);
+          .pipe(Effect.forkScoped);
         yield* Deferred.await(hungSpawned);
         yield* Effect.yieldNow;
         yield* TestClock.adjust("5 seconds");
-        expect(yield* Fiber.join(firstAttempt)).toMatchObject({ operation: "resolve" });
+        // A slow probe keeps the PATH CLI as an unversioned fallback instead of "not installed".
+        expect(yield* Fiber.join(firstAttempt)).toMatchObject(unversioned);
         expect(timeoutAttempts).toBe(1);
         // Within the cooldown, passive lookups reuse the cached miss without respawning.
-        expect(
-          yield* retryInstallation.resolve(undefined, { PATH: slowBinDir }).pipe(Effect.flip),
-        ).toMatchObject({ operation: "resolve" });
+        expect(yield* retryInstallation.resolve(undefined, { PATH: slowBinDir })).toMatchObject(
+          unversioned,
+        );
         expect(timeoutAttempts).toBe(1);
         // Once the cooldown elapses, the next lookup re-probes and succeeds.
         yield* TestClock.adjust("60 seconds");

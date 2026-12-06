@@ -102,6 +102,7 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
@@ -132,9 +133,13 @@ const manualAntigravityMaintenance = makeManualOnlyProviderMaintenanceCapabiliti
   packageName: null,
 });
 
+// The runner extends the host env, so the key must be present as undefined to be removed.
 function antigravityPathUpdateEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { AGY_CLI_DISABLE_AUTO_UPDATE: _ignored, ...rest } = env;
-  return rest;
+  const next: NodeJS.ProcessEnv = { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: undefined };
+  for (const key of [...Object.keys(env), ...Object.keys(process.env)]) {
+    if (key.toUpperCase() === "AGY_CLI_DISABLE_AUTO_UPDATE") next[key] = undefined;
+  }
+  return next;
 }
 
 function antigravityPathMaintenanceCapabilities(input: {
@@ -162,7 +167,7 @@ function antigravityPathMaintenanceCapabilities(input: {
   };
 }
 
-export function isAntigravityOfficialStandalonePath(input: {
+function isAntigravityOfficialStandalonePath(input: {
   readonly realCommandPath: string;
   readonly platform: NodeJS.Platform;
   readonly userHome: string;
@@ -525,6 +530,10 @@ export const AntigravityDriver: ProviderDriver<
     const resolveMaintenance = Effect.gen(function* () {
       const state = yield* managedRuntimeState;
       if (state === undefined) return manualAntigravityMaintenance;
+      // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.
+      if (!settings.enabled) {
+        return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
+      }
       const resolved = yield* installation
         .resolve(settings.binaryPath, processEnvironment)
         .pipe(Effect.option);
@@ -559,10 +568,13 @@ export const AntigravityDriver: ProviderDriver<
       ]).pipe(
         Effect.map(([catalog, state, manifestLatestVersion, checksEnabled]) => {
           const snapshot = stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog));
+          // A discarded failed check keeps the ready draft, so keep the observation that produced
+          // it; an accepted missing-runtime result marks the draft not installed.
+          const observation = draft.installed ? activeObservation : undefined;
           const canInstall =
             installation.supported &&
             settings.binaryPath.trim() === "" &&
-            !(activeObservation?.pathCompatible ?? false);
+            !(observation?.pathCompatible ?? false);
           return withVersionAdvisory({
             snapshot: {
               ...snapshot,
@@ -574,7 +586,7 @@ export const AntigravityDriver: ProviderDriver<
             },
             state: checksEnabled ? state : undefined,
             manifestLatestVersion: checksEnabled ? manifestLatestVersion : null,
-            activeObservation,
+            activeObservation: observation,
             runManagedUpdate: updateManagedRuntime,
           });
         }),
@@ -936,10 +948,13 @@ export const AntigravityDriver: ProviderDriver<
       if (checkedBeforeResolve) {
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
+      // A deferred periodic failure may be discarded with the ready draft kept, so it keeps the
+      // observation that produced that draft. Accepted failures replace it.
+      const deferringFailure = yield* DeferringFailedCheck;
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
         Effect.tapError(() =>
           Effect.sync(() => {
-            activeObservation = undefined;
+            if (!deferringFailure) activeObservation = undefined;
           }),
         ),
         Effect.mapError(
@@ -991,13 +1006,15 @@ export const AntigravityDriver: ProviderDriver<
       if (version) {
         const refused = yield* runtimeIncompatibility(executable, version);
         if (refused) {
-          activeObservation = { executable, pathCompatible: false, pathMaintenance };
+          if (!deferringFailure) {
+            activeObservation = { executable, pathCompatible: false, pathMaintenance };
+          }
           return yield* new AntigravityProbeIncompatibility({ version, detail: refused.detail });
         }
       }
       activeObservation = {
         executable,
-        pathCompatible: executable.source === "path",
+        pathCompatible: executable.source === "path" && executable.version !== null,
         pathMaintenance,
       };
       return {
