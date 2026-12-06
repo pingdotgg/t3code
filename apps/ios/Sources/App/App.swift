@@ -44,7 +44,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = UIViewController()
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
-            // UIKit retains split keyboard keys each time it moves them to the cover.
             // Observe the window so a presented reader gets the same behavior as chat.
             var wasOpen = false
             window.addInteraction(UIHingeInteraction { [weak window] _, update in
@@ -52,6 +51,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 defer { wasOpen = status != .closed }
                 guard wasOpen, status == .closed, GCKeyboard.coalesced == nil,
                       let input = window.focusedInput, input.markedTextRange == nil else { return }
+                // Let UIKit carry the active editor across the fold. Restoring focus
+                // later could interrupt a new selection in the other pane.
+                if let editor = input as? InlineSourceTextView, editor.isEditable { return }
                 input.resignFirstResponder()
             })
         }

@@ -29,7 +29,7 @@ On an unfolded Duo or a wide iPad, open a chat. In the thread list or **All mach
 
 Bend the Duo like a book to put a chat on each side of the hinge. Turn it upright to type below the fold. You can use the full width of each pane to type. In short landscape windows the controls share the text row. On the outside display, one chat fills the screen. The row below the title shows the other machine, chat and status. Tap to switch, or hold to read the full title. In short windows and when typing below the hinge, the switch moves into the title bar. Tap the chat title for thread actions and workspace tools. You can also swipe down on the second chat’s title bar to return to the first.
 
-When you close the Duo fully, the app hides the onscreen keyboard. Tap the field to type again. A partial fold keeps focus. The app leaves focus alone if it detects a hardware keyboard or text that you are still composing with an input method.
+When you close the Duo while editing code, the app lets the editor keep focus. If the keyboard closes, tap **Show keyboard** to keep your place. Other fields dismiss the onscreen keyboard on closure. Tap the field to type again. A partial fold keeps focus. The app leaves focus alone if it detects a hardware keyboard or text that you are still composing with an input method.
 
 On the iOS 27.2 Duo simulator, repeated folds can increase memory use even if you hide the keyboard first. One earlier fold crashed the app during a keyboard layout change. Save your work before a long session. Quit and reopen the app to release memory. In a chat, command or text attachment, tap **Done** on the keyboard to hide it and keep Find open.
 

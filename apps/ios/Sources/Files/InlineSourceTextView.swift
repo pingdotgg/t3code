@@ -397,8 +397,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
             return
         }
-        // Closing the Duo resigns keyboard focus. Keep the edited or manually
-        // chosen line through the resize even when the keyboard stays down.
+        // Keep the chosen line through a resize even if the keyboard closes.
         guard (isEditable && isFirstResponder) || followedInsertion != nil,
               bounds.height > 0, var caret = insertion else {
             caretWasVisible = false
