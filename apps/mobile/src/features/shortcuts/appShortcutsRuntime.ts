@@ -4,6 +4,7 @@ import type { NavigationState } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { environmentCatalog } from "../../connection/catalog";
 import {
   loadRecentThreadShortcuts,
@@ -150,7 +151,9 @@ export function recordAppShortcutNavigationState(state: NavigationState): void {
  */
 export function installAppShortcuts(navigate: (href: string) => void): () => void {
   const initialHref = QuickActions.initial ? shortcutHref(QuickActions.initial) : null;
-  if (initialHref !== null) navigate(initialHref);
+  if (initialHref !== null && consumeAndroidLaunchIntent("shortcut")) {
+    navigate(initialHref);
+  }
   const subscription = QuickActions.addListener((action) => {
     const href = shortcutHref(action);
     if (href !== null) navigate(href);

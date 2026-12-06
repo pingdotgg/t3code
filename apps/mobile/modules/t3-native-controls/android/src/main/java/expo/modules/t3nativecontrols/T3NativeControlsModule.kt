@@ -42,6 +42,8 @@ class T3NativeControlsModule : Module() {
       DateFormat.is24HourFormat(context)
     }
 
+    Function("consumeLaunchIntent") { kind: String -> consumeLaunchIntent(kind) }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->
@@ -122,6 +124,31 @@ class T3NativeControlsModule : Module() {
         ?.writeText(scene)
     }
   }
+
+  // Clears a consumed cold-start navigation intent so an in-process JS reload
+  // (such as an expo-updates background restart) cannot reopen the same thread.
+  private fun consumeLaunchIntent(kind: String): Boolean {
+    val activity = appContext.currentActivity
+    val currentIntent = activity?.intent ?: return false
+    val consumable = isConsumableLaunchIntent(currentIntent.action, currentIntent.dataString, kind)
+    if (consumable) {
+      activity.intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+    return consumable
+  }
+}
+
+internal fun isConsumableLaunchIntent(
+  action: String?,
+  dataString: String?,
+  kind: String
+): Boolean = when (kind) {
+  "url" ->
+    dataString != null &&
+      !dataString.contains("://expo-development-client") &&
+      (action == Intent.ACTION_VIEW || action == "android.nfc.action.NDEF_DISCOVERED")
+  "shortcut" -> action == "expo.modules.quickactions.SHORTCUT"
+  else -> false
 }
 
 // Android 10+ lets apps add their own media without a storage permission.

@@ -1,0 +1,79 @@
+const { withMainActivity } = require("expo/config-plugins");
+
+// Android replays the task's initial deep-link, notification, or shortcut intent when reopening
+// from Recents (FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) or recreating the activity
+// (savedInstanceState != null). Drop it before super.onCreate so stale threads do not reopen.
+const LAUNCH_INTENT_METHOD = `
+  // Drops a replayed deep-link, notification, or shortcut intent on history/recreation launch;
+  // added by withAndroidFreshLaunchIntent.
+  private fun dropReplayedLaunchIntent(savedInstanceState: Bundle?) {
+    val currentIntent = intent ?: return
+    val launchedFromHistory =
+      (currentIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+    if (savedInstanceState == null && !launchedFromHistory) return
+    if (currentIntent.dataString?.contains("://expo-development-client") == true) return
+    setIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
+  }
+`;
+
+const LAUNCH_INTENT_ON_CREATE_CALL = `
+    dropReplayedLaunchIntent(savedInstanceState)`;
+
+function insertAfter(contents, anchor, insertion, description) {
+  const index = contents.indexOf(anchor);
+  if (index === -1) {
+    throw new Error(
+      `withAndroidFreshLaunchIntent: could not find ${description} in MainActivity — the Expo template changed; update the plugin anchors.`,
+    );
+  }
+  const end = index + anchor.length;
+  return contents.slice(0, end) + insertion + contents.slice(end);
+}
+
+function addImport(contents, importLine) {
+  if (contents.includes(importLine)) {
+    return contents;
+  }
+  return insertAfter(
+    contents,
+    "import android.os.Bundle",
+    `\n${importLine}`,
+    "the android.os.Bundle import",
+  );
+}
+
+function applyAndroidFreshLaunchIntent(contents) {
+  let next = contents;
+  if (!next.includes("private fun dropReplayedLaunchIntent(")) {
+    next = addImport(next, "import android.content.Intent");
+    next = insertAfter(
+      next,
+      "class MainActivity : ReactActivity() {",
+      LAUNCH_INTENT_METHOD,
+      "the MainActivity class declaration",
+    );
+  }
+
+  next = next.replace(
+    /override fun onCreate\(savedInstanceState: Bundle\?\) \{[\s\S]*?\n  \}/,
+    (onCreate) => onCreate.replace(/\n[ \t]*dropReplayedLaunchIntent\(savedInstanceState\)/g, ""),
+  );
+  return insertAfter(
+    next,
+    "override fun onCreate(savedInstanceState: Bundle?) {",
+    LAUNCH_INTENT_ON_CREATE_CALL,
+    "the onCreate declaration",
+  );
+}
+
+function withAndroidFreshLaunchIntent(config) {
+  return withMainActivity(config, (nextConfig) => {
+    if (nextConfig.modResults.language !== "kt") {
+      throw new Error("withAndroidFreshLaunchIntent: MainActivity must be Kotlin.");
+    }
+    nextConfig.modResults.contents = applyAndroidFreshLaunchIntent(nextConfig.modResults.contents);
+    return nextConfig;
+  });
+}
+
+module.exports = withAndroidFreshLaunchIntent;
