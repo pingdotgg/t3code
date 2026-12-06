@@ -267,7 +267,6 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const linked = path.join(home, "statev2.sqlite");
         yield* fs.symlink(path.join(data, "statev2.sqlite"), linked);
 
-        // SQLite writes its VACUUM copy and WAL beside the resolved file, not beside the link.
         const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(linked, 2 ** 52);
         assert.isNotNull(shortfall);
         assert.equal(shortfall?.directory, yield* fs.realPath(data));
