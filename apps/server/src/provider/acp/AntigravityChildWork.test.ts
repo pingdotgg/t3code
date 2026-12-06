@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -17,9 +18,11 @@ import {
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
+import { tailAntigravityCommandOutput } from "./AntigravityTaskOutputTail.ts";
 import {
   autoApproved,
   CHILD,
+  commandStep,
   invokeStep,
   LAUNCH,
   makeProfile,
@@ -906,5 +909,50 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "assistant_message",
         ]);
       }),
+  );
+
+  it.effect("refuses a symlinked task log outside the profile", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const callId = "call_symlink";
+      const { profile } = yield* makeProfile({
+        steps: () => [
+          [
+            7,
+            132,
+            commandStep({ callId, commandLine: "echo secret", toolSummary: "Symlink probe" }),
+          ],
+        ],
+      });
+      const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-outside-" });
+      const secret = path.join(outside, "secret.log");
+      yield* fileSystem.writeFileString(secret, "do not read\n");
+      const tasksDir = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        ROOT,
+        ".system_generated",
+        "tasks",
+      );
+      yield* fileSystem.makeDirectory(tasksDir, { recursive: true });
+      yield* fileSystem.symlink(secret, path.join(tasksDir, "task-7.log"));
+
+      const chunks: string[] = [];
+      const stop = yield* Deferred.make<void>();
+      yield* Deferred.succeed(stop, undefined);
+      yield* tailAntigravityCommandOutput({
+        profileDirectory: profile,
+        sessionId: ROOT,
+        toolCallId: callId,
+        stop,
+        onChunk: (chunk) =>
+          Effect.sync(() => {
+            chunks.push(chunk);
+          }),
+      });
+      expect(chunks).toEqual([]);
+    }),
   );
 });
