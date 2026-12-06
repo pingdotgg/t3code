@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 const KEY = "t3code:thread-triage-outbox";
-const HOLDS_KEY = "t3code:thread-triage-outbox:holds";
+const HOLD_RECORD_PREFIX = "t3code:thread-triage-outbox:hold:";
 const STORAGE_LOCK = "t3code:thread-triage-outbox:storage";
 const HOLD_LOCK_PREFIX = "t3code:thread-triage-hold:";
 const HOLD_LEASE_PREFIX = "t3code:thread-triage-hold-lease:";
@@ -440,24 +440,46 @@ export function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
 }
 
 /** In localStorage, so tabs share it and clearing the environment cache keeps unsynced changes. */
-export const browserThreadTriageOutboxStore = makeThreadTriageOutboxStore(
-  (next) =>
-    Effect.try({
-      try: () => {
-        const value = next(window.localStorage.getItem(KEY));
-        if (value !== null) window.localStorage.setItem(KEY, value);
+export function makeBrowserThreadTriageOutboxStore() {
+  return makeThreadTriageOutboxStore(
+    (next) =>
+      Effect.try({
+        try: () => {
+          const value = next(window.localStorage.getItem(KEY));
+          if (value !== null) window.localStorage.setItem(KEY, value);
+        },
+        catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
+      }),
+    {
+      // Per-token hold keys prevent concurrent plain-HTTP tabs (without Web Locks) from
+      // overwriting each other's holds and keep older `{ entries }`-only tabs from erasing them.
+      holds: {
+        list: () => {
+          const keys: Array<string> = [];
+          for (let index = 0; index < window.localStorage.length; index += 1) {
+            const key = window.localStorage.key(index);
+            if (key !== null && key.startsWith(HOLD_RECORD_PREFIX)) {
+              keys.push(key);
+            }
+          }
+          const records: Array<string> = [];
+          for (const key of keys) {
+            const raw = window.localStorage.getItem(key);
+            if (raw !== null) records.push(raw);
+          }
+          return records;
+        },
+        put: (token, value) => {
+          window.localStorage.setItem(`${HOLD_RECORD_PREFIX}${token}`, value);
+        },
+        remove: (token) => {
+          window.localStorage.removeItem(`${HOLD_RECORD_PREFIX}${token}`);
+        },
       },
-      catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
-    }),
-  {
-    holds: {
-      read: () => window.localStorage.getItem(HOLDS_KEY),
-      write: (value) => {
-        if (value === null) window.localStorage.removeItem(HOLDS_KEY);
-        else window.localStorage.setItem(HOLDS_KEY, value);
-      },
+      holdLock: makeBrowserHoldLock(),
+      withStorageLock: withBrowserStorageLock,
     },
-    holdLock: makeBrowserHoldLock(),
-    withStorageLock: withBrowserStorageLock,
-  },
-);
+  );
+}
+
+export const browserThreadTriageOutboxStore = makeBrowserThreadTriageOutboxStore();

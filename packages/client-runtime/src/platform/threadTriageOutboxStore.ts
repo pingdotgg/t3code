@@ -1,6 +1,6 @@
 import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -45,12 +45,13 @@ export interface ThreadTriageOutboxHoldLock {
 
 export interface ThreadTriageOutboxStoreOptions {
   /**
-   * Separate raw storage for restore holds so older clients writing only `{ entries }` to the
-   * main storage key cannot erase holds from a newer tab.
+   * Separate per-token storage for restore holds so older clients writing only `{ entries }`
+   * cannot erase holds and concurrent tabs without Web Locks cannot overwrite each other's holds.
    */
   readonly holds?: {
-    readonly read: () => string | null;
-    readonly write: (value: string | null) => void;
+    readonly list: () => ReadonlyArray<string>;
+    readonly put: (token: string, value: string) => void;
+    readonly remove: (token: string) => void;
   };
   /** Cross-tab/process liveness lock for holds; defaults to in-process tracking. */
   readonly holdLock?: ThreadTriageOutboxHoldLock;
@@ -63,11 +64,7 @@ const StoredEntries = Schema.fromJsonString(
     entries: Schema.Array(PendingThreadTriage),
   }),
 );
-const StoredHolds = Schema.fromJsonString(
-  Schema.Struct({
-    holds: Schema.Array(SuspendedThreadTriage),
-  }),
-);
+const StoredHold = Schema.fromJsonString(SuspendedThreadTriage);
 const StoredCombined = Schema.fromJsonString(
   Schema.Struct({
     entries: Schema.Array(PendingThreadTriage),
@@ -76,8 +73,8 @@ const StoredCombined = Schema.fromJsonString(
 );
 const decodeEntries = Schema.decodeUnknownExit(StoredEntries);
 const encodeEntries = Schema.encodeSync(StoredEntries);
-const decodeHolds = Schema.decodeUnknownExit(StoredHolds);
-const encodeHolds = Schema.encodeSync(StoredHolds);
+const decodeHold = Schema.decodeUnknownExit(StoredHold);
+const encodeHold = Schema.encodeSync(StoredHold);
 const decodeCombined = Schema.decodeUnknownExit(StoredCombined);
 const encodeCombined = Schema.encodeSync(StoredCombined);
 
@@ -91,9 +88,21 @@ const readEntriesOnly = (raw: string | null): PendingThreadTriages => {
   return decoded !== undefined && Exit.isSuccess(decoded) ? decoded.value.entries : [];
 };
 
-const readHoldsOnly = (raw: string | null): ReadonlyArray<SuspendedThreadTriage> => {
-  const decoded = raw === null ? undefined : decodeHolds(raw);
-  return decoded !== undefined && Exit.isSuccess(decoded) ? decoded.value.holds : [];
+const readKeyedHolds = (rawHolds: ReadonlyArray<string>): ReadonlyArray<SuspendedThreadTriage> => {
+  const holds: Array<SuspendedThreadTriage> = [];
+  const seenTokens = new Set<string>();
+  for (const raw of rawHolds) {
+    const decoded = decodeHold(raw);
+    if (Exit.isSuccess(decoded) && !seenTokens.has(decoded.value.token)) {
+      seenTokens.add(decoded.value.token);
+      holds.push(decoded.value);
+    }
+  }
+  holds.sort(
+    (left, right) =>
+      DateTime.toEpochMillis(left.suspendedAt) - DateTime.toEpochMillis(right.suspendedAt),
+  );
+  return holds;
 };
 
 const readCombinedState = (raw: string | null) => {
@@ -156,7 +165,11 @@ export interface ThreadTriageOutboxStoreShape {
     readonly threadId: ThreadId;
     readonly actionTypes?: ReadonlyArray<PendingThreadTriage["action"]["type"]>;
   }) => Effect.Effect<
-    { readonly commandId: CommandId | undefined; readonly holdTokens: ReadonlyArray<string> },
+    {
+      readonly commandId: CommandId | undefined;
+      readonly holdTokens: ReadonlyArray<string>;
+      readonly holdCommandIds: ReadonlyArray<CommandId>;
+    },
     ThreadTriageOutboxStorageError
   >;
   /** Acquires the liveness lock for `token` before persisting a suspension. */
@@ -176,6 +189,7 @@ export interface ThreadTriageOutboxStoreShape {
       readonly entries: PendingThreadTriages;
       readonly removed: PendingThreadTriage | undefined;
       readonly supersededHoldTokens: ReadonlyArray<string>;
+      readonly supersededCommandIds: ReadonlyArray<CommandId>;
     },
     ThreadTriageOutboxStorageError
   >;
@@ -205,11 +219,12 @@ export interface ThreadTriageOutboxStoreShape {
   readonly discardHold: (
     token: string,
   ) => Effect.Effect<PendingThreadTriages, ThreadTriageOutboxStorageError>;
-  /** Forgets `commandId` if still stored and clears only the captured `holdTokens`. */
+  /** Forgets matching queued commands and clears captured holds plus any co-owned holds for them. */
   readonly settleDecision: (input: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly commandId?: CommandId | undefined;
+    readonly commandIds?: ReadonlyArray<CommandId> | undefined;
     readonly holdTokens?: ReadonlyArray<string> | undefined;
   }) => Effect.Effect<PendingThreadTriages, ThreadTriageOutboxStorageError>;
 }
@@ -243,7 +258,7 @@ export function makeThreadTriageOutboxStore(
       };
     }
     const { entries, holds: inlineHolds } = readCombinedState(raw);
-    const separateHolds = readHoldsOnly(splitHolds.read());
+    const separateHolds = readKeyedHolds(splitHolds.list());
     const separateTokens = new Set(separateHolds.map((hold) => hold.token));
     if (inlineHolds.length === 0) {
       return { entries, holds: separateHolds, hadInlineHolds: false, separateTokens };
@@ -261,12 +276,12 @@ export function makeThreadTriageOutboxStore(
     addedHolds: ReadonlyArray<SuspendedThreadTriage>,
   ) => {
     if (splitHolds === undefined) return;
-    const latest = readHoldsOnly(splitHolds.read());
-    const merged = [
-      ...latest.filter((hold) => !removedTokens.has(hold.token)),
-      ...addedHolds.filter((hold) => !latest.some((existing) => existing.token === hold.token)),
-    ];
-    splitHolds.write(merged.length === 0 ? null : encodeHolds({ holds: merged }));
+    for (const hold of addedHolds) {
+      splitHolds.put(hold.token, encodeHold(hold));
+    }
+    for (const token of removedTokens) {
+      splitHolds.remove(token);
+    }
   };
 
   const runStateChange = <A>(
@@ -409,19 +424,19 @@ export function makeThreadTriageOutboxStore(
       runStateChange(({ entries, holds }) => {
         const target = { environmentId, threadId };
         const commandId = entries.find((entry) => sameThread(entry, target))?.commandId;
-        const holdTokens = holds
-          .filter(
-            (hold) =>
-              sameThread(hold.entry, target) &&
-              (actionTypes === undefined || actionTypes.includes(hold.entry.action.type)),
-          )
-          .map((hold) => hold.token);
+        const matchingHolds = holds.filter(
+          (hold) =>
+            sameThread(hold.entry, target) &&
+            (actionTypes === undefined || actionTypes.includes(hold.entry.action.type)),
+        );
+        const holdTokens = matchingHolds.map((hold) => hold.token);
+        const holdCommandIds = [...new Set(matchingHolds.map((hold) => hold.entry.commandId))];
         return {
           entries,
           holds,
           entriesChanged: false,
           holdsChanged: false,
-          value: { commandId, holdTokens },
+          value: { commandId, holdTokens, holdCommandIds },
         };
       }),
     acquireHoldLock: (token) => holdLock.acquire(token),
@@ -430,12 +445,14 @@ export function makeThreadTriageOutboxStore(
         readonly entries: PendingThreadTriages;
         readonly removed: PendingThreadTriage | undefined;
         readonly supersededHoldTokens: ReadonlyArray<string>;
+        readonly supersededCommandIds: ReadonlyArray<CommandId>;
       }>(({ entries, holds }) => {
         const target = { environmentId, threadId };
         const matchingHolds = holds.filter(
           (hold) => sameThread(hold.entry, target) && actionTypes.includes(hold.entry.action.type),
         );
         const matchingHoldTokens = matchingHolds.map((hold) => hold.token);
+        const matchingCommandIds = [...new Set(matchingHolds.map((hold) => hold.entry.commandId))];
         const matches = (entry: PendingThreadTriage) =>
           sameThread(entry, target) && actionTypes.includes(entry.action.type);
         const removed = entries.find(matches);
@@ -447,7 +464,12 @@ export function makeThreadTriageOutboxStore(
               holds,
               entriesChanged: false,
               holdsChanged: false,
-              value: { entries, removed: undefined, supersededHoldTokens: [] },
+              value: {
+                entries,
+                removed: undefined,
+                supersededHoldTokens: [],
+                supersededCommandIds: [],
+              },
             };
           }
           // Co-own the suspended entry under the new token so an earlier failing promotion cannot
@@ -463,6 +485,7 @@ export function makeThreadTriageOutboxStore(
               entries,
               removed: existingHold.entry,
               supersededHoldTokens: [...matchingHoldTokens, token],
+              supersededCommandIds: matchingCommandIds,
             },
           };
         }
@@ -478,6 +501,7 @@ export function makeThreadTriageOutboxStore(
             entries: nextEntries,
             removed,
             supersededHoldTokens: [...matchingHoldTokens, token],
+            supersededCommandIds: [...new Set([...matchingCommandIds, removed.commandId])],
           },
         };
       }),
@@ -661,25 +685,38 @@ export function makeThreadTriageOutboxStore(
           value: entries,
         };
       }),
-    settleDecision: ({ environmentId, threadId, commandId, holdTokens }) =>
+    settleDecision: ({ environmentId, threadId, commandId, commandIds, holdTokens }) =>
       runStateChange(({ entries, holds }) => {
         const target = { environmentId, threadId };
-        const hasCommand =
-          commandId !== undefined && entries.some((entry) => entry.commandId === commandId);
-        const nextEntries = hasCommand
-          ? entries.filter((entry) => entry.commandId !== commandId)
-          : entries;
         const tokens =
           holdTokens !== undefined && holdTokens.length > 0 ? new Set(holdTokens) : null;
+        const resolvedCommandIds = new Set<CommandId>();
+        if (commandId !== undefined) resolvedCommandIds.add(commandId);
+        if (commandIds !== undefined) {
+          for (const id of commandIds) resolvedCommandIds.add(id);
+        }
+        if (tokens !== null) {
+          for (const hold of holds) {
+            if (sameThread(hold.entry, target) && tokens.has(hold.token)) {
+              resolvedCommandIds.add(hold.entry.commandId);
+            }
+          }
+        }
+        const hasCommand =
+          resolvedCommandIds.size > 0 &&
+          entries.some((entry) => resolvedCommandIds.has(entry.commandId));
+        const nextEntries = hasCommand
+          ? entries.filter((entry) => !resolvedCommandIds.has(entry.commandId))
+          : entries;
         const nextHolds =
-          tokens === null && commandId === undefined
+          tokens === null && resolvedCommandIds.size === 0
             ? holds
             : holds.filter(
                 (hold) =>
                   !(
                     sameThread(hold.entry, target) &&
                     ((tokens !== null && tokens.has(hold.token)) ||
-                      (commandId !== undefined && hold.entry.commandId === commandId))
+                      resolvedCommandIds.has(hold.entry.commandId))
                   ),
               );
         return {

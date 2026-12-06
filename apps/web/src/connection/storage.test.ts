@@ -20,7 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ConnectionStorage from "./storage";
-import { makeBrowserHoldLock } from "./threadTriageOutboxStore";
+import { makeBrowserHoldLock, makeBrowserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const emptyCatalog = {
   schemaVersion: 1,
@@ -367,6 +367,104 @@ describe("browser triage outbox hold lock", () => {
 
         observer.cleanup?.(token);
         expect(values.has(`t3code:thread-triage-hold-lease:${token}`)).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "stores browser holds under per-token keys so concurrent tabs without Web Locks cannot overwrite each other",
+    () =>
+      Effect.gen(function* () {
+        const now = DateTime.makeUnsafe("2026-12-01T12:00:00.000Z");
+        const { storage, values } = makeMockStorage();
+        let onHoldWrite: (() => void) | undefined;
+        const instrumentedStorage: Storage = {
+          get length() {
+            return storage.length;
+          },
+          key: (index) => storage.key(index),
+          getItem: (key) => storage.getItem(key),
+          setItem: (key, value) => {
+            if (key.startsWith("t3code:thread-triage-outbox:hold:") && onHoldWrite !== undefined) {
+              const hook = onHoldWrite;
+              onHoldWrite = undefined;
+              hook();
+            }
+            storage.setItem(key, value);
+          },
+          removeItem: (key) => storage.removeItem(key),
+          clear: () => storage.clear(),
+        };
+        const mockWindow = Object.assign(new EventTarget(), { localStorage: instrumentedStorage });
+        vi.stubGlobal("window", mockWindow);
+        vi.stubGlobal("document", new EventTarget());
+        vi.stubGlobal("navigator", {});
+
+        const tabA = makeBrowserThreadTriageOutboxStore();
+        const tabB = makeBrowserThreadTriageOutboxStore();
+        const envId = EnvironmentId.make("env-1");
+        const entryA = {
+          environmentId: envId,
+          threadId: ThreadId.make("thread-a"),
+          commandId: CommandId.make("cmd-a"),
+          action: { type: "settle" as const },
+          queuedAt: now,
+          seen: "seen-a",
+        };
+        const entryB = {
+          environmentId: envId,
+          threadId: ThreadId.make("thread-b"),
+          commandId: CommandId.make("cmd-b"),
+          action: { type: "settle" as const },
+          queuedAt: now,
+          seen: "seen-b",
+        };
+        yield* tabA.update(() => [entryA]);
+
+        // Simulate Tab B persisting its own hold (with entryB already removed from entries)
+        // right before Tab A's hold write lands, without Web Locks serialization.
+        onHoldWrite = () => {
+          values.set(
+            "t3code:thread-triage-outbox:hold:tok-b",
+            JSON.stringify({
+              token: "tok-b",
+              suspendedAt: "2026-12-01T12:00:00.000Z",
+              entry: {
+                environmentId: envId,
+                threadId: entryB.threadId,
+                commandId: entryB.commandId,
+                action: entryB.action,
+                queuedAt: "2026-12-01T12:00:00.000Z",
+                seen: entryB.seen,
+              },
+            }),
+          );
+        };
+        yield* tabA.suspend({
+          environmentId: envId,
+          threadId: entryA.threadId,
+          actionTypes: ["settle"],
+          token: "tok-a",
+          suspendedAt: now,
+        });
+
+        expect(values.has("t3code:thread-triage-outbox:hold:tok-a")).toBe(true);
+        expect(values.has("t3code:thread-triage-outbox:hold:tok-b")).toBe(true);
+        expect(values.has("t3code:thread-triage-outbox:holds")).toBe(false);
+
+        // Clearing Tab A's hold must leave Tab B's hold intact and restorable.
+        yield* tabA.settleDecision({
+          environmentId: envId,
+          threadId: entryA.threadId,
+          commandId: entryA.commandId,
+          holdTokens: ["tok-a"],
+        });
+        expect(values.has("t3code:thread-triage-outbox:hold:tok-a")).toBe(false);
+        expect(values.has("t3code:thread-triage-outbox:hold:tok-b")).toBe(true);
+
+        const restoredB = yield* tabB.restore({ token: "tok-b" });
+        expect(restoredB.restored).toBe(true);
+        expect(restoredB.entries.map((entry) => entry.commandId)).toEqual([entryB.commandId]);
+        expect(values.has("t3code:thread-triage-outbox:hold:tok-b")).toBe(false);
       }),
   );
 });

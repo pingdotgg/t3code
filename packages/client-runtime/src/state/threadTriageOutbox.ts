@@ -168,13 +168,14 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
     threadId: ThreadId,
     commandId: CommandId | undefined,
     holdTokens: ReadonlyArray<string>,
+    commandIds: ReadonlyArray<CommandId> = [],
   ) =>
-    commandId === undefined && holdTokens.length === 0
+    commandId === undefined && holdTokens.length === 0 && commandIds.length === 0
       ? Effect.void
       : Effect.gen(function* () {
           const store = yield* ThreadTriageOutboxStore;
           return yield* store
-            .settleDecision({ environmentId, threadId, commandId, holdTokens })
+            .settleDecision({ environmentId, threadId, commandId, commandIds, holdTokens })
             .pipe(
               Effect.tap((entries) => syncEntries(registry, entries)),
               order.withPermit,
@@ -391,12 +392,20 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           Effect.orElseSucceed(() => ({
             commandId: pendingFor(registry, environmentId, threadId)?.commandId,
             holdTokens: [] as ReadonlyArray<string>,
+            holdCommandIds: [] as ReadonlyArray<CommandId>,
           })),
         );
         return yield* command.run(registry, target).pipe(
           // The server now has a newer decision than the queued one.
           Effect.tap(() =>
-            settleDecision(registry, environmentId, threadId, before.commandId, before.holdTokens),
+            settleDecision(
+              registry,
+              environmentId,
+              threadId,
+              before.commandId,
+              before.holdTokens,
+              before.holdCommandIds,
+            ),
           ),
           Effect.catchIf(isUnavailable, (unavailable) => {
             const action = toAction(target.input);
@@ -456,6 +465,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         let holdToken: string | undefined;
         let releaseHoldLock: (() => void) | undefined;
         let supersededHoldTokens: ReadonlyArray<string> = [];
+        let supersededCommandIds: ReadonlyArray<CommandId> = [];
         const remove = Effect.gen(function* () {
           if (options?.alwaysSend) {
             const store = yield* ThreadTriageOutboxStore;
@@ -476,6 +486,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
                   );
                 removed = suspended.removed;
                 supersededHoldTokens = suspended.supersededHoldTokens;
+                supersededCommandIds = suspended.supersededCommandIds;
                 if (suspended.removed === undefined) {
                   holdToken = undefined;
                   releaseHoldLock();
@@ -485,14 +496,17 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
             );
           }
           const store = yield* ThreadTriageOutboxStore;
-          supersededHoldTokens = (yield* store
+          const captured = yield* store
             .capturePending({ environmentId, threadId, actionTypes })
             .pipe(
               Effect.orElseSucceed(() => ({
                 commandId: undefined,
                 holdTokens: [] as ReadonlyArray<string>,
+                holdCommandIds: [] as ReadonlyArray<CommandId>,
               })),
-            )).holdTokens;
+            );
+          supersededHoldTokens = captured.holdTokens;
+          supersededCommandIds = captured.holdCommandIds;
           yield* update(registry, (stored) => {
             const matches = (entry: PendingThreadTriage) =>
               entry.environmentId === environmentId &&
@@ -513,6 +527,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
                 threadId,
                 removed?.commandId,
                 supersededHoldTokens,
+                supersededCommandIds,
               ),
             );
           }),

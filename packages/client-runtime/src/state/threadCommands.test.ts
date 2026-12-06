@@ -890,7 +890,7 @@ describe("settle and snooze while the environment is offline", () => {
   it.effect("preserves restore holds when an older tab overwrites the entries key", () =>
     Effect.gen(function* () {
       const entriesStorage = { value: null as string | null };
-      const holdsStorage = { value: null as string | null };
+      const holdsStorage = new Map<string, string>();
       const store = makeThreadTriageOutboxStore(
         (next) =>
           Effect.sync(() => {
@@ -898,9 +898,12 @@ describe("settle and snooze while the environment is offline", () => {
           }),
         {
           holds: {
-            read: () => holdsStorage.value,
-            write: (value) => {
-              holdsStorage.value = value;
+            list: () => [...holdsStorage.values()],
+            put: (token, value) => {
+              holdsStorage.set(token, value);
+            },
+            remove: (token) => {
+              holdsStorage.delete(token);
             },
           },
         },
@@ -1406,7 +1409,7 @@ describe("settle and snooze while the environment is offline", () => {
   it.effect("preserves another tab's hold added during a split-storage deferred write", () =>
     Effect.gen(function* () {
       const entriesStorage = { value: null as string | null };
-      const holdsStorage = { value: null as string | null };
+      const holdsStorage = new Map<string, string>();
       const makeSplitStore = (
         onAfterEntriesWrite?: () => Effect.Effect<void, ThreadTriageOutboxStorageError>,
       ) =>
@@ -1418,9 +1421,12 @@ describe("settle and snooze while the environment is offline", () => {
             }).pipe(Effect.andThen(onAfterEntriesWrite ? onAfterEntriesWrite() : Effect.void)),
           {
             holds: {
-              read: () => holdsStorage.value,
-              write: (value) => {
-                holdsStorage.value = value;
+              list: () => [...holdsStorage.values()],
+              put: (token, value) => {
+                holdsStorage.set(token, value);
+              },
+              remove: (token) => {
+                holdsStorage.delete(token);
               },
             },
           },
@@ -1481,6 +1487,158 @@ describe("settle and snooze while the environment is offline", () => {
       expect(restoredB.restored).toBe(true);
       expect(restoredB.entries.map((item) => item.commandId)).toEqual([entryB.commandId]);
     }),
+  );
+
+  it.effect.each(["both-active", "first-failed-before-unsettle"] as const)(
+    "clears co-owned holds when unsettle succeeds for a suspended settle (%s)",
+    (timing) =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const activeTokens = new Set<string>();
+        const sharedHoldLock = {
+          acquire: (token: string) =>
+            Effect.sync(() => {
+              activeTokens.add(token);
+              return () => {
+                activeTokens.delete(token);
+              };
+            }),
+          isHeld: (hold: { readonly token: string }) =>
+            Effect.sync(() => activeTokens.has(hold.token)),
+        };
+        const makeSharedStore = () =>
+          makeThreadTriageOutboxStore(
+            (next) =>
+              Effect.sync(() => {
+                storage.value = next(storage.value) ?? storage.value;
+              }),
+            { holdLock: sharedHoldLock },
+          );
+        const tabA = yield* makeHarness({ connected: false, store: makeSharedStore() });
+        const tabB = yield* makeHarness({ connected: true, store: makeSharedStore() });
+        const tabC = yield* makeHarness({ connected: true, store: makeSharedStore() });
+
+        yield* tabA.commands.settle.run(tabA.registry, target);
+        yield* tabA.reconnect("synchronizing");
+
+        // Tab A suspends the queued settle under tok-a while promoting.
+        const promoteA = yield* Effect.forkChild(
+          Effect.exit(
+            tabA.commands.setWorkflowListed.run(tabA.registry, {
+              ...target,
+              input: { ...target.input, listed: true },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const reqA = yield* Queue.take(tabA.requests);
+
+        // Tab B starts unsettle while only Tab A's hold exists (`entries` is empty).
+        const unsettleB = yield* Effect.forkChild(tabB.commands.unsettle.run(tabB.registry, undo), {
+          startImmediately: true,
+        });
+        const reqB = yield* Queue.take(tabB.requests);
+        expect(reqB.command.type).toBe("thread.unsettle");
+
+        // Tab C co-owns the same suspended settle under a distinct hold token.
+        const promoteC = yield* Effect.forkChild(
+          Effect.exit(
+            tabC.commands.setWorkflowListed.run(tabC.registry, {
+              ...target,
+              input: { ...target.input, listed: true },
+            }),
+          ),
+          { startImmediately: true },
+        );
+        const reqC = yield* Queue.take(tabC.requests);
+
+        if (timing === "first-failed-before-unsettle") {
+          yield* Deferred.fail(reqA.reply, new Error("First promotion failed"));
+          expect((yield* Fiber.join(promoteA))._tag).toBe("Failure");
+        }
+
+        // Unsettle succeeds: every hold for the cancelled settle command must be cleared.
+        yield* Deferred.succeed(reqB.reply, { sequence: 2 });
+        yield* Fiber.join(unsettleB);
+
+        if (timing === "both-active") {
+          yield* Deferred.fail(reqA.reply, new Error("First promotion failed"));
+          expect((yield* Fiber.join(promoteA))._tag).toBe("Failure");
+        }
+        yield* Deferred.fail(reqC.reply, new Error("Second promotion failed"));
+        expect((yield* Fiber.join(promoteC))._tag).toBe("Failure");
+
+        expect(yield* queued(tabC)).toEqual([]);
+        expect(yield* tabC.store.listAbandonedHolds(ENVIRONMENT_ID)).toEqual([]);
+        yield* expectNothingSent(tabC);
+      }),
+  );
+
+  it.effect(
+    "settleDecision clears co-owned holds by resolved commandId when only a hold token is passed",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const store = makeThreadTriageOutboxStore((next) =>
+          Effect.sync(() => {
+            storage.value = next(storage.value) ?? storage.value;
+          }),
+        );
+        const entry1 = {
+          environmentId: ENVIRONMENT_ID,
+          threadId: THREAD_ID,
+          commandId: CommandId.make("cmd-1"),
+          action: { type: "settle" as const },
+          queuedAt: NOW,
+          seen: "seen-1",
+        };
+        yield* store.update(() => [entry1]);
+        yield* store.suspend({
+          environmentId: ENVIRONMENT_ID,
+          threadId: THREAD_ID,
+          actionTypes: ["settle"],
+          token: "tok-1",
+          suspendedAt: NOW,
+        });
+        yield* store.suspend({
+          environmentId: ENVIRONMENT_ID,
+          threadId: THREAD_ID,
+          actionTypes: ["settle"],
+          token: "tok-2",
+          suspendedAt: NOW,
+        });
+
+        // A newer unrelated command on another thread (or later command on the same thread) stays intact.
+        const entryOther = {
+          environmentId: ENVIRONMENT_ID,
+          threadId: ThreadId.make("thread-other"),
+          commandId: CommandId.make("cmd-other"),
+          action: { type: "settle" as const },
+          queuedAt: NOW,
+          seen: "seen-other",
+        };
+        yield* store.update(() => [entryOther]);
+        yield* store.suspend({
+          environmentId: ENVIRONMENT_ID,
+          threadId: entryOther.threadId,
+          actionTypes: ["settle"],
+          token: "tok-other",
+          suspendedAt: NOW,
+        });
+
+        // Pass only tok-1 with commandId undefined: tok-2 shares cmd-1 and must also be cleared.
+        yield* store.settleDecision({
+          environmentId: ENVIRONMENT_ID,
+          threadId: THREAD_ID,
+          holdTokens: ["tok-1"],
+        });
+
+        expect((yield* store.restore({ token: "tok-1" })).restored).toBe(false);
+        expect((yield* store.restore({ token: "tok-2" })).restored).toBe(false);
+        const restoredOther = yield* store.restore({ token: "tok-other" });
+        expect(restoredOther.restored).toBe(true);
+        expect(restoredOther.entries.map((item) => item.commandId)).toEqual([entryOther.commandId]);
+      }),
   );
 
   it.effect("suppresses stale snooze restore in pending pin Undo after promotion", () =>
