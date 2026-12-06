@@ -16,6 +16,7 @@ const ICAL_CRLF = "\r\n";
 
 export interface IcalWorklogEventInput {
   readonly id: string;
+  readonly environmentId?: string | undefined;
   readonly provider: string;
   readonly title: string;
   readonly startedAt: string | number;
@@ -33,6 +34,7 @@ export interface IcalWorklogEventInput {
 }
 
 export interface IcalFeedGenerationOptions {
+  readonly localEnvironmentIds?: ReadonlyArray<string> | undefined;
   readonly calendarName?: string | undefined;
   readonly prodId?: string | undefined;
   readonly timeZone?: string | undefined;
@@ -181,6 +183,50 @@ function mapStatusToIcalStatus(
   return "CONFIRMED";
 }
 
+// Preserve imported calendar identities. Only additional environments sharing a UID get a suffix.
+function resolveUidIds(
+  events: ReadonlyArray<IcalWorklogEventInput>,
+  localEnvironmentIds: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const ids = events.map((event) => event.id.replace(/[^a-zA-Z0-9._:-]/g, "-"));
+  const occupied = new Set(ids);
+  const local = new Set(localEnvironmentIds);
+  const groups = new Map<string, Array<number>>();
+  for (const [index, event] of events.entries()) {
+    if (event.environmentId === undefined) continue;
+    const id = ids[index]!;
+    const group = groups.get(id);
+    if (group) group.push(index);
+    else groups.set(id, [index]);
+  }
+  for (const [id, indices] of groups) {
+    if (new Set(indices.map((i) => events[i]!.environmentId)).size < 2) continue;
+    indices.sort((a, b) => {
+      const envA = events[a]!.environmentId!;
+      const envB = events[b]!.environmentId!;
+      return (
+        Number(local.has(envB)) - Number(local.has(envA)) ||
+        (envA < envB ? -1 : envA > envB ? 1 : 0)
+      );
+    });
+    for (const index of indices.slice(1)) {
+      // Encode UTF-16 code units so the legacy UID sanitizer cannot collapse distinct environment IDs.
+      const environmentId = events[index]!.environmentId!;
+      let encoded = "";
+      for (let i = 0; i < environmentId.length; i++) {
+        encoded += environmentId.charCodeAt(i).toString(16).padStart(4, "0");
+      }
+      const base = `${id}:env:${encoded}`;
+      let candidate = base;
+      let suffix = 1;
+      while (occupied.has(candidate)) candidate = `${base}:${suffix++}`;
+      occupied.add(candidate);
+      ids[index] = candidate;
+    }
+  }
+  return ids;
+}
+
 export function generateWorklogIcalFeed(
   events: ReadonlyArray<IcalWorklogEventInput>,
   options?: IcalFeedGenerationOptions,
@@ -189,6 +235,7 @@ export function generateWorklogIcalFeed(
   const calendarName = options?.calendarName ?? "T3 Code Agent Worklog";
   const uidDomain = options?.uidDomain ?? "t3.codes";
   const dtStamp = formatIcalUtcDateTime(options?.generatedAt ?? "2026-01-01T00:00:00.000Z");
+  const uidIds = resolveUidIds(events, options?.localEnvironmentIds ?? []);
 
   const rawLines: Array<string> = [
     "BEGIN:VCALENDAR",
@@ -203,7 +250,7 @@ export function generateWorklogIcalFeed(
     rawLines.push(`X-WR-TIMEZONE:${escapeIcalText(options.timeZone.trim())}`);
   }
 
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     const summaryText = formatAgentSummaryTitle(event.provider, event.title);
     const descriptionText = buildWorklogIcalDescription(event, {
       includeStatsInDescription: options?.includeStatsInDescription,
@@ -212,7 +259,7 @@ export function generateWorklogIcalFeed(
     const categories = buildCategoriesList(event)
       .map((cat) => escapeIcalText(cat))
       .join(",");
-    const sanitizedUidId = event.id.replace(/[^a-zA-Z0-9._:-]/g, "-");
+    const sanitizedUidId = uidIds[index]!;
 
     rawLines.push("BEGIN:VEVENT");
     rawLines.push(`UID:${sanitizedUidId}@${uidDomain}`);

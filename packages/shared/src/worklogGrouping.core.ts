@@ -260,9 +260,8 @@ export function deduplicateWorklogEntries(
     readonly endMs: number;
   }> = [];
 
-  const seenIds = new Set<string>();
   for (const entry of entries) {
-    if (entry.source === "t3_run" && !seenIds.has(entry.id)) {
+    if (entry.source === "t3_run") {
       const { startMs, endMs } = parseTimestampBounds(entry);
       t3Runs.push({ entry, startMs, endMs });
     }
@@ -270,21 +269,30 @@ export function deduplicateWorklogEntries(
 
   const kept: Array<WorklogCoreEntry> = [];
   const excludedEntryIds: Array<string> = [];
+  const seenIds = new Set<string>();
 
   for (const entry of entries) {
-    if (seenIds.has(entry.id)) {
+    const key = JSON.stringify([entry.environmentId, entry.id]);
+    if (seenIds.has(key)) {
       excludedEntryIds.push(entry.id);
       continue;
     }
 
     if (entry.source === "t3_run") {
-      seenIds.add(entry.id);
+      seenIds.add(key);
       kept.push(entry);
       continue;
     }
 
     const { startMs, endMs } = parseTimestampBounds(entry);
     const isOverlappingWithT3Run = t3Runs.some((t3) => {
+      if (
+        entry.environmentId.length > 0 &&
+        t3.entry.environmentId.length > 0 &&
+        entry.environmentId !== t3.entry.environmentId
+      ) {
+        return false;
+      }
       if (
         entry.runId !== undefined &&
         entry.runId !== null &&
@@ -296,13 +304,6 @@ export function deduplicateWorklogEntries(
       }
 
       if (entry.provider !== t3.entry.provider) return false;
-      if (
-        entry.environmentId.length > 0 &&
-        t3.entry.environmentId.length > 0 &&
-        entry.environmentId !== t3.entry.environmentId
-      ) {
-        return false;
-      }
       if (
         entry.projectId !== null &&
         t3.entry.projectId !== null &&
@@ -329,7 +330,7 @@ export function deduplicateWorklogEntries(
     if (isOverlappingWithT3Run) {
       excludedEntryIds.push(entry.id);
     } else {
-      seenIds.add(entry.id);
+      seenIds.add(key);
       kept.push(entry);
     }
   }

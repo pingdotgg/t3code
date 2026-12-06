@@ -9,6 +9,43 @@ import {
 } from "./icalGenerator.core.ts";
 
 describe("icalGenerator.core", () => {
+  it("preserves legacy UIDs and scopes only colliding environments, preferring local entries", () => {
+    const event = {
+      id: "shared",
+      provider: "codex",
+      title: "Run",
+      startedAt: "2026-11-22T09:00:00.000Z",
+      endedAt: "2026-11-22T10:00:00.000Z",
+    };
+    const events = [
+      { ...event, environmentId: "env-a" },
+      { ...event, environmentId: "env-z" },
+      { ...event, id: "unique", environmentId: "env-b" },
+    ];
+    const uids = (text: string) => text.match(/^UID:.*$/gm);
+    const local = generateWorklogIcalFeed(events, { localEnvironmentIds: ["env-z"] });
+    expect(uids(local)).toEqual([
+      "UID:shared:env:0065006e0076002d0061@t3.codes",
+      "UID:shared@t3.codes",
+      "UID:unique@t3.codes",
+    ]);
+    const remote = generateWorklogIcalFeed(events);
+    expect(uids(remote)).toEqual([
+      "UID:shared@t3.codes",
+      "UID:shared:env:0065006e0076002d007a@t3.codes",
+      "UID:unique@t3.codes",
+    ]);
+    expect(uids(generateWorklogIcalFeed(events.toReversed()))?.toSorted()).toEqual(
+      uids(remote)?.toSorted(),
+    );
+    expect(uids(generateWorklogIcalFeed([events[1]!]))).toEqual(["UID:shared@t3.codes"]);
+    const reserved = { ...event, id: "shared:env:0065006e0076002d007a", environmentId: "env-c" };
+    const withReserved = uids(generateWorklogIcalFeed([...events, reserved]))!;
+    expect(new Set(withReserved).size).toBe(4);
+    expect(withReserved).toContain("UID:shared:env:0065006e0076002d007a@t3.codes");
+    expect(withReserved).toContain("UID:shared:env:0065006e0076002d007a:1@t3.codes");
+  });
+
   it("escapes backslashes, semicolons, commas, and newlines per RFC 5545", () => {
     const raw = "Fix bug; check A, B\\C\r\nand next line\nend";
     expect(escapeIcalText(raw)).toBe("Fix bug\\; check A\\, B\\\\C\\nand next line\\nend");

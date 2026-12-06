@@ -41,6 +41,23 @@ function makeEntry(
 }
 
 describe("worklogGrouping.core", () => {
+  it("scopes local IDs and imported run matches to their environment", () => {
+    const t3 = makeEntry({ id: "shared", runId: "same-run" });
+    const otherT3 = { ...t3, environmentId: "env-2" };
+    const imported = makeEntry({ id: "cli", source: "imported_cli", runId: "same-run" });
+    const otherImported = { ...imported, environmentId: "env-3" };
+    const result = deduplicateWorklogEntries([
+      t3,
+      otherT3,
+      t3,
+      imported,
+      otherImported,
+      otherImported,
+    ]);
+    expect(result.entries).toEqual([t3, otherT3, otherImported]);
+    expect(result.excludedEntryIds).toEqual(["shared", "cli", "cli"]);
+  });
+
   it("excludes imported CLI entries that overlap with T3 runs on the same provider/environment", () => {
     const t3Entry = makeEntry({
       id: "t3-1",

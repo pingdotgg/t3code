@@ -749,7 +749,10 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
         overlapToleranceMs: params.overlapToleranceMs,
       });
 
-      return dedupedCore.entries.map(coreEntryToContract);
+      return {
+        entries: dedupedCore.entries.map(coreEntryToContract),
+        localEnvironmentIds: [...new Set(localEntries.map((entry) => String(entry.environmentId)))],
+      };
     },
   );
 
@@ -760,7 +763,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       input?.timeZone !== undefined && input.timeZone.trim().length > 0
         ? input.timeZone.trim()
         : "UTC";
-    const entries = yield* collectCombinedEntries({
+    const { entries } = yield* collectCombinedEntries({
       filter: input?.filter,
       includePeers: input?.includePeers,
       peerFetcher: input?.peerFetcher,
@@ -797,7 +800,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
         input?.timeZone !== undefined && input.timeZone.trim().length > 0
           ? input.timeZone.trim()
           : "UTC";
-      const entries = yield* collectCombinedEntries({
+      const { entries } = yield* collectCombinedEntries({
         filter: input?.filter,
         includePeers: input?.includePeers,
         peerFetcher: input?.peerFetcher,
@@ -889,7 +892,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       });
     }
 
-    const entries = yield* collectCombinedEntries({
+    const { entries, localEnvironmentIds } = yield* collectCombinedEntries({
       filter: feed.filter,
     });
 
@@ -909,6 +912,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
     const icsText = generateWorklogIcalFeed(
       coreBlocks.map((block) => ({
         id: block.id,
+        environmentId: block.environmentId,
         provider: block.provider,
         title: block.title,
         startedAt: block.startedAt,
@@ -925,6 +929,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       })),
       {
         calendarName: feed.name,
+        localEnvironmentIds,
         timeZone: feed.timeZone,
         generatedAt: latestTimestampIso,
         includeStatsInDescription: feed.includeStatsInDescription,
