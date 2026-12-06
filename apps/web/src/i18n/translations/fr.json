@@ -3034,6 +3034,11 @@
     ["reason"],
     ")."
   ],
+  "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
+  "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
+  "2bd26446508bc312": "Cette demande de machine n'existe plus.",
+  "c68e969fff89a16e": "Cette demande de machine a déjà été traitée.",
+  "6fc38d4f0413a5d5": "Trop de machines attendent pour cette adresse.",
   "95690dfe04bff138": ["Le relais a rencontré une erreur interne (", ["reason"], ")."],
   "451052f59781a678": "Le relais a expiré avant de terminer la requête (HTTP 504). Réessayez dans quelques minutes. Si l’échec persiste, copiez l’ID de trace lorsque vous le signalez.",
   "cd1b7f7fe4209f60": ["Le relais a renvoyé un HTTP ", ["status"], " inattendu."],
@@ -3054,6 +3059,9 @@
   "aac81e62cf8cd19b": "Délai dépassé pour la recherche de l’association T3 Chat du relais.",
   "fd16edb8e14be650": "Délai dépassé pour la demande d’association T3 Chat du relais.",
   "3757a7e7e6614061": "Délai dépassé pour la dissociation de T3 Chat du relais.",
+  "ee5ae0984a30bebf": "Le chargement des demandes de machines a expiré.",
+  "d9496b9763a7f3b3": "L'ajout de la machine a expiré.",
+  "54466884913fc9fd": "Le refus de la machine a expiré.",
   "3972e190f347696f": "L’URL du relais doit être une origine HTTPS absolue et sécurisée.",
   "ea5ada135b0ccf17": "Impossible d’échanger le jeton d’accès DPoP du relais.",
   "737d3906ffff5cc6": "Impossible d’échanger le jeton d’accès DPoP du relais :",
@@ -3085,6 +3093,12 @@
   "2a84feba2a5a0f50": "Impossible de lancer l’association à T3 Chat :",
   "2574c185a04794cc": "Impossible de dissocier le compte T3 Chat.",
   "9aede2e3f482a399": "Impossible de dissocier le compte T3 Chat :",
+  "3fee85a44fb6e14e": "Impossible de charger les demandes de machines.",
+  "56aab9a5adf8bd92": "Impossible de charger les demandes de machines :",
+  "64d07c90396d11ae": "Impossible d'ajouter la machine.",
+  "d94081fe7365f85b": "Impossible d'ajouter la machine :",
+  "a91876ba6f77c9da": "Impossible de refuser la machine.",
+  "9d4f6d521e23b390": "Impossible de refuser la machine :",
   "732a89aba392f0e2": "Le relais a accordé des portées inattendues au jeton d’accès DPoP.",
   "5f452876d6f22e93": "Impossible de créer la preuve DPoP du jeton du relais.",
   "5ccb5d6ac62fb4c4": "Impossible de créer la preuve DPoP de la requête au relais.",
@@ -3094,6 +3108,7 @@
   "5dcd1920bf4390e5": "Connectez-vous à T3 Connect avant de désinscrire un environnement.",
   "90eecee7de5a621f": "Connectez-vous à T3 Connect avant d’associer T3 Chat.",
   "165d0f587b040a74": "Connectez-vous à T3 Connect avant de dissocier T3 Chat.",
+  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
   "4ab74e5b04bcbbdb": "Connectez-vous à T3 Connect avant de charger les données du relais.",
   "f50c2c167df8c59e": "Impossible de charger les données T3 Connect.",
   "3d04fa76db44a4c8": ["Cette connexion nécessite ", ["scope"], "."],
@@ -6372,72 +6387,6 @@
   "835eef455a42162d": "Déconnecté ici, mais T3 Connect le liste toujours. Supprimez-le dans Compte.",
   "05b23bfec4b2894d": "Connectez-vous à T3 Connect avant d’activer cette option.",
   "36d30c17a8318d98": "Cette connexion nécessite l’autorisation de configurer le relais pour configurer T3 Connect.",
-  "4dab407e4b5bb516": "Choisissez un dossier sur l’autre machine.",
-  "36ece9a6a959f73c": "Impossible de lancer le clonage.",
-  "26ae99e654c28a70": "Cette machine",
-  "33571d2ca388952b": "aucun fichier",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " fichier"],
-        "other": ["+ ", ["count"], " fichiers"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Machine à laquelle ajouter le projet",
-  "43679dd7aa6c6db3": "Aucune machine disponible",
-  "6406dacecc1569d7": "Protocole de clonage",
-  "b704172cf66b46a4": ["Dossier sur ", ["machine"]],
-  "e8e0c22eaa1306d4": "Dossier sur l’autre machine",
-  "e713386e51caeebe": [["selected"], " sur ", ["total"]],
-  "9af8c46d11370074": "Aucun",
-  "cbc314e77b79f760": "Tous",
-  "fb0893d6d8c80398": "Rechercher dans les fichiers ignorés",
-  "5ca5c561a62a5daf": "Recherche des fichiers ignorés…",
-  "1332d1f048ab4a23": "Aucun fichier ignoré ne correspond.",
-  "6f7e44be914c0df1": "Aucun fichier ignoré à copier.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Affichage du premier fichier. Recherchez pour trouver les autres.",
-        "other": [
-          "Affichage des ",
-          ["count"],
-          " premiers fichiers. Recherchez pour trouver les autres."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Affichage du premier fichier.",
-        "other": ["Affichage des ", ["count"], " premiers fichiers."]
-      }
-    ]
-  ],
-  "3d7a303d3e2151e2": "Démarrage…",
-  "e49538809b0d2537": ["Cloner sur ", ["machine"]],
-  "302c4be415537a44": "Cloner sur une machine",
-  "db8a12ebaa37d796": "Plus de 1 Mo",
-  "dbb08d8033f0a1a8": "Ajouter à une autre machine",
-  "4ce53b9fc5d1a8ac": [
-    "Cloner ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " et apporter les fichiers locaux que git ne suit pas."
-  ],
-  "77494a56d6315a2e": "Cloner via",
-  "1c7a3992dd8e38af": "Copier les fichiers ignorés",
-  "7d4bb884e519b298": "Les fichiers sont copiés une fois le clonage terminé. Les dossiers entièrement ignorés par git, comme node_modules, sont exclus.",
   "10da7d087cc8511f": "Fermer",
   "68c3fc91482c027e": "Fermer (Esc)",
   "9cf217639b7829ef": "Afficher/masquer la barre latérale principale",
@@ -6475,6 +6424,7 @@
   "a1ebe663f55465b5": "Exécuter sur",
   "3ee53199085cd423": ["Contexte d’exécution : ", ["context"]],
   "e7fa4b36cd271dda": "Répartition automatique",
+  "897bd183292fee75": "Cloner ici",
   "0835c108d19201de": "Exécuter sur",
   "b969a1b480d68ad4": "Espace de travail",
   "7c2184e604649f63": "Arrêtez le tour en cours pour changer de worktree.",
@@ -6520,7 +6470,6 @@
     " »"
   ],
   "d4b2f7ee5a355f8b": "Espace de travail",
-  "52fe31800606ec22": "Ajouter à une autre machine",
   "73aa44f35aa128cb": "Analyse",
   "2336aeedb9bb9c14": "Remarque",
   "721ed4a6fdc2fd3a": "Astuce",
@@ -8727,10 +8676,12 @@
   ],
   "48a27989d7021873": ["Impossible de lister les cibles : ", ["cause"]],
   "973e4a358c53313f": ["Impossible de lister les cibles désactivées : ", ["cause"]],
+  "90dc1a10c5f91071": ["Impossible de lister les cibles épinglées : ", ["cause"]],
   "85597037a07d509b": ["Impossible d’enregistrer la connexion : ", ["cause"]],
   "23deac1c3ab0c1ab": ["Impossible de définir les routes de la connexion : ", ["cause"]],
   "a16c00b0b70123d2": ["Impossible de supprimer la connexion : ", ["cause"]],
   "0aec0587f838a979": ["Impossible d’activer ou de désactiver la connexion : ", ["cause"]],
+  "a76c815f75905b7c": ["Impossible d’épingler ou de désépingler la connexion : ", ["cause"]],
   "a07cfe14a1b67ee4": ["Impossible de charger le shell : ", ["cause"]],
   "63ad088bf0d29f54": ["Impossible d’enregistrer le shell : ", ["cause"]],
   "dca14d90e7fef651": ["Impossible de charger le fil : ", ["cause"]],
@@ -8864,6 +8815,10 @@
   "609cb65aa4b24ee9": "Impossible de copier le texte dans le presse-papiers.",
   "a2e88c6000ce259f": "L’API Presse-papiers n’est pas disponible pour lire le texte.",
   "29e03bbf849d87e3": "Impossible de lire le texte depuis le presse-papiers.",
+  "2738331b829934c0": "Impossible d’épingler l’environnement",
+  "97f8c83ea826b655": "Impossible de désépingler l’environnement",
+  "fd9d8d170c75cbb5": "Échec de l’épinglage de l’environnement.",
+  "4836930a469c8a9c": "Échec du désépinglage de l’environnement.",
   "d0615e8d78797816": ["Impossible de créer le dépôt ", ["label"]],
   "5c159f439485e134": [["error"], " Utilisez Publier le dépôt dans le menu Git pour réessayer."],
   "2b0b172fde910204": ["Publié sur ", ["label"]],
@@ -8949,6 +8904,7 @@
   "73ea724d46b688d0": "Barre latérale affichée",
   "1ed74c01ee24f8c4": "Barre latérale masquée",
   "6df8a4887307f8cb": "Trop volumineux pour être copié.",
+  "36ece9a6a959f73c": "Impossible de lancer le clonage.",
   "749d60dc1975f103": [
     "Impossible de copier ",
     [
@@ -8979,6 +8935,56 @@
   "e64864f32abc0e2c": "La pièce jointe envoyée n’a pas pu être vérifiée. Réessayez quand le serveur sera reconnecté.",
   "b22224bfce87b5d0": "Pièce jointe en cours d’envoi",
   "7ab0d7609f0957f2": "Pièces jointes en cours d’envoi",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil est en cours de déplacement vers une autre machine."],
+        "other": [["count"], " fils sont en cours de déplacement vers d'autres machines."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil sera déplacé à la fin de son tour."],
+        "other": [["count"], " fils seront déplacés à la fin de leurs tours."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " fil reste : aucune autre machine disponible pour Auto ne peut le reprendre."
+        ],
+        "other": [
+          ["count"],
+          " fils restent : aucune autre machine disponible pour Auto ne peut les reprendre."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil n'a pas pu être déplacé."],
+        "other": [["count"], " fils n'ont pas pu être déplacés."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Déplacement des fils Auto hors de ", ["machine"]],
+  "d78f8a5899b5fa86": ["Déplacement de ", ["thread"], " vers ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " reste sur ", ["machine"]],
+  "867c76cfbe1c4f99": "Aucune autre machine disponible pour Auto ne peut le reprendre.",
   "28d98f7503ffc06c": ["L", ["start"], " (avant)"],
   "f5891060a52467c2": ["L", ["start"], " à L", ["end"], " (avant)"],
   "f6297a96d28466a3": ["L", ["start"], " à L", ["end"]],
@@ -9715,6 +9721,7 @@
   "5f99025eb98f010d": "Compacter",
   "10365074973908d6": "Échec de la saisie vocale",
   "0c9a4cf1a81a384e": ["Téléchargement du modèle ", ["percent"], " %"],
+  "3d7a303d3e2151e2": "Démarrage…",
   "b40f317a248dc666": "Enregistrement",
   "50fbd8d1734a2f2a": "Transcription…",
   "bcf43ae7b6c16ae5": "Nettoyage…",
@@ -9800,6 +9807,7 @@
   ],
   "053874d81eaeaa89": "Limites d’utilisation",
   "3cf5edff32d8b019": "Masquer les limites d’utilisation",
+  "cf3de2fac97e66b9": ["Utilisation de ", ["model"], " sur ", ["provider"]],
   "895bec2dd692227a": [["provider"], " a épuisé son quota · réinitialisation ", ["time"]],
   "617eacd73691e907": [["provider"], " a épuisé son quota"],
   "8e06c110d8bdbf7b": ["Utiliser ", ["model"]],
@@ -11415,12 +11423,17 @@
   "d20f79d41609a48e": "Bloc de code de la discussion",
   "31b60d3150b19482": "Cette question n’accepte pas de pièces jointes.",
   "ae7c801438d57a3c": ["« ", ["name"], " » n’a pas pu être lu comme une image."],
-  "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' n’est pas un type d’image pris en charge. Joignez des images GIF, HEIC, HEIF, JPEG, PNG ou WebP."
   ],
+  "019717b4c58809c6": [
+    "« ",
+    ["name"],
+    " » est trop volumineux pour être joint, même après compression."
+  ],
+  "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "d4e09351930b6f94": ["'", ["name"], "' est vide ou illisible."],
   "c6ccb0295c76cfbb": ["Long collage joint sous le nom ", ["name"]],
   "e21de5544877528d": [
@@ -11428,11 +11441,6 @@
     " · Utilisez ",
     ["shortcut"],
     " pour garder un long collage dans le texte."
-  ],
-  "019717b4c58809c6": [
-    "« ",
-    ["name"],
-    " » est trop volumineux pour être joint, même après compression."
   ],
   "0fcedfe017ea763a": [
     ["names"],
@@ -11656,6 +11664,9 @@
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "9f2c6d51d49ab51c": "Impossible de définir le mode d’autorisation de la discussion annexe.",
   "ca4a81232e0343af": "Impossible d’envoyer le message de la discussion annexe.",
+  "90b17f20363bfb5f": "Impossible de rendre le fil à la répartition automatique",
+  "baef6ea15dbe8221": "Impossible d’épingler le fil à cette machine",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "31cc4741c77c0b87": "Impossible de reconnecter l’environnement",
   "652f4d960cad23e0": "Échec de la reconnexion.",
   "491887c4084c9d9a": "Impossible de déconnecter le serveur",
@@ -11889,6 +11900,46 @@
   "caaf2ca5395728f5": "Ne plus afficher",
   "fb4516dffeebe159": "Terminé",
   "a4461ecfdea68985": "Aucun autre environnement n’est encore publié sur votre compte. Publiez-en un depuis un autre appareil et il apparaîtra ici.",
+  "f86e7e678621647e": "Impossible d'ajouter la machine",
+  "8b883c038d6b98a6": "Impossible de refuser la machine",
+  "d87189f4efe88d9a": "Réessayez dans un instant.",
+  "cd54512f1e4f9f95": "Machines en attente d'ajout",
+  "d0f0ffdbc8828415": [
+    "Indiqué : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Vu depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Demandé ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Refuser",
+  "826346d0d6895dd7": "Ajouter la machine",
+  "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
+  "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
+  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
   "1a8f76b3aee18b3c": "Vérification de l’installation actuelle",
   "eff1b91c43c2b398": "En attente de l’installateur",
   "5e9af86ca862bfd6": "Téléchargement du client relais",
@@ -12250,6 +12301,7 @@
   "5795a0816a769bb2": "Afficher la source HTML",
   "e72b61666a3eb635": "Afficher la page rendue",
   "66251caf5c62b282": "Impossible de charger ce fichier.",
+  "13d102953829974d": "Impossible de copier le fichier",
   "17152036324b3d69": "Impossible de charger le fichier. Réessayez.",
   "844e7289a3f27db4": "Impossible d’enregistrer le fichier",
   "6c987c36a20ce867": "Veuillez réessayer.",
@@ -12260,7 +12312,6 @@
   "cd5b9b44450869c0": "Activer le retour à la ligne",
   "ee361b7450085f83": "Copier l’aperçu",
   "537ec701af9e7cd6": "Copier le contenu",
-  "13d102953829974d": "Impossible de copier le fichier",
   "54367c72c33f08aa": "Attendez la fin du chargement du fichier avant de le copier.",
   "194297f5a3784c22": "Préparation du fichier…",
   "875b2caa1031dd9a": "Enregistrer le fichier",
@@ -16489,8 +16540,11 @@
   "95fdc73f6ac30759": "L’accès à distance est déjà configuré. Modifiez l’exposition réseau là où le serveur démarre.",
   "a85d67300d52c648": "Seule cette machine peut se connecter. Redémarrez avec un hôte autre que loopback pour l’appairage à distance.",
   "4014c9f0505a6337": "Les informations sur l’exposition réseau ne sont pas disponibles.",
+  "26ae99e654c28a70": "Cette machine",
   "49811d498a77ce28": "Environnement principal",
   "7174ec78d27b54d4": "Plus d’actions pour cette machine",
+  "70cf445fcddd0a13": "Désépingler",
+  "a0264063c718257f": "Épingler",
   "32f50e2de26da758": "Version",
   "7bc4713b617218c1": "serveur",
   "a6fb12d3c1a0859c": "Réessayer la mise à jour",
@@ -16552,6 +16606,8 @@
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Saisissez un port entre 1 et 65535.",
   "82af9c66caf2f40c": "Point de terminaison HTTPS",
+  "3f48a92617b7e6ce": "Épinglés",
+  "f505b62311ba6476": "Autres environnements",
   "7925ae502ce5cf55": "valeur",
   "ed9c8f4da4edf8e3": "Valeur du choix",
   "05464c1206795a4e": "Libellé du choix",
@@ -17642,13 +17698,15 @@
   "9920fdb274a59504": "Privilégier",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Moins souvent",
-  "830cff6cd71685a3": "Manuel uniquement",
   "96fd7b15a8863857": [["environment"], " privilégié"],
   "bf2c60bedab84daa": [["environment"], " moins souvent"],
   "5013d99244264f02": [["environment"], " manuel uniquement"],
+  "830cff6cd71685a3": "Manuel uniquement",
   "cba32673d613be50": "Désactivé",
   "7cbf6648fc51999c": "Répartir automatiquement la charge",
   "0437f14dc850d81d": ["Préférence de charge de ", ["environment"]],
+  "434efb7f70521f75": ["Utiliser ", ["environment"], " pour le choix automatique de la machine"],
+  "a0c7af8a419328b4": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine. Désactiver une machine la rend manuelle uniquement et déplace vers une autre machine les fils qu'Auto y a démarrés ; les fils que vous y avez démarrés vous-même restent.",
   "eee9cceb562f819c": "Impossible de modifier ce paramètre.",
   "d05c902c7595fac6": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser T3 Code uniquement avec des environnements distants.",
   "6dae9abc78e31699": "Désactivé. Les agents ne s’exécutent que dans des environnements distants.",
@@ -17787,6 +17845,22 @@
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
   "a6f0345697704afa": "Chargement des mentions open source…",
   "b52370a0dcac31a2": "Rejouer l’aperçu de l’animation du panneau",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Ajouter un profil",
+  "f22bb8631f47ffde": "Les environnements sélectionnés ont des profils différents. L’enregistrement les remplace tous par les profils affichés ici.",
+  "0bc83b390a8f41f5": "Les fils d’un profil s’exécutent sur son premier compte avec du quota disponible et passent au suivant quand il est épuisé. Chaque environnement planifie ses propres fils.",
+  "39937882067f12f9": ["Supprimer le profil ", ["profile"]],
+  "970b485c0df86bbd": "Nom du profil",
+  "6e183ae25789105c": "Choisissez un profil dans le sélecteur de modèle, ou passez-le à une tâche déléguée.",
+  "7e467df0d3bba2de": "Essayés de haut en bas. Un profil de la liste représente ses propres fournisseurs à cet endroit. Les profils ne peuvent pas s’inclure mutuellement en boucle.",
+  "88ce0bd78f578838": ["Ouvrir le profil ", ["profile"]],
+  "a68895c86816f620": ["Compte ", ["position"]],
+  "7eeff150da8f7623": ["Monter le compte ", ["position"]],
+  "9b8f90bcd32e99fd": ["Descendre le compte ", ["position"]],
+  "50b71ec6e1ff3c06": ["Retirer le compte ", ["position"]],
+  "d3e45c2eafa4337b": ["Utiliser le compte ", ["position"]],
+  "1e765590279b89b4": "Ajouter un fournisseur",
+  "02e2a7c04488e413": "Aucun profil pour l’instant",
   "1ecf552066a9867c": ["Envoyer ", ["signal"]],
   "7048eb1a797cac72": [
     "Envoyer ",
@@ -17831,6 +17905,9 @@
   "c190142bc3ddfe92": "Modèle de secours",
   "367731ba52fe87d8": "Aucun",
   "c79388eb51b3174d": "Modèle de secours non enregistré",
+  "5152f6f8141e6866": "Lorsque le quota est épuisé, continuer avec le même modèle sur un autre compte, puis chez un autre fournisseur. Les nouveaux fils essaient d’abord le modèle de secours.",
+  "8bbaf8cae77f3cb0": "Réinitialiser le passage aux comptes disponibles",
+  "d92184121a0077d9": "Passer à un compte avec du quota disponible",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
   "557c56510769a334": "Autorisations des nouveaux fils de ce projet.",
   "68ed8b9e3bc92b69": "Autorisations par défaut des nouveaux fils. Les projets peuvent les remplacer.",
@@ -18554,6 +18631,8 @@
   ],
   "356a351409aa54b5": ["serveur ", ["label"]],
   "7c16da895b8f6c2a": "Mettre à jour",
+  "36fe056f9e13d36f": ["Désépingler ", ["label"]],
+  "b71568956ab7ff02": ["Épingler ", ["label"]],
   "b0c86b3130480d20": ["Éteindre ", ["label"]],
   "84cc62623bcaa084": ["Allumer ", ["label"]],
   "9e36adf4dc5897ed": "Éteindre",
@@ -21046,6 +21125,7 @@
   "009cca2f3dd7fb4d": "Discussion",
   "057b5e3a90013be0": "Diffs et pull requests",
   "6cc80e231e32f6d3": "Raccourcis clavier",
+  "c1686e1830394685": "Profils",
   "c1d65ff684515b18": "Tâches planifiées",
   "6d094f19f872ffda": "Outils",
   "d539069ef50b4453": "Gestion de versions et tickets",
@@ -21075,6 +21155,9 @@
   "6a8eb002d70c2a5f": "Modèle par défaut",
   "467875da50db85b7": "nouveau fil projet fournisseur effort de raisonnement",
   "7faaa0f1c83fec5b": "secours agent fournisseur plus de quota nouveaux fils",
+  "95b9b6a1920371ac": "Profils de placement",
+  "2e6eb08ec0f16c16": "comptes ordre utilisation limite changer déplacer quota planificateur rotation placement",
+  "46986d51bed82042": "automatique compte fournisseur quota limite nouveaux fils",
   "6d8e3d01a4c7a48f": "nouveau fil mode d’exécution par défaut supervisé approbations acceptation auto des modifications accès complet",
   "07b88f0e514ec75b": "Jeu de couleurs",
   "814fc53dfb629524": "apparence clair sombre système mode",
@@ -22856,151 +22939,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
-  "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
-  "2bd26446508bc312": "Cette demande de machine n'existe plus.",
-  "c68e969fff89a16e": "Cette demande de machine a déjà été traitée.",
-  "6fc38d4f0413a5d5": "Trop de machines attendent pour cette adresse.",
-  "ee5ae0984a30bebf": "Le chargement des demandes de machines a expiré.",
-  "d9496b9763a7f3b3": "L'ajout de la machine a expiré.",
-  "54466884913fc9fd": "Le refus de la machine a expiré.",
-  "3fee85a44fb6e14e": "Impossible de charger les demandes de machines.",
-  "56aab9a5adf8bd92": "Impossible de charger les demandes de machines :",
-  "64d07c90396d11ae": "Impossible d'ajouter la machine.",
-  "d94081fe7365f85b": "Impossible d'ajouter la machine :",
-  "a91876ba6f77c9da": "Impossible de refuser la machine.",
-  "9d4f6d521e23b390": "Impossible de refuser la machine :",
-  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
-  "f86e7e678621647e": "Impossible d'ajouter la machine",
-  "8b883c038d6b98a6": "Impossible de refuser la machine",
-  "d87189f4efe88d9a": "Réessayez dans un instant.",
-  "cd54512f1e4f9f95": "Machines en attente d'ajout",
-  "d0f0ffdbc8828415": [
-    "Indiqué : ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Vu depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Demandé ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Refuser",
-  "826346d0d6895dd7": "Ajouter la machine",
-  "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
-  "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
-  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
-  "90dc1a10c5f91071": ["Impossible de lister les cibles épinglées : ", ["cause"]],
-  "a76c815f75905b7c": ["Impossible d’épingler ou de désépingler la connexion : ", ["cause"]],
-  "2738331b829934c0": "Impossible d’épingler l’environnement",
-  "97f8c83ea826b655": "Impossible de désépingler l’environnement",
-  "fd9d8d170c75cbb5": "Échec de l’épinglage de l’environnement.",
-  "4836930a469c8a9c": "Échec du désépinglage de l’environnement.",
-  "70cf445fcddd0a13": "Désépingler",
-  "a0264063c718257f": "Épingler",
-  "3f48a92617b7e6ce": "Épinglés",
-  "f505b62311ba6476": "Autres environnements",
-  "36fe056f9e13d36f": ["Désépingler ", ["label"]],
-  "b71568956ab7ff02": ["Épingler ", ["label"]],
-  "cf3de2fac97e66b9": ["Utilisation de ", ["model"], " sur ", ["provider"]],
-  "a0c7af8a419328b4": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine. Désactiver une machine la rend manuelle uniquement et déplace vers une autre machine les fils qu'Auto y a démarrés ; les fils que vous y avez démarrés vous-même restent.",
-  "5152f6f8141e6866": "Lorsque le quota est épuisé, continuer avec le même modèle sur un autre compte, puis chez un autre fournisseur. Les nouveaux fils essaient d’abord le modèle de secours.",
-  "8bbaf8cae77f3cb0": "Réinitialiser le passage aux comptes disponibles",
-  "d92184121a0077d9": "Passer à un compte avec du quota disponible",
-  "46986d51bed82042": "automatique compte fournisseur quota limite nouveaux fils",
-  "0bc83b390a8f41f5": "Les fils d’un profil s’exécutent sur son premier compte avec du quota disponible et passent au suivant quand il est épuisé. Chaque environnement planifie ses propres fils.",
-  "970b485c0df86bbd": "Nom du profil",
-  "39937882067f12f9": ["Supprimer le profil ", ["profile"]],
-  "a68895c86816f620": ["Compte ", ["position"]],
-  "d3e45c2eafa4337b": ["Utiliser le compte ", ["position"]],
-  "7eeff150da8f7623": ["Monter le compte ", ["position"]],
-  "9b8f90bcd32e99fd": ["Descendre le compte ", ["position"]],
-  "50b71ec6e1ff3c06": ["Retirer le compte ", ["position"]],
-  "f22bb8631f47ffde": "Les environnements sélectionnés ont des profils différents. L’enregistrement les remplace tous par les profils affichés ici.",
-  "95b9b6a1920371ac": "Profils de placement",
-  "2e6eb08ec0f16c16": "comptes ordre utilisation limite changer déplacer quota planificateur rotation placement",
-  "d78f8a5899b5fa86": ["Déplacement de ", ["thread"], " vers ", ["target"]],
-  "b7fd613d4c8484e4": [["thread"], " reste sur ", ["machine"]],
-  "867c76cfbe1c4f99": "Aucune autre machine disponible pour Auto ne peut le reprendre.",
-  "ed7e6315f7070b00": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil est en cours de déplacement vers une autre machine."],
-        "other": [["count"], " fils sont en cours de déplacement vers d'autres machines."]
-      }
-    ]
-  ],
-  "d62771c7490d2619": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil sera déplacé à la fin de son tour."],
-        "other": [["count"], " fils seront déplacés à la fin de leurs tours."]
-      }
-    ]
-  ],
-  "9f34d283af6ef987": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " fil reste : aucune autre machine disponible pour Auto ne peut le reprendre."
-        ],
-        "other": [
-          ["count"],
-          " fils restent : aucune autre machine disponible pour Auto ne peut les reprendre."
-        ]
-      }
-    ]
-  ],
-  "60525156d7915f01": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil n'a pas pu être déplacé."],
-        "other": [["count"], " fils n'ont pas pu être déplacés."]
-      }
-    ]
-  ],
-  "a1a771c26098257d": ["Déplacement des fils Auto hors de ", ["machine"]],
-  "434efb7f70521f75": ["Utiliser ", ["environment"], " pour le choix automatique de la machine"],
-  "90b17f20363bfb5f": "Impossible de rendre le fil à la répartition automatique",
-  "baef6ea15dbe8221": "Impossible d’épingler le fil à cette machine",
-  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
-  "9da6536d88c81f79": "Ajouter un profil",
-  "02e2a7c04488e413": "Aucun profil pour l’instant",
-  "c1686e1830394685": "Profils",
-  "b34bb790e2673ed6": "Profil",
-  "6e183ae25789105c": "Choisissez un profil dans le sélecteur de modèle, ou passez-le à une tâche déléguée.",
-  "88ce0bd78f578838": ["Ouvrir le profil ", ["profile"]],
-  "7e467df0d3bba2de": "Essayés de haut en bas. Un profil de la liste représente ses propres fournisseurs à cet endroit. Les profils ne peuvent pas s’inclure mutuellement en boucle.",
-  "1e765590279b89b4": "Ajouter un fournisseur"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

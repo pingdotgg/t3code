@@ -1,17 +1,21 @@
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadHandoffProjectChoice,
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  repositoryGroupingKeyOf,
+  type ScopedThreadRef,
+  type ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "~/hooks/useLogicalProjectEnvironments";
+import { m } from "~/i18n/messages";
+import { cloneProjectOverSsh } from "~/lib/addProjectToMachine";
 import { useProject, useProjects, useThreadShell } from "~/state/entities";
-import { openAddProjectToMachine } from "../AddProjectToMachineDialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function useHandoffProject(
   threadRef: ScopedThreadRef,
@@ -38,28 +42,40 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
+  const key = source?.repositoryIdentity
+    ? repositoryGroupingKeyOf(source.repositoryIdentity)
+    : undefined;
   const matches =
     key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
+      ? synced.filter(
+          (project) =>
+            project.repositoryIdentity &&
+            repositoryGroupingKeyOf(project.repositoryIdentity) === key,
+        )
       : [];
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
     ) ?? (matches.length === 1 ? matches[0] : undefined);
 
+  const cloneTarget = cloneTargets.find((target) => target.environmentId === targetId);
+  // Clones over SSH into that machine's project folder, then hands over the project once set up.
   const clone =
-    needsProject &&
-    project === undefined &&
-    source !== null &&
-    cloneTargets.some((target) => target.environmentId === targetId) &&
-    targetId !== undefined
-      ? (onReady: (projectId: ProjectId) => void) =>
-          openAddProjectToMachine({
-            projectRef: { projectId: source.id, environmentId: source.environmentId },
-            targetEnvironmentId: targetId,
-            onReady: (target) => onReady(target.projectId),
-          })
+    needsProject && project === undefined && source !== null && cloneTarget !== undefined
+      ? (onReady: (projectId: ProjectId) => void) => {
+          cloneProjectOverSsh(source, cloneTarget, { waitUntilReady: true }).then(
+            onReady,
+            (cause: unknown) => {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Could not start the clone.`,
+                  description: thrownErrorMessage(cause, m),
+                }),
+              );
+            },
+          );
+        }
       : undefined;
 
   return {

@@ -2,11 +2,13 @@ import { msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
+import type { AddProjectTarget } from "../../hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type EnvironmentId,
+  type ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -41,6 +43,8 @@ import type { DraftSessionState } from "../../composerDraftStore";
 import { loadBalancingSendWarning } from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
+import { cloneProjectOverSsh } from "../../lib/addProjectToMachine";
+import { silenceProjectCloneToasts } from "../../state/projectClones";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
@@ -53,6 +57,8 @@ interface DraftEnvironmentRoutingInput {
   readonly envLocked: boolean;
   readonly automaticEnvironment: boolean;
   readonly logicalProjectEnvironments: ReturnType<typeof useLogicalProjectEnvironments>;
+  /** Machines without the project; picking one clones it there first. */
+  readonly cloneTargets: readonly AddProjectTarget[];
   readonly environmentById: ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
   readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
   readonly loadBalancingSettings: {
@@ -107,6 +113,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     envLocked,
     automaticEnvironment,
     logicalProjectEnvironments,
+    cloneTargets,
     environmentById,
     providersByEnvironment,
     loadBalancingSettings,
@@ -430,7 +437,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const target = logicalProjectEnvironments.find(
       (env) => env.environmentId === nextEnvironmentId,
     );
-    if (!target) return;
+    if (!target) {
+      const cloneTarget = cloneTargets.find((env) => env.environmentId === nextEnvironmentId);
+      if (cloneTarget) cloneToMachine(draftId, originalDraft, cloneTarget);
+      return;
+    }
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),
@@ -569,6 +580,62 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     };
     setBusyEnvironmentChange(request);
     void switchMachine().finally(finish);
+  };
+  // The draft lands on the new project as soon as the clone starts; its composer shows the
+  // clone and holds sends until it finishes.
+  const cloneToMachine = (
+    draftId: DraftId,
+    originalDraft: DraftSessionState,
+    target: AddProjectTarget,
+  ) => {
+    const source = readProject(
+      scopeProjectRef(originalDraft.environmentId, originalDraft.projectId),
+    );
+    if (!source) return;
+    environmentChangeRef.current?.controller.abort();
+    const request = {
+      controller: new AbortController(),
+      environmentId: target.environmentId,
+      scope: environmentChangeScope,
+    };
+    environmentChangeRef.current = request;
+    setBusyEnvironmentChange(request);
+    const onStarted = (projectId: ProjectId) => {
+      const draft = getDraftSession(draftId);
+      if (
+        environmentChangeRef.current !== request ||
+        environmentChangeScopeRef.current !== request.scope ||
+        sendInFlightRef.current ||
+        !draft ||
+        draft.promotedTo ||
+        draft.environmentId !== originalDraft.environmentId ||
+        draft.projectId !== originalDraft.projectId
+      )
+        return;
+      const projectRef = scopeProjectRef(target.environmentId, projectId);
+      silenceProjectCloneToasts(projectRef);
+      carryFanoutSelections(draft, target.environmentId);
+      setDraftThreadContext(draftId, {
+        projectRef,
+        environmentSelection: "manual",
+        loadBalancedEnvironmentId: null,
+      });
+      seedDraftModelSelection(draftId, projectRef);
+    };
+    void cloneProjectOverSsh(source, target, { onStarted })
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not switch machine")),
+            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          }),
+        );
+      })
+      .finally(() => {
+        if (environmentChangeRef.current === request) environmentChangeRef.current = null;
+        setBusyEnvironmentChange((busy) => (busy === request ? null : busy));
+      });
   };
   const onEnvironmentChangeStable = useStableCallback(onEnvironmentChange);
 
