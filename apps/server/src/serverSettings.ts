@@ -542,8 +542,10 @@ function readMcpServerSnippet(entry: unknown): unknown {
     const transport = { type: "stdio", command: entry.command, args, env: variables(env) };
     return { ...enabled, transport: withoutUndefined(transport) };
   }
-  // Google's docs and some editors write `serverUrl`.
-  const url = typeof entry.url === "string" ? entry.url : entry.serverUrl;
+  // Google's docs and some editors write `serverUrl`; Gemini CLI writes `httpUrl`.
+  const url = [entry.url, entry.serverUrl, entry.httpUrl].find(
+    (value) => typeof value === "string",
+  );
   if (typeof url === "string") {
     const { oauth } = entry;
     const transport = {
