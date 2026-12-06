@@ -382,7 +382,7 @@ export interface ChatComposerHandle {
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean },
   ) => boolean;
-  pasteClipboardEvent: (event: ClipboardEvent) => boolean;
+  pasteClipboardEvent: (event: ClipboardEvent, plainTextOnly?: boolean) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -3840,10 +3840,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text);
       },
-      pasteClipboardEvent: (event) => {
+      pasteClipboardEvent: (event, plainTextOnly = false) => {
         if (!canInsertComposerText) return false;
         const keyboardPasteAsText = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
-        const bypassAutoAttachment = consumeDesktopPasteAsText(event.target) || keyboardPasteAsText;
+        const desktopPasteAsText = consumeDesktopPasteAsText(event.target);
+        const bypassAutoAttachment = plainTextOnly || desktopPasteAsText || keyboardPasteAsText;
         return (
           composerEditorRef.current?.pasteClipboardEvent(event, {
             plainTextOnly: bypassAutoAttachment,

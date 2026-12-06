@@ -166,7 +166,9 @@ function ComposerWithEnvironmentSelector() {
   useImperativeHandle(composer, () => {
     const handle: Pick<ChatComposerHandle, "focusAtEnd" | "pasteClipboardEvent"> = {
       focusAtEnd: () => editor.current?.focusAtEnd(),
-      pasteClipboardEvent: (event) => editor.current?.pasteClipboardEvent(event) ?? false,
+      pasteClipboardEvent: (event, plainTextOnly = false) =>
+        editor.current?.pasteClipboardEvent(event, { plainTextOnly, foldText: () => false }) ??
+        false,
     };
     return handle as ChatComposerHandle;
   }, []);
@@ -193,20 +195,37 @@ function ComposerWithEnvironmentSelector() {
   );
 }
 
-it("pastes at the retained draft caret and closes the environment selector", async () => {
-  await using screen = await render(<ComposerWithEnvironmentSelector />, { router: false });
-  await screen.getByRole("button", { name: "Place caret" }).click();
-  await screen.getByRole("combobox", { name: "Run on" }).click();
-  const option = page.getByRole("option", { name: "This machine" });
-  await expect.element(option).toHaveFocus();
+it.each([
+  { shiftKey: false, expected: "hello [there](https://example.com/) world" },
+  { shiftKey: true, expected: "hello there world" },
+])(
+  "pastes at the retained draft caret and closes the picker (Shift: $shiftKey)",
+  async ({ shiftKey, expected }) => {
+    await using screen = await render(<ComposerWithEnvironmentSelector />, { router: false });
+    await screen.getByRole("button", { name: "Place caret" }).click();
+    await screen.getByRole("combobox", { name: "Run on" }).click();
+    const option = page.getByRole("option", { name: "This machine" });
+    await expect.element(option).toHaveFocus();
 
-  const clipboardData = new DataTransfer();
-  clipboardData.setData("text/plain", " there");
-  const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
-  document.activeElement!.dispatchEvent(event);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", " there");
+    clipboardData.setData("text/html", ' <a href="https://example.com/">there</a>');
+    option.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: shiftKey ? "V" : "v",
+        code: "KeyV",
+        ctrlKey: !/^Mac/i.test(navigator.platform),
+        metaKey: /^Mac/i.test(navigator.platform),
+        shiftKey,
+        bubbles: true,
+      }),
+    );
+    const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(event);
 
-  expect(event.defaultPrevented).toBe(true);
-  await expect.element(option).not.toBeInTheDocument();
-  expect(screen.getByTestId("draft").element().textContent).toBe("hello there world");
-  expect(document.activeElement?.closest(".tiptap")).not.toBeNull();
-});
+    expect(event.defaultPrevented).toBe(true);
+    await expect.element(option).not.toBeInTheDocument();
+    expect(screen.getByTestId("draft").element().textContent).toBe(expected);
+    expect(document.activeElement?.closest(".tiptap")).not.toBeNull();
+  },
+);
