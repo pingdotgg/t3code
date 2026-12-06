@@ -45,4 +45,10 @@ describe("WsRpcClientGroup shell stream", () => {
 
     expect(() => decodeThreadUpdated({ id })).toThrow();
   });
+
+  it("decodes synchronized markers with and without throughSequence", () => {
+    expect(
+      decodeChunk([{ kind: "synchronized" }, { kind: "synchronized", throughSequence: 10_900 }]),
+    ).toEqual([{ kind: "synchronized" }, { kind: "synchronized", throughSequence: 10_900 }]);
+  });
 });
