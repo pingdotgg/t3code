@@ -165,8 +165,15 @@ const CHASSIS_BY_KIND: Record<EnvironmentMachineKind, keyof typeof CHASSIS> = {
   "mac-studio": "mini",
 };
 
-/** A machine outline in a color that stays the same for one environment. */
-function DeviceGlyph({ item, className }: ItemProps & { className?: string }) {
+/**
+ * A machine outline in a color that stays the same for one environment. `plain` draws it in the
+ * text color, for a glyph that sits on a picture.
+ */
+function DeviceGlyph({
+  item,
+  plain,
+  className,
+}: ItemProps & { plain?: boolean; className?: string }) {
   let hash = 0;
   for (const char of item.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return (
@@ -177,8 +184,13 @@ function DeviceGlyph({ item, className }: ItemProps & { className?: string }) {
       stroke="currentColor"
       strokeWidth="1.8"
       strokeLinejoin="round"
-      style={{ color: `oklch(0.7 0.15 ${hash % 360})` }}
-      className={cn("shrink-0", item.status !== "online" && "opacity-55", className)}
+      style={plain ? undefined : { color: `oklch(0.7 0.15 ${hash % 360})` }}
+      className={cn(
+        "shrink-0",
+        plain && "text-foreground",
+        item.status !== "online" && "opacity-55",
+        className,
+      )}
     >
       {CHASSIS[CHASSIS_BY_KIND[item.machine]]}
     </svg>
@@ -414,12 +426,7 @@ export function GroupBand({
         layout === "compact" ? "h-8" : "h-10",
       )}
     >
-      <span
-        className={cn(
-          "flex shrink-0 justify-center",
-          layout === "compact" ? "w-5" : layout === "wallpaper" ? "w-12" : "w-7",
-        )}
-      >
+      <span className={cn("flex shrink-0 justify-center", layout === "compact" ? "w-5" : "w-7")}>
         <Icon className="size-4 text-foreground/80" />
       </span>
       <span className="truncate text-sm font-medium text-foreground">{groupLabel(group, gt)}</span>
@@ -456,6 +463,7 @@ export function FleetRow({
   const shown = SHOWN[kind];
   const compact = layout === "compact";
   const online = item.status === "online";
+  const backdrop = layout === "wallpaper" ? wallpaper : null;
   const live = online ? item.resources : null;
   const RouteIcon = item.route ? routeIcons[item.route] : UnplugIcon;
   const disk = diskUsedFraction(live);
@@ -481,25 +489,34 @@ export function FleetRow({
         GRID[kind],
         compact ? "min-h-9 py-1" : layout === "wallpaper" ? "min-h-16 py-2" : "min-h-15 py-2",
         expanded && (layout === "inspector" ? "bg-muted" : "bg-muted/40"),
+        backdrop && "relative isolate",
       )}
     >
+      {backdrop ? (
+        <img
+          alt=""
+          src={backdrop}
+          className={cn(
+            "pointer-events-none absolute inset-y-0 left-0 -z-10 h-full w-1/2 mask-r-from-20% object-cover",
+            online ? "opacity-45 dark:opacity-60" : "opacity-25 grayscale",
+          )}
+        />
+      ) : null}
       <span className={cn("flex min-w-0 items-center", compact ? "gap-2" : "gap-2.5")}>
-        {layout === "wallpaper" && wallpaper ? (
-          <img
-            alt=""
-            src={wallpaper}
-            className="h-8 w-12 shrink-0 rounded-sm object-cover ring-1 ring-foreground/10 ring-inset"
-          />
-        ) : (
-          <DeviceGlyph
-            item={item}
-            className={compact ? "w-5" : layout === "wallpaper" ? "mx-2.5 w-7" : "w-7"}
-          />
-        )}
-        <span className="min-w-0">
+        <DeviceGlyph item={item} plain={backdrop !== null} className={compact ? "w-5" : "w-7"} />
+        <span
+          className={cn("min-w-0", backdrop && "dark:text-shadow-black/70 dark:text-shadow-sm")}
+        >
           <span className="block truncate text-sm font-medium text-foreground">{item.label}</span>
           {compact ? null : (
-            <span className="mt-0.5 block truncate text-2xs text-muted-foreground">{subtitle}</span>
+            <span
+              className={cn(
+                "mt-0.5 block truncate text-2xs",
+                backdrop ? "text-foreground/80" : "text-muted-foreground",
+              )}
+            >
+              {subtitle}
+            </span>
           )}
         </span>
       </span>
