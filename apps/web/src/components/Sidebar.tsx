@@ -3160,7 +3160,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           capture
             ? threadTraversalDirectionFromCommand(candidate) !== null
             : threadJumpIndexFromCommand(candidate) !== null,
-        context: () => threadShortcutContext(routeThreadRef),
+        readContext: () => threadShortcutContext(routeThreadRef),
       });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;

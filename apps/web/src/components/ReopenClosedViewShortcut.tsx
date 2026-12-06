@@ -382,7 +382,7 @@ export function ReopenClosedViewShortcut() {
         return;
       const command = resolveShortcutCommand(event, keybindings, {
         matchCommand: (candidate) => candidate === "view.reopenClosed",
-        context: () => ({
+        readContext: () => ({
           terminalFocus: isTerminalFocused(),
           terminalOpen,
           previewFocus: isPreviewFocused(),

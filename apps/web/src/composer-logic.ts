@@ -22,7 +22,7 @@ import {
 import {
   resolveShortcutCommand,
   type ShortcutEventLike,
-  type ShortcutMatchContextInput,
+  type ShortcutMatchContext,
 } from "./keybindings";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
@@ -68,7 +68,7 @@ export function composerSubmissionIntentForKey(input: {
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
   keybindings: ResolvedKeybindingsConfig;
   /** The when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
-  context: ShortcutMatchContextInput;
+  context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
   platform?: string;
   isSoftwareKeyboardOpen: boolean;
   isDraftThread: boolean;
@@ -94,7 +94,7 @@ export function composerSubmissionIntentForKey(input: {
             candidate === "composer.sendAndNewThread" ||
             candidate === "composer.sendAndNextThread",
         }),
-    context: () => ({
+    readContext: () => ({
       ...(typeof input.context === "function" ? input.context() : input.context),
       composerFocus: true,
       editableFocus: true,

@@ -259,7 +259,7 @@ function registerThreadUndoCommands(
           appAtomRegistry.get(primaryServerKeybindingsAtom),
           {
             matchCommand: (candidate) => candidate === "thread.undo",
-            context: () => ({
+            readContext: () => ({
               terminalFocus: isTerminalFocused(),
               previewFocus: isPreviewFocused(),
               ...readRoutePanelsOpen(router),
@@ -354,7 +354,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       }
       if (
         !isSidebarToggleShortcut(event, keybindings, {
-          context: () => ({
+          readContext: () => ({
             terminalFocus: isTerminalFocused(),
             previewFocus: isPreviewFocused(),
             ...readRoutePanelsOpen(router),

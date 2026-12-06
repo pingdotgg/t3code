@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { create } from "zustand";
 
 import {
@@ -55,25 +55,30 @@ export function getCommandPaletteOpener(): HTMLElement | null {
   return returnFocus.element;
 }
 
+let mountedPopups = 0;
+
+/** True while the palette popup is on screen, including its closing animation. */
+export function isCommandPalettePopupMounted(): boolean {
+  return mountedPopups > 0;
+}
+
+/** Called from inside the popup, so it counts exactly while the popup element is in the DOM. */
+export function useCommandPalettePopupMount(): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Every keydown listener asks whether the popup is on screen; a counter kept at commit time spares them a document query per keystroke.
+  useLayoutEffect(() => {
+    mountedPopups += 1;
+    return () => {
+      mountedPopups -= 1;
+    };
+  }, []);
+}
+
 // The palette is only mounted on app-shell routes (not /pair, sign-in or
 // landings), so its shortcuts must stay inert elsewhere.
 let mountedPalettes = 0;
-let mountedPalettePopups = 0;
 
 export function isCommandPaletteMounted(): boolean {
   return mountedPalettes > 0;
-}
-
-export function isCommandPalettePopupMounted(): boolean {
-  return mountedPalettePopups > 0;
-}
-
-export function registerCommandPalettePopup(node: Element | null): (() => void) | undefined {
-  if (node === null) return undefined;
-  mountedPalettePopups += 1;
-  return () => {
-    mountedPalettePopups -= 1;
-  };
 }
 
 /**

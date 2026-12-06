@@ -171,7 +171,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
                   input.fallback(candidate) !== undefined,
           }
         : {}),
-      context: getShortcutContext,
+      readContext: getShortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
@@ -232,7 +232,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
               SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
           }
         : {}),
-      context: () => input.getShortcutContext(event.target),
+      readContext: () => input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
