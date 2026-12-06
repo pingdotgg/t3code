@@ -1,5 +1,7 @@
 import {
+  PanelBottomCloseIcon,
   PanelBottomIcon,
+  PanelRightCloseIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
@@ -12,6 +14,7 @@ import { cn } from "~/lib/utils";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { Button } from "../ui/button";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -109,17 +112,21 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           }
           side="bottom"
         >
-          <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
-            pressed={terminalOpen}
-            onPressedChange={onToggleTerminal}
+          <Button
+            className="[-webkit-app-region:no-drag]"
+            aria-pressed={terminalOpen}
+            onClick={onToggleTerminal}
             aria-label={gt`Toggle terminal drawer`}
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             disabled={!terminalAvailable}
           >
-            <PanelBottomIcon className="size-4" />
-          </Toggle>
+            {terminalOpen ? (
+              <PanelBottomCloseIcon className="size-4" />
+            ) : (
+              <PanelBottomIcon className="size-4" />
+            )}
+          </Button>
         </SharedTooltipTrigger>
       ) : null}
       {showRightPanelControl ? (
@@ -134,17 +141,17 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           }
           side="bottom"
         >
-          <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
-            pressed={rightPanelOpen}
+          <Button
+            className="[-webkit-app-region:no-drag]"
+            aria-pressed={rightPanelOpen}
             onPointerDown={() => {
               // The press moves focus onto this button, so read where it was first.
               closeFromPanelByPointer.current =
                 rightPanelOpen &&
                 document.activeElement?.closest('[data-workspace-area="panel"]') != null;
             }}
-            onPressedChange={(_pressed, { event }) => {
-              const isPointerClick = event instanceof MouseEvent && event.detail > 0;
+            onClick={(event) => {
+              const isPointerClick = event.detail > 0;
               const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
               closeFromPanelByPointer.current = false;
               onToggleRightPanel();
@@ -153,11 +160,15 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             aria-label={gt`Toggle right panel`}
             data-right-panel-toggle
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             disabled={!rightPanelAvailable}
           >
-            <PanelRightIcon className="size-4" />
-          </Toggle>
+            {rightPanelOpen ? (
+              <PanelRightCloseIcon className="size-4" />
+            ) : (
+              <PanelRightIcon className="size-4" />
+            )}
+          </Button>
         </SharedTooltipTrigger>
       ) : null}
     </div>
