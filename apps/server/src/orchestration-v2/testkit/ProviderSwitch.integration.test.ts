@@ -631,13 +631,22 @@ describe("orchestration v2 provider switching", () => {
     { failOpenSession: false, rollback: "replaces_native_thread", native: false },
     { failOpenSession: false, rollback: "truncates", native: true },
     { failOpenSession: true, rollback: "replaces_provider_thread", native: true },
+    {
+      failOpenSession: false,
+      rollback: "replaces_native_thread",
+      native: false,
+      refuseEdit: true,
+    },
   ] as const)(
-    "edits the first handoff prompt after a failure (open=$failOpenSession, rollback=$rollback)",
+    "edits the first handoff prompt after a failure (open=$failOpenSession, rollback=$rollback, refuseEdit=$refuseEdit)",
     (scenario) =>
       Effect.gen(function* () {
-        const name = `failed-predecessor-${scenario.failOpenSession}-${scenario.rollback}`;
+        const refuseEdit = "refuseEdit" in scenario;
+        const name = `failed-predecessor-${scenario.failOpenSession}-${scenario.rollback}-${refuseEdit}`;
         const cwd = yield* checkpointWorkspace(name);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const refuseStarts = yield* Ref.make(0);
+        const failResumeOnce = yield* Ref.make(false);
         const rollbackTargets: Array<ProviderAdapter.ProviderAdapterV2RollbackTarget> = [];
         const source = scenario.native
           ? CODEX_MODEL_SELECTION
@@ -668,6 +677,8 @@ describe("orchestration v2 provider switching", () => {
             capturedTurns,
             rollback: scenario.rollback,
             rollbackTargets,
+            refuseStarts,
+            failResumeOnce,
           }),
         ]);
         yield* Effect.gen(function* () {
@@ -770,6 +781,31 @@ describe("orchestration v2 provider switching", () => {
               ?.lastRunOrdinal,
             1,
           );
+          if (refuseEdit) {
+            // The refused edit stays in the conversation; a later fresh session still needs it.
+            yield* Ref.set(refuseStarts, 1);
+            yield* send("edited destination", target);
+            const refused = yield* orchestrator.getThreadProjection(threadId);
+            const providerSessionId = refused.providerThreads.find(
+              (pt) => pt.id === refused.thread.activeProviderThreadId,
+            )?.providerSessionId;
+            if (providerSessionId == null) return yield* Effect.die("Expected a provider session.");
+            yield* orchestrator.dispatch({
+              type: "provider-session.detach",
+              commandId: CommandId.make("detach"),
+              threadId,
+              providerSessionId,
+            });
+            yield* worker.drain();
+            yield* Ref.set(failResumeOnce, true);
+            yield* send("continue after refusal", target);
+            const delivered = (yield* Ref.get(capturedTurns)).at(-1)!.text;
+            assert.include(delivered, original);
+            assert.include(delivered, "edited destination");
+            assert.include(delivered, "continue after refusal");
+            assert.notInclude(delivered, "discard later prompt");
+            return;
+          }
           yield* send("edited destination", target);
           yield* send("continue normally", target);
           const turns = yield* Ref.get(capturedTurns);
