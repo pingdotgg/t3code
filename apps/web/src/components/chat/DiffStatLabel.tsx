@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { memo } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
@@ -29,7 +29,13 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
   return (
     <span
       role="group"
-      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
+      aria-label={gt`${plural(
+        { additions },
+        { one: part`${{ additions }} addition`, other: part`${{ additions }} additions` },
+      )}, ${plural(
+        { deletions },
+        { one: part`${{ deletions }} deletion`, other: part`${{ deletions }} deletions` },
+      )}`}
       className={cn(
         layout === "inline"
           ? "inline-flex items-center gap-1 tabular-nums align-middle"
