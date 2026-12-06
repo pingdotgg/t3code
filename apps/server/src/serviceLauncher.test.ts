@@ -730,11 +730,13 @@ process.exit(0);
       using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
       otherOwner.exec("BEGIN EXCLUSIVE;");
       const refused = Promise.withResolvers<void>();
+      const freed = Promise.withResolvers<void>();
       const owned = Promise.withResolvers<void>();
       yield* Effect.acquireRelease(
         Effect.sync(() =>
           vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
             if (String(chunk).includes("owns this T3 home")) refused.resolve();
+            if (String(chunk).includes("once it stays free")) freed.resolve();
             return true;
           }),
         ),
@@ -764,8 +766,10 @@ process.exit(0);
       // An idle launcher must not make an SSH launch wait for a server it is not starting.
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
       otherOwner.close();
-      yield* Effect.promise(() => owned.promise);
+      yield* Effect.promise(() => freed.promise);
+      // A reconnecting SSH launch must wait for this server, not start one in the free gap.
       assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      yield* Effect.promise(() => owned.promise);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
       assert.strictEqual(spawnedChildren.length - spawnsBefore, 2);
