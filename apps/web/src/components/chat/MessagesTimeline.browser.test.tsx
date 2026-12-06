@@ -1547,6 +1547,45 @@ describe("MessagesTimeline attachments", () => {
       }),
     );
   });
+
+  it("keeps the spaces typed at the start of a review comment line", async () => {
+    const comment = {
+      version: 1 as const,
+      kind: "review-comment" as const,
+      contextId: ComposerContextId.make("review-comment_rename"),
+      label: "src/names.ts:L2",
+      sectionId: "file:src/names.ts",
+      sectionTitle: "File comment",
+      filePath: "src/names.ts",
+      startIndex: 1,
+      endIndex: 1,
+      rangeLabel: "L2",
+      text: "Rename these:\n    oldName -> newName",
+      diff: "const oldName = 1;",
+      fenceLanguage: "typescript",
+    };
+    await using screen = await renderTimeline([
+      message(`Please fix\n\n${formatComposerContextReference(comment)}`, {
+        context: { version: 1, records: [comment] },
+      }),
+    ]);
+    await click(screen.button(/^Review comment,/));
+    const dialog = page.getByRole("dialog").element();
+    const left = (text: string) => {
+      const walker = document.createTreeWalker(dialog, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const index = node.textContent!.indexOf(text);
+        if (index < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        return range.getBoundingClientRect().left;
+      }
+      throw new Error(`${text} not shown`);
+    };
+    expect(left("oldName")).toBeGreaterThan(left("Rename these:") + 10);
+  });
 });
 
 describe("MessagesTimeline thread find", () => {
