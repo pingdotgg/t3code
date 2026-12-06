@@ -370,20 +370,24 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
 
     const path = yield* Path.Path;
     const relative = path.relative(canonicalRoot.value, canonicalFile.value);
-    if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (relative === "" || !isWithinRoot(path, canonicalFile.value, canonicalRoot.value)) {
+      return null;
+    }
 
     if (input.previewBaseRelativePath !== undefined) {
       // The opened entry's own folder may be hidden; nothing below it may.
       const canonicalBase = yield* ProjectFaviconResolver.optionOnNotFound(
         canonicalPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
       );
-      const belowBase = Option.isSome(canonicalBase)
-        ? path.relative(canonicalBase.value, canonicalFile.value)
-        : "..";
-      const outsideBase = belowBase.startsWith("..") || path.isAbsolute(belowBase);
+      const outsideBase =
+        Option.isNone(canonicalBase) ||
+        !isWithinRoot(path, canonicalFile.value, canonicalBase.value);
       // Only the opened page may resolve outside its folder; the files it loads may not.
       if (outsideBase && input.previewEntry !== true) return null;
-      if (!isPreviewDependencyPath(outsideBase ? relative : belowBase, path)) return null;
+      const dependencyPath = outsideBase
+        ? relative
+        : path.relative(canonicalBase.value, canonicalFile.value);
+      if (!isPreviewDependencyPath(dependencyPath, path)) return null;
     }
 
     const info = yield* ProjectFaviconResolver.optionOnNotFound(
