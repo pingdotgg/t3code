@@ -373,7 +373,6 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           if (ids.length > 0 && (!canList || canLoad || canResume)) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
-            let deniedOrMissing = 0;
             for (const id of ids) {
               const record = options.beginVerification
                 ? yield* options.beginVerification(id)
@@ -391,14 +390,12 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               if (!isAcpRequestError(lastFailure)) break;
               if (lastFailure.code === -32002) {
                 yield* record?.("missing") ?? Effect.void;
-                deniedOrMissing++;
               } else if (lastFailure.code === -32000) {
                 yield* record?.(false) ?? Effect.void;
-                deniedOrMissing++;
               }
             }
             if (verified) return;
-            if (!canList || deniedOrMissing !== ids.length)
+            if (!canList)
               return yield* sessionVerificationFailure(
                 "The provider could not reopen the conversation after sign-in.",
                 lastFailure,

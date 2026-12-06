@@ -60,7 +60,7 @@ const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
 
 const makeHarness = (
   method: AcpSchema.AuthMethod,
-  failVerification = false,
+  failVerification: boolean | "transient" = false,
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
@@ -129,7 +129,7 @@ const makeHarness = (
                         ? Effect.fail(
                             new AcpRequestError({
                               method: "session/load",
-                              code: -32000,
+                              code: failVerification === "transient" ? -32603 : -32000,
                               errorMessage: "https://private.example/?token=test",
                             }),
                           )
@@ -421,13 +421,17 @@ it.effect("does not report authentication when post-login verification fails", (
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect.each([false, true])(
-  "checks workspace sign-in independently of denied conversations (listing: %s)",
-  (canList) =>
+it.effect.each([
+  { canList: false, failure: true },
+  { canList: true, failure: true },
+  { canList: true, failure: "transient" },
+] as const)(
+  "checks workspace sign-in independently of failed reads (listing: $canList, failure: $failure)",
+  ({ canList, failure }) =>
     Effect.gen(function* () {
       const h = yield* makeHarness(
         terminalMethod,
-        true,
+        failure,
         undefined,
         instanceId,
         undefined,
