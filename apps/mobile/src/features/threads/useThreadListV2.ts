@@ -49,6 +49,41 @@ function threadListMinute(now: string) {
 
 type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
 
+const EMPTY_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
+
+function reorderableSectionMask(
+  ordered: ReadonlyArray<LayoutInput["threads"][number]>,
+  reorderableEnvironmentIds: ReadonlySet<EnvironmentId>,
+): string {
+  if (ordered.length < 2) return "";
+  let mask = "";
+  let hasReorderable = false;
+  for (const thread of ordered) {
+    if (reorderableEnvironmentIds.has(thread.environmentId)) {
+      mask += "1";
+      hasReorderable = true;
+    } else {
+      mask += "0";
+    }
+  }
+  return hasReorderable ? mask : "";
+}
+
+function reorderableEnvironmentIdsForMask(
+  ordered: ReadonlyArray<LayoutInput["threads"][number]>,
+  mask: string,
+): ReadonlySet<EnvironmentId> {
+  if (mask.length === 0) return EMPTY_ENVIRONMENT_IDS;
+  const ids = new Set<EnvironmentId>();
+  for (let index = 0; index < ordered.length; index += 1) {
+    const thread = ordered[index];
+    if (thread !== undefined && mask[index] === "1") {
+      ids.add(thread.environmentId);
+    }
+  }
+  return ids;
+}
+
 /**
  * The React Compiler drops unread dependencies, so pass the expired-grace version through
  * this call to keep inbox updates tied to its subscription.
@@ -105,38 +140,76 @@ export function useThreadListV2(input: {
     () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
     [threads, workingShelfEnabled, inboxVersion],
   );
+  // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
+  const orderedReorderSections = useMemo(
+    () => ({
+      pinned: getThreadListV2OrderedSection({
+        threads,
+        section: "pinned",
+        pendingOrder: input.pendingOrder,
+        now: layoutTime,
+        settlementEnvironmentIds: input.settlementEnvironmentIds,
+        snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+        queuedThreadKeys: input.queuedThreadKeys,
+      }),
+      active: workingShelfEnabled
+        ? []
+        : getThreadListV2OrderedSection({
+            threads,
+            section: "active",
+            pendingOrder: input.pendingOrder,
+            now: layoutTime,
+            settlementEnvironmentIds: input.settlementEnvironmentIds,
+            snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+            queuedThreadKeys: input.queuedThreadKeys,
+          }),
+    }),
+    [
+      threads,
+      input.pendingOrder,
+      layoutTime,
+      input.settlementEnvironmentIds,
+      input.snoozeEnvironmentIds,
+      input.queuedThreadKeys,
+      workingShelfEnabled,
+    ],
+  );
+  const pinnedReorderMask =
+    input.pendingOrder != null
+      ? ""
+      : reorderableSectionMask(orderedReorderSections.pinned, input.pinReorderEnvironmentIds);
+  const activeReorderMask =
+    input.pendingOrder != null || workingShelfEnabled
+      ? ""
+      : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
-    const sectionAvailability = (section: "pinned" | "active") =>
-      computeThreadMoveAvailability({
-        allThreads: threads,
-        section,
-        pendingOrder: input.pendingOrder,
-        reorderableEnvironmentIds:
-          section === "pinned" ? input.pinReorderEnvironmentIds : input.activeReorderEnvironmentIds,
-        ordered: getThreadListV2OrderedSection({
-          threads,
-          section,
-          pendingOrder: input.pendingOrder,
-          now: layoutTime,
-          settlementEnvironmentIds: input.settlementEnvironmentIds,
-          snoozeEnvironmentIds: input.snoozeEnvironmentIds,
-          queuedThreadKeys: input.queuedThreadKeys,
-        }),
-      });
+    const sectionAvailability = (
+      section: "pinned" | "active",
+      ordered: ReadonlyArray<LayoutInput["threads"][number]>,
+      reorderMask: string,
+    ) =>
+      ordered.length === 0
+        ? []
+        : computeThreadMoveAvailability({
+            allThreads: threads,
+            section,
+            pendingOrder: input.pendingOrder,
+            reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
+            ordered,
+          });
     return new Map([
-      ...sectionAvailability("pinned"),
-      ...(workingShelfEnabled ? [] : sectionAvailability("active")),
+      ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
+      ...(workingShelfEnabled
+        ? []
+        : sectionAvailability("active", orderedReorderSections.active, activeReorderMask)),
     ]);
   }, [
     threads,
     input.pendingOrder,
-    input.pinReorderEnvironmentIds,
-    input.activeReorderEnvironmentIds,
-    layoutTime,
-    input.settlementEnvironmentIds,
-    input.snoozeEnvironmentIds,
-    input.queuedThreadKeys,
+    orderedReorderSections,
+    pinnedReorderMask,
+    activeReorderMask,
     workingShelfEnabled,
   ]);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.

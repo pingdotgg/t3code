@@ -511,6 +511,27 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
       ["scalar:thread:active"],
       ["scalar:thread:missing"],
     ]);
+
+    // Past the event replay's cap, the published-event log replays one row per changed key.
+    let longGapHead = 0;
+    for (let version = 2; version < 1_200; version++) {
+      longGapHead = yield* insert("thread", "thread:active", version);
+    }
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    yield* store.publishCommitted(
+      yield* store
+        .readApplicationEvents({ afterSequence: 0, throughSequence: longGapHead })
+        .pipe(Stream.runCollect),
+    );
+    shellReads.length = 0;
+    batchFails = false;
+    assert.deepEqual(yield* collectSummary(after), [
+      ["thread.removed", archived, "thread:archived"],
+      ["project.updated", projectUpdated, project.id],
+      ["thread.removed", missing, "thread:missing"],
+      ["thread.updated", longGapHead, "thread:active"],
+    ]);
+    assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
