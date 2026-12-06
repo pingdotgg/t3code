@@ -64,7 +64,7 @@ const steadyShells = createSteadyShellAtoms({
  * changes once when environments connect, not once per environment.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
-export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
+const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   // Only lists drop threads removed from the list: the outbox reads environmentThreadShells and
@@ -72,7 +72,10 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   // showing an older snapshot that still has the row.
   snapshotAtom: withoutForgottenThreads(steadyShells.snapshotAtom),
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
-}).navigationThreadShellsAtom;
+});
+export const steadyNavigationThreadShellsAtom = steadyNavigationShells.navigationThreadShellsAtom;
+export const steadyLiveNavigationThreadShellsAtom =
+  steadyNavigationShells.liveNavigationThreadShellsAtom;
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

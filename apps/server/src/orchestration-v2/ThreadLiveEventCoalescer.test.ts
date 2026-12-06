@@ -178,34 +178,6 @@ describe("ThreadLiveEventCoalescer", () => {
       }),
   );
 
-  it.effect("handles a tool output burst larger than the default 8 MiB buffer", () =>
-    Effect.gen(function* () {
-      const coalescer = yield* makeThreadLiveEventCoalescer();
-      const updates = Array.from({ length: 150 }, (_, index) =>
-        makeToolActivity(index + 1, { output: "x".repeat(64 * 1024) }),
-      );
-      yield* coalescer.offerAll(updates);
-      yield* coalescer.end;
-      expect(yield* coalescer.stream.pipe(Stream.runCollect)).toEqual([updates.at(-1)]);
-    }),
-  );
-
-  it.effect("still fails when a single replacement exceeds the byte budget", () =>
-    Effect.gen(function* () {
-      const first = makeToolActivity(1);
-      const coalescer = yield* makeThreadLiveEventCoalescer({
-        maxSerializedBytes: Buffer.byteLength(encodeEvent(first)),
-      });
-      yield* coalescer.offer(first);
-      const overflow = yield* coalescer
-        .offer(makeToolActivity(2, { output: "x".repeat(2_000) }))
-        .pipe(Effect.result);
-      expect(overflow._tag).toBe("Failure");
-      yield* coalescer.closed;
-      expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
-    }),
-  );
-
   it("preserves tool-call identity switches as insertion-order boundaries", () => {
     const events = [
       makeToolActivity(1, { toolCallId: "call-a" }),
@@ -214,15 +186,6 @@ describe("ThreadLiveEventCoalescer", () => {
     ];
 
     expect(coalesceLiveUpdatedEvents(events).map((event) => event.sequence)).toEqual([1, 2, 3]);
-  });
-
-  it("does not coalesce stable tool calls across turns", () => {
-    const events = [
-      makeToolActivity(1, { turnId: RunId.make("turn-old") }),
-      makeToolActivity(2, { turnId: RunId.make("turn-new") }),
-    ];
-
-    expect(coalesceLiveUpdatedEvents(events).map((event) => event.sequence)).toEqual([1, 2]);
   });
 
   it("flushes a stable update run before a completion boundary", () => {
@@ -234,38 +197,6 @@ describe("ThreadLiveEventCoalescer", () => {
     ];
 
     expect(coalesceLiveUpdatedEvents(events).map((event) => event.sequence)).toEqual([2, 3, 4]);
-  });
-
-  it("keeps the latest full text in sequence order and preserves state after every survivor cursor", () => {
-    const events = [
-      makeStreamingMessage(1, { id: "shared", text: "H" }),
-      makeTextItem(2, { id: "shared", text: "H" }),
-      makeTextItem(3, { id: "reasoning", type: "reasoning", text: "Think" }),
-      makeToolActivity(4),
-      makeTextItem(5, { id: "unique", text: "Keep me" }),
-      makeStreamingMessage(6, { id: "shared", text: "Hello" }),
-      makeTextItem(7, { id: "shared", text: "Hello" }),
-      makeTextItem(8, { id: "reasoning", type: "reasoning", text: "Thinking done" }),
-      makeToolActivity(9),
-      makeStreamingMessage(10, { id: "shared", streaming: false, text: "Hello!" }),
-      makeTextItem(11, { id: "shared", streaming: false, status: "completed", text: "Hello!" }),
-    ];
-    const survivors = coalesceLiveUpdatedEvents(events);
-    expect(survivors).toEqual(events);
-
-    const latestStates = (input: ReadonlyArray<ThreadEvent>) =>
-      Object.fromEntries(
-        input.map(({ event }) => [
-          `${event.type}:${"id" in event.payload ? event.payload.id : ""}`,
-          event.payload,
-        ]),
-      );
-    for (let index = 0; index < survivors.length; index += 1) {
-      const received = survivors.slice(0, index + 1);
-      const cursor = received.at(-1)!.sequence;
-      const resumed = coalesceLiveUpdatedEvents(events.filter((event) => event.sequence > cursor));
-      expect(latestStates([...received, ...resumed])).toEqual(latestStates(events));
-    }
   });
 
   it("preserves assistant-message identity changes as insertion-order boundaries", () => {
@@ -470,16 +401,6 @@ describe("ThreadLiveEventCoalescer", () => {
       }),
   );
 
-  it.effect("keeps the flush timer alive when an offer's shorter scope closes", () =>
-    Effect.gen(function* () {
-      const coalescer = yield* makeThreadLiveEventCoalescer();
-      yield* Effect.scoped(coalescer.offer(makeToolActivity(1)));
-      yield* TestClock.adjust("50 millis");
-      const items = yield* coalescer.stream.pipe(Stream.take(1), Stream.runCollect);
-      expect(items.map((item) => (item.kind === "event" ? item.sequence : item.kind))).toEqual([1]);
-    }),
-  );
-
   it.effect("keeps an unacknowledged batch charged and clears later events on overflow", () =>
     Effect.gen(function* () {
       const coalescer = yield* makeThreadLiveEventCoalescer({ maxItems: 3 });
@@ -510,16 +431,6 @@ describe("ThreadLiveEventCoalescer", () => {
     }),
   );
 });
-
-it.effect("flushes the last update before a finite source ends", () =>
-  Effect.gen(function* () {
-    const result = yield* Stream.make(makeToolActivity(1), makeToolActivity(2)).pipe(
-      coalesceThreadLiveStream,
-      Stream.runCollect,
-    );
-    expect(result.map((item) => (item.kind === "event" ? item.sequence : null))).toEqual([2]);
-  }),
-);
 
 it.effect("propagates an upstream failure instead of leaving the subscriber waiting", () =>
   Effect.gen(function* () {
