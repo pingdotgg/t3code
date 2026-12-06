@@ -544,6 +544,9 @@ function providerConstraints(
   return constraints;
 }
 
+// Only speed carries across models on the same provider; reasoning and other options are model-specific.
+const SPEED_OPTION_IDS: ReadonlySet<string> = new Set(["fastMode", "serviceTier"]);
+
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
@@ -1940,8 +1943,9 @@ const make = Effect.gen(function* () {
       });
     }
 
+    const sameInstance = instanceId === inheritedSelection.instanceId;
     const inheritsOptions =
-      instanceId === inheritedSelection.instanceId &&
+      sameInstance &&
       (advertised?.slug ?? model) ===
         (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
     let options = inheritsOptions
@@ -1950,6 +1954,19 @@ const make = Effect.gen(function* () {
           descriptors,
         )
       : undefined;
+    if (!inheritsOptions && sameInstance && descriptors !== undefined) {
+      const carried = inheritedSelection.options?.filter((option) => {
+        if (!SPEED_OPTION_IDS.has(option.id)) return false;
+        const descriptor = descriptors.find((candidate) => candidate.id === option.id);
+        return descriptor?.type === "boolean"
+          ? typeof option.value === "boolean"
+          : descriptor?.type === "select" &&
+              descriptor.options.some((choice) => choice.id === option.value);
+      });
+      if (carried !== undefined && carried.length > 0) {
+        options = carried;
+      }
+    }
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(
         (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
