@@ -90,6 +90,74 @@ export interface PendingUserInputProgress<Q extends UserInputQuestion = UserInpu
 
 const DISPLACED_ANSWER_SEPARATOR = "\n\n";
 
+export interface DisplacedAnswerBlock {
+  readonly text: string;
+  readonly fileReferences?: ReadonlyArray<string>;
+}
+
+function isBoundaryWhitespace(char: string | undefined): boolean {
+  return char === undefined || char === " " || char === "\n" || char === "\t" || char === "\r";
+}
+
+function normalizeDisplacedAnswerBlock(
+  entry: string | DisplacedAnswerBlock,
+  prompt: string,
+): { readonly text: string; readonly fileReferences: ReadonlyArray<string> } {
+  if (typeof entry === "string") {
+    return { text: entry.trim(), fileReferences: [] };
+  }
+  return {
+    text: entry.text.trim(),
+    fileReferences: (entry.fileReferences ?? [])
+      .map((reference) => reference.trim())
+      .filter((reference) => reference.length > 0 && prompt.includes(reference)),
+  };
+}
+
+function peelDisplacedBlockFromEnd(
+  prompt: string,
+  block: { readonly text: string; readonly fileReferences: ReadonlyArray<string> },
+): string | null {
+  let current = prompt;
+  if (block.text.length > 0) {
+    if (!current.endsWith(block.text)) return null;
+    current = current.slice(0, current.length - block.text.length);
+    if (current.length === 0) {
+      return block.fileReferences.length === 0 ? "" : null;
+    }
+    if (!current.endsWith(DISPLACED_ANSWER_SEPARATOR)) return null;
+    current = current.slice(0, current.length - DISPLACED_ANSWER_SEPARATOR.length);
+  } else if (block.fileReferences.length > 0 && current.endsWith(" ")) {
+    current = current.slice(0, -1);
+  }
+  if (block.fileReferences.length > 0) {
+    const references = block.fileReferences.join(" ");
+    if (!current.endsWith(references)) return null;
+    current = current.slice(0, current.length - references.length);
+    if (current.length === 0) return "";
+    if (!isBoundaryWhitespace(current[current.length - 1])) return null;
+    if (current.endsWith(" ")) {
+      current = current.slice(0, -1);
+    }
+  }
+  return current;
+}
+
+function applyDisplacedBlockToPrompt(
+  prompt: string,
+  block: { readonly text: string; readonly fileReferences: ReadonlyArray<string> },
+): string {
+  let result = prompt;
+  if (block.fileReferences.length > 0) {
+    const needsLeadingSpace = result.length > 0 && !isBoundaryWhitespace(result[result.length - 1]);
+    result = `${result}${needsLeadingSpace ? " " : ""}${block.fileReferences.join(" ")} `;
+  }
+  if (block.text.length > 0) {
+    result = carryDisplacedCustomAnswerIntoPrompt(result, block.text);
+  }
+  return result;
+}
+
 export function carryDisplacedCustomAnswerIntoPrompt(
   prompt: string,
   customAnswer: string | undefined,
@@ -105,25 +173,33 @@ export function carryDisplacedCustomAnswerIntoPrompt(
 }
 
 /**
- * Takes set-aside answer text back out of the thread draft once it is the answer again.
- * `laterDisplaced` is what was set aside after it, in order: together they locate this copy,
- * so equal text inside another answer or the user's own draft is never the one removed.
+ * Takes set-aside answer text (and its associated inline file references) back out of the thread
+ * draft once it is the answer again. `laterDisplaced` is what was set aside after it, in order:
+ * together they locate this copy, so equal text inside another answer or the user's own draft is
+ * never the one removed, and later displaced answers keep their file references intact.
  */
 export function withdrawDisplacedCustomAnswerFromPrompt(
   prompt: string,
-  displaced: string,
-  laterDisplaced: ReadonlyArray<string> = [],
+  displaced: string | DisplacedAnswerBlock,
+  laterDisplaced: ReadonlyArray<string | DisplacedAnswerBlock> = [],
 ): string {
-  const text = displaced.trim();
-  if (text.length === 0) return prompt;
-  const later = laterDisplaced.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-  const suffix = [text, ...later].join(DISPLACED_ANSWER_SEPARATOR);
-  if (!prompt.endsWith(suffix)) return prompt;
-  const before = prompt.slice(0, prompt.length - suffix.length);
-  const after = later.join(DISPLACED_ANSWER_SEPARATOR);
-  if (before.length === 0) return after;
-  if (!before.endsWith(DISPLACED_ANSWER_SEPARATOR)) return prompt;
-  return after.length === 0 ? before.slice(0, -DISPLACED_ANSWER_SEPARATOR.length) : before + after;
+  const target = normalizeDisplacedAnswerBlock(displaced, prompt);
+  if (target.text.length === 0 && target.fileReferences.length === 0) return prompt;
+  const later = laterDisplaced
+    .map((entry) => normalizeDisplacedAnswerBlock(entry, prompt))
+    .filter((entry) => entry.text.length > 0 || entry.fileReferences.length > 0);
+  let base: string | null = prompt;
+  for (let index = later.length - 1; index >= 0; index -= 1) {
+    base = peelDisplacedBlockFromEnd(base, later[index]!);
+    if (base === null) return prompt;
+  }
+  base = peelDisplacedBlockFromEnd(base, target);
+  if (base === null) return prompt;
+  let nextPrompt = base;
+  for (const block of later) {
+    nextPrompt = applyDisplacedBlockToPrompt(nextPrompt, block);
+  }
+  return nextPrompt;
 }
 
 function countAnsweredPendingUserInputQuestions(

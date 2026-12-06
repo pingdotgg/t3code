@@ -8,6 +8,9 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import { fileContextReference } from "../../lib/composerContextRecords";
+import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { isMacPlatform } from "../../lib/utils";
 import {
   PROMPT_STASH_STORAGE_KEY,
@@ -17,8 +20,12 @@ import {
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 
+const uploadMocks = vi.hoisted(() => ({
+  releasePersistedAttachmentUpload: vi.fn(),
+}));
 vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
   ...(await importOriginal()),
+  releasePersistedAttachmentUpload: uploadMocks.releasePersistedAttachmentUpload,
   verifyStashedAttachmentUpload: async ({ attachmentId }: { attachmentId: string }) =>
     attachmentId.startsWith("expired-")
       ? { status: "missing" as const }
@@ -267,4 +274,102 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
       "Draft stashed from the composer",
     ]);
   });
+});
+
+it("restores distinct same-size files with the same name without discarding or releasing the second upload", async () => {
+  uploadMocks.releasePersistedAttachmentUpload.mockReset();
+  const target = DraftId.make("stash-distinct-same-size-files");
+  const environmentId = EnvironmentId.make("stash-env");
+  using _draft = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearComposerContent(target);
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    },
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+
+  const firstFile = {
+    type: "file" as const,
+    id: "file-report-1",
+    name: "report.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    file: new File(["aaaa"], "report.txt", { type: "text/plain" }),
+    uploadedAttachmentId: "upload-report-1",
+    uploadEnvironmentId: environmentId,
+  };
+  const secondFile = {
+    type: "file" as const,
+    id: "file-report-2",
+    name: "report.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    file: new File(["bbbb"], "report.txt", { type: "text/plain" }),
+    uploadedAttachmentId: "upload-report-2",
+    uploadEnvironmentId: environmentId,
+  };
+  const firstRef = formatInlineContextReference(fileContextReference(firstFile));
+  const secondRef = formatInlineContextReference(fileContextReference(secondFile));
+  const store = useComposerDraftStore.getState();
+  store.addFiles(target, [firstFile, secondFile], { appendReference: true });
+  useAttachmentUploadStore.setState({
+    uploadsByImageId: {
+      [firstFile.id]: {
+        status: "ready",
+        environmentId,
+        attachmentId: "upload-report-1",
+      },
+      [secondFile.id]: {
+        status: "ready",
+        environmentId,
+        attachmentId: "upload-report-2",
+      },
+    },
+  });
+
+  const promptRef = { current: `Compare ${firstRef} and ${secondRef} ` };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness
+        input={{
+          ...queuedEditInput(target, promptRef),
+          readAttachmentDraft: () => ({
+            images: [],
+            files: useComposerDraftStore.getState().getComposerDraft(target)?.files ?? [],
+          }),
+        }}
+      />
+    </ToastProvider>,
+  );
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toHaveLength(1);
+  });
+  expect(usePromptStashStore.getState().entries[0]?.files?.map((file) => file.id)).toEqual([
+    firstFile.id,
+    secondFile.id,
+  ]);
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.files ?? []).toEqual([]);
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+
+  const restoredDraft = useComposerDraftStore.getState().getComposerDraft(target);
+  expect(restoredDraft?.files.map((file) => [file.id, file.uploadedAttachmentId])).toEqual([
+    [firstFile.id, "upload-report-1"],
+    [secondFile.id, "upload-report-2"],
+  ]);
+  expect(restoredDraft?.prompt).toContain(firstRef);
+  expect(restoredDraft?.prompt).toContain(secondRef);
+  expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
 });

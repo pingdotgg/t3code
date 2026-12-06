@@ -31,7 +31,7 @@ import {
   ComposerPromptEditorTiptap,
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
-import { threadContextReference } from "../../lib/composerContextRecords";
+import { fileContextReference, threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import {
   changeQuestionAttachmentPreparation,
@@ -1067,3 +1067,91 @@ it.each(["control", "with-rejected-edit"] as const)(
     await expect.element(textbox).toHaveTextContent("ab");
   },
 );
+
+it("withdraws question 1's displaced answer cleanly after question 2 sets aside text and a file", async () => {
+  const environmentId = EnvironmentId.make("multi-question-file-undo-env");
+  const projection = questionProjection(threadRef.threadId, ["multi-q-file-undo"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const question2Draft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "multi-q-file-undo",
+    "question-1",
+  );
+  const store = useComposerDraftStore.getState();
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      store.clearComposerContent(threadDraft);
+      store.clearComposerContent(question2Draft);
+    },
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+
+  // Set aside question 1's custom answer text.
+  await act(() => {
+    requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Question 1 custom answer");
+  });
+  await act(() => {
+    expect(requests.onSelectActivePendingUserInputOption("question-0", "Incremental")).toBe(true);
+  });
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe("Question 1 custom answer");
+
+  // Set aside question 2's custom answer text along with an attached file.
+  const q2File = {
+    type: "file" as const,
+    id: "q2-attached-file",
+    name: "spec.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    file: new File(["spec"], "spec.txt", { type: "text/plain" }),
+  };
+  const q2FileRef = formatInlineContextReference(fileContextReference(q2File));
+  store.addFiles(question2Draft, [q2File]);
+  await act(() => {
+    requests.onAdvanceActivePendingUserInput();
+  });
+  await act(() => {
+    requests.onChangeActivePendingUserInputCustomAnswer("question-1", "Question 2 custom answer");
+  });
+  await act(() => {
+    expect(requests.onSelectActivePendingUserInputOption("question-1", "Incremental")).toBe(true);
+  });
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(
+    `Question 1 custom answer ${q2FileRef}\n\nQuestion 2 custom answer`,
+  );
+
+  // Return to question 1 and restore/undo its custom answer: Q1 text must leave the thread draft
+  // without duplication while Q2's file reference and text stay intact.
+  await act(() => {
+    requests.onPreviousActivePendingUserInputQuestion();
+  });
+  await act(() => {
+    expect(
+      requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Question 1 custom answer"),
+    ).toBe(true);
+  });
+  expect(requests.activePendingDraftAnswers["question-0"]?.customAnswer).toBe(
+    "Question 1 custom answer",
+  );
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(
+    `${q2FileRef}\n\nQuestion 2 custom answer`,
+  );
+  expect(store.getComposerDraft(threadDraft)?.files.map((file) => file.id)).toEqual([q2File.id]);
+
+  // Restoring question 2 afterward withdraws Q2's file reference and text cleanly too.
+  await act(() => {
+    requests.onAdvanceActivePendingUserInput();
+  });
+  await act(() => {
+    expect(
+      requests.onChangeActivePendingUserInputCustomAnswer("question-1", "Question 2 custom answer"),
+    ).toBe(true);
+  });
+  expect(requests.activePendingDraftAnswers["question-1"]?.customAnswer).toBe(
+    "Question 2 custom answer",
+  );
+  expect(store.getComposerDraft(question2Draft)?.files.map((file) => file.id)).toEqual([q2File.id]);
+  expect(store.getComposerDraft(threadDraft)).toBeNull();
+});

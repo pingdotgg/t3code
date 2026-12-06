@@ -1812,8 +1812,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
 
+  const hasActivePendingQuestion =
+    activePendingProgress?.activeQuestion != null && pendingUserInputs.length > 0;
   const onBeforePromptChange = (nextPrompt: string): boolean => {
-    if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
+    if (hasActivePendingQuestion && activePendingProgress?.activeQuestion) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return false;
       return onChangeActivePendingUserInputCustomAnswer(
         activePendingProgress.activeQuestion.id,
@@ -4277,7 +4279,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
-                    onBeforeChange={onBeforePromptChangeStable}
+                    {...(hasActivePendingQuestion
+                      ? { onBeforeChange: onBeforePromptChangeStable }
+                      : {})}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}

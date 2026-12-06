@@ -331,10 +331,12 @@ export function useComposerAttachmentIntake(input: {
       compressed.push({ id, file: result.file });
     }
     pendingInsertion?.dispose();
-    const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
-    const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
-    const nextImages: ComposerImageAttachment[] = compressed
-      .filter(({ id }) => isPreparingComposerImage(completionTargetKey, id))
+    const initialMovedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
+    const initialCompletionTargetKey = initialMovedThread
+      ? composerTargetKey(initialMovedThread)
+      : attachmentTargetKey;
+    const candidateImages: ComposerImageAttachment[] = compressed
+      .filter(({ id }) => isPreparingComposerImage(initialCompletionTargetKey, id))
       .map(({ id, file }) => ({
         type: "image",
         id,
@@ -344,14 +346,35 @@ export function useComposerAttachmentIntake(input: {
         previewUrl: URL.createObjectURL(file),
         file,
       }));
+    const serializedCandidates =
+      initialMovedThread && candidateImages.length > 0
+        ? await serializeComposerImages(candidateImages, [])
+        : [];
+    const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
+    const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
+    const nextImages = candidateImages.filter(({ id }) =>
+      isPreparingComposerImage(completionTargetKey, id),
+    );
+    const nextImageIds = new Set(nextImages.map((image) => image.id));
+    for (const image of candidateImages) {
+      if (!nextImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
+    }
+    const batchIds = new Set(preparingImages.map((image) => image.id));
+    const otherPreparingCount = getPreparingComposerImages(completionTargetKey).filter(
+      (image) => !batchIds.has(image.id),
+    ).length;
     const unrestoredImageNames: string[] = [];
+    const storageRejectedImageNames: string[] = [];
     const draftStore = useComposerDraftStore.getState();
     const storedImageIds = joinPreparedImagesToDraft(
       () =>
         new Set(
           movedThread
             ? draftStore.addImages(movedThread, nextImages, {
+                reservedAttachments: otherPreparingCount,
+                failClosedOnStorageError: true,
                 onCapacityExceeded: (image) => unrestoredImageNames.push(image.name),
+                onStorageError: (image) => storageRejectedImageNames.push(image.name),
               })
             : nextImages.length === 1 && nextImages[0]
               ? addComposerImage(nextImages[0])
@@ -360,17 +383,49 @@ export function useComposerAttachmentIntake(input: {
                 : [],
         ),
     );
+    const addedImages = nextImages.filter((image) => storedImageIds.has(image.id));
+    if (movedThread && addedImages.length > 0) {
+      const serializedForAdded = serializedCandidates.filter((record) =>
+        storedImageIds.has(record.id),
+      );
+      const persistStatus = await draftStore.appendPersistedAttachments(
+        movedThread,
+        addedImages,
+        serializedForAdded,
+        {
+          reservedAttachments: otherPreparingCount,
+          removeOnCapacityExceeded: true,
+        },
+      );
+      if (persistStatus !== "ok") {
+        const remainingIds = new Set(
+          (useComposerDraftStore.getState().getComposerDraft(movedThread)?.images ?? []).map(
+            (image) => image.id,
+          ),
+        );
+        for (const image of addedImages) {
+          if (remainingIds.has(image.id)) continue;
+          storedImageIds.delete(image.id);
+          if (persistStatus === "limit") {
+            unrestoredImageNames.push(image.name);
+          } else {
+            storageRejectedImageNames.push(image.name);
+          }
+        }
+      }
+    }
     const completionErrors = [...compressionErrors]
       .filter(([id]) => isPreparingComposerImage(completionTargetKey, id))
       .map(([, message]) => message)
       .slice(-1);
     // Keep the placeholders until the draft decides whether the recovered images fit,
     // so a held send can be cancelled before the last placeholder disappears.
-    const stillPreparingIds = removePreparingComposerImages(
-      completionTargetKey,
-      new Set(preparingImages.map((image) => image.id)),
-      { cancelSubmission: completionErrors.length > 0 || unrestoredImageNames.length > 0 },
-    );
+    const stillPreparingIds = removePreparingComposerImages(completionTargetKey, batchIds, {
+      cancelSubmission:
+        completionErrors.length > 0 ||
+        unrestoredImageNames.length > 0 ||
+        storageRejectedImageNames.length > 0,
+    });
     if (questionAttachmentTarget && !movedThread)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, -stillPreparingIds.size);
     const storedImages = nextImages.filter((image) => storedImageIds.has(image.id));
@@ -401,12 +456,17 @@ export function useComposerAttachmentIntake(input: {
         ),
       );
     }
+    if (storageRejectedImageNames.length > 0) {
+      completionErrors.push(
+        m(
+          msg(
+            "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+          ),
+        ),
+      );
+    }
     if (completionErrors.length > 0) {
       setThreadError(threadId, completionErrors.join("\n"));
-    }
-    if (movedThread && storedImages.length > 0) {
-      const serialized = await serializeComposerImages(storedImages, []);
-      await draftStore.appendPersistedAttachments(movedThread, storedImages, serialized);
     }
     return { inserted: insertedAny, staged: stagedCount };
   };

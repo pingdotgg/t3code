@@ -13,11 +13,11 @@ import {
   type ComposerThreadDraftState,
   type PersistedComposerFileAttachment,
   type PersistedComposerImageAttachment,
-  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
   hydrateImagesFromPersisted,
+  sameComposerFileIdentity,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
@@ -334,7 +334,7 @@ export function useComposerStash(input: {
           file.uploadedAttachmentId ? [file.uploadedAttachmentId] : [],
         ),
       );
-      const existingFileKeys = new Set(composerFilesNow.map(composerFileDedupKey));
+      const liveFiles: ComposerFileAttachment[] = [...composerFilesNow];
       const reattachMarkers = composerFilesNow.filter(composerFileNeedsReattach);
       const restoredMarkerIds = new Set<string>();
       const duplicateFiles: PersistedComposerFileAttachment[] = [];
@@ -343,7 +343,6 @@ export function useComposerStash(input: {
       const unrestoredFileIds: string[] = [];
       for (const file of stashedFiles) {
         const expired = expiredAttachmentIds.has(file.attachmentId);
-        const key = composerFileDedupKey(file);
         const restored: ComposerFileAttachment = {
           type: "file",
           id: file.id,
@@ -362,13 +361,19 @@ export function useComposerStash(input: {
           }
           continue;
         }
+        if (liveFiles.some((candidate) => sameComposerFileIdentity(candidate, restored))) {
+          if (!expired && !retainedUploadIds.has(file.attachmentId)) {
+            duplicateFiles.push(file);
+          }
+          unrestoredFileIds.push(file.id);
+          continue;
+        }
         const reattachMarker = reattachMarkers.find(
           (marker) =>
             !restoredMarkerIds.has(marker.id) && composerFileMatchesReattachMarker(marker, file),
         );
         if (reattachMarker) {
           restoredMarkerIds.add(reattachMarker.id);
-          existingFileKeys.add(key);
           if (expired) {
             expiredFileNames.push(file.name);
             unrestoredFileIds.push(file.id);
@@ -376,18 +381,13 @@ export function useComposerStash(input: {
             existingFileIds.add(file.id);
             retainedUploadIds.add(file.attachmentId);
             markerReplacements.push(restored);
+            const markerIndex = liveFiles.indexOf(reattachMarker);
+            if (markerIndex !== -1) liveFiles[markerIndex] = restored;
           }
-          continue;
-        }
-        if (existingFileKeys.has(key)) {
-          if (!expired && !retainedUploadIds.has(file.attachmentId)) {
-            duplicateFiles.push(file);
-          }
-          unrestoredFileIds.push(file.id);
           continue;
         }
         existingFileIds.add(file.id);
-        existingFileKeys.add(key);
+        liveFiles.push(restored);
         if (expired) {
           expiredFileNames.push(file.name);
         } else {

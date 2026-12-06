@@ -193,4 +193,54 @@ describe("withdrawDisplacedCustomAnswerFromPrompt", () => {
       withdrawDisplacedCustomAnswerFromPrompt(between, "first answer", ["second answer"]),
     ).toBe("draft\n\nsecond answer");
   });
+
+  it("withdraws an earlier displaced answer when later displaced answers carry inline file references", () => {
+    const fileRef1 = formatInlineContextReference({
+      kind: "file",
+      contextId: "file_q1",
+      label: "first.txt",
+    });
+    const fileRef2 = formatInlineContextReference({
+      kind: "file",
+      contextId: "file_q2",
+      label: "second.txt",
+    });
+
+    // Q1 text only, Q2 text + file reference, empty base draft.
+    const q1ThenQ2WithFile = `first answer ${fileRef2}\n\nsecond answer`;
+    const afterUndoQ1 = withdrawDisplacedCustomAnswerFromPrompt(q1ThenQ2WithFile, "first answer", [
+      { text: "second answer", fileReferences: [fileRef2] },
+    ]);
+    expect(afterUndoQ1).toBe(`${fileRef2}\n\nsecond answer`);
+    expect(
+      withdrawDisplacedCustomAnswerFromPrompt(afterUndoQ1, {
+        text: "second answer",
+        fileReferences: [fileRef2],
+      }),
+    ).toBe("");
+
+    // Existing base draft + Q1 (file + text) + Q2 (file + text), undo Q1 then undo Q2.
+    const withBase = `existing draft ${fileRef1}\n\nfirst answer ${fileRef2}\n\nsecond answer`;
+    const afterUndoQ1WithBase = withdrawDisplacedCustomAnswerFromPrompt(
+      withBase,
+      { text: "first answer", fileReferences: [fileRef1] },
+      [{ text: "second answer", fileReferences: [fileRef2] }],
+    );
+    expect(afterUndoQ1WithBase).toBe(`existing draft ${fileRef2}\n\nsecond answer`);
+    expect(
+      withdrawDisplacedCustomAnswerFromPrompt(afterUndoQ1WithBase, {
+        text: "second answer",
+        fileReferences: [fileRef2],
+      }),
+    ).toBe("existing draft");
+
+    // File-only middle question between two text answers.
+    const withFileOnlyMiddle = `first answer ${fileRef1}\n\nthird answer`;
+    expect(
+      withdrawDisplacedCustomAnswerFromPrompt(withFileOnlyMiddle, "first answer", [
+        { text: "", fileReferences: [fileRef1] },
+        { text: "third answer" },
+      ]),
+    ).toBe(`${fileRef1}\n\nthird answer`);
+  });
 });

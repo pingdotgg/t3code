@@ -79,11 +79,16 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { insertInlineContextReference } from "./lib/composerContextReferences";
+import {
+  formatInlineContextReference,
+  insertInlineContextReference,
+} from "./lib/composerContextReferences";
 import {
   buildMessageContext,
   environmentContextRecord,
+  fileContextReference,
   terminalContextReference,
+  threadContextReference,
 } from "./lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
@@ -2738,6 +2743,345 @@ describe("composerDraftStore addImages", () => {
         removePrepA(prepKey, new Set(["prep-slot-100"]));
       }
     } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("preserves another tab's newer prompt after displaced answers flush on both option set-aside and cancellation", async () => {
+    for (const mode of ["cancel", "option-before", "option-during-debounce"] as const) {
+      const sharedStorage = createMemoryStorage();
+      vi.stubGlobal("localStorage", sharedStorage);
+      vi.stubGlobal("window", new EventTarget());
+      vi.useFakeTimers();
+      vi.resetModules();
+      try {
+        const { RuntimeRequestId } = await import("@t3tools/contracts");
+        const { userInputDraftKey } = await import("@t3tools/client-runtime/state/thread-requests");
+        const targetRef = scopeThreadRef(
+          TEST_ENVIRONMENT_ID,
+          ThreadId.make(`concurrent-displaced-${mode}`),
+        );
+        const targetKey = scopedThreadKey(targetRef);
+        const req = RuntimeRequestId.make(`req-${mode}`);
+        const ctxA = threadContextRecord(
+          scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make(`ctx-a-${mode}`)),
+          "Context A",
+        );
+        const ctxB = threadContextRecord(
+          scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make(`ctx-b-${mode}`)),
+          "Context B",
+        );
+
+        const seedModule = await import("./composerDraftStore");
+        const { questionAttachmentDraftId: seedQId } = await import("./questionAttachments");
+        const qKey = seedQId(targetRef.environmentId, targetRef.threadId, req, "q1");
+        const qFile = makeFile(`q-file-${mode}`, "notes.txt");
+        const qFileRef = formatInlineContextReference(fileContextReference(qFile));
+        const seedStore = seedModule.useComposerDraftStore.getState();
+        seedStore.setPrompt(targetRef, "Original prompt");
+        seedStore.addFiles(qKey, [qFile]);
+        seedStore.setThreadContexts(qKey, [ctxA]);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        vi.resetModules();
+        const tabA = await import("./composerDraftStore");
+        const { setQuestionAttachmentsAside: setAsideA, usePendingUserInputAnswers: answersA } =
+          await import("./questionAttachments");
+        const { makeThreadRequestsResolvedAnnouncer: announceA } =
+          await import("@t3tools/client-runtime/state/thread-requests");
+        const storeA = tabA.useComposerDraftStore.getState();
+
+        vi.resetModules();
+        const tabB = await import("./composerDraftStore");
+        const storeB = tabB.useComposerDraftStore.getState();
+        const answer = `Custom answer ${formatInlineContextReference(threadContextReference(ctxA))}`;
+
+        if (mode !== "option-during-debounce") {
+          storeB.setPrompt(targetRef, "Tab B newer prompt");
+          storeB.addThreadContexts(targetRef, [ctxB], { appendReference: false });
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+
+        if (mode === "cancel") {
+          answersA.setState({
+            [userInputDraftKey(targetRef.environmentId, targetRef.threadId, req)]: {
+              q1: { customAnswer: answer },
+            },
+          });
+          announceA(
+            targetRef.environmentId,
+            targetRef.threadId,
+          )([{ id: req, status: "cancelled" }]);
+        } else {
+          expect(setAsideA(qKey, targetRef, targetRef)).toEqual([qFile.id]);
+          const carried = storeA.carryDisplacedAnswers(targetRef, [answer], {
+            threadContexts: [ctxA],
+          });
+          expect(carried.changed).toBe(true);
+        }
+
+        if (mode === "option-during-debounce") {
+          // Tab B saves its newer prompt and context to storage before Tab A's 300ms debounce fires.
+          const rawDuringDebounce = JSON.parse(
+            sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+          );
+          rawDuringDebounce.state.draftsByThreadKey[targetKey].prompt =
+            `Tab B newer prompt ${qFileRef}`;
+          rawDuringDebounce.state.draftsByThreadKey[targetKey].threadContexts = [ctxB];
+          sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(rawDuringDebounce));
+          await vi.advanceTimersByTimeAsync(1000);
+        } else {
+          // Newer stored prompt survives immediately before the debounce timer expires.
+          const storedBeforeDebounce = JSON.parse(
+            sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+          );
+          expect(storedBeforeDebounce.state?.draftsByThreadKey?.[targetKey]?.prompt).toContain(
+            "Tab B newer prompt",
+          );
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+
+        const storedAfterDebounce = JSON.parse(
+          sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+        );
+        expect(storedAfterDebounce.state?.draftsByThreadKey?.[targetKey]?.prompt).toBe(
+          `Tab B newer prompt ${qFileRef}\n\n${answer}`,
+        );
+        expect(
+          storedAfterDebounce.state?.draftsByThreadKey?.[targetKey]?.threadContexts?.map(
+            (record: { contextId: string }) => record.contextId,
+          ),
+        ).toEqual(expect.arrayContaining([ctxA.contextId, ctxB.contextId]));
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    }
+  });
+
+  it("suppresses stale pending prompt writes after undo returns conflict while flushing unrelated pending edits", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const targetRef = scopeThreadRef(
+        TEST_ENVIRONMENT_ID,
+        ThreadId.make("rejected-undo-debounce"),
+      );
+      const otherRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("unrelated-thread"));
+      const targetKey = scopedThreadKey(targetRef);
+      const otherKey = scopedThreadKey(otherRef);
+
+      const tabA = await import("./composerDraftStore");
+      const {
+        moveDraftAttachments: moveA,
+        questionAttachmentDraftId: qIdA,
+        setQuestionAttachmentsAside: setAsideA,
+      } = await import("./questionAttachments");
+      const qKey = qIdA(targetRef.environmentId, targetRef.threadId, "req-rejected-undo", "q1");
+      const qFile = makeFile("rejected-undo-file", "notes.txt");
+      const storeA = tabA.useComposerDraftStore.getState();
+      storeA.addFiles(qKey, [qFile]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Set aside file (direct persist) and custom answer (pending 300ms debounce) plus unrelated edits.
+      expect(setAsideA(qKey, targetRef, targetRef)).toEqual([qFile.id]);
+      storeA.carryDisplacedAnswers(targetRef, ["Displaced custom answer"]);
+      storeA.setRuntimeMode(targetRef, "full-access");
+      storeA.setPrompt(otherRef, "Unrelated pending draft");
+
+      // Before Tab A's 300ms debounce expires, another tab updates targetRef's stored prompt.
+      const storedBeforeUndo = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      storedBeforeUndo.state.draftsByThreadKey[targetKey].prompt = "Tab B newer prompt";
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(storedBeforeUndo));
+
+      // Undo rejects with "conflict".
+      expect(
+        moveA([targetRef], qKey, new Set([qFile.id]), {
+          promptByTarget: [{ target: targetRef, prompt: "" }],
+        }),
+      ).toBe("conflict");
+
+      // Advance well past the 300ms debounce: Tab B's prompt must survive, while unrelated edits persist.
+      await vi.advanceTimersByTimeAsync(1000);
+      const storedAfterDebounce = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterDebounce.state?.draftsByThreadKey?.[targetKey]?.prompt).toBe(
+        "Tab B newer prompt",
+      );
+      expect(storedAfterDebounce.state?.draftsByThreadKey?.[targetKey]?.runtimeMode).toBe(
+        "full-access",
+      );
+      expect(storedAfterDebounce.state?.draftsByThreadKey?.[otherKey]?.prompt).toBe(
+        "Unrelated pending draft",
+      );
+
+      // Text-only undo also rejects with "conflict" and suppresses its pending displaced prompt write.
+      const textOnlyRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("text-only-undo"));
+      const textOnlyKey = scopedThreadKey(textOnlyRef);
+      storeA.setPrompt(textOnlyRef, "Base");
+      await vi.advanceTimersByTimeAsync(1000);
+      storeA.carryDisplacedAnswers(textOnlyRef, ["Text-only displaced"]);
+      const rawTextOnly = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      rawTextOnly.state.draftsByThreadKey[textOnlyKey].prompt = "Tab B text-only edit";
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(rawTextOnly));
+      expect(storeA.updatePromptWithoutConflict(textOnlyRef, "Base")).toBe("conflict");
+      await vi.advanceTimersByTimeAsync(1000);
+      const storedAfterTextOnly = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterTextOnly.state?.draftsByThreadKey?.[textOnlyKey]?.prompt).toBe(
+        "Tab B text-only edit",
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("blocks preparing-image completion and unreadable-storage file cancellation from exceeding 100 stored attachments", async () => {
+    const sharedStorage = createMemoryStorage();
+    let failReads = false;
+    const flakyStorage = {
+      getItem: (key: string) => {
+        if (failReads && key === COMPOSER_DRAFT_STORAGE_KEY) {
+          throw new DOMException("Read denied", "SecurityError");
+        }
+        return sharedStorage.getItem(key);
+      },
+      setItem: (key: string, value: string) => sharedStorage.setItem(key, value),
+      removeItem: (key: string) => sharedStorage.removeItem(key),
+    };
+    vi.stubGlobal("localStorage", flakyStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { RuntimeRequestId } = await import("@t3tools/contracts");
+      const targetRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("cancel-cap-guards"));
+      const targetKey = scopedThreadKey(targetRef);
+      const req = RuntimeRequestId.make("req-read-fail-cancel");
+
+      const seedModule = await import("./composerDraftStore");
+      const { questionAttachmentDraftId: seedQId } = await import("./questionAttachments");
+      const qKey = seedQId(targetRef.environmentId, targetRef.threadId, req, "q1");
+      const seedFiles = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) =>
+        makeFile(`seed-file-${index}`, `file-${index}.txt`),
+      );
+      const qFile = makeFile("q-cancel-file", "question.txt");
+      const seedStore = seedModule.useComposerDraftStore.getState();
+      seedStore.addFiles(targetRef, seedFiles);
+      seedStore.addFiles(qKey, [qFile]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Load Tab A (sees 99 thread files + 1 question file).
+      vi.resetModules();
+      const tabA = await import("./composerDraftStore");
+      await import("./questionAttachments");
+      const { makeThreadRequestsResolvedAnnouncer: announceA } =
+        await import("@t3tools/client-runtime/state/thread-requests");
+      const storeA = tabA.useComposerDraftStore.getState();
+
+      // Tab B saves the 100th file onto targetRef.
+      vi.resetModules();
+      const tabB = await import("./composerDraftStore");
+      tabB.useComposerDraftStore
+        .getState()
+        .addFiles(targetRef, [makeFile("tab-b-file-100", "slot-100.txt")]);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // 1. Temporary storage read failure during file-only cancellation must fail closed and
+      // keep qFile on qKey even after storage reads recover and debounced saves flush.
+      failReads = true;
+      announceA(targetRef.environmentId, targetRef.threadId)([{ id: req, status: "cancelled" }]);
+      failReads = false;
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(storeA.getComposerDraft(targetRef)?.files).toHaveLength(
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+      );
+      expect(storeA.getComposerDraft(qKey)?.files.map((file) => file.id)).toEqual([qFile.id]);
+      const storedAfterCancel = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterCancel.state?.draftsByThreadKey?.[targetKey]?.files).toHaveLength(
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      );
+      expect(
+        storedAfterCancel.state?.draftsByThreadKey?.[qKey]?.files.map(
+          (file: { id: string }) => file.id,
+        ),
+      ).toEqual([qFile.id]);
+
+      // 2. Preparing image finishing through addImages/appendPersistedAttachments when storage
+      // already holds 100 attachments must be rejected and never persist 101 attachments.
+      const overflowPhotoRecord = {
+        id: "prep-overflow-101",
+        name: "overflow.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,b3Zlcg==",
+      };
+      const [overflowPhoto] = tabA.hydrateImagesFromPersisted([overflowPhotoRecord]);
+      const capacityExceeded: string[] = [];
+      expect(
+        storeA.addImages(targetRef, [overflowPhoto!], {
+          failClosedOnStorageError: true,
+          onCapacityExceeded: (image) => capacityExceeded.push(image.name),
+        }),
+      ).toEqual([]);
+      expect(capacityExceeded).toEqual(["overflow.png"]);
+      expect(storeA.getComposerDraft(targetRef)?.images ?? []).toEqual([]);
+
+      // 3. Even if Tab B fills slot 100 between addImages and appendPersistedAttachments,
+      // appendPersistedAttachments enforces the merged 100-attachment cap and rolls back.
+      const raceRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("append-race-cap"));
+      const raceKey = scopedThreadKey(raceRef);
+      storeA.addFiles(raceRef, seedFiles);
+      await vi.advanceTimersByTimeAsync(1000);
+      const racePhotoRecord = {
+        id: "race-photo-101",
+        name: "race.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,cmFjZQ==",
+      };
+      const [racePhoto] = tabA.hydrateImagesFromPersisted([racePhotoRecord]);
+      expect(storeA.addImages(raceRef, [racePhoto!])).toEqual([racePhotoRecord.id]);
+      // Another tab fills slot 100 before appendPersistedAttachments persists racePhoto.
+      const rawBeforeAppend = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      rawBeforeAppend.state.draftsByThreadKey[raceKey].files.push({
+        id: "tab-b-race-100",
+        name: "race-100.txt",
+        mimeType: "text/plain",
+        sizeBytes: 4,
+      });
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(rawBeforeAppend));
+      expect(
+        await storeA.appendPersistedAttachments(raceRef, [racePhoto!], [racePhotoRecord]),
+      ).toBe("limit");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(storeA.getComposerDraft(raceRef)?.images ?? []).toEqual([]);
+      const storedAfterAppend = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(storedAfterAppend.state?.draftsByThreadKey?.[raceKey]?.files).toHaveLength(
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      );
+      expect(storedAfterAppend.state?.draftsByThreadKey?.[raceKey]?.attachments ?? []).toEqual([]);
+    } finally {
+      failReads = false;
       vi.useRealTimers();
       vi.unstubAllGlobals();
       vi.resetModules();

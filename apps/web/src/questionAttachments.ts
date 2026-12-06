@@ -202,18 +202,22 @@ export function setQuestionAttachmentsAside(
 ): string[] | "limit" | "storage" | "conflict" {
   const movingPreparing = countPreparingComposerImages(key);
   const moving = countDraftAttachments(key);
-  if (
-    [target, thread].some(
-      (draft) =>
-        countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
-        (movingPreparing > 0 &&
-          countComposerAttachmentsIncludingStored([draft]) +
-            countPreparingComposerImages(composerTargetKey(draft)) +
-            moving >
-            PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
-    )
-  ) {
-    return "limit";
+  for (const draft of [target, thread]) {
+    if (countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      return "limit";
+    }
+    if (movingPreparing > 0) {
+      const storedTotal = countComposerAttachmentsIncludingStored([draft]);
+      if (storedTotal === null) {
+        return "storage";
+      }
+      if (
+        storedTotal + countPreparingComposerImages(composerTargetKey(draft)) + moving >
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      ) {
+        return "limit";
+      }
+    }
   }
   const targetPreparing = countPreparingComposerImages(composerTargetKey(target));
   const reservedAttachments =
@@ -361,14 +365,10 @@ function returnUnsentAnswersToThreadDraft(
       return { counts: next };
     });
   }
-  const latestPrompt = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
-  let prompt = latestPrompt;
-  for (const customAnswer of unansweredCustomAnswers) {
-    prompt = carryDisplacedCustomAnswerIntoPrompt(prompt, customAnswer);
-  }
-  if (prompt !== latestPrompt) {
-    store.setPrompt(target, prompt);
-    store.addThreadContexts(target, threadContexts, { appendReference: false });
+  if (unansweredCustomAnswers.length > 0) {
+    useComposerDraftStore.getState().carryDisplacedAnswers(target, unansweredCustomAnswers, {
+      threadContexts,
+    });
   }
   return retainedOverflowKeys;
 }

@@ -103,6 +103,7 @@ import {
   type StateStorage,
 } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
+import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import {
   replaceComposerContextReferences,
   toComposerContextId,
@@ -175,6 +176,63 @@ interface PendingComposerDraftWrite extends ComposerDraftWrite {
 let composerDraftMergeBaseline: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: PendingComposerDraftWrite | null = null;
+
+interface PendingDisplacedPromptDelta {
+  readonly expectedPrompt: string;
+  readonly answers: ReadonlyArray<string>;
+  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+}
+const pendingDisplacedPromptDeltas = new Map<string, PendingDisplacedPromptDelta>();
+
+function clearConsumedDisplacedPromptDeltas(
+  writtenLocal: PersistedComposerDraftStoreState,
+  extraKeys?: ReadonlySet<string>,
+): void {
+  if (pendingDisplacedPromptDeltas.size === 0) return;
+  for (const [threadKey, delta] of pendingDisplacedPromptDeltas) {
+    const writtenPrompt = writtenLocal.draftsByThreadKey[threadKey]?.prompt ?? "";
+    if (writtenPrompt === delta.expectedPrompt || extraKeys?.has(threadKey)) {
+      pendingDisplacedPromptDeltas.delete(threadKey);
+    }
+  }
+}
+
+function mergeThreadContextRecords(
+  stored: ReadonlyArray<ThreadContextRecord>,
+  local: ReadonlyArray<ThreadContextRecord>,
+  baseline: ReadonlyArray<ThreadContextRecord>,
+  additions: ReadonlyArray<ThreadContextRecord> = [],
+): ThreadContextRecord[] {
+  const baseById = new Map(baseline.map((record) => [record.contextId, record]));
+  const localById = new Map(local.map((record) => [record.contextId, record]));
+  const merged: ThreadContextRecord[] = [];
+  const seen = new Set<string>();
+  for (const record of stored) {
+    const base = baseById.get(record.contextId);
+    const next = localById.get(record.contextId);
+    if (Equal.equals(next, base) || !Equal.equals(record, base)) {
+      merged.push(record);
+      seen.add(record.contextId);
+    } else if (next !== undefined) {
+      merged.push(next);
+      seen.add(record.contextId);
+    }
+  }
+  for (const record of local) {
+    if (seen.has(record.contextId)) continue;
+    const base = baseById.get(record.contextId);
+    if (!Equal.equals(record, base)) {
+      merged.push(record);
+      seen.add(record.contextId);
+    }
+  }
+  for (const record of additions) {
+    if (seen.has(record.contextId)) continue;
+    merged.push(record);
+    seen.add(record.contextId);
+  }
+  return merged;
+}
 
 function clearPendingComposerDraftWrite(): void {
   composerDebouncedStorage.cancel();
@@ -502,6 +560,7 @@ interface TransferFilePromptDelta {
   readonly threadKey: string;
   readonly addedFileReferences?: ReadonlyArray<ComposerContextReference>;
   readonly removedFileContextIds?: ReadonlyArray<string>;
+  readonly displacedPromptDelta?: PendingDisplacedPromptDelta;
 }
 
 interface DirectComposerDraftPersistOptions {
@@ -511,6 +570,7 @@ interface DirectComposerDraftPersistOptions {
   readonly capacityLimit?: TransferCapacityLimit;
   readonly promptOverrideChecks?: ReadonlyArray<TransferPromptOverrideCheck>;
   readonly filePromptDeltas?: ReadonlyArray<TransferFilePromptDelta>;
+  readonly consumedDisplacedPromptDeltaKeys?: ReadonlySet<string>;
   readonly requiredAttachments?: {
     readonly threadKey: string;
     readonly transfers: ReadonlyArray<RequiredTransferAttachment>;
@@ -548,28 +608,59 @@ function applyFilePromptDeltasToMergedState(
   for (const delta of deltas) {
     const storedDraft = stored.draftsByThreadKey[delta.threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
     const baseDraft = baseline.draftsByThreadKey[delta.threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
-    if (storedDraft.prompt === baseDraft.prompt) {
+    const storedPromptChanged = storedDraft.prompt !== baseDraft.prompt;
+    const storedContextsChanged = !Equal.equals(
+      storedDraft.threadContexts ?? [],
+      baseDraft.threadContexts ?? [],
+    );
+    if (!storedPromptChanged && !storedContextsChanged) {
       continue;
-    }
-    let prompt = storedDraft.prompt;
-    if (delta.removedFileContextIds !== undefined) {
-      for (const contextId of delta.removedFileContextIds) {
-        prompt = removeInlineContextReference(prompt, contextId).prompt;
-      }
-    }
-    if (delta.addedFileReferences !== undefined && delta.addedFileReferences.length > 0) {
-      prompt = ensureInlineContextReferences(prompt, delta.addedFileReferences);
     }
     const currentMerged =
       (nextDraftsByThreadKey ?? merged.draftsByThreadKey)[delta.threadKey] ??
       EMPTY_PERSISTED_THREAD_DRAFT;
-    if (currentMerged.prompt === prompt) {
+    let prompt = currentMerged.prompt;
+    if (storedPromptChanged) {
+      prompt = storedDraft.prompt;
+      if (delta.displacedPromptDelta !== undefined) {
+        for (const answer of delta.displacedPromptDelta.answers) {
+          prompt = carryDisplacedCustomAnswerIntoPrompt(prompt, answer);
+        }
+      }
+      if (delta.removedFileContextIds !== undefined) {
+        for (const contextId of delta.removedFileContextIds) {
+          prompt = removeInlineContextReference(prompt, contextId).prompt;
+        }
+      }
+      if (delta.addedFileReferences !== undefined && delta.addedFileReferences.length > 0) {
+        prompt = ensureInlineContextReferences(prompt, delta.addedFileReferences);
+      }
+    }
+    const nextThreadContexts =
+      storedContextsChanged &&
+      delta.displacedPromptDelta !== undefined &&
+      delta.displacedPromptDelta.threadContexts.length > 0
+        ? mergeThreadContextRecords(
+            storedDraft.threadContexts ?? [],
+            [],
+            [],
+            delta.displacedPromptDelta.threadContexts,
+          )
+        : currentMerged.threadContexts;
+    if (
+      currentMerged.prompt === prompt &&
+      Equal.equals(currentMerged.threadContexts, nextThreadContexts)
+    ) {
       continue;
     }
     nextDraftsByThreadKey ??= { ...merged.draftsByThreadKey };
+    const { threadContexts: _omittedContexts, ...restMerged } = currentMerged;
     const updated: PersistedComposerThreadDraftState = {
-      ...currentMerged,
+      ...restMerged,
       prompt,
+      ...(nextThreadContexts !== undefined && nextThreadContexts.length > 0
+        ? { threadContexts: nextThreadContexts }
+        : {}),
     };
     if (isPersistedThreadDraftEmpty(updated)) {
       delete nextDraftsByThreadKey[delta.threadKey];
@@ -580,6 +671,125 @@ function applyFilePromptDeltasToMergedState(
   return nextDraftsByThreadKey === null
     ? merged
     : { ...merged, draftsByThreadKey: nextDraftsByThreadKey };
+}
+
+function applyPendingDisplacedPromptDeltasToMergedState(
+  merged: PersistedComposerDraftStoreState,
+  stored: PersistedComposerDraftStoreState,
+  local: PersistedComposerDraftStoreState,
+  baseline: PersistedComposerDraftStoreState,
+  skipThreadKeys: ReadonlySet<string>,
+): PersistedComposerDraftStoreState {
+  if (pendingDisplacedPromptDeltas.size === 0) {
+    return merged;
+  }
+  let nextDraftsByThreadKey: Record<string, PersistedComposerThreadDraftState> | null = null;
+  for (const [threadKey, delta] of pendingDisplacedPromptDeltas) {
+    if (skipThreadKeys.has(threadKey)) continue;
+    const localDraft = local.draftsByThreadKey[threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
+    if (localDraft.prompt !== delta.expectedPrompt) continue;
+    const storedDraft = stored.draftsByThreadKey[threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
+    const baseDraft = baseline.draftsByThreadKey[threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
+    const storedPromptChanged = storedDraft.prompt !== baseDraft.prompt;
+    const storedContextsChanged =
+      delta.threadContexts.length > 0 &&
+      !Equal.equals(storedDraft.threadContexts ?? [], baseDraft.threadContexts ?? []);
+    if (!storedPromptChanged && !storedContextsChanged) continue;
+    const currentMerged =
+      (nextDraftsByThreadKey ?? merged.draftsByThreadKey)[threadKey] ??
+      EMPTY_PERSISTED_THREAD_DRAFT;
+    let prompt = currentMerged.prompt;
+    if (storedPromptChanged) {
+      prompt = storedDraft.prompt;
+      for (const answer of delta.answers) {
+        prompt = carryDisplacedCustomAnswerIntoPrompt(prompt, answer);
+      }
+    }
+    const nextThreadContexts = storedContextsChanged
+      ? mergeThreadContextRecords(storedDraft.threadContexts ?? [], [], [], delta.threadContexts)
+      : currentMerged.threadContexts;
+    if (
+      currentMerged.prompt === prompt &&
+      Equal.equals(currentMerged.threadContexts, nextThreadContexts)
+    ) {
+      continue;
+    }
+    nextDraftsByThreadKey ??= { ...merged.draftsByThreadKey };
+    const { threadContexts: _omittedContexts, ...restMerged } = currentMerged;
+    const updated: PersistedComposerThreadDraftState = {
+      ...restMerged,
+      prompt,
+      ...(nextThreadContexts !== undefined && nextThreadContexts.length > 0
+        ? { threadContexts: nextThreadContexts }
+        : {}),
+    };
+    if (isPersistedThreadDraftEmpty(updated)) {
+      delete nextDraftsByThreadKey[threadKey];
+    } else {
+      nextDraftsByThreadKey[threadKey] = updated;
+    }
+  }
+  return nextDraftsByThreadKey === null
+    ? merged
+    : { ...merged, draftsByThreadKey: nextDraftsByThreadKey };
+}
+
+function suppressConflictingPendingDraftFields(
+  currentState: ComposerDraftStoreState,
+  storedState: PersistedComposerDraftStoreState | null,
+  checks: ReadonlyArray<TransferPromptOverrideCheck>,
+): void {
+  if (checks.length === 0) return;
+  const baseline = composerDraftMergeBaseline;
+  if (baseline === null) return;
+  const currentLocal = partializeComposerDraftStoreState(currentState);
+  let nextDraftsByThreadKey: Record<string, PersistedComposerThreadDraftState> | null = null;
+  for (const check of checks) {
+    const baseDraft = baseline.draftsByThreadKey[check.threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
+    const storedDraft =
+      storedState?.draftsByThreadKey[check.threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
+    const localDraft =
+      currentLocal.draftsByThreadKey[check.threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
+    const promptConflicted = check.checkPrompt && storedDraft.prompt !== baseDraft.prompt;
+    const contextsConflicted = !Equal.equals(
+      storedDraft.threadContexts ?? [],
+      baseDraft.threadContexts ?? [],
+    );
+    if (!promptConflicted && !(check.checkThreadContexts && contextsConflicted)) {
+      continue;
+    }
+    pendingDisplacedPromptDeltas.delete(check.threadKey);
+    const currentBase = nextDraftsByThreadKey?.[check.threadKey] ?? baseDraft;
+    const nextPrompt = promptConflicted ? localDraft.prompt : currentBase.prompt;
+    const nextThreadContexts = contextsConflicted
+      ? localDraft.threadContexts
+      : currentBase.threadContexts;
+    if (
+      nextPrompt === currentBase.prompt &&
+      Equal.equals(nextThreadContexts, currentBase.threadContexts)
+    ) {
+      continue;
+    }
+    const { threadContexts: _omittedContexts, ...restBase } = currentBase;
+    const workingDraft: PersistedComposerThreadDraftState = {
+      ...restBase,
+      prompt: nextPrompt,
+      ...(nextThreadContexts !== undefined ? { threadContexts: nextThreadContexts } : {}),
+    };
+    nextDraftsByThreadKey ??= { ...baseline.draftsByThreadKey };
+    if (isPersistedThreadDraftEmpty(workingDraft)) {
+      delete nextDraftsByThreadKey[check.threadKey];
+    } else {
+      nextDraftsByThreadKey[check.threadKey] = workingDraft;
+    }
+  }
+  if (nextDraftsByThreadKey !== null) {
+    composerDraftMergeBaseline = {
+      ...baseline,
+      draftsByThreadKey: nextDraftsByThreadKey,
+    };
+  }
+  cancelRedundantDebouncedDraftWrite(currentState);
 }
 
 function countMergedAttachmentsInScope(
@@ -683,8 +893,12 @@ function applyRequiredAttachmentsToMergedState(
 
 type ComposerDraftPersistPayloadResult =
   | { readonly status: "ok"; readonly write: PendingComposerDraftWrite }
-  | { readonly status: "conflict" }
-  | { readonly status: "limit" };
+  | {
+      readonly status: "conflict";
+      readonly storedState: PersistedComposerDraftStoreState | null;
+    }
+  | { readonly status: "limit" }
+  | { readonly status: "read" };
 
 function buildComposerDraftPersistPayload(
   state: ComposerDraftStoreState,
@@ -699,11 +913,12 @@ function buildComposerDraftPersistPayload(
     options?.requiredAttachments !== undefined ||
     options?.capacityLimit !== undefined ||
     (options?.promptOverrideChecks !== undefined && options.promptOverrideChecks.length > 0) ||
-    (options?.filePromptDeltas !== undefined && options.filePromptDeltas.length > 0)
+    (options?.filePromptDeltas !== undefined && options.filePromptDeltas.length > 0) ||
+    pendingDisplacedPromptDeltas.size > 0
   ) {
     const stored = readStoredComposerDraftState();
     if (stored.status === "error") {
-      throw stored.error;
+      return { status: "read" };
     }
     if (stored.status === "ok") {
       storedState = stored.state;
@@ -713,14 +928,14 @@ function buildComposerDraftPersistPayload(
     options?.requiredAttachments !== undefined &&
     hasTransferAttachmentConflict(storedState, baseline, options.requiredAttachments)
   ) {
-    return { status: "conflict" };
+    return { status: "conflict", storedState };
   }
   if (
     options?.promptOverrideChecks !== undefined &&
     options.promptOverrideChecks.length > 0 &&
     hasTransferPromptConflict(storedState, baseline, options.promptOverrideChecks)
   ) {
-    return { status: "conflict" };
+    return { status: "conflict", storedState };
   }
   let merged =
     storedState !== null
@@ -731,17 +946,27 @@ function buildComposerDraftPersistPayload(
           options?.preferStoredOnConflict === true,
         )
       : local;
-  if (
-    storedState !== null &&
-    options?.filePromptDeltas !== undefined &&
-    options.filePromptDeltas.length > 0
-  ) {
-    merged = applyFilePromptDeltasToMergedState(
+  if (storedState !== null) {
+    const effectiveBaseline = baseline ?? EMPTY_PERSISTED_DRAFT_STORE_STATE;
+    const skipDisplacedDeltaKeys = new Set<string>([
+      ...(options?.promptOverrideChecks?.map((check) => check.threadKey) ?? []),
+      ...(options?.filePromptDeltas?.map((delta) => delta.threadKey) ?? []),
+    ]);
+    merged = applyPendingDisplacedPromptDeltasToMergedState(
       merged,
       storedState,
-      baseline ?? EMPTY_PERSISTED_DRAFT_STORE_STATE,
-      options.filePromptDeltas,
+      local,
+      effectiveBaseline,
+      skipDisplacedDeltaKeys,
     );
+    if (options?.filePromptDeltas !== undefined && options.filePromptDeltas.length > 0) {
+      merged = applyFilePromptDeltasToMergedState(
+        merged,
+        storedState,
+        effectiveBaseline,
+        options.filePromptDeltas,
+      );
+    }
   }
   if (options?.requiredAttachments !== undefined) {
     const requiredRecords = [
@@ -754,7 +979,7 @@ function buildComposerDraftPersistPayload(
       attachments: requiredRecords,
     });
     if (ensured === null) {
-      return { status: "conflict" };
+      return { status: "conflict", storedState };
     }
     merged = ensured;
   }
@@ -799,6 +1024,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
             text: composerDraftPendingWrite.text,
             merged: composerDraftPendingWrite.merged,
           };
+          clearConsumedDisplacedPromptDeltas(composerDraftPendingWrite.local);
         }
       } catch {
         // Quota or read-only storage failures must not escape debounced timers or beforeunload.
@@ -811,6 +1037,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       composerDraftMergeBaseline = null;
       composerDraftLastWrite = null;
       composerDraftPendingWrite = null;
+      pendingDisplacedPromptDeltas.clear();
     },
   },
   serializeComposerDraftState,
@@ -1232,6 +1459,32 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  /**
+   * Appends displaced custom answers and referenced thread contexts onto the current/merged
+   * prompt without clobbering concurrent edits saved by another tab.
+   */
+  carryDisplacedAnswers: (
+    threadRef: ComposerThreadTarget,
+    answers: ReadonlyArray<string>,
+    options?: {
+      readonly threadContexts?: ReadonlyArray<ThreadContextRecord>;
+    },
+  ) => {
+    readonly changed: boolean;
+    readonly prompt: string;
+    readonly addedThreadContextIds: string[];
+  };
+  /**
+   * Updates prompt and optionally removes thread contexts only if durable storage has not
+   * diverged from this tab's baseline; on conflict, suppresses stale pending overwrites.
+   */
+  updatePromptWithoutConflict: (
+    threadRef: ComposerThreadTarget,
+    prompt: string,
+    options?: {
+      readonly removeThreadContextIds?: ReadonlySet<string>;
+    },
+  ) => "ok" | "conflict";
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -1269,7 +1522,10 @@ interface ComposerDraftStoreState {
     images: ComposerImageAttachment[],
     options?: {
       allowDuplicates?: boolean;
+      reservedAttachments?: number;
+      failClosedOnStorageError?: boolean;
       onCapacityExceeded?: (image: ComposerImageAttachment) => void;
+      onStorageError?: (image: ComposerImageAttachment) => void;
     },
   ) => string[];
   removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
@@ -1392,13 +1648,22 @@ interface ComposerDraftStoreState {
   syncPersistedAttachments: (
     threadRef: ComposerThreadTarget,
     attachments: PersistedComposerImageAttachment[],
-  ) => Promise<void>;
+    options?: {
+      readonly enforceCapacityLimit?: boolean;
+      readonly reservedAttachments?: number;
+      readonly removeOnCapacityExceededIds?: ReadonlySet<string>;
+    },
+  ) => Promise<"ok" | "limit" | "storage">;
   /** Saves records for the supplied images that the draft still owns after serialization. */
   appendPersistedAttachments: (
     threadRef: ComposerThreadTarget,
     images: ReadonlyArray<ComposerImageAttachment>,
     attachments: ReadonlyArray<PersistedComposerImageAttachment>,
-  ) => Promise<void>;
+    options?: {
+      readonly reservedAttachments?: number;
+      readonly removeOnCapacityExceeded?: boolean;
+    },
+  ) => Promise<"ok" | "limit" | "storage">;
   clearComposerContent: (threadRef: ComposerThreadTarget) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
@@ -3503,7 +3768,7 @@ function planDraftImageAdditions(
   };
 }
 
-function sameComposerFileIdentity(
+export function sameComposerFileIdentity(
   left: ComposerFileAttachment,
   right: ComposerFileAttachment,
 ): boolean {
@@ -3707,7 +3972,11 @@ type DirectComposerDraftPersistResult =
       readonly state: PersistedComposerDraftStoreState;
       readonly local: PersistedComposerDraftStoreState;
     }
-  | { readonly ok: false; readonly reason: "storage" | "conflict" | "limit" };
+  | {
+      readonly ok: false;
+      readonly reason: "storage" | "read" | "conflict" | "limit";
+      readonly storedState?: PersistedComposerDraftStoreState | null;
+    };
 
 function rollbackBaselineForTransfer(
   writtenLocal: PersistedComposerDraftStoreState,
@@ -3770,11 +4039,17 @@ function tryPersistComposerDraftStateDirectly(
       options,
     );
     if (payload.status !== "ok") {
-      return { ok: false, reason: payload.status };
+      return payload.status === "conflict"
+        ? { ok: false, reason: "conflict", storedState: payload.storedState }
+        : { ok: false, reason: payload.status };
     }
     composerDraftBaseStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, payload.write.text);
     composerDraftMergeBaseline = payload.write.local;
     composerDraftLastWrite = { text: payload.write.text, merged: payload.write.merged };
+    clearConsumedDisplacedPromptDeltas(
+      payload.write.local,
+      options?.consumedDisplacedPromptDeltaKeys,
+    );
     clearPendingComposerDraftWrite();
     return {
       ok: true,
@@ -4470,6 +4745,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          pendingDisplacedPromptDeltas.delete(threadKey);
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const nextDraft: ComposerThreadDraftState = {
@@ -4484,6 +4760,170 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+        },
+        carryDisplacedAnswers: (threadRef, answers, options) => {
+          const initialState = get();
+          const threadKey = resolveComposerDraftKey(initialState, threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return { changed: false, prompt: "", addedThreadContextIds: [] };
+          }
+          const trimmedAnswers = answers
+            .map((answer) => answer.trim())
+            .filter((answer) => answer.length > 0);
+          const existing = initialState.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+          if (trimmedAnswers.length === 0) {
+            return { changed: false, prompt: existing.prompt, addedThreadContextIds: [] };
+          }
+          const incomingContexts = (options?.threadContexts ?? []).filter(isThreadContextRecord);
+          const priorDelta = pendingDisplacedPromptDeltas.get(threadKey);
+          const hasMatchingPriorDelta =
+            priorDelta !== undefined && priorDelta.expectedPrompt === existing.prompt;
+          const combinedAnswers = hasMatchingPriorDelta
+            ? [...priorDelta.answers, ...trimmedAnswers]
+            : trimmedAnswers;
+          const combinedDeltaContexts = hasMatchingPriorDelta
+            ? [
+                ...priorDelta.threadContexts,
+                ...incomingContexts.filter(
+                  (record) =>
+                    !priorDelta.threadContexts.some((prev) => prev.contextId === record.contextId),
+                ),
+              ]
+            : incomingContexts;
+
+          let basePrompt = existing.prompt;
+          let baseThreadContexts: ReadonlyArray<ThreadContextRecord> = existing.threadContexts;
+          if (composerDraftStorageIsDurable) {
+            const stored = readStoredComposerDraftState();
+            if (stored.status === "ok") {
+              const baseDraft =
+                composerDraftMergeBaseline?.draftsByThreadKey[threadKey] ??
+                EMPTY_PERSISTED_THREAD_DRAFT;
+              const storedDraft =
+                stored.state.draftsByThreadKey[threadKey] ?? EMPTY_PERSISTED_THREAD_DRAFT;
+              if (storedDraft.prompt !== baseDraft.prompt) {
+                basePrompt = hasMatchingPriorDelta
+                  ? priorDelta.answers.reduce(
+                      (prompt, answer) => carryDisplacedCustomAnswerIntoPrompt(prompt, answer),
+                      storedDraft.prompt,
+                    )
+                  : storedDraft.prompt;
+              }
+              if (!Equal.equals(storedDraft.threadContexts ?? [], baseDraft.threadContexts ?? [])) {
+                baseThreadContexts = mergeThreadContextRecords(
+                  storedDraft.threadContexts ?? [],
+                  existing.threadContexts,
+                  baseDraft.threadContexts ?? [],
+                );
+              }
+            }
+          }
+
+          let nextPrompt = basePrompt;
+          for (const answer of trimmedAnswers) {
+            nextPrompt = carryDisplacedCustomAnswerIntoPrompt(nextPrompt, answer);
+          }
+          const existingContextIds = new Set(baseThreadContexts.map((record) => record.contextId));
+          const addedContexts: ThreadContextRecord[] = [];
+          for (const record of incomingContexts) {
+            if (existingContextIds.has(record.contextId)) continue;
+            existingContextIds.add(record.contextId);
+            addedContexts.push({ ...record });
+          }
+          const nextThreadContexts =
+            addedContexts.length > 0
+              ? [...baseThreadContexts, ...addedContexts]
+              : [...baseThreadContexts];
+
+          if (
+            nextPrompt === existing.prompt &&
+            Equal.equals(nextThreadContexts, existing.threadContexts)
+          ) {
+            return { changed: false, prompt: existing.prompt, addedThreadContextIds: [] };
+          }
+
+          set((state) => {
+            const current = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const nextDraft: ComposerThreadDraftState = {
+              ...current,
+              prompt: nextPrompt,
+              threadContexts: nextThreadContexts,
+            };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+
+          pendingDisplacedPromptDeltas.set(threadKey, {
+            expectedPrompt: nextPrompt,
+            answers: combinedAnswers,
+            threadContexts: combinedDeltaContexts,
+          });
+
+          return {
+            changed: true,
+            prompt: nextPrompt,
+            addedThreadContextIds: addedContexts.map((record) => record.contextId),
+          };
+        },
+        updatePromptWithoutConflict: (threadRef, prompt, options) => {
+          const initialState = get();
+          const threadKey = resolveComposerDraftKey(initialState, threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return "ok";
+          }
+          const existing = initialState.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+          const removeIds = options?.removeThreadContextIds;
+          const nextThreadContexts =
+            removeIds && removeIds.size > 0
+              ? existing.threadContexts.filter((record) => !removeIds.has(record.contextId))
+              : existing.threadContexts;
+          const changesPrompt = prompt !== existing.prompt;
+          const changesContexts = nextThreadContexts.length !== existing.threadContexts.length;
+          if (!changesPrompt && !changesContexts) {
+            return "ok";
+          }
+          if (composerDraftStorageIsDurable) {
+            const stored = readStoredComposerDraftState();
+            if (stored.status !== "error") {
+              const storedState = stored.status === "ok" ? stored.state : null;
+              const check: TransferPromptOverrideCheck = {
+                threadKey,
+                checkPrompt: true,
+                checkThreadContexts: changesContexts,
+              };
+              if (hasTransferPromptConflict(storedState, composerDraftMergeBaseline, [check])) {
+                suppressConflictingPendingDraftFields(initialState, storedState, [check]);
+                return "conflict";
+              }
+            }
+          }
+          pendingDisplacedPromptDeltas.delete(threadKey);
+          set((state) => {
+            const current = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const filteredContexts =
+              removeIds && removeIds.size > 0
+                ? current.threadContexts.filter((record) => !removeIds.has(record.contextId))
+                : current.threadContexts;
+            const nextDraft: ComposerThreadDraftState = {
+              ...current,
+              prompt,
+              threadContexts: filteredContexts,
+            };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+          cancelRedundantDebouncedDraftWrite(get());
+          return "ok";
         },
         setTerminalContexts: (threadRef, contexts) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
@@ -4771,10 +5211,49 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           let acceptedIds: string[] = [];
           let rejectedPreviewUrls: string[] = [];
           let capacityRejections: ComposerImageAttachment[] = [];
+          let storageErrorRejections: ComposerImageAttachment[] = [];
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
-            const plan = planDraftImageAdditions(existing, images, options);
-            capacityRejections = plan.capacityRejections;
+            const existingLocalCount = existing.images.length + existing.files.length;
+            const reservedCount = Math.max(0, options?.reservedAttachments ?? 0);
+            let effectiveMaxAttachments = Math.max(
+              0,
+              PROVIDER_SEND_TURN_MAX_ATTACHMENTS - reservedCount,
+            );
+            let storageReadFailed = false;
+            if (composerDraftStorageIsDurable) {
+              const stored = readStoredComposerDraftState();
+              if (stored.status === "error") {
+                if (options?.failClosedOnStorageError) {
+                  storageReadFailed = true;
+                  effectiveMaxAttachments = existingLocalCount;
+                }
+              } else if (stored.status === "ok") {
+                const local = partializeComposerDraftStoreState(state);
+                const merged = mergeComposerDraftStates(
+                  stored.state,
+                  local,
+                  composerDraftMergeBaseline ?? EMPTY_PERSISTED_DRAFT_STORE_STATE,
+                );
+                const mergedCount = countMergedAttachmentsInScope(merged, state.draftsByThreadKey, [
+                  threadKey,
+                ]);
+                const availableNewSlots = Math.max(
+                  0,
+                  PROVIDER_SEND_TURN_MAX_ATTACHMENTS - mergedCount - reservedCount,
+                );
+                effectiveMaxAttachments = existingLocalCount + availableNewSlots;
+              }
+            }
+            const plan = planDraftImageAdditions(existing, images, {
+              ...options,
+              maxAttachments: effectiveMaxAttachments,
+            });
+            if (storageReadFailed) {
+              storageErrorRejections = plan.capacityRejections;
+            } else {
+              capacityRejections = plan.capacityRejections;
+            }
             rejectedPreviewUrls = plan.rejected
               .map((image) => image.previewUrl)
               .filter((previewUrl) => !plan.acceptedPreviewUrls.has(previewUrl));
@@ -4793,6 +5272,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             revokeObjectPreviewUrl(previewUrl);
           }
           capacityRejections.forEach((image) => options?.onCapacityExceeded?.(image));
+          storageErrorRejections.forEach((image) =>
+            (options?.onStorageError ?? options?.onCapacityExceeded)?.(image),
+          );
           return acceptedIds;
         },
         removeImage: (threadRef, imageId) => {
@@ -5158,6 +5640,48 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const draft = initialState.draftsByThreadKey[key];
             return total + (draft?.images.length ?? 0) + (draft?.files.length ?? 0);
           }, 0);
+          const retainAllSourcesAsOverflow = (failureReason: "limit" | "storage") => {
+            if (input.clearSources) {
+              set((state) => {
+                const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+                let changed = false;
+                for (const sourceKey of sourceKeys) {
+                  const sourceCurrent = nextDraftsByThreadKey[sourceKey];
+                  if (!sourceCurrent) continue;
+                  const retainedImages = sourceCurrent.images.filter(wanted);
+                  const retainedFiles = sourceCurrent.files.filter(wanted);
+                  const retainedIds = new Set([
+                    ...retainedImages.map((image) => image.id),
+                    ...retainedFiles.map((file) => file.id),
+                  ]);
+                  const sourceLiveImageIds = new Set(sourceCurrent.images.map((image) => image.id));
+                  const nextSource: ComposerThreadDraftState = {
+                    ...sourceCurrent,
+                    ...composerDraftContent(createEmptyThreadDraft()),
+                    images: retainedImages,
+                    files: retainedFiles,
+                    nonPersistedImageIds: sourceCurrent.nonPersistedImageIds.filter((id) =>
+                      retainedIds.has(id),
+                    ),
+                    persistedAttachments: sourceCurrent.persistedAttachments.filter(
+                      (attachment) =>
+                        retainedIds.has(attachment.id) || !sourceLiveImageIds.has(attachment.id),
+                    ),
+                  };
+                  if (!Equal.equals(nextSource, sourceCurrent)) {
+                    changed = true;
+                    if (shouldRemoveDraft(nextSource)) {
+                      delete nextDraftsByThreadKey[sourceKey];
+                    } else {
+                      nextDraftsByThreadKey[sourceKey] = nextSource;
+                    }
+                  }
+                }
+                return changed ? { draftsByThreadKey: nextDraftsByThreadKey } : state;
+              });
+            }
+            return { ok: false, failureReason, movedIds: [], unmovedAttachments: [] };
+          };
           let preTransferScopeCount = existingDestLocalCount + otherScopeLiveCount;
           if (composerDraftStorageIsDurable) {
             const stored = readStoredComposerDraftState();
@@ -5170,6 +5694,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   unmovedAttachments: [],
                 };
               }
+              return retainAllSourcesAsOverflow("storage");
             } else if (stored.status === "ok") {
               const initialLocal = partializeComposerDraftStoreState(initialState);
               const preTransferMerged = mergeComposerDraftStates(
@@ -5434,16 +5959,44 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const addedDestFileReferences = appendFileReferences
             ? filePlan.accepted.map(fileContextReference)
             : [];
+          const priorToDisplacedDelta = pendingDisplacedPromptDeltas.get(toKey);
+          const matchingPriorToDisplacedDelta =
+            priorToDisplacedDelta !== undefined &&
+            priorToDisplacedDelta.expectedPrompt === existingDest.prompt
+              ? priorToDisplacedDelta
+              : undefined;
+          const consumedDisplacedPromptDeltaKeys = new Set<string>(promptOverrides.keys());
           const filePromptDeltas: TransferFilePromptDelta[] = [];
           if (addedDestFileReferences.length > 0 && !promptOverrides.has(toKey)) {
+            if (matchingPriorToDisplacedDelta !== undefined) {
+              consumedDisplacedPromptDeltaKeys.add(toKey);
+            }
             filePromptDeltas.push({
               threadKey: toKey,
               addedFileReferences: addedDestFileReferences,
+              ...(matchingPriorToDisplacedDelta !== undefined
+                ? { displacedPromptDelta: matchingPriorToDisplacedDelta }
+                : {}),
             });
           }
           for (const [sourceKey, removedFileContextIds] of movedFileContextIdsBySourceKey) {
             if (!promptOverrides.has(sourceKey)) {
-              filePromptDeltas.push({ threadKey: sourceKey, removedFileContextIds });
+              const priorSourceDelta = pendingDisplacedPromptDeltas.get(sourceKey);
+              const sourcePrompt = initialState.draftsByThreadKey[sourceKey]?.prompt ?? "";
+              const matchingSourceDelta =
+                priorSourceDelta !== undefined && priorSourceDelta.expectedPrompt === sourcePrompt
+                  ? priorSourceDelta
+                  : undefined;
+              if (matchingSourceDelta !== undefined) {
+                consumedDisplacedPromptDeltaKeys.add(sourceKey);
+              }
+              filePromptDeltas.push({
+                threadKey: sourceKey,
+                removedFileContextIds,
+                ...(matchingSourceDelta !== undefined
+                  ? { displacedPromptDelta: matchingSourceDelta }
+                  : {}),
+              });
             }
           }
           const capacityLimit: TransferCapacityLimit = {
@@ -5480,6 +6033,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 capacityLimit,
                 ...(promptOverrideChecks.length > 0 ? { promptOverrideChecks } : {}),
                 ...(filePromptDeltas.length > 0 ? { filePromptDeltas } : {}),
+                ...(consumedDisplacedPromptDeltaKeys.size > 0
+                  ? { consumedDisplacedPromptDeltaKeys }
+                  : {}),
                 ...(requiredSavedTransfers.length > 0
                   ? {
                       requiredAttachments: {
@@ -5491,44 +6047,29 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             );
             if (!directPersistResult.ok && !input.commitOnStorageFailure) {
+              if (directPersistResult.reason === "conflict") {
+                suppressConflictingPendingDraftFields(
+                  initialState,
+                  directPersistResult.storedState ?? null,
+                  promptOverrideChecks,
+                );
+              }
               return {
                 ok: false,
-                failureReason: directPersistResult.reason,
+                failureReason:
+                  directPersistResult.reason === "read" ? "storage" : directPersistResult.reason,
                 movedIds: [],
                 unmovedAttachments: [],
               };
             }
             if (
               !directPersistResult.ok &&
-              directPersistResult.reason === "limit" &&
+              (directPersistResult.reason === "limit" || directPersistResult.reason === "read") &&
               input.commitOnStorageFailure
             ) {
-              // Durable storage hit capacity between pre-check and write; retain all source items as overflow.
-              for (const attachment of attachments) {
-                movedSourcesSet.delete(attachment);
-                capacityRejectedSet.add(attachment);
-              }
-              if (input.clearSources) {
-                set((state) => {
-                  const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
-                  let changed = false;
-                  for (const sourceKey of sourceKeys) {
-                    const sourceCurrent = nextDraftsByThreadKey[sourceKey];
-                    if (!sourceCurrent) continue;
-                    const nextSource = nextSourceDraftFor(sourceCurrent);
-                    if (!Equal.equals(nextSource, sourceCurrent)) {
-                      changed = true;
-                      if (shouldRemoveDraft(nextSource)) {
-                        delete nextDraftsByThreadKey[sourceKey];
-                      } else {
-                        nextDraftsByThreadKey[sourceKey] = nextSource;
-                      }
-                    }
-                  }
-                  return changed ? { draftsByThreadKey: nextDraftsByThreadKey } : state;
-                });
-              }
-              return { ok: false, failureReason: "limit", movedIds: [], unmovedAttachments: [] };
+              return retainAllSourcesAsOverflow(
+                directPersistResult.reason === "read" ? "storage" : "limit",
+              );
             }
             if (requiredSavedTransfers.length > 0) {
               storedById = new Map(
@@ -5920,14 +6461,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             failedTransferBySourceKey.size === 0 &&
             capacityRejectedSet.size === 0 &&
             (directPersistResult === null || directPersistResult.ok);
+          const normalizeDirectFailure = (
+            reason: "storage" | "read" | "conflict" | "limit",
+          ): "storage" | "conflict" | "limit" => (reason === "read" ? "storage" : reason);
           const failureReason: "storage" | "limit" | "conflict" | undefined = ok
             ? undefined
             : failedTransferBySourceKey.size > 0
               ? directPersistResult !== null && !directPersistResult.ok
-                ? directPersistResult.reason
+                ? normalizeDirectFailure(directPersistResult.reason)
                 : "storage"
               : directPersistResult !== null && !directPersistResult.ok
-                ? directPersistResult.reason
+                ? normalizeDirectFailure(directPersistResult.reason)
                 : "limit";
           return {
             ok,
@@ -6548,15 +7092,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return changed || prunedBackups ? { draftsByThreadKey: nextDraftsByThreadKey } : state;
           });
         },
-        syncPersistedAttachments: async (threadRef, attachments) => {
+        syncPersistedAttachments: async (threadRef, attachments, options) => {
           const initialState = get();
           const threadKey = resolveComposerDraftKey(initialState, threadRef);
           if (!threadKey) {
-            return;
+            return "ok";
           }
           const initialDraft = initialState.draftsByThreadKey[threadKey];
           if (!initialDraft) {
-            return;
+            return "ok";
           }
           const incomingById = new Map(
             attachments.map((attachment) => [attachment.id, attachment]),
@@ -6594,10 +7138,61 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             questionPrefix,
             new Set(proposedById.keys()),
           );
-          const persistResult = tryPersistComposerDraftStateDirectly({
-            ...initialState,
-            draftsByThreadKey: proposedDraftsByThreadKey,
-          });
+          const persistResult = tryPersistComposerDraftStateDirectly(
+            {
+              ...initialState,
+              draftsByThreadKey: proposedDraftsByThreadKey,
+            },
+            options?.enforceCapacityLimit
+              ? {
+                  skipFlush: true,
+                  capacityLimit: {
+                    scopeKeys: [threadKey],
+                    reservedCount: Math.max(0, options.reservedAttachments ?? 0),
+                    maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+                  },
+                }
+              : undefined,
+          );
+          if (
+            options?.enforceCapacityLimit &&
+            !persistResult.ok &&
+            (persistResult.reason === "limit" || persistResult.reason === "read")
+          ) {
+            const removeIds = options.removeOnCapacityExceededIds;
+            if (removeIds && removeIds.size > 0) {
+              const removedPreviewUrls: string[] = [];
+              set((state) => {
+                const current = state.draftsByThreadKey[threadKey];
+                if (!current) return state;
+                for (const image of current.images) {
+                  if (removeIds.has(image.id)) removedPreviewUrls.push(image.previewUrl);
+                }
+                const nextDraft: ComposerThreadDraftState = {
+                  ...current,
+                  images: current.images.filter((image) => !removeIds.has(image.id)),
+                  nonPersistedImageIds: current.nonPersistedImageIds.filter(
+                    (id) => !removeIds.has(id),
+                  ),
+                  persistedAttachments: current.persistedAttachments.filter(
+                    (attachment) => !removeIds.has(attachment.id),
+                  ),
+                };
+                const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+                if (shouldRemoveDraft(nextDraft)) {
+                  delete nextDraftsByThreadKey[threadKey];
+                } else {
+                  nextDraftsByThreadKey[threadKey] = nextDraft;
+                }
+                return { draftsByThreadKey: nextDraftsByThreadKey };
+              });
+              for (const previewUrl of new Set(removedPreviewUrls)) {
+                revokeObjectPreviewUrl(previewUrl);
+              }
+              cancelRedundantDebouncedDraftWrite(get());
+            }
+            return persistResult.reason === "limit" ? "limit" : "storage";
+          }
           const storedById = new Map(
             resolveStoredPersistedAttachments(threadKey, persistResult).map((attachment) => [
               attachment.id,
@@ -6661,29 +7256,39 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           } else {
             cancelRedundantDebouncedDraftWrite(get());
           }
+          return persistResult.ok ? "ok" : "storage";
         },
-        appendPersistedAttachments: async (threadRef, images, attachments) => {
+        appendPersistedAttachments: async (threadRef, images, attachments, options) => {
           const current = get().getComposerDraft(threadRef);
-          if (!current || attachments.length === 0) return;
+          if (!current || attachments.length === 0) return "ok";
           const ownedImages = new Set(current.images);
           const ownedIds = new Set(
             images.filter((image) => ownedImages.has(image)).map(({ id }) => id),
           );
           const ownedRecords = attachments.filter(({ id }) => ownedIds.has(id));
-          if (ownedRecords.length === 0) return;
+          if (ownedRecords.length === 0) return "ok";
           const persistedById = new Map(
             current.persistedAttachments.map((record) => [record.id, record]),
           );
           for (const record of ownedRecords) {
             if (!persistedById.has(record.id)) persistedById.set(record.id, record);
           }
-          await get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
+          return get().syncPersistedAttachments(threadRef, [...persistedById.values()], {
+            enforceCapacityLimit: true,
+            ...(options?.reservedAttachments !== undefined
+              ? { reservedAttachments: options.reservedAttachments }
+              : {}),
+            ...(options?.removeOnCapacityExceeded !== false
+              ? { removeOnCapacityExceededIds: ownedIds }
+              : {}),
+          });
         },
         clearComposerContent: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
           }
+          pendingDisplacedPromptDeltas.delete(threadKey);
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
@@ -6713,6 +7318,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          pendingDisplacedPromptDeltas.delete(threadKey);
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
@@ -6756,6 +7362,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (fromKey.length === 0 || toKey.length === 0 || fromKey === toKey) {
             return;
           }
+          pendingDisplacedPromptDeltas.delete(fromKey);
+          pendingDisplacedPromptDeltas.delete(toKey);
           set((state) => {
             const source = state.draftsByThreadKey[fromKey];
             const destination = state.draftsByThreadKey[toKey] ?? createEmptyThreadDraft();
@@ -6825,6 +7433,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         };
         composerDraftMergeBaseline = partializeComposerDraftStoreState(mergedState);
         composerDraftLastWrite = null;
+        pendingDisplacedPromptDeltas.clear();
         return mergedState;
       },
     },
@@ -6839,7 +7448,7 @@ export const useComposerDraftStore = composerDraftStore;
 
 export function countComposerAttachmentsIncludingStored(
   targets: ReadonlyArray<ComposerThreadTarget>,
-): number {
+): number | null {
   const state = composerDraftStore.getState();
   const scopeKeys = [
     ...new Set(
@@ -6854,6 +7463,9 @@ export function countComposerAttachmentsIncludingStored(
   let merged = local;
   if (composerDraftStorageIsDurable && baseline !== null) {
     const stored = readStoredComposerDraftState();
+    if (stored.status === "error") {
+      return null;
+    }
     if (stored.status === "ok") {
       merged = mergeComposerDraftStates(stored.state, local, baseline);
     }

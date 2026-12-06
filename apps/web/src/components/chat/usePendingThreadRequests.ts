@@ -36,7 +36,11 @@ import {
   refreshExpiredAttachmentUploads,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
-import { collectInlineContextIds } from "../../lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
+import { fileContextReference } from "../../lib/composerContextRecords";
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
@@ -45,7 +49,6 @@ import {
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
-  carryDisplacedCustomAnswerIntoPrompt,
   withdrawDisplacedCustomAnswerFromPrompt,
   derivePendingUserInputProgress,
   answerContextRecords,
@@ -320,7 +323,6 @@ export function usePendingThreadRequests(input: {
     serverProjection,
     supportsQuestionAttachments,
     composerDraftTarget,
-    setComposerDraftPrompt,
     promptRef,
     composerRef,
     setThreadError,
@@ -341,6 +343,7 @@ export function usePendingThreadRequests(input: {
       readonly draft: string;
       readonly key: string;
       readonly text: string;
+      readonly fileReferences: ReadonlyArray<string>;
       readonly attachmentIds: ReadonlyArray<string>;
       readonly threadContextIds: ReadonlyArray<string>;
     }>
@@ -586,6 +589,11 @@ export function usePendingThreadRequests(input: {
       : null;
     // The answer can be attachments alone, so they leave the question with or without text.
     // Without room for them the option is not taken: they would be sent with it.
+    const promptBeforeTransfer =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    const existingFileContextIdsBeforeTransfer = new Set(
+      collectInlineContextIds(promptBeforeTransfer),
+    );
     const attachmentIds =
       activeThreadId && questionTarget
         ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
@@ -601,48 +609,70 @@ export function usePendingThreadRequests(input: {
       });
       return false;
     }
-    const currentPrompt =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
-    if (nextPrompt !== currentPrompt) {
-      setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-      let displacedThreadContextIds: string[] = [];
-      if (questionTarget) {
-        const store = useComposerDraftStore.getState();
-        const referenced = threadContextsReferencedByAnswer(
-          displacedAnswer ?? "",
-          store.getComposerDraft(questionTarget)?.threadContexts ?? [],
-        );
-        const existingThreadContextIds = new Set(
-          (store.getComposerDraft(composerDraftTarget)?.threadContexts ?? []).map(
-            (record) => record.contextId,
-          ),
-        );
-        const alreadyDisplacedContextIds = new Set(
-          displacedAnswers.current
-            .filter((entry) => entry.draft === displacedDraftKey)
-            .flatMap((entry) => entry.threadContextIds),
-        );
-        displacedThreadContextIds = referenced
+    const draftAfterTransfer = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget);
+    const movedIdSet = new Set(attachmentIds);
+    const fileContextIdsAfterTransfer = new Set(
+      collectInlineContextIds(draftAfterTransfer?.prompt ?? ""),
+    );
+    const addedFileReferences = (draftAfterTransfer?.files ?? [])
+      .filter((file) => movedIdSet.has(file.id))
+      .map((file) => fileContextReference(file))
+      .filter(
+        (reference) =>
+          !existingFileContextIdsBeforeTransfer.has(reference.contextId) &&
+          fileContextIdsAfterTransfer.has(reference.contextId),
+      )
+      .map(formatInlineContextReference);
+    const trimmedDisplacedAnswer = displacedAnswer?.trim() ?? "";
+    if (trimmedDisplacedAnswer.length > 0) {
+      const store = useComposerDraftStore.getState();
+      const referenced = questionTarget
+        ? threadContextsReferencedByAnswer(
+            displacedAnswer ?? "",
+            store.getComposerDraft(questionTarget)?.threadContexts ?? [],
+          )
+        : [];
+      const alreadyDisplacedContextIds = new Set(
+        displacedAnswers.current
+          .filter((entry) => entry.draft === displacedDraftKey)
+          .flatMap((entry) => entry.threadContextIds),
+      );
+      const carried = store.carryDisplacedAnswers(composerDraftTarget, [displacedAnswer ?? ""], {
+        threadContexts: referenced,
+      });
+      if (carried.changed) {
+        const addedContextIds = new Set(carried.addedThreadContextIds);
+        const displacedThreadContextIds = referenced
           .map((record) => record.contextId)
           .filter(
             (contextId) =>
-              !existingThreadContextIds.has(contextId) || alreadyDisplacedContextIds.has(contextId),
+              addedContextIds.has(contextId) || alreadyDisplacedContextIds.has(contextId),
           );
-        store.addThreadContexts(composerDraftTarget, referenced, { appendReference: false });
+        displacedAnswers.current.push({
+          draft: displacedDraftKey,
+          key: `${activePendingRequestKey}:${questionId}`,
+          text: displacedAnswer ?? "",
+          fileReferences: addedFileReferences,
+          attachmentIds,
+          threadContextIds: displacedThreadContextIds,
+        });
+        toastManager.add({
+          type: "info",
+          title: m(msg("Your typed text was set aside")),
+          description: m(msg("It will be back in the composer once the question is answered.")),
+          data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
+        });
       }
+    } else if (addedFileReferences.length > 0) {
       displacedAnswers.current.push({
         draft: displacedDraftKey,
         key: `${activePendingRequestKey}:${questionId}`,
-        text: displacedAnswer ?? "",
+        text: "",
+        fileReferences: addedFileReferences,
         attachmentIds,
-        threadContextIds: displacedThreadContextIds,
-      });
-      toastManager.add({
-        type: "info",
-        title: m(msg("Your typed text was set aside")),
-        description: m(msg("It will be back in the composer once the question is answered.")),
-        data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
+        threadContextIds: [],
       });
     }
     setPendingUserInputAnswersByRequestId((existing) => {
@@ -682,6 +712,7 @@ export function usePendingThreadRequests(input: {
       (entry) =>
         entry.draft === displacedDraftKey &&
         entry.key === key &&
+        entry.text.trim().length > 0 &&
         entry.text.trim() === value.trim(),
     );
     const displaced = entries[index];
@@ -689,12 +720,19 @@ export function usePendingThreadRequests(input: {
     const later = entries
       .slice(index + 1)
       .filter((entry) => entry.draft === displaced.draft)
-      .map((entry) => entry.text);
+      .map((entry) => ({
+        text: entry.text,
+        fileReferences: entry.fileReferences,
+      }));
+    const displacedBlock = {
+      text: displaced.text,
+      fileReferences: displaced.fileReferences,
+    };
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = withdrawDisplacedCustomAnswerFromPrompt(
       currentPrompt,
-      displaced.text,
+      displacedBlock,
       later,
     );
     const nextPromptReferencedIds = new Set(collectInlineContextIds(nextPrompt));
@@ -702,6 +740,11 @@ export function usePendingThreadRequests(input: {
       displaced.threadContextIds.filter((contextId) => !nextPromptReferencedIds.has(contextId)),
     );
     let promptAppliedInTransfer = false;
+    let preparingReturnTarget: {
+      readonly thread: ScopedThreadRef;
+      readonly questionTarget: DraftId;
+      readonly ids: ReadonlySet<string>;
+    } | null = null;
     if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
       const questionTarget = questionAttachmentDraftId(
         environmentId,
@@ -741,10 +784,19 @@ export function usePendingThreadRequests(input: {
           Math.max(preparationCounts[questionKey] ?? 0, countPreparingComposerImages(questionKey)),
         0,
       );
+      const storedScopeCount = countComposerAttachmentsIncludingStored(requestQuestionKeys);
+      if (storedScopeCount === null) {
+        toastManager.add({
+          type: "error",
+          title: attachmentTransferFailureMessage("storage"),
+          data: {
+            threadRef: { environmentId, threadId: activeThreadId },
+          },
+        });
+        return false;
+      }
       if (
-        countComposerAttachmentsIncludingStored(requestQuestionKeys) +
-          requestPreparingCount +
-          returningPreparingCount >
+        storedScopeCount + requestPreparingCount + returningPreparingCount >
         PROVIDER_SEND_TURN_MAX_ATTACHMENTS
       ) {
         toastManager.add({
@@ -791,33 +843,47 @@ export function usePendingThreadRequests(input: {
       for (const id of moved) ids.delete(id);
       // Images set aside while preparing finish, or are still preparing, in the thread draft.
       if (ids.size > 0) {
-        const preparing = returnPreparingComposerImagesFromThread(thread, questionTarget, ids);
-        changeQuestionAttachmentPreparation(questionTarget, preparing.length);
+        preparingReturnTarget = { thread, questionTarget, ids };
       }
     }
-    displacedAnswers.current = entries.filter((entry) => entry !== displaced);
     if (!promptAppliedInTransfer) {
       const latestPrompt =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
       const withdrawnPrompt =
         latestPrompt === nextPrompt
           ? latestPrompt
-          : withdrawDisplacedCustomAnswerFromPrompt(latestPrompt, displaced.text, later);
-      if (withdrawnPrompt !== latestPrompt) {
-        setComposerDraftPrompt(composerDraftTarget, withdrawnPrompt);
-      }
-      if (displaced.threadContextIds.length > 0) {
-        const remainingReferencedIds = new Set(collectInlineContextIds(withdrawnPrompt));
-        const staleIds = displaced.threadContextIds.filter(
-          (contextId) => !remainingReferencedIds.has(contextId),
+          : withdrawDisplacedCustomAnswerFromPrompt(latestPrompt, displacedBlock, later);
+      const remainingReferencedIds = new Set(collectInlineContextIds(withdrawnPrompt));
+      const staleIds = new Set(
+        displaced.threadContextIds.filter((contextId) => !remainingReferencedIds.has(contextId)),
+      );
+      const updateResult = useComposerDraftStore
+        .getState()
+        .updatePromptWithoutConflict(
+          composerDraftTarget,
+          withdrawnPrompt,
+          staleIds.size > 0 ? { removeThreadContextIds: staleIds } : undefined,
         );
-        if (staleIds.length > 0) {
-          useComposerDraftStore
-            .getState()
-            .removeThreadContexts(composerDraftTarget, new Set(staleIds));
-        }
+      if (updateResult === "conflict") {
+        toastManager.add({
+          type: "error",
+          title: attachmentTransferFailureMessage("conflict"),
+          data: {
+            threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null,
+          },
+        });
+        return false;
       }
     }
+    if (preparingReturnTarget !== null) {
+      const preparing = returnPreparingComposerImagesFromThread(
+        preparingReturnTarget.thread,
+        preparingReturnTarget.questionTarget,
+        preparingReturnTarget.ids,
+      );
+      changeQuestionAttachmentPreparation(preparingReturnTarget.questionTarget, preparing.length);
+    }
+    displacedAnswers.current = entries.filter((entry) => entry !== displaced);
     return true;
   });
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({

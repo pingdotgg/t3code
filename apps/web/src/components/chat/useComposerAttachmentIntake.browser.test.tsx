@@ -10,6 +10,7 @@ import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/sta
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
   type ComposerImageAttachment,
   DraftId,
   composerTargetKey,
@@ -276,4 +277,118 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(visiblePreparing(target)).toHaveLength(0);
   await act(() => different);
   expect(composerImagesRef.current).toHaveLength(2);
+});
+
+it("rejects a cancelled question's preparing image when another tab already saved slot 100 in storage", async () => {
+  const store = useComposerDraftStore.getState();
+  const environmentId = EnvironmentId.make("intake-merged-cap");
+  const threadId = ThreadId.make("thread-merged-cap");
+  const requestId = RuntimeRequestId.make("question-merged-cap");
+  const target = scopeThreadRef(environmentId, threadId);
+  const targetKey = composerTargetKey(target);
+  const question = questionAttachmentDraftId(environmentId, threadId, requestId, "image");
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+
+  store.addFiles(
+    target,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => {
+      const name = `notes-${index}.txt`;
+      return {
+        type: "file" as const,
+        id: name,
+        name,
+        mimeType: "text/plain",
+        sizeBytes: 1,
+        file: new File(["a"], name, { type: "text/plain" }),
+      };
+    }),
+  );
+  // Persist the 99 local files first, then simulate another tab saving the 100th attachment to storage.
+  await vi.waitFor(() => {
+    const raw = localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    expect(raw && JSON.parse(raw).state?.draftsByThreadKey?.[targetKey]?.files).toHaveLength(
+      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+    );
+  });
+  const storedBeforeCancel = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "{}");
+  storedBeforeCancel.state.draftsByThreadKey[targetKey].files.push({
+    id: "tab-b-slot-100",
+    name: "tab-b-slot-100.txt",
+    mimeType: "text/plain",
+    sizeBytes: 1,
+  });
+  localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(storedBeforeCancel));
+
+  const resumeCompression = deferred<void>();
+  compression.prepare.mockReset().mockImplementation(async (file: File) => {
+    await resumeCompression.promise;
+    return compress(file);
+  });
+  const setThreadError = vi.fn();
+  let intake!: Intake;
+  let holdSend!: ReturnType<typeof useSubmitAfterPreparingImages>;
+  const send = vi.fn();
+  await using _screen = await render(
+    <>
+      <Harness
+        input={{
+          activeThreadId: threadId,
+          activePendingProgress: null,
+          activePendingIsResponding: false,
+          pendingUserInputs: [],
+          supportsQuestionAttachments: true,
+          isLiteralPendingAnswer: true,
+          projectSelectionRequired: false,
+          questionAttachmentTarget: question,
+          attachmentTargetKey: question,
+          fileStagingLimit: null,
+          promptRef: { current: "" },
+          composerImagesRef: { current: [] },
+          composerFilesRef: { current: [] },
+          composerEditorRef: { current: null },
+          isRevertingCheckpointRef: { current: false },
+          setThreadError,
+          countReservedAttachments: () => 0,
+          addComposerImage: (image) => store.addImages(question, [image]),
+          addComposerImagesToDraft: (images) => store.addImages(question, images),
+          addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+          removeComposerImageFromDraft: () => {},
+          insertAttachmentReferences: () => false,
+        }}
+        ready={(value) => {
+          intake = value;
+        }}
+      />
+      <SendProbe
+        target={targetKey}
+        ready={(value) => {
+          holdSend = value;
+        }}
+      />
+    </>,
+  );
+
+  const attaching = intake.addComposerAttachments([pastedImage(3)]);
+  makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+  )([{ id: requestId, status: "cancelled" }]);
+  expect(holdSend(send)).toBe(true);
+
+  await act(async () => {
+    resumeCompression.resolve();
+    await attaching;
+  });
+
+  expect(send).not.toHaveBeenCalled();
+  expect(store.getComposerDraft(target)?.images ?? []).toEqual([]);
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    expect.stringContaining("image.png could not be restored"),
+  );
+  const storedAfter = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "{}");
+  expect(storedAfter.state?.draftsByThreadKey?.[targetKey]?.files).toHaveLength(
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  );
+  expect(storedAfter.state?.draftsByThreadKey?.[targetKey]?.attachments ?? []).toEqual([]);
 });
