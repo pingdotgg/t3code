@@ -7,7 +7,9 @@ internal import UIKit
 internal import UniformTypeIdentifiers
 
 final class HybridT3UIKit: HybridT3UIKitSpec {
-  @MainActor private static var sheet: SheetController?
+  /// Every sheet that is up, bottom first. Only this keeps a controller alive: UIKit holds its
+  /// close action and delegate weakly, so a sheet dropped from here stops reporting its dismissal.
+  @MainActor private static var sheets: [SheetController] = []
 
   func dismiss() throws {
     DispatchQueue.main.async {
@@ -26,14 +28,21 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated {
       let sheet = SheetController(
         root: hybrid.viewController, title: title, searchPlaceholder: searchPlaceholder,
-        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss)
-      Self.sheet = sheet
+        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss
+      ) { closed in
+        // Closing a sheet takes the ones above it along, and UIKit reports only the one asked.
+        guard let index = Self.sheets.firstIndex(where: { $0 === closed }) else { return }
+        let gone = Self.sheets[index...].reversed()
+        Self.sheets.removeSubrange(index...)
+        for sheet in gone { sheet.reportDismissed() }
+      }
+      Self.sheets.append(sheet)
       sheet.present()
     } }
   }
 
   func dismissSheet() throws {
-    DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheet?.dismiss() } }
+    DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheets.last?.dismiss() } }
   }
 
   func installComposeTab(
@@ -648,8 +657,23 @@ private func topViewController() -> UIViewController? {
   return top
 }
 
+/// The sheet's bars stay horizontal on the iPhone Duo, like `HybridModalScreen`'s sheets: with the
+/// system's vertical rail the close and search buttons leave the sheet for the rail's column and
+/// the content is inset beside it. The window follows while the sheet is up, because the
+/// renderer's root controller defers to what it presents.
+private final class SheetNavigationController: UINavigationController {
+  #if canImport(UIKit, _version: 9127.0.85)
+  @available(iOS 27.1, *)
+  override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+
+  @available(iOS 27.1, *)
+  override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
+  #endif
+}
+
 /// A page sheet around a Nitro view controller: system close button and search field in the
-/// navigation bar (iOS 26 moves them into its toolbars), medium and large detents.
+/// navigation bar (iOS 26 moves them into its toolbars), medium and large detents. A sheet without
+/// a title has no bar: its content starts under the grabber.
 @MainActor
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
@@ -659,34 +683,45 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   private let search = UISearchController(searchResultsController: nil)
   private let onSearchTextChanged: any Callback<(String), Void>
   private let onDismiss: any Callback<(), Void>
+  private let onClosed: (SheetController) -> Void
   /// The searchable picker: a rail and a list that scroll on their own, over pinned options.
   private let hasIndependentLists: Bool
 
   init(
     root: UIViewController, title: String, searchPlaceholder: String,
-    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>
+    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
+    onClosed: @escaping (SheetController) -> Void
   ) {
     self.root = root
     // A controller can sit in one navigation stack at a time; reopening reuses the content.
     root.navigationController?.setViewControllers([], animated: false)
-    navigation = UINavigationController(rootViewController: root)
+    navigation = SheetNavigationController(rootViewController: root)
     self.onSearchTextChanged = onSearchTextChanged
     self.onDismiss = onDismiss
+    self.onClosed = onClosed
     hasIndependentLists = !searchPlaceholder.isEmpty
     super.init()
     root.title = title
+    navigation.setNavigationBarHidden(title.isEmpty, animated: false)
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss() })
     // A sheet without a placeholder (the thread's queue) has no search field.
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
     } else {
+      let foldedDuo = ComposeTab.currentPosture() == "duo-folded"
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
       SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
+      // The folded iPhone Duo's sheet is as wide as a phone's but shorter, so the field goes
+      // under the title instead of into a bottom toolbar over the options. It stays there while
+      // searching: in the title's row its cancel button would reach the corner the rail's clock
+      // floats over.
+      root.navigationItem.preferredSearchBarPlacement = foldedDuo ? .stacked : .automatic
+      search.hidesNavigationBarDuringPresentation = !foldedDuo
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
@@ -750,7 +785,13 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   }
 
   func dismiss() {
-    navigation.dismiss(animated: true) { [onDismiss] in onDismiss.callAndForget(()) }
+    // Asked of the presenter: a sheet with another on top would dismiss only that one.
+    let presenter = navigation.presentingViewController ?? navigation
+    presenter.dismiss(animated: true) { [self] in onClosed(self) }
+  }
+
+  func reportDismissed() {
+    onDismiss.callAndForget(())
   }
 
   func updateSearchResults(for searchController: UISearchController) {
@@ -758,7 +799,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    onDismiss.callAndForget(())
+    onClosed(self)
   }
 }
 

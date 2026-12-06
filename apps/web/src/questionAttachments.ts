@@ -24,6 +24,7 @@ import {
 import {
   cancelPreparingComposerImages,
   countPreparingComposerImages,
+  getPreparingComposerImages,
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
 import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
@@ -174,8 +175,8 @@ function countDraftAttachments(draft: ComposerThreadTarget): number {
 /**
  * An option replaced the question's custom answer, which can be attachments alone, so they
  * leave the question for `target`; left behind, they would be sent with the option.
- * Images still compressing land in the thread's own draft. A destination without room for
- * all of them would release the rest, so then nothing moves and the result is null.
+ * Images still compressing land, under the ids returned, in the thread's own draft. A
+ * destination without room for all of them would release the rest, so nothing moves: null.
  */
 export function setQuestionAttachmentsAside(
   key: DraftId,
@@ -190,15 +191,15 @@ export function setQuestionAttachmentsAside(
   ) {
     return null;
   }
-  if (countPreparingComposerImages(key) > 0) {
-    movePreparingComposerImagesToThread(key, thread);
-    useQuestionAttachmentPreparation.setState(({ counts }) => {
-      const next = { ...counts };
-      delete next[key];
-      return { counts: next };
-    });
-  }
-  return moveDraftAttachments(key, target);
+  const preparingIds = getPreparingComposerImages(key).map(({ id }) => id);
+  if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
+  // Downloads in flight hold this slot too; without it they no longer land on the question.
+  useQuestionAttachmentPreparation.setState(({ counts }) => {
+    const next = { ...counts };
+    delete next[key];
+    return { counts: next };
+  });
+  return [...moveDraftAttachments(key, target), ...preparingIds];
 }
 
 /** Clears the thread's question attachment drafts for every request outside `pendingRequestIds`. */
