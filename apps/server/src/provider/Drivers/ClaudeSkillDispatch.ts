@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { assistantCitationQuoteRanges } from "@t3tools/shared/assistantCitations";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -25,11 +26,18 @@ export function planClaudeSkillDispatch(
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
+  const quoted = assistantCitationQuoteRanges(prompt);
   const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
+    if (
+      !skill ||
+      start < mentionsFrom ||
+      quoted.some((range) => range.start <= start && start < range.end)
+    ) {
+      return [];
+    }
     return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });
   const last = mentions.at(-1);

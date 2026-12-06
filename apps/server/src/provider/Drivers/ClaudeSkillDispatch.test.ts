@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
@@ -61,9 +62,10 @@ describe("planClaudeSkillDispatch", () => {
 describe("planClaudeSkillDispatch with assistant citations", () => {
   const citation = (text: string, comment?: string) =>
     serializeAssistantCitation({
-      environmentId: "env",
-      threadId: "thread",
-      messageId: "message",
+      version: 1,
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("message"),
       text,
       start: 0,
       end: text.length,
@@ -87,5 +89,12 @@ describe("planClaudeSkillDispatch with assistant citations", () => {
     expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText.split("\n", 1)[0]).toBe(
       "/implement this [assistant-quote-1]",
     );
+  });
+
+  it("dispatches a $skill the user wrote in their comment on a quote", () => {
+    const prompt = expandAssistantCitationsForProvider(
+      citation("The empty $review threads.", "please $implement the fix"),
+    );
+    expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toMatch(/^\/implement the fix/);
   });
 });
