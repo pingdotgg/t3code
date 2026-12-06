@@ -201,6 +201,23 @@ export const CursorDriver: ProviderDriver<
                 : new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "open", cause }),
             ),
           ),
+        ...(sdkRunner.prewarmWorkspace === undefined
+          ? {}
+          : (() => {
+              const prewarm = sdkRunner.prewarmWorkspace;
+              return {
+                prewarmWorkspace: (input: CursorAgentSdk.CursorAgentSdkPrewarmInput) =>
+                  auth.readApiKey.pipe(
+                    Effect.orElseSucceed(() => undefined),
+                    Effect.flatMap((apiKey) =>
+                      apiKey === undefined
+                        ? Effect.void
+                        : prewarm({ options: { ...input.options, apiKey } }),
+                    ),
+                    Effect.ignore,
+                  ),
+              };
+            })()),
       }),
       Effect.mapError(
         (cause) =>

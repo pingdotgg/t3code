@@ -9,6 +9,7 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -72,6 +73,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   let activeSendStarts = 0;
   // One worker hosts every Cursor session; each session is keyed by its open request id.
   const sessions = new Map<number, CursorAgentSdk.CursorAgentSdkSession>();
+  const prewarmScopes = new Map<number, Scope.Closeable>();
   const openingSessionIds = new Set<number>();
   const pendingClosedSessionIds = new Set<number>();
   // Other sessions keep the worker alive, so an abandoned generation must be interrupted here.
@@ -127,7 +129,19 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   });
 
   // Untraced: shutdown helper invoked from close request or finalizer.
+  const releaseAllPrewarms = Effect.fnUntraced(function* () {
+    const scopes = Array.from(prewarmScopes.values());
+    prewarmScopes.clear();
+    yield* Effect.forEach(
+      scopes,
+      (scope) =>
+        Scope.close(scope, Exit.void).pipe(Effect.timeoutOption(CLOSE_GRACE), Effect.ignore),
+      { concurrency: "unbounded", discard: true },
+    );
+  });
+
   const closeAllSessions = Effect.fnUntraced(function* () {
+    yield* releaseAllPrewarms();
     const ids = Array.from(new Set([...sessions.keys(), ...openingSessionIds]));
     return yield* Effect.forEach(ids, (sessionId) => closeSession(sessionId), {
       concurrency: "unbounded",
@@ -158,6 +172,9 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
             ...(req.agentId === undefined ? {} : { agentId: req.agentId }),
             ...(req.storeCwd === undefined ? {} : { storeCwd: req.storeCwd }),
             options: req.options,
+            ...(req.localModelCatalog === undefined
+              ? {}
+              : { localModelCatalog: req.localModelCatalog }),
             threadId: req.threadId,
             providerSessionId: req.providerSessionId,
           }),
@@ -510,6 +527,40 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         const fiber = textGenerations.get(req.textGenerateId);
         if (fiber !== undefined) {
           yield* Effect.forkIn(Fiber.interrupt(fiber), workerScope);
+        }
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "prewarmWorkspace": {
+        if (runner.prewarmWorkspace === undefined) {
+          writeMessage({ type: "response", id: req.id, ok: true, result: null });
+          return;
+        }
+        const prewarmScope = yield* Scope.make();
+        prewarmScopes.set(req.id, prewarmScope);
+        yield* Scope.provide(runner.prewarmWorkspace({ options: req.options }), prewarmScope).pipe(
+          Effect.ignore,
+        );
+        if (shuttingDown || prewarmScopes.get(req.id) !== prewarmScope) {
+          prewarmScopes.delete(req.id);
+          yield* Scope.close(prewarmScope, Exit.void).pipe(
+            Effect.timeoutOption(CLOSE_GRACE),
+            Effect.ignore,
+          );
+        }
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "releasePrewarmWorkspace": {
+        const prewarmScope = prewarmScopes.get(req.prewarmId);
+        prewarmScopes.delete(req.prewarmId);
+        if (prewarmScope !== undefined) {
+          yield* Scope.close(prewarmScope, Exit.void).pipe(
+            Effect.timeoutOption(CLOSE_GRACE),
+            Effect.ignore,
+          );
         }
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
         return;

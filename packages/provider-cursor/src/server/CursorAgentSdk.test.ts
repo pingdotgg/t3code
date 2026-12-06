@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -89,6 +90,9 @@ const cursorSdkMock = vi.hoisted(() => {
   });
 
   const sqliteOpen = vi.fn<() => Promise<unknown>>(async () => undefined);
+  const prewarmRelease = vi.fn(async () => {});
+  const prewarmLocalWorkspace = vi.fn(async () => prewarmRelease);
+  const createAgentPlatform = vi.fn(async () => ({ prewarmLocalWorkspace }));
 
   return {
     agentClose,
@@ -103,6 +107,9 @@ const cursorSdkMock = vi.hoisted(() => {
     runSteer,
     runWait,
     send,
+    createAgentPlatform,
+    prewarmLocalWorkspace,
+    prewarmRelease,
     sqliteOpen,
     setAgentCloseFailure: (failure: unknown) => {
       agentCloseFailure = failure;
@@ -124,7 +131,7 @@ vi.mock("./sdk.ts", () => ({
         list: vi.fn(async () => []),
       },
     },
-    createAgentPlatform: vi.fn(),
+    createAgentPlatform: cursorSdkMock.createAgentPlatform,
   }),
   loadCursorSqlite: () => ({ SqliteLocalAgentStore: { open: cursorSdkMock.sqliteOpen } }),
 }));
@@ -511,5 +518,64 @@ describe("CursorAgentSdkRunner", () => {
         assert(Exit.isFailure(failed));
         assert.equal(failingDispose.mock.calls.length, 1);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it("syncs CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON when catalog matches requested model and respects external overrides", () => {
+    const envKey = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
+    const prev = process.env[envKey];
+    delete process.env[envKey];
+    try {
+      const catalog = [{ id: "gemini-4-neon", displayName: "Gemini 4 Neon", aliases: ["neon"] }];
+      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "gemini-4-neon" });
+      assert.equal(process.env[envKey], JSON.stringify(catalog));
+
+      // Alias match also reuses cached catalog.
+      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "neon" });
+      assert.equal(process.env[envKey], JSON.stringify(catalog));
+
+      // Unknown model clears managed env so @cursor/sdk falls back to live GET /v1/models.
+      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "brand-new-model" });
+      assert.equal(process.env[envKey], undefined);
+
+      // User-supplied override is never overwritten.
+      process.env[envKey] = JSON.stringify([{ id: "custom-only", displayName: "Custom" }]);
+      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "gemini-4-neon" });
+      assert.equal(
+        process.env[envKey],
+        JSON.stringify([{ id: "custom-only", displayName: "Custom" }]),
+      );
+    } finally {
+      if (prev === undefined) delete process.env[envKey];
+      else process.env[envKey] = prev;
+    }
+  });
+
+  it.effect("prewarmWorkspace holds the SDK workspace lease until its scope closes", () =>
+    Effect.gen(function* () {
+      cursorSdkMock.createAgentPlatform.mockClear();
+      cursorSdkMock.prewarmLocalWorkspace.mockClear();
+      cursorSdkMock.prewarmRelease.mockClear();
+
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      assert.isDefined(runner.prewarmWorkspace);
+
+      const scope = yield* Scope.make();
+      yield* Scope.provide(
+        runner.prewarmWorkspace!({
+          options: {
+            apiKey: "test-key",
+            local: { cwd: "/workspace/prewarm-test", settingSources: ["user", "team", "mdm"] },
+          },
+        }),
+        scope,
+      );
+
+      assert.equal(cursorSdkMock.createAgentPlatform.mock.calls.length, 1);
+      assert.equal(cursorSdkMock.prewarmLocalWorkspace.mock.calls.length, 1);
+      assert.equal(cursorSdkMock.prewarmRelease.mock.calls.length, 0);
+
+      yield* Scope.close(scope, Exit.void);
+      assert.equal(cursorSdkMock.prewarmRelease.mock.calls.length, 1);
+    }).pipe(Effect.provide(layerTest)),
   );
 });
