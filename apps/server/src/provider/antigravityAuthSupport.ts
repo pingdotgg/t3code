@@ -199,6 +199,17 @@ function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+// The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps Google sign-ins in one OS keyring entry
+// for every profile. Early 1.5 runtimes store them in the profile when they believe they run over
+// SSH. Later ones still use an unlocked macOS Keychain over SSH and only store them in the profile
+// when AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set.
+function profileTokenStorageEnvironment(baseEnv: NodeJS.ProcessEnv) {
+  return {
+    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+  };
+}
+
 function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
@@ -224,16 +235,8 @@ function antigravityEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
-    // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps Google sign-ins in one OS keyring
-    // entry for every profile. Early 1.5 runtimes store them in the profile when they believe they
-    // run over SSH. Later ones still use an unlocked macOS Keychain over SSH and only store them in
-    // the profile when AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set. Sign-in then uses `--login`.
-    ...(auth.authMethod === "oauth-personal"
-      ? {
-          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-        }
-      : {}),
+    // Only Google-account sign-in works without the keyring, through `--login`.
+    ...(auth.authMethod === "oauth-personal" ? profileTokenStorageEnvironment(baseEnv) : {}),
     GEMINI_HOME: profile.geminiHome,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
@@ -291,9 +294,8 @@ export function antigravityUsageEnvironment(
     HOME: home,
     USERPROFILE: home,
     // Keeps the CLI on the copied token file instead of the keyring entry every profile shares.
-    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+    ...profileTokenStorageEnvironment(baseEnv),
     AGY_ACP_FORCE_FILE_STORAGE: "1",
-    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
