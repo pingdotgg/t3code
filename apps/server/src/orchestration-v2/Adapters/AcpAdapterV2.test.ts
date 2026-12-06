@@ -10108,6 +10108,13 @@ describe("AcpAdapterV2", () => {
                 // Follow-up snapshot check hangs; must share the remaining 0.1s budget, not a fresh 5s.
                 return Effect.never;
               }
+              if (id === 2 && isSharedBudgetMode) {
+                return Effect.succeed({
+                  failure: badGateway,
+                  threadDisposition: "reusable" as const,
+                  evidenceId: 9,
+                });
+              }
               if (mode === "wake failure written during snapshot") {
                 if (id === 1) {
                   if (!wakeBuffered) {
@@ -10366,7 +10373,14 @@ describe("AcpAdapterV2", () => {
           5_000,
           "handoff must share a single 5s deadline across pending checks and snapshot reads",
         );
-        assert.equal((yield* awaitTurnEvents(2)).terminal.status, "completed");
+        assert.isAtLeast(
+          watchCalls,
+          2,
+          "slow pending wake checks must still reserve budget for Turn 2's baseline watcher",
+        );
+        const turn2 = yield* awaitTurnEvents(2);
+        assert.equal(turn2.terminal.status, "failed");
+        assert.equal(turn2.terminal.failure?.code, "502");
         return;
       } else if (
         mode === "live check timeout" ||
@@ -14349,6 +14363,8 @@ describe("AcpAdapterV2", () => {
     "stalled executedModel never strands session on caller interrupt",
     "stalled steer baseline watcher times out and never blocks Stop",
     "continuous usage_update checks bound steer admission and never block Stop",
+    "stalled prior steer outcome check reserves budget for replacement watcher",
+    "timed-out steer watcher retains failure-only prior watcher fallback",
   ] as const)("bounds stalled soft-interrupt outcome checks (%s)", (mode) =>
     Effect.gen(function* () {
       const isStalledExecutedModelMode =
@@ -14357,6 +14373,10 @@ describe("AcpAdapterV2", () => {
         mode === "stalled steer baseline watcher times out and never blocks Stop";
       const isContinuousSteerUsageStormMode =
         mode === "continuous usage_update checks bound steer admission and never block Stop";
+      const isStalledPriorSteerCheckMode =
+        mode === "stalled prior steer outcome check reserves budget for replacement watcher";
+      const isTimedOutSteerWatcherFallbackMode =
+        mode === "timed-out steer watcher retains failure-only prior watcher fallback";
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -14367,10 +14387,14 @@ describe("AcpAdapterV2", () => {
       const promptSettledWithBg = yield* Deferred.make<void>();
       const precheckEntered = yield* Deferred.make<void>();
       const watchEntered = yield* Deferred.make<void>();
+      const retryPromptDispatched = yield* Deferred.make<void>();
       let promptCalls = 0;
+      const promptTexts: Array<string> = [];
       let check1Calls = 0;
       let steerWatchCalls = 0;
       let inSoftInterruptFinalize = false;
+      let steerPromptStarted = false;
+      let sawRetiredOrProgressOnSteer = false;
       const instanceId = ProviderInstanceId.make("acp-test");
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
@@ -14381,7 +14405,11 @@ describe("AcpAdapterV2", () => {
           deferFinalizeForBackgroundWork: true,
           replyEndsWithUsageUpdate: isContinuousSteerUsageStormMode,
           preserveRuntimeOnSettledInterrupt: true,
-          steersWithPrompt: () => isStalledSteerWatcherMode || isContinuousSteerUsageStormMode,
+          steersWithPrompt: () =>
+            isStalledSteerWatcherMode ||
+            isContinuousSteerUsageStormMode ||
+            isStalledPriorSteerCheckMode ||
+            isTimedOutSteerWatcherFallbackMode,
           toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-stall",
           ...(isStalledExecutedModelMode
             ? {
@@ -14397,6 +14425,27 @@ describe("AcpAdapterV2", () => {
             if (inSoftInterruptFinalize) {
               if (isStalledExecutedModelMode) {
                 return Effect.succeed(() => Effect.succeed("completed" as const));
+              }
+              if (isStalledPriorSteerCheckMode) {
+                steerWatchCalls += 1;
+                const watchIndex = steerWatchCalls;
+                return Effect.succeed(() =>
+                  Effect.succeed(
+                    watchIndex === 1
+                      ? ({
+                          failure: {
+                            class: "provider_error",
+                            code: "404",
+                            message: "Not Found",
+                            retryable: true,
+                          },
+                          threadDisposition: "reusable",
+                          resumeWith: "continue",
+                          evidenceId: 7,
+                        } as const)
+                      : ("completed" as const),
+                  ),
+                );
               }
               if (isContinuousSteerUsageStormMode) {
                 steerWatchCalls += 1;
@@ -14419,14 +14468,30 @@ describe("AcpAdapterV2", () => {
               }
               return Deferred.succeed(watchEntered, undefined).pipe(Effect.andThen(Effect.never));
             }
-            return Effect.succeed(() => {
+            return Effect.succeed((_result, checkOptions) => {
+              if (isTimedOutSteerWatcherFallbackMode && steerPromptStarted) {
+                if (checkOptions?.retired === true || checkOptions?.reportProgress === true) {
+                  sawRetiredOrProgressOnSteer = true;
+                }
+                return Effect.succeed({
+                  failure: {
+                    class: "provider_error",
+                    code: "502",
+                    message: "Bad Gateway",
+                    retryable: true,
+                  },
+                  threadDisposition: "reusable" as const,
+                  evidenceId: 8,
+                });
+              }
               if (isContinuousSteerUsageStormMode && inSoftInterruptFinalize) {
                 return Effect.sleep("50 millis").pipe(Effect.as("completed" as const));
               }
               if (
                 inSoftInterruptFinalize &&
                 !isStalledExecutedModelMode &&
-                !isStalledSteerWatcherMode
+                !isStalledSteerWatcherMode &&
+                !isTimedOutSteerWatcherFallbackMode
               ) {
                 check1Calls += 1;
                 if (mode === "stalled reads bounded by shared 3s budget") {
@@ -14452,14 +14517,25 @@ describe("AcpAdapterV2", () => {
                 Effect.sync(() => {
                   sessionUpdateHandler = handler;
                 }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
-              prompt: (_payload, promptOptions) =>
+              prompt: (payload, promptOptions) =>
                 Effect.gen(function* () {
                   promptCalls += 1;
+                  promptTexts.push(
+                    payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n"),
+                  );
+                  if (promptCalls === 2) {
+                    steerPromptStarted = true;
+                  }
                   if (promptOptions?.dispatched !== undefined) {
                     yield* Deferred.succeed(promptOptions.dispatched, undefined);
                   }
                   if (promptCalls === 1) {
                     return yield* Deferred.await(prompt1Gate);
+                  }
+                  if (isStalledPriorSteerCheckMode && promptCalls === 3) {
+                    yield* Deferred.succeed(retryPromptDispatched, undefined);
                   }
                   return { stopReason: "end_turn" as const };
                 }),
@@ -14583,6 +14659,66 @@ describe("AcpAdapterV2", () => {
           providerThread,
           providerTurnId: turn1Id,
         });
+      } else if (isStalledPriorSteerCheckMode) {
+        // A stalled prior-outcome check must leave reserved budget for watchPromptOutcomeBounded
+        // so watcher-only failures on the steered prompt still trigger a resume retry.
+        const steerFiber = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId: turn1Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-stalled-prior-check-steer"),
+              text: "Follow up after slow prior check",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(precheckEntered);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(steerFiber);
+        yield* Deferred.await(retryPromptDispatched);
+        assert.isAtLeast(
+          steerWatchCalls,
+          2,
+          "steer replacement watcher and automatic retry watcher must both run",
+        );
+        assert.equal(promptCalls, 3);
+        assert.equal(promptTexts[2], "continue");
+        inSoftInterruptFinalize = false;
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-stall",
+            status: "completed",
+          },
+        });
+        yield* TestClock.adjust("3 seconds");
+      } else if (isTimedOutSteerWatcherFallbackMode) {
+        // When replacement baseline capture itself times out on a user steer, retain a
+        // failure-only view of the prior watcher rather than clearing outcome checks.
+        const steerFiber = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId: turn1Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-timed-out-steer-fallback"),
+              text: "Follow up with timed-out replacement watcher",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(watchEntered);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(steerFiber);
       } else {
         const interruptFiber = yield* runtime
           .interruptTurn({
@@ -14612,11 +14748,20 @@ describe("AcpAdapterV2", () => {
       while (true) {
         const event = yield* Queue.take(events);
         if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
-          assert.equal(event.status, "interrupted");
+          if (isStalledPriorSteerCheckMode) {
+            assert.equal(event.status, "completed");
+          } else if (isTimedOutSteerWatcherFallbackMode) {
+            assert.equal(event.status, "failed");
+            assert.equal(event.failure?.code, "502");
+            assert.isFalse(sawRetiredOrProgressOnSteer);
+          } else {
+            assert.equal(event.status, "interrupted");
+          }
           break;
         }
       }
       inSoftInterruptFinalize = false;
+      steerPromptStarted = false;
 
       // The session must remain usable and accept Turn 2 cleanly.
       yield* runtime.startTurn(

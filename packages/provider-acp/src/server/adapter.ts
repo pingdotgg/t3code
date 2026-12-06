@@ -525,6 +525,32 @@ const boundOutcomeCheck = (
   );
 };
 
+// Reusing a prior prompt's watcher as a steer fallback must only report failures,
+// never claim progress/completion from steps written by the earlier prompt.
+const failureOnlyOutcomeCheck = (
+  check: AcpPromptOutcomeCheck,
+  ignoreErrorAtOrBefore?: number,
+): AcpPromptOutcomeCheck => {
+  const baseCheck = check.baseCheck ?? check;
+  const wrapped: AcpPromptOutcomeCheck = (result, checkOptions) => {
+    const mergedIgnore =
+      ignoreErrorAtOrBefore === undefined
+        ? checkOptions?.ignoreErrorAtOrBefore
+        : checkOptions?.ignoreErrorAtOrBefore === undefined
+          ? ignoreErrorAtOrBefore
+          : Math.max(ignoreErrorAtOrBefore, checkOptions.ignoreErrorAtOrBefore);
+    return check(
+      result,
+      mergedIgnore === undefined ? undefined : { ignoreErrorAtOrBefore: mergedIgnore },
+    ).pipe(Effect.map((outcome) => (outcome === "completed" ? undefined : outcome)));
+  };
+  return Object.assign(
+    wrapped,
+    { baseCheck },
+    check.baselineUnavailable === true ? { baselineUnavailable: true as const } : {},
+  );
+};
+
 const stripOutcomeResumeWith = (failure: AcpPromptOutcomeFailure): AcpPromptOutcomeFailure => {
   if (failure.resumeWith === undefined) return failure;
   const { resumeWith: _droppedResumeWith, ...nonResumableFailure } = failure;
@@ -2271,6 +2297,7 @@ interface ActiveAcpTurn {
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
+const WATCH_BASELINE_BUDGET_RESERVE_MS = 1_500;
 const SOFT_INTERRUPT_OUTCOME_BUDGET_MS = 3_000;
 
 type AcpRuntimeTeardownState =
@@ -13225,9 +13252,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }>();
             const snapshotBufferedWakeFailure = Effect.fnUntraced(function* (
               remainingBudget?: Effect.Effect<Duration.Duration | undefined>,
-              snapshotOptions?: { readonly skipPendingDrain?: boolean },
+              snapshotOptions?: {
+                readonly skipPendingDrain?: boolean;
+                readonly reservedForWatch?: () => boolean;
+              },
             ): Effect.fn.Return<AcpPromptOutcomeFailure | undefined> {
               let newlyRecordedFailure: AcpPromptOutcomeFailure | undefined = undefined;
+              const isReservedForWatch = () => snapshotOptions?.reservedForWatch?.() === true;
               if (
                 snapshotOptions?.skipPendingDrain !== true &&
                 previousOutcomeCheck !== null &&
@@ -13240,19 +13271,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ) {
                     continue;
                   }
+                  const reservedForWatch = isReservedForWatch();
                   const entryBudget =
                     remainingBudget === undefined ? undefined : yield* remainingBudget;
                   if (remainingBudget !== undefined && entryBudget === undefined) {
                     break;
                   }
-                  awaitedPostSettleEntries.add(entry);
-                  const awaited =
+                  const awaitedOption =
                     entryBudget === undefined
-                      ? yield* Deferred.await(entry.outcome)
+                      ? Option.some(yield* Deferred.await(entry.outcome))
                       : yield* Deferred.await(entry.outcome).pipe(
                           Effect.timeoutOption(entryBudget),
-                          Effect.map(Option.getOrUndefined),
                         );
+                  if (Option.isSome(awaitedOption) || !reservedForWatch) {
+                    awaitedPostSettleEntries.add(entry);
+                  }
+                  const awaited = Option.getOrUndefined(awaitedOption);
                   if (
                     awaited !== undefined &&
                     awaited !== "completed" &&
@@ -13304,10 +13338,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 return newlyRecordedFailure;
               }
+              const reservedForWatch = isReservedForWatch();
               const checkBudget =
                 remainingBudget === undefined ? undefined : yield* remainingBudget;
               if (remainingBudget !== undefined && checkBudget === undefined) {
-                if (existingBufferedFailure?.tentative === true) {
+                if (!reservedForWatch && existingBufferedFailure?.tentative === true) {
                   yield* Ref.set(bufferedWakeOutcomeFailure, {
                     sessionId: existingBufferedFailure.sessionId,
                     failure: stripOutcomeResumeWith(existingBufferedFailure.failure),
@@ -13334,7 +13369,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 });
                 return nonResumable;
               }
-              if (existingBufferedFailure?.tentative === true) {
+              if (!reservedForWatch && existingBufferedFailure?.tentative === true) {
                 yield* Ref.set(bufferedWakeOutcomeFailure, {
                   sessionId: existingBufferedFailure.sessionId,
                   failure: stripOutcomeResumeWith(existingBufferedFailure.failure),
@@ -13472,6 +13507,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const remaining = handoffDeadline - now;
                 return remaining > 0 ? Duration.millis(remaining) : undefined;
               });
+              const needsHandoffWatchReserve = () =>
+                flavor.watchPromptOutcome !== undefined &&
+                (checkPromptOutcome === undefined ||
+                  checkPromptOutcome.baselineUnavailable === true);
+              const remainingPreWatchHandoffBudget = Effect.map(Clock.currentTimeMillis, (now) => {
+                const reserve = needsHandoffWatchReserve() ? WATCH_BASELINE_BUDGET_RESERVE_MS : 0;
+                const remaining = handoffDeadline - reserve - now;
+                return remaining > 0 ? Duration.millis(remaining) : undefined;
+              });
               const reconcileWakeFailureAfterBaseline = Effect.fnUntraced(
                 function* (reconcileOptions?: { readonly skipPendingDrain?: boolean }) {
                   const newWakeFailure = yield* snapshotBufferedWakeFailure(
@@ -13515,7 +13559,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   wakeStateBefore.bufferedCount > 0 ||
                   wakeStateBefore.hasUnawaitedChecks;
                 if (hasBufferedWake || (yield* Ref.get(bufferedWakeOutcomeFailure)) !== null) {
-                  yield* snapshotBufferedWakeFailure(remainingHandoffBudget);
+                  yield* snapshotBufferedWakeFailure(remainingPreWatchHandoffBudget, {
+                    reservedForWatch: needsHandoffWatchReserve,
+                  });
                 }
                 const watchBudget = yield* remainingHandoffBudget;
                 if (watchBudget !== undefined) {
@@ -13526,7 +13572,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                   checkPromptOutcome = preferUsableOutcomeCheck(checkPromptOutcome, candidateCheck);
                 }
-                if (hasBufferedWake) {
+                if (
+                  hasBufferedWake ||
+                  (yield* Ref.get(bufferedWakeOutcomeFailure))?.tentative === true
+                ) {
                   yield* reconcileWakeFailureAfterBaseline();
                 }
                 context.turnOutcomeCheck = unwrapOutcomeCheck(checkPromptOutcome);
@@ -13560,14 +13609,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (!attached) {
                 // Continuous wake traffic exhausted optimistic retries; finish handoff serialized
                 // under runtimeCallbackPermit so admission and Stop make bounded progress.
-                yield* snapshotBufferedWakeFailure(remainingHandoffBudget);
+                yield* snapshotBufferedWakeFailure(remainingPreWatchHandoffBudget, {
+                  reservedForWatch: needsHandoffWatchReserve,
+                });
                 carryoverTransfer = yield* runtimeCallbackPermit.withPermit(
                   Effect.gen(function* () {
                     const hasBufferedWake =
                       preserveBufferedContinuation || (yield* Ref.get(wakeBuffer)).length > 0;
                     if (hasBufferedWake || (yield* Ref.get(bufferedWakeOutcomeFailure)) !== null) {
-                      yield* snapshotBufferedWakeFailure(remainingHandoffBudget, {
+                      yield* snapshotBufferedWakeFailure(remainingPreWatchHandoffBudget, {
                         skipPendingDrain: true,
+                        reservedForWatch: needsHandoffWatchReserve,
                       });
                     }
                     const finalWatchBudget = yield* remainingHandoffBudget;
@@ -13579,7 +13631,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       );
                       checkPromptOutcome = preferUsableOutcomeCheck(checkPromptOutcome, finalCheck);
                     }
-                    if (hasBufferedWake) {
+                    if (
+                      hasBufferedWake ||
+                      (yield* Ref.get(bufferedWakeOutcomeFailure))?.tentative === true
+                    ) {
                       yield* reconcileWakeFailureAfterBaseline({ skipPendingDrain: true });
                     }
                     context.turnOutcomeCheck = unwrapOutcomeCheck(checkPromptOutcome);
@@ -13895,7 +13950,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return remaining > 0 ? Duration.millis(remaining) : undefined;
             });
             let checkPromptOutcome: AcpPromptOutcomeCheck | undefined = undefined;
+            const needsSteerWatchReserve = () =>
+              flavor.watchPromptOutcome !== undefined &&
+              (checkPromptOutcome === undefined || checkPromptOutcome.baselineUnavailable === true);
+            const remainingPreWatchSteerBudget = Effect.map(Clock.currentTimeMillis, (now) => {
+              const reserve = needsSteerWatchReserve() ? WATCH_BASELINE_BUDGET_RESERVE_MS : 0;
+              const remaining = steerDeadline - reserve - now;
+              return remaining > 0 ? Duration.millis(remaining) : undefined;
+            });
             let lastPreparedSequence: number | null = null;
+            let lastPreparedPriorCheck: AcpPromptOutcomeCheck | undefined = undefined;
             let lastCheckedPriorCheck: AcpPromptOutcomeCheck | undefined = undefined;
             let priorHiddenFailure: AcpPromptOutcomeFailure | undefined = undefined;
             let tentativeClearedByProgress = false;
@@ -13919,13 +13983,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     return { _tag: "superseded" as const };
                   }
                   const priorCheck = context.latestOutcomeCheck;
+                  const alreadyFailedFailure =
+                    context.capturedWakeFailure !== undefined &&
+                    !context.capturedWakeFailureTentative
+                      ? context.capturedWakeFailure
+                      : priorCheck === undefined && context.capturedWakeFailure !== undefined
+                        ? context.capturedWakeFailure
+                        : priorCheck !== undefined &&
+                            context.lastCheckedOutcomeFailure?.check === priorCheck
+                          ? context.lastCheckedOutcomeFailure.failure
+                          : undefined;
                   const alreadyFailed =
-                    steerOptions?.priorFailed === true ||
-                    (context.capturedWakeFailure !== undefined &&
-                      !context.capturedWakeFailureTentative) ||
-                    (priorCheck === undefined && context.capturedWakeFailure !== undefined) ||
-                    (priorCheck !== undefined &&
-                      context.lastCheckedOutcomeFailure?.check === priorCheck);
+                    steerOptions?.priorFailed === true || alreadyFailedFailure !== undefined;
                   const unawaitedUsageEntries =
                     trackSteer && priorCheck !== undefined
                       ? [...context.pendingUsageOutcomeChecks].filter(
@@ -13942,6 +14011,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     priorCheck,
                     turnOutcomeCheck: context.turnOutcomeCheck,
                     alreadyFailed,
+                    alreadyFailedFailure,
                     tentativeWakeFailure: context.capturedWakeFailureTentative
                       ? context.capturedWakeFailure
                       : undefined,
@@ -13959,19 +14029,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 lastCheckedPriorCheck = undefined;
                 priorHiddenFailure = undefined;
                 tentativeClearedByProgress = false;
-              } else if (lastCheckedPriorCheck !== prepSnapshot.priorCheck) {
+              } else if (
+                lastPreparedSequence !== null &&
+                lastPreparedPriorCheck !== prepSnapshot.priorCheck
+              ) {
+                lastCheckedPriorCheck = undefined;
                 priorHiddenFailure = undefined;
                 tentativeClearedByProgress = false;
               }
               lastPreparedSequence = prepSnapshot.promptSequence;
+              lastPreparedPriorCheck = prepSnapshot.priorCheck;
               for (const entry of prepSnapshot.unawaitedUsageEntries) {
-                const entryBudget = yield* remainingSteerBudget;
+                const reservedForWatch = needsSteerWatchReserve();
+                const entryBudget = yield* remainingPreWatchSteerBudget;
                 if (entryBudget === undefined) break;
-                awaitedPendingEntries.add(entry);
-                const awaited = yield* Deferred.await(entry.outcome).pipe(
+                const awaitedOption = yield* Deferred.await(entry.outcome).pipe(
                   Effect.timeoutOption(entryBudget),
-                  Effect.map(Option.getOrUndefined),
                 );
+                if (Option.isSome(awaitedOption) || !reservedForWatch) {
+                  awaitedPendingEntries.add(entry);
+                }
+                const awaited = Option.getOrUndefined(awaitedOption);
                 if (
                   awaited !== undefined &&
                   awaited !== "completed" &&
@@ -13987,7 +14065,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 prepSnapshot.priorCheck !== undefined &&
                 lastCheckedPriorCheck !== prepSnapshot.priorCheck
               ) {
-                const priorBudget = yield* remainingSteerBudget;
+                const priorBudget = yield* remainingPreWatchSteerBudget;
                 if (priorBudget !== undefined) {
                   const priorLiveOutcome = yield* checkTurnOutcomeResult(
                     context,
@@ -14016,6 +14094,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     watchBudget,
                   );
                   checkPromptOutcome = preferUsableOutcomeCheck(checkPromptOutcome, candidate);
+                }
+                if (
+                  checkPromptOutcome !== undefined &&
+                  priorHiddenFailure?.evidenceId !== undefined
+                ) {
+                  checkPromptOutcome = boundOutcomeCheck(
+                    checkPromptOutcome,
+                    priorHiddenFailure.evidenceId,
+                  );
                 }
               }
               // Reconcile the prior prompt watcher after replacement baseline capture so an error
@@ -14093,7 +14180,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ) {
                       return { _tag: "done" as const, value: "superseded" as const };
                     }
-                    let polledPendingFailure = false;
+                    const polledPendingFailures: Array<AcpPromptOutcomeFailure> = [];
                     if (trackSteer && context.latestOutcomeCheck !== undefined) {
                       for (const entry of context.pendingUsageOutcomeChecks) {
                         if (entry.check !== context.latestOutcomeCheck) continue;
@@ -14105,12 +14192,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             resolved !== "completed" &&
                             resolved !== "inconclusive"
                           ) {
-                            polledPendingFailure = true;
-                            break;
+                            polledPendingFailures.push(resolved);
                           }
                         }
                       }
                     }
+                    const polledPendingFailure = polledPendingFailures.length > 0;
                     const priorFailed =
                       steerOptions?.priorFailed === true ||
                       prepSnapshot.alreadyFailed ||
@@ -14132,10 +14219,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (
                       canRetryPrepare &&
                       (context.promptSequence !== prepSnapshot.promptSequence ||
-                        hasNewUnawaitedUsageChecks ||
                         (trackSteer &&
                           !priorFailed &&
-                          context.usageUpdateCount !== prepSnapshot.usageUpdateCount))
+                          (hasNewUnawaitedUsageChecks ||
+                            context.usageUpdateCount !== prepSnapshot.usageUpdateCount)))
                     ) {
                       return { _tag: "retry" as const };
                     }
@@ -14188,9 +14275,54 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       { type: "text", text },
                       ...attachmentBlocks,
                     ];
+                    const previousOutcomeCheck = context.latestOutcomeCheck;
+                    let effectiveOutcomeCheck = checkPromptOutcome;
+                    if (
+                      trackSteer &&
+                      (effectiveOutcomeCheck === undefined ||
+                        effectiveOutcomeCheck.baselineUnavailable === true) &&
+                      previousOutcomeCheck !== undefined &&
+                      previousOutcomeCheck.baselineUnavailable !== true &&
+                      context.promptSequence === prepSnapshot.promptSequence &&
+                      previousOutcomeCheck === prepSnapshot.priorCheck
+                    ) {
+                      if (!priorFailed) {
+                        effectiveOutcomeCheck = failureOnlyOutcomeCheck(previousOutcomeCheck);
+                      } else if (steerOptions?.priorFailed !== true) {
+                        const knownFailures: Array<AcpPromptOutcomeFailure> = [
+                          ...(prepSnapshot.alreadyFailedFailure === undefined
+                            ? []
+                            : [prepSnapshot.alreadyFailedFailure]),
+                          ...(effectivePriorHiddenFailure === undefined
+                            ? []
+                            : [effectivePriorHiddenFailure]),
+                          ...polledPendingFailures,
+                          ...(context.capturedWakeFailure !== undefined &&
+                          !context.capturedWakeFailureTentative
+                            ? [context.capturedWakeFailure]
+                            : []),
+                          ...(context.lastCheckedOutcomeFailure !== undefined &&
+                          context.lastCheckedOutcomeFailure.check === previousOutcomeCheck
+                            ? [context.lastCheckedOutcomeFailure.failure]
+                            : []),
+                        ];
+                        if (
+                          knownFailures.length > 0 &&
+                          knownFailures.every((failure) => failure.evidenceId !== undefined)
+                        ) {
+                          const maxEvidenceId = Math.max(
+                            ...knownFailures.map((failure) => failure.evidenceId!),
+                          );
+                          effectiveOutcomeCheck = failureOnlyOutcomeCheck(
+                            previousOutcomeCheck,
+                            maxEvidenceId,
+                          );
+                        }
+                      }
+                    }
                     // The steer prompt carries the turn on, also past a prompt that already settled.
-                    context.turnOutcomeCheck ??= unwrapOutcomeCheck(checkPromptOutcome);
-                    context.latestOutcomeCheck = checkPromptOutcome;
+                    context.turnOutcomeCheck ??= unwrapOutcomeCheck(effectiveOutcomeCheck);
+                    context.latestOutcomeCheck = effectiveOutcomeCheck;
                     context.capturedWakeFailure = undefined;
                     context.capturedWakeFailureTentative = false;
                     context.lastCheckedOutcomeFailure = undefined;
@@ -14270,7 +14402,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.promptDispatched = yield* Deferred.make<void, never>();
                     }
                     if (promptInactivityTimeoutMillis !== undefined) {
-                      context.inactivityOutcomeCheck = checkPromptOutcome;
+                      context.inactivityOutcomeCheck = effectiveOutcomeCheck;
                       const watchdog = context.inactivityWatchdog;
                       // Replacing an unsettled prompt does not record provider progress.
                       if (watchdog === undefined || previousPromptSettled) {
@@ -14398,7 +14530,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ),
                       {
                         generation,
-                        checkPromptOutcome,
+                        checkPromptOutcome: effectiveOutcomeCheck,
                         promptParts: null,
                         appContext: steerAppContext,
                         compactSession: undefined,
