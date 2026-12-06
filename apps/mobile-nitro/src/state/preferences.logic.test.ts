@@ -193,6 +193,16 @@ describe("appearance helpers", () => {
       blockMarginBottom: 12,
     });
     expect(
+      resolveMarkdownReplySpacing(16, { lineSpacing: "relaxed", paragraphSpacing: "relaxed" }),
+    ).toEqual({
+      lineHeight: 28,
+      paragraphSpacing: 18,
+      listItemSpacing: 6,
+      headingMarginTop: 10,
+      headingMarginBottom: 10,
+      blockMarginBottom: 18,
+    });
+    expect(
       resolveMarkdownReplySpacing(16, { lineSpacing: "spacious", paragraphSpacing: "spacious" }),
     ).toEqual({
       lineHeight: 32,
@@ -201,6 +211,16 @@ describe("appearance helpers", () => {
       headingMarginTop: 12,
       headingMarginBottom: 14,
       blockMarginBottom: 28,
+    });
+    expect(
+      resolveMarkdownReplySpacing(20, { lineSpacing: "spacious", paragraphSpacing: "relaxed" }),
+    ).toEqual({
+      lineHeight: 40,
+      paragraphSpacing: 23,
+      listItemSpacing: 8,
+      headingMarginTop: 13,
+      headingMarginBottom: 13,
+      blockMarginBottom: 23,
     });
   });
 

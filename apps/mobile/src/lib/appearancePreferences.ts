@@ -1,10 +1,9 @@
+import type { ChatLineSpacing, ChatParagraphSpacing } from "@t3tools/contracts/settings";
 import {
-  ChatLineSpacing,
-  ChatParagraphSpacing,
-  DEFAULT_CHAT_LINE_SPACING,
-  DEFAULT_CHAT_PARAGRAPH_SPACING,
-} from "@t3tools/contracts/settings";
-import * as Schema from "effect/Schema";
+  normalizeChatLineSpacing,
+  normalizeChatParagraphSpacing,
+  resolveMobileMarkdownReplySpacing,
+} from "@t3tools/shared/mobileMarkdownReplySpacing";
 import { MOBILE_CODE_SURFACE, MOBILE_TYPOGRAPHY } from "./typography";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
@@ -93,19 +92,6 @@ function normalizeCodeFontSize(value: number | null | undefined): number {
   }
 
   return Math.min(MAX_CODE_FONT_SIZE, Math.max(MIN_CODE_FONT_SIZE, Math.round(value)));
-}
-
-const isChatLineSpacing = Schema.is(ChatLineSpacing);
-const isChatParagraphSpacing = Schema.is(ChatParagraphSpacing);
-
-function normalizeChatLineSpacing(value: ChatLineSpacing | null | undefined): ChatLineSpacing {
-  return isChatLineSpacing(value) ? value : DEFAULT_CHAT_LINE_SPACING;
-}
-
-function normalizeChatParagraphSpacing(
-  value: ChatParagraphSpacing | null | undefined,
-): ChatParagraphSpacing {
-  return isChatParagraphSpacing(value) ? value : DEFAULT_CHAT_PARAGRAPH_SPACING;
 }
 
 function normalizeCodeWordBreak(value: boolean | null | undefined): boolean {
@@ -260,57 +246,24 @@ export function resolveNativeMarkdownTypography(
   },
 ): NativeMarkdownTypography {
   const fontSizes = resolveMarkdownFontSizes(baseFontSize);
-  const lineSpacing = normalizeChatLineSpacing(spacing?.lineSpacing);
-  const paragraphSpacing = normalizeChatParagraphSpacing(spacing?.paragraphSpacing);
-  const lineHeight =
-    lineSpacing === "spacious"
-      ? Math.round(fontSizes.m * 2)
-      : lineSpacing === "relaxed"
-        ? Math.round(fontSizes.m * 1.75)
-        : fontSizes.bodyLineHeight;
-  const resolvedParagraphSpacing =
-    paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 1.75)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(fontSizes.m * 1.15)
-        : 8;
-  const listItemSpacing =
-    paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 0.65)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(fontSizes.m * 0.4)
-        : undefined;
-  // Native markdown renderers add adjacent margins instead of collapsing them and insert
-  // marginTop above a leading heading, so keep headingMarginTop modest while keeping
-  // headingMarginBottom tighter than paragraphSpacing.
-  const headingMarginTop =
-    paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 0.75)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(fontSizes.m * 0.65)
-        : 8;
-  const headingMarginBottom =
-    paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 0.85)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(fontSizes.m * 0.65)
-        : 8;
-  const blockMarginBottom =
-    paragraphSpacing === "spacious"
-      ? Math.round(fontSizes.m * 1.75)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(fontSizes.m * 1.15)
-        : 12;
+  const replySpacing = resolveMobileMarkdownReplySpacing({
+    bodyFontSize: fontSizes.m,
+    bodyLineHeight: fontSizes.bodyLineHeight,
+    lineSpacing: spacing?.lineSpacing,
+    paragraphSpacing: spacing?.paragraphSpacing,
+  });
 
   return {
     fontSize: fontSizes.m,
-    lineHeight,
+    lineHeight: replySpacing.lineHeight,
     codeLineHeight: fontSizes.bodyLineHeight,
-    paragraphSpacing: resolvedParagraphSpacing,
-    ...(listItemSpacing !== undefined ? { listItemSpacing } : {}),
-    headingMarginTop,
-    headingMarginBottom,
-    blockMarginBottom,
+    paragraphSpacing: replySpacing.paragraphSpacing,
+    ...(replySpacing.listItemSpacing !== undefined
+      ? { listItemSpacing: replySpacing.listItemSpacing }
+      : {}),
+    headingMarginTop: replySpacing.headingMarginTop,
+    headingMarginBottom: replySpacing.headingMarginBottom,
+    blockMarginBottom: replySpacing.blockMarginBottom,
     headingFontSizes: [
       fontSizes.h1,
       fontSizes.h2,

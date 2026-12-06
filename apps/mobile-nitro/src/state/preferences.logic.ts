@@ -22,6 +22,11 @@ import {
 } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import {
+  normalizeChatLineSpacing,
+  normalizeChatParagraphSpacing,
+  resolveMobileMarkdownReplySpacing,
+} from "@t3tools/shared/mobileMarkdownReplySpacing";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
@@ -69,21 +74,6 @@ export function deriveCodeFontSize(baseFontSize: number): number {
 export function deriveTerminalFontSize(baseFontSize: number): number {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
   return normalizeTerminalFontSize(Math.round(DEFAULT_TERMINAL_FONT_SIZE * scale * 2) / 2);
-}
-
-const isChatLineSpacing = Schema.is(ChatLineSpacing);
-const isChatParagraphSpacing = Schema.is(ChatParagraphSpacing);
-
-export function normalizeChatLineSpacing(
-  value: ChatLineSpacing | null | undefined,
-): ChatLineSpacing {
-  return isChatLineSpacing(value) ? value : DEFAULT_CHAT_LINE_SPACING;
-}
-
-export function normalizeChatParagraphSpacing(
-  value: ChatParagraphSpacing | null | undefined,
-): ChatParagraphSpacing {
-  return isChatParagraphSpacing(value) ? value : DEFAULT_CHAT_PARAGRAPH_SPACING;
 }
 
 export interface ResolvedAppearance {
@@ -177,52 +167,16 @@ export function resolveMarkdownReplySpacing(
   },
 ): ResolvedMarkdownReplySpacing {
   const sizes = resolveMarkdownFontSizes(baseFontSize);
-  const lineSpacing = normalizeChatLineSpacing(spacing?.lineSpacing);
-  const paragraphSpacing = normalizeChatParagraphSpacing(spacing?.paragraphSpacing);
-  const lineHeight =
-    lineSpacing === "spacious"
-      ? Math.round(sizes.body * 2)
-      : lineSpacing === "relaxed"
-        ? Math.round(sizes.body * 1.75)
-        : sizes.bodyLineHeight;
-  const resolvedParagraphSpacing =
-    paragraphSpacing === "spacious"
-      ? Math.round(sizes.body * 1.75)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(sizes.body * 1.15)
-        : 8;
-  const listItemSpacing =
-    paragraphSpacing === "spacious"
-      ? Math.round(sizes.body * 0.65)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(sizes.body * 0.4)
-        : 0;
-  const headingMarginTop =
-    paragraphSpacing === "spacious"
-      ? Math.round(sizes.body * 0.75)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(sizes.body * 0.65)
-        : 8;
-  const headingMarginBottom =
-    paragraphSpacing === "spacious"
-      ? Math.round(sizes.body * 0.85)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(sizes.body * 0.65)
-        : 8;
-  const blockMarginBottom =
-    paragraphSpacing === "spacious"
-      ? Math.round(sizes.body * 1.75)
-      : paragraphSpacing === "relaxed"
-        ? Math.round(sizes.body * 1.15)
-        : 12;
+  const resolved = resolveMobileMarkdownReplySpacing({
+    bodyFontSize: sizes.body,
+    bodyLineHeight: sizes.bodyLineHeight,
+    lineSpacing: spacing?.lineSpacing,
+    paragraphSpacing: spacing?.paragraphSpacing,
+  });
 
   return {
-    lineHeight,
-    paragraphSpacing: resolvedParagraphSpacing,
-    listItemSpacing,
-    headingMarginTop,
-    headingMarginBottom,
-    blockMarginBottom,
+    ...resolved,
+    listItemSpacing: resolved.listItemSpacing ?? 0,
   };
 }
 

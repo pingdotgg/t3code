@@ -59,6 +59,10 @@
       "types": "./src/mobileTheme.ts",
       "import": "./src/mobileTheme.ts"
     },
+    "./mobileMarkdownReplySpacing": {
+      "types": "./src/mobileMarkdownReplySpacing.ts",
+      "import": "./src/mobileMarkdownReplySpacing.ts"
+    },
     "./themePreview": {
       "types": "./src/themePreview.ts",
       "import": "./src/themePreview.ts"

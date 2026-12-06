@@ -47,6 +47,9 @@ describe("filterSettingsSections", () => {
     },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
+    { query: "line spacing", expected: [["Interface", ["Appearance"]]] },
+    { query: "paragraph spacing", expected: [["Interface", ["Appearance"]]] },
+    { query: "dyslexia", expected: [["Interface", ["Appearance"]]] },
     {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
