@@ -11,6 +11,7 @@ import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  canToggleWorkflowThreadSidebar,
   workflowRunChildren,
   isOwnWorkflowAnswer,
   workflowAgentSummary,
@@ -24,7 +25,6 @@ import {
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
-  isWorkflowOriginThread,
   ThreadId,
   type ScopedThreadRef,
   type WorkflowRunDetail,
@@ -222,6 +222,8 @@ export function useWorkflowThreadTarget(environmentId: EnvironmentId) {
   };
 }
 
+const NO_SHELL = Atom.make(null);
+
 function WorkflowStepSidebarButton(props: {
   readonly environmentId: EnvironmentId;
   readonly thread: NonNullable<WorkflowBeat["thread"]>;
@@ -236,16 +238,13 @@ function WorkflowStepSidebarButton(props: {
     ThreadId.make(props.thread.threadId),
   );
   const connected = presentations.get(ref.environmentId)?.connection.phase === "connected";
-  const shell = useAtomValue(environmentThreadShells.threadShellAtom(ref));
+  const shell = useAtomValue(connected ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(ref.environmentId));
   const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
 
   if (
     !connected ||
-    shell === null ||
-    shell.archivedAt !== null ||
-    !isWorkflowOriginThread(shell) ||
-    serverConfig?.environment.capabilities.threadWorkflowPromotion !== true
+    !canToggleWorkflowThreadSidebar(shell, serverConfig?.environment.capabilities)
   ) {
     return null;
   }

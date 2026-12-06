@@ -28,11 +28,8 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import {
-  isWorkflowOriginThread,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -1451,10 +1448,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const canToggleWorkflowSidebar =
-    props.workflowPromotionSupported === true &&
     onSetThreadWorkflowListed !== undefined &&
-    thread.archivedAt === null &&
-    isWorkflowOriginThread(thread);
+    canToggleWorkflowThreadSidebar(thread, props.workflowPromotionSupported);
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       {

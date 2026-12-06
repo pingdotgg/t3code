@@ -9,9 +9,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
 import {
   AuthOrchestrationOperateScope,
-  isWorkflowOriginThread,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -165,14 +165,14 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-      workflowSidebarAction:
-        readEnvironmentSupportsWorkflowPromotion(threadRef.environmentId) &&
-        thread.archivedAt === null &&
-        isWorkflowOriginThread(thread)
-          ? thread.lineage.workflowStep === true
-            ? "promote"
-            : "hide"
-          : null,
+      workflowSidebarAction: canToggleWorkflowThreadSidebar(
+        thread,
+        readEnvironmentSupportsWorkflowPromotion(threadRef.environmentId),
+      )
+        ? thread.lineage.workflowStep === true
+          ? "promote"
+          : "hide"
+        : null,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();

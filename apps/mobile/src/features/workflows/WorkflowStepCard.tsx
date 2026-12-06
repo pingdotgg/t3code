@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  canToggleWorkflowThreadSidebar,
   workflowRunChildren,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
@@ -15,7 +16,6 @@ import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
-  isWorkflowOriginThread,
   ThreadId,
   type ScopedThreadRef,
   type WorkflowRunDetail,
@@ -140,10 +140,7 @@ function WorkflowStepSidebarButton(props: {
 
   if (
     !connected ||
-    shell === null ||
-    shell.archivedAt !== null ||
-    !isWorkflowOriginThread(shell) ||
-    serverConfig?.environment.capabilities.threadWorkflowPromotion !== true
+    !canToggleWorkflowThreadSidebar(shell, serverConfig?.environment.capabilities)
   ) {
     return null;
   }

@@ -12,6 +12,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -44,6 +45,7 @@ export function ThreadHeader(props: {
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
+  const { colors } = useControlTheme();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
@@ -87,7 +89,10 @@ export function ThreadHeader(props: {
     const action = props.workflowSidebarAction;
     actions.push({
       accessibilityLabel: action.listed ? gt`Hide from sidebar` : gt`Show in sidebar`,
-      icon: "sidebar.left",
+      icon: action.listed ? "eye.slash" : "eye",
+      selected: action.listed,
+      tintColor: action.listed ? colors["--color-primary"] : undefined,
+      separateBackground: false,
       overflowOnly: true,
       disabled: !canOperate,
       onPress: action.onToggle,

@@ -3,9 +3,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
 import {
   AuthOrchestrationOperateScope,
-  isWorkflowOriginThread,
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -41,11 +41,10 @@ export function WorkflowThreadSidebarToggle({
 
   if (
     threadOpen.open !== "direct" ||
-    shell === null ||
-    shell.archivedAt !== null ||
-    !isWorkflowOriginThread(shell) ||
-    serverConfigs.get(threadRef.environmentId)?.environment.capabilities.threadWorkflowPromotion !==
-      true
+    !canToggleWorkflowThreadSidebar(
+      shell,
+      serverConfigs.get(threadRef.environmentId)?.environment.capabilities,
+    )
   ) {
     return null;
   }

@@ -6,6 +6,7 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -33,7 +34,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   isProviderNativeSubagentThread,
-  isWorkflowOriginThread,
   MessageId,
   type RunId,
   ThreadId,
@@ -1417,32 +1417,32 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
-  const workflowSidebarAction =
-    serverConfig?.environment.capabilities.threadWorkflowPromotion === true &&
-    selectedThread.archivedAt === null &&
-    isWorkflowOriginThread(selectedThread)
-      ? {
-          listed: selectedThread.lineage.workflowStep !== true,
-          onToggle: () => {
-            const nextListed = selectedThread.lineage.workflowStep === true;
-            void setThreadWorkflowListed({
-              environmentId: selectedThread.environmentId,
-              input: { threadId: selectedThread.id, listed: nextListed },
-            }).then((result) => {
-              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                const error = squashAtomCommandFailure(result);
-                Dialog.alert(
-                  gt`Could not update sidebar visibility`,
-                  errorDisplayMessage(error, m) ??
-                    (error instanceof Error
-                      ? error.message
-                      : gt`The sidebar visibility could not be changed.`),
-                );
-              }
-            });
-          },
-        }
-      : null;
+  const workflowSidebarAction = canToggleWorkflowThreadSidebar(
+    selectedThread,
+    serverConfig?.environment.capabilities,
+  )
+    ? {
+        listed: selectedThread.lineage.workflowStep !== true,
+        onToggle: () => {
+          const nextListed = selectedThread.lineage.workflowStep === true;
+          void setThreadWorkflowListed({
+            environmentId: selectedThread.environmentId,
+            input: { threadId: selectedThread.id, listed: nextListed },
+          }).then((result) => {
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              Dialog.alert(
+                gt`Could not update sidebar visibility`,
+                errorDisplayMessage(error, m) ??
+                  (error instanceof Error
+                    ? error.message
+                    : gt`The sidebar visibility could not be changed.`),
+              );
+            }
+          });
+        },
+      }
+    : null;
   return (
     <>
       {inspectorHeader}

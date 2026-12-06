@@ -3,11 +3,8 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import {
-  isWorkflowOriginThread,
-  type EnvironmentId,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
+import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -2911,15 +2908,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              workflowSidebarAction:
-                serverConfigs.get(thread.environmentId)?.environment.capabilities
-                  .threadWorkflowPromotion === true &&
-                thread.archivedAt === null &&
-                isWorkflowOriginThread(thread)
-                  ? thread.lineage.workflowStep === true
-                    ? "promote"
-                    : "hide"
-                  : null,
+              workflowSidebarAction: canToggleWorkflowThreadSidebar(
+                thread,
+                serverConfigs.get(thread.environmentId)?.environment.capabilities,
+              )
+                ? thread.lineage.workflowStep === true
+                  ? "promote"
+                  : "hide"
+                : null,
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,

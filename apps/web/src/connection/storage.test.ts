@@ -371,6 +371,77 @@ describe("browser triage outbox hold lock", () => {
   );
 
   it.effect(
+    "returns a bounded recheck delay when fallback lease writes fail but BroadcastChannel confirms liveness",
+    () =>
+      Effect.gen(function* () {
+        let currentNow = Date.parse("2026-12-01T12:00:00.000Z");
+        vi.spyOn(Date, "now").mockImplementation(() => currentNow);
+        yield* TestClock.setTime(currentNow);
+
+        const { storage } = makeMockStorage();
+        const quotaStorage: Storage = {
+          get length() {
+            return storage.length;
+          },
+          key: (index) => storage.key(index),
+          getItem: (key) => storage.getItem(key),
+          setItem: (key, value) => {
+            if (key.startsWith("t3code:thread-triage-hold-lease:")) {
+              throw new Error("QuotaExceededError");
+            }
+            storage.setItem(key, value);
+          },
+          removeItem: (key) => storage.removeItem(key),
+          clear: () => storage.clear(),
+        };
+        const channels = new Set<EventTarget>();
+        class FakeBroadcastChannel extends EventTarget {
+          readonly name: string;
+          constructor(name: string) {
+            super();
+            this.name = name;
+            channels.add(this);
+          }
+          postMessage(data: unknown) {
+            for (const peer of channels) {
+              if (peer !== this) {
+                peer.dispatchEvent(new MessageEvent("message", { data }));
+              }
+            }
+          }
+          close() {
+            channels.delete(this);
+          }
+        }
+        const mockWindow = Object.assign(new EventTarget(), { localStorage: quotaStorage });
+        vi.stubGlobal("window", mockWindow);
+        vi.stubGlobal("document", new EventTarget());
+        vi.stubGlobal("navigator", {});
+        vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+        const owner = makeBrowserHoldLock();
+        const observer = makeBrowserHoldLock();
+        const token = "tok-quota-fallback";
+        const hold = makeHold(token, DateTime.makeUnsafe(currentNow));
+
+        const release = yield* owner.acquire(token);
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+        currentNow += 200_000;
+        yield* TestClock.setTime(currentNow);
+
+        expect(yield* observer.isHeld(hold)).toBe(true);
+        expect(yield* observer.nextRecheckDelayMs!(hold)).toBe(2_000);
+
+        release();
+        const releasedDelay = yield* Effect.forkChild(observer.nextRecheckDelayMs!(hold), {
+          startImmediately: true,
+        });
+        yield* TestClock.adjust("300 millis");
+        expect(yield* Fiber.join(releasedDelay)).toBe(0);
+      }),
+  );
+
+  it.effect(
     "stores browser holds under per-token keys so concurrent tabs without Web Locks cannot overwrite each other",
     () =>
       Effect.gen(function* () {

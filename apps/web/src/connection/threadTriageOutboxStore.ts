@@ -294,13 +294,20 @@ export function makeBrowserHoldLock(): ThreadTriageOutboxHoldLock {
     return yield* probeFallbackHoldOwner(hold, now);
   });
 
-  const fallbackLeaseRecheckDelayMs = (hold: SuspendedThreadTriage) =>
-    Clock.currentTimeMillis.pipe(
-      Effect.map((now) => {
-        const status = readFallbackLeaseStatus(hold, now);
-        return status._tag === "active" ? status.remainingMs : 0;
-      }),
-    );
+  const fallbackLeaseRecheckDelayMs = Effect.fn(
+    "BrowserThreadTriageOutboxStore.fallbackLeaseRecheckDelayMs",
+  )(function* (hold: SuspendedThreadTriage) {
+    const now = yield* Clock.currentTimeMillis;
+    const status = readFallbackLeaseStatus(hold, now);
+    if (status._tag === "active") return status.remainingMs;
+    if (status._tag === "unloaded") return 0;
+    if (yield* probeFallbackHoldOwner(hold, now)) {
+      const afterNow = yield* Clock.currentTimeMillis;
+      const refreshed = readFallbackLeaseStatus(hold, afterNow);
+      return refreshed._tag === "active" ? refreshed.remainingMs : WEB_LOCK_RECHECK_MS;
+    }
+    return 0;
+  });
 
   return {
     acquire: (token) =>

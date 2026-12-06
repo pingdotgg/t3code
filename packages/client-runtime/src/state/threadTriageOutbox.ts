@@ -29,6 +29,7 @@ import { type AtomCommand, provideAtomRuntime } from "./runtime.ts";
 type Target<I> = { readonly environmentId: EnvironmentId; readonly input: I };
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+const ZERO_DELAY_RECHECK_BACKOFF_MS = 2_000;
 
 /** Failures that say nothing about whether the server would accept the change. */
 const isTransient = (cause: Cause.Cause<unknown>) =>
@@ -223,29 +224,43 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       return { _tag: "resolved" as const, applicable };
     });
 
+    const isHeld = (entry: PendingThreadTriage) =>
+      store.isCommandHeld({
+        environmentId: entry.environmentId,
+        threadId: entry.threadId,
+        commandId: entry.commandId,
+      });
+
     const replayEntry = Effect.fnUntraced(function* (entry: PendingThreadTriage) {
+      if (yield* isHeld(entry)) return "skip" as const;
       const resolved = yield* loadThread(entry, () =>
-        read(registry).pipe(
-          Effect.map((stored) => stored.some((current) => current.commandId === entry.commandId)),
-        ),
+        Effect.gen(function* () {
+          const stored = yield* read(registry);
+          if (!stored.some((current) => current.commandId === entry.commandId)) return false;
+          return !(yield* isHeld(entry));
+        }),
       );
-      if (resolved._tag === "skip") return "continue" as const;
+      if (resolved._tag === "skip") return "skip" as const;
       if (resolved._tag === "refresh") {
         registry.refresh(syncAtom(environmentId));
         return "stop" as const;
       }
       if (resolved.applicable) {
         const sent = yield* Effect.exit(input.send(registry, entry));
-        if (Exit.isFailure(sent) && isTransient(sent.cause)) return "continue" as const;
+        if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
       }
       yield* forget(registry, entry.commandId);
-      return "continue" as const;
+      return "handled" as const;
     });
 
+    let zeroDelayRetries = 0;
     while (true) {
+      let handledEntry = false;
       for (const entry of yield* read(registry)) {
         if (entry.environmentId !== environmentId) continue;
-        if ((yield* replayEntry(entry)) === "stop") return;
+        const outcome = yield* replayEntry(entry);
+        if (outcome === "stop") return;
+        if (outcome === "handled") handledEntry = true;
       }
 
       const abandoned = yield* store.listAbandonedHolds(environmentId);
@@ -285,8 +300,17 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       if (recheckDelayMs <= 0) {
         // Avoid spinning when abandoned holds could not be read or discarded.
         if (skippedAbandoned && !handledAbandoned) return;
-        yield* Effect.yieldNow;
+        if (handledEntry || handledAbandoned) {
+          zeroDelayRetries = 0;
+          yield* Effect.yieldNow;
+        } else if (zeroDelayRetries === 0) {
+          zeroDelayRetries += 1;
+          yield* Effect.yieldNow;
+        } else {
+          yield* Effect.sleep(Duration.millis(ZERO_DELAY_RECHECK_BACKOFF_MS));
+        }
       } else {
+        zeroDelayRetries = 0;
         yield* Effect.sleep(Duration.millis(recheckDelayMs));
       }
       if (registry.get(input.shellStatusAtom(environmentId)) !== "live") return;
@@ -496,25 +520,15 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
             );
           }
           const store = yield* ThreadTriageOutboxStore;
-          const captured = yield* store
-            .capturePending({ environmentId, threadId, actionTypes })
+          const cancelledPending = yield* store
+            .cancelPending({ environmentId, threadId, actionTypes })
             .pipe(
-              Effect.orElseSucceed(() => ({
-                commandId: undefined,
-                holdTokens: [] as ReadonlyArray<string>,
-                holdCommandIds: [] as ReadonlyArray<CommandId>,
-              })),
+              Effect.tap(({ entries }) => syncEntries(registry, entries)),
+              order.withPermit,
             );
-          supersededHoldTokens = captured.holdTokens;
-          supersededCommandIds = captured.holdCommandIds;
-          yield* update(registry, (stored) => {
-            const matches = (entry: PendingThreadTriage) =>
-              entry.environmentId === environmentId &&
-              entry.threadId === threadId &&
-              actionTypes.includes(entry.action.type);
-            removed = stored.find(matches);
-            return removed ? stored.filter((entry) => !matches(entry)) : stored;
-          });
+          removed = cancelledPending.removed;
+          supersededHoldTokens = cancelledPending.supersededHoldTokens;
+          supersededCommandIds = cancelledPending.supersededCommandIds;
         }).pipe(provideAtomRuntime(registry, input.runtime));
         let commandSucceeded = false;
         const sent = command.run(registry, target).pipe(
@@ -556,12 +570,17 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
             }
             return Effect.gen(function* () {
               const store = yield* ThreadTriageOutboxStore;
-              const { restored } = yield* store.restore({ token }).pipe(
+              const { entries, restored } = yield* store.restore({ token }).pipe(
                 Effect.tap(({ entries }) => syncEntries(registry, entries)),
                 order.withPermit,
               );
+              const stillQueued = entries.some(
+                (entry) => entry.environmentId === environmentId && entry.threadId === threadId,
+              );
               if (
-                (restored || (yield* store.nextHoldRecheckDelayMs(environmentId)) !== undefined) &&
+                (restored ||
+                  stillQueued ||
+                  (yield* store.nextHoldRecheckDelayMs(environmentId)) !== undefined) &&
                 registry.get(input.shellStatusAtom(environmentId)) === "live"
               ) {
                 registry.refresh(syncAtom(environmentId));

@@ -172,6 +172,29 @@ export interface ThreadTriageOutboxStoreShape {
     },
     ThreadTriageOutboxStorageError
   >;
+  /**
+   * Atomically removes matching queued entries while capturing any pre-existing matching holds
+   * (and their command ids) for cleanup once the cancelling command succeeds.
+   */
+  readonly cancelPending: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly actionTypes: ReadonlyArray<PendingThreadTriage["action"]["type"]>;
+  }) => Effect.Effect<
+    {
+      readonly entries: PendingThreadTriages;
+      readonly removed: PendingThreadTriage | undefined;
+      readonly supersededHoldTokens: ReadonlyArray<string>;
+      readonly supersededCommandIds: ReadonlyArray<CommandId>;
+    },
+    ThreadTriageOutboxStorageError
+  >;
+  /** True while any live tab/process owns a hold for this queued command. */
+  readonly isCommandHeld: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+  }) => Effect.Effect<boolean, ThreadTriageOutboxStorageError>;
   /** Acquires the liveness lock for `token` before persisting a suspension. */
   readonly acquireHoldLock: (token: string) => Effect.Effect<() => void>;
   /**
@@ -423,12 +446,11 @@ export function makeThreadTriageOutboxStore(
     capturePending: ({ environmentId, threadId, actionTypes }) =>
       runStateChange(({ entries, holds }) => {
         const target = { environmentId, threadId };
-        const commandId = entries.find((entry) => sameThread(entry, target))?.commandId;
-        const matchingHolds = holds.filter(
-          (hold) =>
-            sameThread(hold.entry, target) &&
-            (actionTypes === undefined || actionTypes.includes(hold.entry.action.type)),
-        );
+        const matches = (entry: PendingThreadTriage) =>
+          sameThread(entry, target) &&
+          (actionTypes === undefined || actionTypes.includes(entry.action.type));
+        const commandId = entries.find(matches)?.commandId;
+        const matchingHolds = holds.filter((hold) => matches(hold.entry));
         const holdTokens = matchingHolds.map((hold) => hold.token);
         const holdCommandIds = [...new Set(matchingHolds.map((hold) => hold.entry.commandId))];
         return {
@@ -439,6 +461,59 @@ export function makeThreadTriageOutboxStore(
           value: { commandId, holdTokens, holdCommandIds },
         };
       }),
+    cancelPending: ({ environmentId, threadId, actionTypes }) =>
+      runStateChange(({ entries, holds }) => {
+        const target = { environmentId, threadId };
+        const matches = (entry: PendingThreadTriage) =>
+          sameThread(entry, target) && actionTypes.includes(entry.action.type);
+        const removed = entries.find(matches);
+        const nextEntries = removed ? entries.filter((entry) => !matches(entry)) : entries;
+        const matchingHolds = holds.filter((hold) => matches(hold.entry));
+        const supersededHoldTokens = matchingHolds.map((hold) => hold.token);
+        const supersededCommandIds = [
+          ...new Set([
+            ...matchingHolds.map((hold) => hold.entry.commandId),
+            ...(removed !== undefined ? [removed.commandId] : []),
+          ]),
+        ];
+        const nextHolds =
+          removed === undefined
+            ? holds
+            : holds.filter(
+                (hold) =>
+                  !(sameThread(hold.entry, target) && hold.entry.commandId === removed.commandId),
+              );
+        return {
+          entries: nextEntries,
+          holds: nextHolds,
+          entriesChanged: removed !== undefined,
+          holdsChanged: nextHolds.length !== holds.length,
+          value: {
+            entries: nextEntries,
+            removed,
+            supersededHoldTokens,
+            supersededCommandIds,
+          },
+        };
+      }),
+    isCommandHeld: Effect.fn("ThreadTriageOutboxStore.isCommandHeld")(function* ({
+      environmentId,
+      threadId,
+      commandId,
+    }) {
+      const target = { environmentId, threadId };
+      const holds = yield* readAllHolds();
+      for (const hold of holds) {
+        if (
+          sameThread(hold.entry, target) &&
+          hold.entry.commandId === commandId &&
+          (yield* holdLock.isHeld(hold))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }),
     acquireHoldLock: (token) => holdLock.acquire(token),
     suspend: ({ environmentId, threadId, actionTypes, token, suspendedAt }) =>
       runStateChange<{

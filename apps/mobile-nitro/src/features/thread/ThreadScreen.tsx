@@ -38,10 +38,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
 import {
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
-  isWorkflowOriginThread,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -642,11 +642,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(canOperate &&
-    shell !== null &&
-    shell.archivedAt === null &&
-    isWorkflowOriginThread(shell) &&
-    serverConfig?.environment.capabilities.threadWorkflowPromotion === true
+    ...(canOperate && canToggleWorkflowThreadSidebar(shell, serverConfig?.environment.capabilities)
       ? [
           {
             id: "thread-workflow-sidebar",

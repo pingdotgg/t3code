@@ -2015,6 +2015,7 @@ function LinkedViewer({
         <span className="flex-1" />
         {threadRef === null ? null : (
           <WorkflowThreadSidebarToggle
+            key={`${threadRef.environmentId}:${threadRef.threadId}`}
             viaEnvironmentId={environmentId}
             threadRef={threadRef}
             variant="label"

@@ -43,11 +43,8 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import {
-  isWorkflowOriginThread,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
@@ -1670,9 +1667,7 @@ function threadRowMenu(input: {
     ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),
-    ...(context.workflowPromotionSupported &&
-    thread.archivedAt === null &&
-    isWorkflowOriginThread(thread)
+    ...(canToggleWorkflowThreadSidebar(thread, context.workflowPromotionSupported)
       ? [
           {
             id:
