@@ -1,3 +1,6 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { assert, describe, it } from "@effect/vitest";
@@ -50,6 +53,8 @@ import {
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
+import { projectThreadProjectionForWire } from "../WireProjection.ts";
+import { userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
@@ -129,6 +134,7 @@ function makeTestAdapter(input: {
   readonly subagentOnlyBackgroundWork?: boolean;
   readonly holdFirstTurn?: Deferred.Deferred<void>;
   readonly releaseFirstTurn?: Deferred.Deferred<void>;
+  readonly failOpenSession?: boolean;
   readonly holdOpenSession?: Deferred.Deferred<void>;
   /** A tool call the held turn reports running before it holds. */
   readonly heldRunningToolCall?: {
@@ -142,6 +148,7 @@ function makeTestAdapter(input: {
   readonly runtimeStarts?: Ref.Ref<ReadonlyArray<string>>;
   // ACP cannot truncate, so its rollback answers with a fresh, empty native session.
   // Claude answers a rewind to the start of a thread with a new provider thread on an empty session.
+  readonly rollbackTargets?: Array<ProviderAdapter.ProviderAdapterV2RollbackTarget>;
   readonly rollback?: "truncates" | "replaces_native_thread" | "replaces_provider_thread";
   readonly beforeForcedNativeThread?: Effect.Effect<void>;
   readonly unloadThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["unloadThread"];
@@ -153,6 +160,13 @@ function makeTestAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
+        if (input.failOpenSession)
+          return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: input.driver,
+            providerSessionId: sessionInput.providerSessionId,
+            cause: "Provider unavailable",
+            requiresSignIn: true,
+          });
         if (input.holdOpenSession !== undefined) yield* Deferred.await(input.holdOpenSession);
         const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         if (input.runtimeStarts !== undefined) {
@@ -540,8 +554,9 @@ function makeTestAdapter(input: {
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () =>
             unimplemented(input.driver, "readThreadSnapshot unused in provider switch test"),
-          rollbackThread: ({ providerThread }) =>
-            input.rollback === undefined
+          rollbackThread: ({ providerThread, target }) => {
+            input.rollbackTargets?.push(target);
+            return input.rollback === undefined
               ? unimplemented(input.driver, "rollbackThread unused in provider switch test")
               : Effect.succeed({
                   providerThread:
@@ -565,7 +580,8 @@ function makeTestAdapter(input: {
                   providerTurns: [],
                   messages: [],
                   runtimeRequests: [],
-                }),
+                });
+          },
           forkThread: () =>
             unimplemented(input.driver, "forkThread unused in provider switch test"),
         };
@@ -610,6 +626,202 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
 ) {}
 
 describe("orchestration v2 provider switching", () => {
+  it.live.each([
+    { failOpenSession: true, rollback: "replaces_native_thread", native: false },
+    { failOpenSession: false, rollback: "replaces_native_thread", native: false },
+    { failOpenSession: false, rollback: "truncates", native: true },
+    { failOpenSession: true, rollback: "replaces_provider_thread", native: true },
+  ] as const)(
+    "edits the first handoff prompt after a failure (open=$failOpenSession, rollback=$rollback)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const name = `failed-predecessor-${scenario.failOpenSession}-${scenario.rollback}`;
+        const cwd = yield* checkpointWorkspace(name);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const rollbackTargets: Array<ProviderAdapter.ProviderAdapterV2RollbackTarget> = [];
+        const source = scenario.native
+          ? CODEX_MODEL_SELECTION
+          : {
+              ...GROK_MODEL_SELECTION,
+              instanceId: ProviderInstanceId.make("acp-source"),
+            };
+        const target = scenario.native ? CLAUDE_MODEL_SELECTION : GROK_MODEL_SELECTION;
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: source.instanceId,
+            driver: scenario.native ? CODEX_DRIVER : GROK_DRIVER,
+            capabilities: scenario.native ? CodexProviderCapabilitiesV2 : AcpProviderCapabilitiesV2,
+            modelSelection: source,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failOpenSession: scenario.failOpenSession,
+            failedRunOrdinals: new Set([1]),
+          }),
+          makeTestAdapter({
+            instanceId: target.instanceId,
+            driver: scenario.native ? CLAUDE_DRIVER : GROK_DRIVER,
+            capabilities: scenario.native
+              ? ClaudeProviderCapabilitiesV2
+              : AcpProviderCapabilitiesV2,
+            modelSelection: target,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            rollback: scenario.rollback,
+            rollbackTargets,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: name,
+            modelSelection: source,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          const send = Effect.fnUntraced(function* (text: string, modelSelection: ModelSelection) {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(text),
+              threadId,
+              messageId: MessageId.make(text),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* waitForIdle(threadId);
+            yield* worker.drain();
+          });
+          const original = "retain my blue notebook";
+          yield* send(original, source);
+          yield* send("original destination", target);
+          yield* send("discard later prompt", target);
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            before.runs.map((run) => run.status),
+            ["failed", "completed", "completed"],
+          );
+          assert.isNull(before.runs[0]!.checkpointId);
+          assert.equal(
+            before.providerTurns.some(
+              (turn) => turn.providerThreadId === before.runs[0]!.providerThreadId,
+            ),
+            !scenario.failOpenSession,
+          );
+          const [handoff] = before.contextHandoffs;
+          assert.equal(handoff?.targetRunId, before.runs[1]!.id);
+          assert.equal(handoff?.delivery?.status, "inline");
+          const checkpoint = before.checkpoints.find(
+            (record) => record.appRunOrdinal === null && record.ordinalWithinScope === 1,
+          )!;
+          assert.isTrue(
+            projectThreadProjectionForWire(before).checkpoints.find(
+              (record) => record.id === checkpoint.id,
+            )?.conversationOnly,
+          );
+          const rollback = (restoreFiles: boolean) =>
+            orchestrator.dispatch({
+              type: "checkpoint.rollback",
+              threadId,
+              commandId: CommandId.make(`rewind-${restoreFiles}`),
+              checkpointId: checkpoint.id,
+              scopeId: checkpoint.scopeId,
+              restoreFiles,
+            });
+          const fs = yield* FileSystem.FileSystem;
+          const file = (yield* Path.Path).join(cwd, "README.md");
+          yield* fs.writeFileString(file, "keep workspace edits");
+          const denied = yield* Effect.flip(rollback(true));
+          assert.include(userFacingDispatchErrorMessage(denied), "no file checkpoint");
+          yield* rollback(false);
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                (event.type === "run.updated" &&
+                  event.payload.ordinal === 3 &&
+                  event.payload.status === "rolled_back") ||
+                (event.type === "thread.metadata-updated" && event.payload.rollbackFailure != null),
+            ),
+            Stream.runHead,
+          );
+          yield* worker.drain();
+          assert.equal(yield* fs.readFileString(file), "keep workspace edits");
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(rollbackTargets, [
+            { type: "thread_start", checkpointId: checkpoint.id, appRunOrdinal: 0 },
+          ]);
+          assert.deepEqual(
+            after.runs.map((run) => run.status),
+            ["failed", "rolled_back", "rolled_back"],
+          );
+          assert.equal(
+            after.providerThreads.find((pt) => pt.id === after.thread.activeProviderThreadId)
+              ?.lastRunOrdinal,
+            1,
+          );
+          yield* send("edited destination", target);
+          yield* send("continue normally", target);
+          const turns = yield* Ref.get(capturedTurns);
+          const edited = turns.at(-2)!.text;
+          assert.lengthOf(edited.split(original), 2);
+          assert.notInclude(edited, "discard later prompt");
+          assert.notInclude(edited, "original destination");
+          assert.equal(turns.at(-1)!.text, "continue normally");
+          const final = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            final.contextHandoffs.map((record) => record.id),
+            [handoff!.id],
+          );
+          assert.deepEqual(
+            final.turnItems.filter((item) => item.type === "handoff").map((item) => item.runId),
+            [final.runs[3]!.id],
+          );
+          const visible = final.visibleTurnItems.map(({ item }) => item);
+          const handoffIndex = visible.findIndex((item) => item.type === "handoff");
+          assert.isAtLeast(handoffIndex, 0);
+          assert.isBelow(
+            handoffIndex,
+            visible.findIndex(
+              (item) => item.runId === final.runs[3]!.id && item.type === "user_message",
+            ),
+          );
+          assert.isFalse(
+            final.turnItems.some(
+              (item) =>
+                item.runId === final.runs[3]!.id &&
+                item.type === "user_message" &&
+                item.modelSwitch !== undefined,
+            ),
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name,
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              registry,
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live.each([
     "compact-native",
     "compact-legacy",

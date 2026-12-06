@@ -1,5 +1,10 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import {
+  isIntermediateCheckpointBaseline,
+  findProviderHandoffAtRewindBoundary,
+  applyOrchestrationV2ThreadVisit,
+  pendingGuestMessageCount,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -323,6 +328,7 @@ const RollbackTargetAttempts = Schema.Array(
 const decodeRollbackTargetAttempts = Schema.decodeUnknownEffect(RollbackTargetAttempts);
 
 export interface ProjectionCheckpointRollbackContext {
+  readonly rewindHandoff?: OrchestrationV2ThreadProjection["contextHandoffs"][number] | undefined;
   readonly thread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread | undefined;
   readonly providerSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
@@ -6911,7 +6917,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
               return context;
 
-            const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
+            const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
+            let rewindHandoff: ProjectionCheckpointRollbackContext["rewindHandoff"];
+            if (scope.kind === "root_run" && isIntermediateCheckpointBaseline(checkpoint)) {
+              const rows = yield* sql<{ source: string; handoff: string }>`
+                SELECT source.payload_json AS source, handoff.payload_json AS handoff
+                FROM orchestration_v2_projection_runs AS source
+                JOIN orchestration_v2_projection_runs AS destination
+                  ON destination.thread_id = source.thread_id AND destination.ordinal = source.ordinal + 1
+                JOIN orchestration_v2_projection_context_handoffs AS handoff
+                  ON handoff.context_handoff_id = json_extract(destination.payload_json, '$.contextHandoffId')
+                WHERE source.thread_id = ${threadId} AND source.ordinal = ${targetOrdinal}
+                  AND source.status = 'failed' AND handoff.thread_id = source.thread_id
+                  AND json_extract(destination.payload_json, '$.rootNodeId') = ${checkpoint.nodeId}
+              `;
+              if (rows[0] !== undefined) {
+                rewindHandoff = findProviderHandoffAtRewindBoundary(
+                  providerThread,
+                  yield* decodeRunPayload(rows[0].source),
+                  [yield* decodeContextHandoffPayload(rows[0].handoff)],
+                );
+              }
+            }
             const [attemptRows, runRows, sessionRows, rolledBackAttempts, staleRows] =
               yield* Effect.all([
                 sql`SELECT attempt.attempt_id AS id, attempt.provider_turn_id AS "providerTurnId"
@@ -6962,6 +6989,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ]);
             return {
               ...context,
+              rewindHandoff,
               targetAttempt,
               runsToRollback,
               providerSession:

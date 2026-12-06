@@ -1719,12 +1719,48 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   ordinalWithinScope: NonNegativeInt,
   appRunOrdinal: Schema.NullOr(PositiveInt),
   ref: CheckpointRef,
+  conversationOnly: Schema.optional(Schema.Literal(true)),
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),
   filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
   capturedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;
+
+/** A baseline materialized by a later run has no snapshot attributable to the kept run. */
+export function isIntermediateCheckpointBaseline(
+  checkpoint: Pick<OrchestrationV2Checkpoint, "appRunOrdinal" | "ordinalWithinScope" | "runId">,
+): boolean {
+  return (
+    checkpoint.appRunOrdinal === null &&
+    checkpoint.runId === null &&
+    checkpoint.ordinalWithinScope > 0
+  );
+}
+
+export function findProviderHandoffAtRewindBoundary(
+  providerThread: OrchestrationV2ProviderThread,
+  predecessor: OrchestrationV2Run | undefined,
+  handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
+): OrchestrationV2ContextHandoff | undefined {
+  if (
+    predecessor?.status !== "failed" ||
+    predecessor.checkpointId !== null ||
+    predecessor.providerThreadId === null ||
+    predecessor.providerThreadId === providerThread.id ||
+    providerThread.firstRunOrdinal !== predecessor.ordinal + 1
+  )
+    return undefined;
+  const sourceId = predecessor.providerThreadId;
+  return handoffs.find(
+    (handoff) =>
+      handoff.toProviderThreadId === providerThread.id &&
+      handoff.fromProviderThreadIds.includes(sourceId) &&
+      handoff.coveredRunOrdinals.to === predecessor.ordinal &&
+      handoff.strategy === "full_thread_summary" &&
+      handoff.status === "ready",
+  );
+}
 
 /**
  * The checkpoint a file rewind to run `targetOrdinal` restores a tracked repository to, given that

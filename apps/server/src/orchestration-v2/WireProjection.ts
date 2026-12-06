@@ -1,3 +1,4 @@
+import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
 import type {
   CheckpointId,
   MessageId,
@@ -133,11 +134,20 @@ function capCheckpointFiles<T extends CheckpointFiles>(value: T): T {
   return capped;
 }
 
+// Older servers interpret every runless checkpoint as ordinal zero. Only advertise a
+// positive baseline to clients when this server honors its conversation boundary.
+function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint) {
+  const capped = capCheckpointFiles(checkpoint);
+  return isIntermediateCheckpointBaseline(capped) && !capped.conversationOnly
+    ? { ...capped, conversationOnly: true as const }
+    : capped;
+}
+
 /** Idempotent; bounded snapshots that skip `projectThreadProjectionForWire` still need it. */
 export function capProjectionCheckpointFilesForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
-  const checkpoints = projection.checkpoints.map(capCheckpointFiles);
+  const checkpoints = projection.checkpoints.map(projectRewindCheckpoint);
   const turnItems = projection.turnItems.map(capCheckpointItemFiles);
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {
     const item = capCheckpointItemFiles(row.item);
@@ -325,7 +335,7 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
-    checkpoints: projection.checkpoints.map(capCheckpointFiles),
+    checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     turnItems: projection.turnItems.map(project),
     visibleTurnItems: projection.visibleTurnItems.map((row) => ({
@@ -343,7 +353,7 @@ export function projectDomainEventForWire(
     : event.type === "context-handoff.updated"
       ? { ...event, payload: projectContextHandoffForWire(event.payload) }
       : event.type === "checkpoint.captured"
-        ? { ...event, payload: capCheckpointFiles(event.payload) }
+        ? { ...event, payload: projectRewindCheckpoint(event.payload) }
         : event;
 }
 
