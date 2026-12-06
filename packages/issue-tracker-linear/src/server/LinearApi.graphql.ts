@@ -233,7 +233,8 @@ export declare namespace T3Viewer {
 }
 
 export const NodesTeamsTeamConnection = Schema.Struct({
-  nodes: Schema.Array(LinearIssueTeamTeam)
+  nodes: Schema.Array(LinearIssueTeamTeam),
+  pageInfo: LinearPageInfo
 })
 export interface NodesTeamsTeamConnection extends Schema.Struct.Type<typeof NodesTeamsTeamConnection.fields> {}
 
@@ -262,7 +263,7 @@ export const T3Projects = GraphQL.query("T3Projects", {
       { name: "after", body: "String" }
     ],
     selections: [
-      { name: "projects", body: ["(first:$", "first", " after:$", "after", " orderBy:updatedAt){nodes{id name teams(first:25){nodes{key}}}pageInfo{...LinearPageInfo}}"] }
+      { name: "projects", body: ["(first:$", "first", " after:$", "after", " orderBy:updatedAt){nodes{id name teams(first:25){nodes{key}pageInfo{...LinearPageInfo}}}pageInfo{...LinearPageInfo}}"] }
     ],
     fragments: [
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
@@ -280,6 +281,43 @@ export const T3Projects = GraphQL.query("T3Projects", {
 export declare namespace T3Projects {
   export type Variables = typeof T3Projects.variables.Type
   export type Result = typeof T3Projects.result.Type
+}
+
+/** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
+export const ProjectProject = Schema.Struct({
+  /** Teams associated with this project. */
+  teams: NodesTeamsTeamConnection
+})
+export interface ProjectProject extends Schema.Struct.Type<typeof ProjectProject.fields> {}
+
+/** `query T3ProjectTeams` */
+export const T3ProjectTeams = GraphQL.query("T3ProjectTeams", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "project", body: ["(id:$", "id", "){teams(first:$", "first", " after:$", "after", "){nodes{key}pageInfo{...LinearPageInfo}}}"] }
+    ],
+    fragments: [
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** Returns a single project by its identifier or URL slug. */
+    project: ProjectProject
+  })
+})
+export declare namespace T3ProjectTeams {
+  export type Variables = typeof T3ProjectTeams.variables.Type
+  export type Result = typeof T3ProjectTeams.result.Type
 }
 
 /** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
@@ -908,4 +946,4 @@ export declare namespace T3CommentReactions {
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Projects, T3TeamProjects, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Projects, T3ProjectTeams, T3TeamProjects, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)

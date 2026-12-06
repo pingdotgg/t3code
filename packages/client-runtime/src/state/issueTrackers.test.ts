@@ -86,6 +86,16 @@ describe("boundIssueTrackerScopes", () => {
       subScopes: [],
     });
 
+    // Selecting only a project on an additional team promotes that team to primary so default filing works.
+    expect(
+      issueTrackerBindingFor(connection, ["ENG", "OPS"], ["ENG", "OPS"], [], ["p_infra"]),
+    ).toEqual({
+      tracker: trackerKind,
+      scope: "OPS",
+      additionalScopes: ["ENG"],
+      subScopes: ["p_infra"],
+    });
+
     // Multi-team options deduplicate shared projects and retain archived/unlisted bound ids.
     expect(
       issueTrackerSubScopeOptions(connection, ["ENG", "OPS"], ["p_archived"]).map((opt) => [

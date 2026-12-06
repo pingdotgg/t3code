@@ -193,17 +193,34 @@ describe("LinearIssueTracker", () => {
               {
                 id: "proj_zeta",
                 name: "Zeta",
-                teams: { nodes: [{ key: "ENG" }] },
+                teams: {
+                  nodes: [{ key: "ENG" }],
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
               },
               {
                 id: "proj_alpha",
                 name: "Alpha",
-                teams: { nodes: [{ key: "ENG" }, { key: "OPS" }] },
+                teams: {
+                  nodes: [{ key: "ENG" }],
+                  pageInfo: { hasNextPage: true, endCursor: "team_cur_2" },
+                },
               },
             ],
             pageInfo: { hasNextPage: false, endCursor: null },
           },
         }),
+        T3ProjectTeams: (variables) => {
+          expect(variables).toMatchObject({ id: "proj_alpha", after: "team_cur_2" });
+          return {
+            project: {
+              teams: {
+                nodes: [{ key: "OPS" }],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          };
+        },
         T3Issues: (variables) => {
           expect(variables.filter).toMatchObject({
             team: { key: { eq: "ENG" } },
@@ -310,17 +327,34 @@ describe("LinearIssueTracker", () => {
               {
                 id: "proj_zeta",
                 name: "Zeta",
-                teams: { nodes: [{ key: "ENG" }] },
+                teams: {
+                  nodes: [{ key: "ENG" }],
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
               },
               {
                 id: "proj_alpha",
                 name: "Alpha",
-                teams: { nodes: [{ key: "ENG" }, { key: "OPS" }] },
+                teams: {
+                  nodes: [{ key: "ENG" }],
+                  pageInfo: { hasNextPage: true, endCursor: "team_cur_2" },
+                },
               },
             ],
             pageInfo: { hasNextPage: false, endCursor: null },
           },
         }),
+        T3ProjectTeams: (variables) => {
+          expect(variables).toMatchObject({ id: "proj_alpha", after: "team_cur_2" });
+          return {
+            project: {
+              teams: {
+                nodes: [{ key: "OPS" }],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          };
+        },
         T3Issue: () => ({
           issue: issue("ENG-7", {
             comments: {

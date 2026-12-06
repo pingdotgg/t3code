@@ -357,10 +357,12 @@ const make = Effect.gen(function* () {
           const nextScopes = new Set(
             issueTrackerBindingScopes(binding).map((scope) => scope.trim().toLowerCase()),
           );
-          const overlaps = issueTrackerBindingScopes(current).some((scope) =>
+          // Preserve stored sub-scopes only when no previously bound scope was removed, because
+          // older clients cannot inspect or clear a stale project filter left on a remaining team.
+          const keptAllCurrentScopes = issueTrackerBindingScopes(current).every((scope) =>
             nextScopes.has(scope.trim().toLowerCase()),
           );
-          if (overlaps) binding = { ...binding, subScopes: current.subScopes };
+          if (keptAllCurrentScopes) binding = { ...binding, subScopes: current.subScopes };
         }
       }
     }

@@ -188,7 +188,7 @@ export function issueTrackerBindingFor(
   subScopes?: ReadonlyArray<string>,
 ): IssueTrackerProjectBinding | null {
   const kept = current.filter((key) => scopes.includes(key));
-  const [scope, ...additionalScopes] = [...kept, ...scopes.filter((key) => !kept.includes(key))];
+  let [scope, ...additionalScopes] = [...kept, ...scopes.filter((key) => !kept.includes(key))];
   if (scope === undefined) return null;
   let nextSubScopes: ReadonlyArray<string>;
   if (subScopes !== undefined) {
@@ -209,6 +209,32 @@ export function issueTrackerBindingFor(
     nextSubScopes = currentSubScopes.filter(
       (key) => remainingOffered.has(key) || !allOffered.has(key),
     );
+  }
+  if (nextSubScopes.length > 0 && additionalScopes.length > 0 && availableScopes !== undefined) {
+    const offeredByScope = (scopeKey: string) =>
+      new Set(
+        (availableScopes.find((entry) => entry.key === scopeKey)?.subScopes ?? []).map(
+          (sub) => sub.key,
+        ),
+      );
+    const allOffered = new Set(
+      availableScopes.flatMap((entry) => (entry.subScopes ?? []).map((sub) => sub.key)),
+    );
+    const primaryOffered = offeredByScope(scope);
+    const primaryMatches = nextSubScopes.some((key) => primaryOffered.has(key));
+    const hasUnlisted = nextSubScopes.some((key) => !allOffered.has(key));
+    // Keep default issue filing reachable when every selected sub-scope belongs only to an additional scope.
+    if (!primaryMatches && !hasUnlisted) {
+      const boundScopes = [scope, ...additionalScopes];
+      const ownerScope = boundScopes.find((scopeKey) => {
+        const offered = offeredByScope(scopeKey);
+        return nextSubScopes.some((key) => offered.has(key));
+      });
+      if (ownerScope !== undefined && ownerScope !== scope) {
+        scope = ownerScope;
+        additionalScopes = boundScopes.filter((key) => key !== ownerScope);
+      }
+    }
   }
   // Send explicit `[]` when clearing so the server distinguishes an intentional clear from an older client.
   const includeSubScopes =

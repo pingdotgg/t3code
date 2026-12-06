@@ -56,6 +56,8 @@ export type LinearHistoryEntry = IssueHistory;
 export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
 const PROJECTS_PAGE_SIZE = 100;
+const PROJECT_TEAMS_PAGE_SIZE = 100;
+// Bounded like Jira's discovery cap so connect/refresh stays fast and within Linear's rate limits.
 const MAX_PROJECT_PAGES = 10;
 
 const LinearApiConfig = Config.all({
@@ -327,6 +329,7 @@ export const make = Effect.gen(function* () {
         readonly teamKeys: ReadonlyArray<string>;
       }> = [];
       let after: string | null = null;
+      const seenCursors = new Set<string>();
       for (let page = 0; page < MAX_PROJECT_PAGES; page += 1) {
         const data = yield* call(
           "listProjects",
@@ -334,14 +337,41 @@ export const make = Effect.gen(function* () {
           token,
         );
         for (const project of data.projects.nodes) {
+          const teamKeys = project.teams.nodes.map((team) => team.key);
+          let teamAfter = nextCursor(project.teams.pageInfo);
+          const seenTeamCursors = new Set<string>();
+          for (
+            let teamPage = 0;
+            teamAfter !== null && teamPage < MAX_PROJECT_PAGES && !seenTeamCursors.has(teamAfter);
+            teamPage += 1
+          ) {
+            seenTeamCursors.add(teamAfter);
+            const cursor = teamAfter;
+            const more = yield* call(
+              "listProjectTeams",
+              (linear) =>
+                linear.T3ProjectTeams({
+                  id: project.id,
+                  first: PROJECT_TEAMS_PAGE_SIZE,
+                  after: cursor,
+                }),
+              token,
+            );
+            for (const team of more.project.teams.nodes) {
+              teamKeys.push(team.key);
+            }
+            teamAfter = nextCursor(more.project.teams.pageInfo);
+          }
           projects.push({
             id: project.id,
             name: project.name,
-            teamKeys: project.teams.nodes.map((team) => team.key),
+            teamKeys: [...new Set(teamKeys)],
           });
         }
-        after = nextCursor(data.projects.pageInfo);
-        if (after === null) break;
+        const next = nextCursor(data.projects.pageInfo);
+        if (next === null || seenCursors.has(next)) break;
+        seenCursors.add(next);
+        after = next;
       }
       return projects;
     },

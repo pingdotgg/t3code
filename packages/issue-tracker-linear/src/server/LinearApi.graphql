@@ -116,10 +116,26 @@ query T3Projects($first: Int!, $after: String) {
         nodes {
           key
         }
+        pageInfo {
+          ...LinearPageInfo
+        }
       }
     }
     pageInfo {
       ...LinearPageInfo
+    }
+  }
+}
+
+query T3ProjectTeams($id: String!, $first: Int!, $after: String) {
+  project(id: $id) {
+    teams(first: $first, after: $after) {
+      nodes {
+        key
+      }
+      pageInfo {
+        ...LinearPageInfo
+      }
     }
   }
 }
