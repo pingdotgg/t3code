@@ -1369,6 +1369,12 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
       remoteUrl: "https://forgejo.local:3000/maria/project.git",
     });
     assert.strictEqual(httpsServers[0]?.url, "https://forgejo.local:3000");
+    yield* configured.api({
+      cwd: "/https-remote",
+      repository: "https://forgejo.local:3000/maria/project",
+      path: "user",
+    });
+    assert.strictEqual(requests.at(-1), "https://forgejo.local:3000/api/v1/user");
   }).pipe(
     Effect.provideService(
       FileSystem.FileSystem,
@@ -1415,6 +1421,10 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
             commands.push(input.command);
             if (input.command === "git") {
               repositoryCwd = input.cwd;
+              if (input.cwd === "/https-remote")
+                return Effect.succeed(
+                  processOutput("origin\thttps://forgejo.local:3000/maria/project.git (fetch)"),
+                );
               return Effect.succeed(
                 input.cwd === "/no-remotes"
                   ? processOutput("", { exitCode: ChildProcessSpawner.ExitCode(2) })
@@ -1428,7 +1438,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
             assert.strictEqual(input.command, "fj");
             assert.deepStrictEqual(input.args, [
               "--host",
-              repositoryCwd === "/no-remotes"
+              repositoryCwd === "/no-remotes" || repositoryCwd === "/https-remote"
                 ? "https://forgejo.local:3000"
                 : "http://forgejo.local:3000",
               "whoami",
@@ -1501,6 +1511,8 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
           TestSourceControlHost.layer({
             process: {
               run: (input) => {
+                if (input.command === "git" && input.operation === "ForgejoCli.remote")
+                  return Effect.succeed(processOutput(""));
                 assert.strictEqual(
                   input.command,
                   "fj",
@@ -1697,6 +1709,8 @@ it.effect(
           TestSourceControlHost.layer({
             process: {
               run: (input) => {
+                if (input.command === "git" && input.operation === "ForgejoCli.remote")
+                  return Effect.succeed(processOutput(""));
                 assert.strictEqual(input.command, "fj");
                 return Effect.succeed(processOutput(""));
               },
