@@ -17,7 +17,7 @@ const ICAL_CRLF = "\r\n";
 export interface IcalWorklogEventInput {
   readonly id: string;
   readonly environmentId?: string | undefined;
-  readonly uidOwnership?: "legacy" | "scoped" | undefined;
+  readonly uidOwnership?: "legacy" | "local" | "scoped" | undefined;
   readonly provider: string;
   readonly title: string;
   readonly startedAt: string | number;
@@ -206,7 +206,7 @@ function resolveUids(
         encodeUidComponent(event.id) +
         ":env:" +
         encodeUidComponent(event.environmentId) +
-        "@env." +
+        (event.uidOwnership === "local" ? "@local." : "@env.") +
         uidDomain;
       continue;
     }

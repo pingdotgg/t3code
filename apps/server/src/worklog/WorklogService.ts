@@ -920,7 +920,14 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       coreBlocks.map((block) => ({
         id: getWorklogBlockCalendarId(block),
         environmentId: block.environmentId,
-        uidOwnership: block.origin === "local" ? "legacy" : "scoped",
+        // Backfill accepts arbitrary labels; local storage alone does not own a legacy UID.
+        uidOwnership:
+          block.origin !== "local"
+            ? "scoped"
+            : block.environmentId === defaultEnvId ||
+                block.environmentId === DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID
+              ? "legacy"
+              : "local",
         provider: block.provider,
         title: block.title,
         startedAt: block.startedAt,

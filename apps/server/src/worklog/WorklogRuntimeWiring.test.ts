@@ -245,22 +245,35 @@ describe("WorklogRuntimeWiring", () => {
           const initial = identities((yield* service.renderIcalFeedByToken("peers")).icsText);
           assert.strictEqual(Object.keys(initial).length, hasLocal ? 3 : 2);
           assert.strictEqual(new Set(Object.values(initial)).size, hasLocal ? 3 : 2);
-          if (hasLocal) assert.strictEqual(initial["[cl] Local run"], "shared-1@t3.codes");
-          // Base 5a129039b31ca077724688ee9cb03f4607f39fa3 published these
-          // exact UIDs for this same `peers` subscription token and fixture.
-          // Both remote-only and mixed subscriptions transition once under Option A.
-          const baseUids = {
-            "[cl] env-linux": "shared-1@t3.codes",
-            "[cl] env-mac": "shared-1@t3.codes",
-            ...(hasLocal ? { "[cl] Local run": "shared-1@t3.codes" } : {}),
+          // Captured by running the actual WorklogService, grouping, and iCal generator
+          // from 5a129039b31ca077724688ee9cb03f4607f39fa3 against this same saved
+          // feed (token `peers`, filter, mode, local DB rows, and peer responses).
+          // Base deduplicated by entry ID: it emitted ONE event, not all three.
+          const baseOutputs: Record<string, Record<string, string>> = {
+            subscription: { "[cl] env-mac": "shared-1@t3.codes" },
+            "subscription with local": { "[cl] Local run": "shared-1@t3.codes" },
+            "subscription with backfilled peer environment": {
+              "[cl] env-linux": "shared-1@t3.codes",
+            },
+            "merged subscription with backfilled peer environment": {
+              "[cl] env-linux": "shared-1@t3.codes",
+            },
           };
-          for (const [summary, legacyUid] of Object.entries(baseUids)) {
-            if (summary === "[cl] Local run") {
-              assert.strictEqual(initial[summary], legacyUid);
-            } else {
-              assert.notStrictEqual(initial[summary], legacyUid);
-              assert.match(initial[summary]!, /@env\.t3\.codes$/);
-            }
+          const baseOutput = baseOutputs[operation]!;
+          for (const [summary, uid] of Object.entries(initial)) {
+            const previousOwner = Object.entries(baseOutput).find(([, oldUid]) => oldUid === uid);
+            if (previousOwner) assert.strictEqual(summary, previousOwner[0]);
+          }
+          for (const summary of ["[cl] env-linux", "[cl] env-mac"]) {
+            assert.match(initial[summary]!, /@env\.t3\.codes$/);
+          }
+          if (hasLocal) {
+            assert.match(
+              initial["[cl] Local run"]!,
+              operation.includes("backfilled peer environment")
+                ? /@local\.t3\.codes$/
+                : /^shared-1@t3\.codes$/,
+            );
           }
 
           linuxUnavailable = true;
