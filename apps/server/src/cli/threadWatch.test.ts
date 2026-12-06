@@ -591,6 +591,25 @@ it("emits active snapshot state once and skips stale historical interactive card
     reason: "Needed for API call",
     secretStatus: "pending",
   };
+  const activeLinkCard: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("item-link-active"),
+    threadId,
+    runId: activeRun.id,
+    nodeId: node.id,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 2,
+    status: "waiting",
+    title: null,
+    startedAt: t3,
+    completedAt: null,
+    updatedAt: t3,
+    type: "link_request",
+    reason: "Link workstation",
+    linkStatus: "pending",
+  };
   const staleLinkCard: OrchestrationV2TurnItem = {
     id: TurnItemId.make("item-link-stale"),
     threadId,
@@ -618,7 +637,7 @@ it("emits active snapshot state once and skips stale historical interactive card
         runs: [activeRun],
         nodes: [node],
         runtimeRequests: [resolvedReq, pendingReq],
-        turnItems: [staleLinkCard, activeSecretCard],
+        turnItems: [staleLinkCard, activeSecretCard, activeLinkCard],
       }),
     ),
   );
@@ -650,6 +669,15 @@ it("emits active snapshot state once and skips stale historical interactive card
         kind: "user_input",
         requestKind: "secret_request",
         occurredAt: DateTime.formatIso(t2),
+      },
+      {
+        type: "waiting_for_input",
+        threadId,
+        runId: activeRun.id,
+        requestId: "item-link-active",
+        kind: "user_input",
+        requestKind: "link_request",
+        occurredAt: DateTime.formatIso(t3),
       },
     ],
     done: false,
@@ -866,6 +894,15 @@ it("formats plain-text events onto single lines", () => {
       occurredAt: "2026-01-01T00:00:01.000Z",
     },
     {
+      type: "message_added",
+      threadId,
+      runId: null,
+      messageId: MessageId.make("msg-2"),
+      role: "user",
+      text: "",
+      occurredAt: "2026-01-01T00:00:01.500Z",
+    },
+    {
       type: "waiting_for_input",
       threadId,
       runId: RunId.make("run-1"),
@@ -886,6 +923,7 @@ it("formats plain-text events onto single lines", () => {
   assert.deepStrictEqual(events.map(formatThreadWatchEvent), [
     "2026-01-01T00:00:00.000Z  run_started  run-1  codex/gpt-5.4",
     "2026-01-01T00:00:01.000Z  message_added  assistant  Line 1 Line 2",
+    "2026-01-01T00:00:01.500Z  message_added  user",
     "2026-01-01T00:00:02.000Z  waiting_for_input  approval  command  req-1",
     "2026-01-01T00:00:03.000Z  run_finished  run-1  failed  Boom line",
   ]);
