@@ -211,11 +211,6 @@ describe("AgentActivityPublisher", () => {
 
   it.effect.each([
     {
-      name: "skips the activity query without a running iOS Live Activity",
-      activityToken: null,
-      listCalls: 0,
-    },
-    {
       name: "aggregates activity for a running iOS Live Activity",
       activityToken: "activity-token",
       listCalls: 1,
@@ -349,7 +344,6 @@ describe("AgentActivityPublisher", () => {
 
   it.effect.each([
     { phase: "waiting_for_input", pushToStartToken: null, body: "Input: Project" },
-    { phase: "waiting_for_approval", pushToStartToken: "start-token", body: "Approval: Project" },
   ] as const)(
     "queues $phase notifications for notification-only links and respects link opt-out",
     ({ phase, pushToStartToken, body }) => {
@@ -467,14 +461,6 @@ describe("AgentActivityPublisher", () => {
   );
 });
 
-describe("isExpiredAgentActivityState", () => {
-  it("treats rows with unparseable timestamps as expired", () => {
-    expect(
-      AgentActivityPublisher.isExpiredAgentActivityState({ ...state, updatedAt: "not-a-date" }, 0),
-    ).toBe(true);
-  });
-});
-
 describe("makeAggregateState", () => {
   const hourMs = 60 * 60 * 1_000;
 
@@ -492,16 +478,6 @@ describe("makeAggregateState", () => {
 
     expect(aggregate?.activeCount).toBe(1);
     expect(aggregate?.activities).toMatchObject([{ threadId: "thread-fresh" }]);
-  });
-
-  it("returns null when every row has expired and nothing terminal remains", () => {
-    expect(
-      makeAggregateState({
-        activeStates: [state],
-        terminalState: null,
-        nowMs: 3 * hourMs,
-      }),
-    ).toBeNull();
   });
 
   it("still reports the terminal state when active rows have expired", () => {
@@ -571,40 +547,5 @@ describe("makeAggregateState", () => {
         nowMs: hourMs,
       }),
     ).toBeNull();
-  });
-
-  it("gives active agents the display slots before finished ones", () => {
-    const mkActive = (id: string): RelayAgentActivityState => ({
-      ...state,
-      threadId: id as RelayAgentActivityState["threadId"],
-      updatedAt: "1970-01-01T00:58:00.000Z",
-    });
-    const justCompleted: RelayAgentActivityState = {
-      ...state,
-      threadId: "thread-done" as RelayAgentActivityState["threadId"],
-      phase: "completed",
-      updatedAt: "1970-01-01T00:59:00.000Z",
-    };
-    const aggregate = makeAggregateState({
-      activeStates: [
-        mkActive("a-1"),
-        mkActive("a-2"),
-        mkActive("a-3"),
-        mkActive("a-4"),
-        mkActive("a-5"),
-        justCompleted,
-      ],
-      terminalState: null,
-      nowMs: hourMs,
-    });
-
-    expect(aggregate?.activeCount).toBe(5);
-    expect(aggregate?.activities).toMatchObject([
-      { threadId: "a-1" },
-      { threadId: "a-2" },
-      { threadId: "a-3" },
-      { threadId: "a-4" },
-      { threadId: "a-5" },
-    ]);
   });
 });

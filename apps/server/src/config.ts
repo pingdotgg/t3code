@@ -121,6 +121,9 @@ export class ServerConfig extends Context.Service<
   ) => layerTest(cwd, baseDirOrPrefix);
 }
 
+export const sampleRoutineSpans = (config: ServerConfig["Service"]) =>
+  config.traceTimingEnabled && LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info");
+
 export const make = (config: ServerConfig["Service"]) => ServerConfig.of(config);
 
 /** Where No project threads keep their folders, whether or not this T3 home allows them. */

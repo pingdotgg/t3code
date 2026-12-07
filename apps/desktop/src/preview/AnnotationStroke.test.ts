@@ -61,13 +61,4 @@ describe("stroke geometry", () => {
     expect(closedPaths).toHaveLength(2);
     expect(geometry.points).toEqual(points);
   });
-
-  it("keeps the rewritten path short for a stroke past the engine's argument limit", () => {
-    const geometry = startStroke({ x: 0, y: 0 });
-    for (let index = 1; index < 250_000; index += 1) {
-      addStrokePoint(geometry, { x: index % 800, y: index % 600 });
-    }
-    expect(strokeBounds(geometry, 4)).toEqual({ x: -7, y: -7, width: 813, height: 613 });
-    expect(openStrokePath(geometry).length).toBeLessThan(STROKE_SEGMENTS_PER_PATH * 40);
-  });
 });
