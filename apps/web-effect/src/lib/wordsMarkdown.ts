@@ -179,15 +179,16 @@ export function renderWordsHtml(
   markdown: string,
   sourcePositions = false,
   userMessage = false,
+  math = true,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
     renderedHtmlCache.set(key, cached);
     return cached;
   }
-  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage);
+  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage, math);
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
     if (oldest !== undefined) renderedHtmlCache.delete(oldest);
@@ -197,9 +198,9 @@ export function renderWordsHtml(
 }
 
 /** Words' options for `renderWordsHtml`; a sent message keeps its math as typed, as apps/web's. */
-export function wordsRenderOptions(sourcePositions: boolean, userMessage: boolean) {
+export function wordsRenderOptions(sourcePositions: boolean, userMessage: boolean, math = true) {
   return {
-    math: !userMessage,
+    math: math && !userMessage,
     incomplete: true,
     ...(sourcePositions ? { sourcePositions: true } : {}),
     ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
@@ -210,6 +211,7 @@ function renderUncachedWordsHtml(
   markdown: string,
   sourcePositions: boolean,
   userMessage: boolean,
+  math: boolean,
 ): string {
   if (!ensureWordsInitialized()) {
     return `<p>${markdown
@@ -219,7 +221,10 @@ function renderUncachedWordsHtml(
       .replaceAll("\n", "<br>")}</p>`;
   }
   try {
-    const bytes = wordsRenderToHtml(markdown, wordsRenderOptions(sourcePositions, userMessage));
+    const bytes = wordsRenderToHtml(
+      markdown,
+      wordsRenderOptions(sourcePositions, userMessage, math),
+    );
     const rawHtml = decoder.decode(bytes);
     return DOMPurify.sanitize(rawHtml, {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
@@ -236,6 +241,55 @@ function renderUncachedWordsHtml(
       .replaceAll(">", "&gt;")
       .replaceAll("\n", "<br>")}</p>`;
   }
+}
+
+// Elements whose children run together; every other element is separated by a space.
+const INLINE_PARENTS = new Set([
+  "P",
+  "LI",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "TD",
+  "TH",
+  "EM",
+  "STRONG",
+  "DEL",
+  "A",
+  "CODE",
+  "SPAN",
+  "SUP",
+  "SUB",
+]);
+
+function renderedText(node: Node): string {
+  if (node instanceof Text) return node.data;
+  if (!(node instanceof Element)) {
+    return node instanceof DocumentFragment ? [...node.childNodes].map(renderedText).join(" ") : "";
+  }
+  if (node.tagName === "BR") return " ";
+  if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
+  // Footnote markers and the footnote list are not part of the message's prose.
+  if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
+  const text = [...node.childNodes]
+    .map(renderedText)
+    .join(INLINE_PARENTS.has(node.tagName) ? "" : " ");
+  // A thread autolink's only text is its URL.
+  return node.tagName === "A" && parseThreadLinkHref(text) !== null ? "a thread" : text;
+}
+
+/**
+ * apps/web markdownPlainText: Markdown as one line of the text it renders, without markup, link
+ * targets or rendered math. `userMessage` reads it as a sent message does, a single `~` as text.
+ */
+export function markdownPlainText(markdown: string, userMessage: boolean): string {
+  if (typeof document === "undefined") return markdown.replace(/\s+/g, " ").trim();
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(markdown, false, userMessage, false);
+  return renderedText(template.content).replace(/\s+/g, " ").trim();
 }
 
 // Pierre loads with the first code block, so a thread paints without it.
