@@ -25,6 +25,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import { engineMcpUrl } from "./engineMcpServer.ts";
+import { engineRefusalMessage } from "./engineRefusals.ts";
 import { normalizeAppUrl, REQUEST_TIMEOUT } from "./status.ts";
 
 const SUBSCRIPTION_NAMES = { openai: "ChatGPT", anthropic: "Claude" } as const;
@@ -68,30 +69,9 @@ const SubscriptionAccounts = Schema.fromJsonString(
 );
 type SubscriptionAccounts = typeof SubscriptionAccounts.Type;
 const decodeAccounts = Schema.decodeUnknownOption(SubscriptionAccounts);
-const decodeRefusal = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
-);
 const decodeCurrentProvider = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ provider: Schema.String })),
 );
-
-/** What the user reads for each refusal a sign-in step can meet. */
-const REFUSALS: Readonly<Record<string, string>> = {
-  invalid_callback_url: "This is not the address the browser ended on after this sign-in.",
-  callback_state_mismatch:
-    "This address belongs to another sign-in. Copy the address of the latest one.",
-  login_not_pending: "This sign-in is no longer waiting. Start again.",
-  login_already_completed: "This sign-in has already finished.",
-  login_in_progress: "Another account is being added in the context-agent app. Finish it first.",
-  login_denied: "The provider declined the sign-in.",
-  account_login_failed: "The context-agent app could not finish the sign-in. Start again.",
-  account_store_unavailable: "The context-agent app could not read its accounts. Try again.",
-  invalid_settings: "Check the endpoint's base URL.",
-  keychain_failed: "The context-agent app could not save the key in this computer's keychain.",
-  settings_partially_saved:
-    "The context-agent app saved only part of the endpoint. Check it in the app's accounts.",
-  settings_unavailable: "The context-agent app could not save its settings. Try again.",
-};
 
 const COMPATIBLE_FIELDS = [
   { name: "label", label: "Name", secret: false },
@@ -134,14 +114,7 @@ export const makeContextAgentAuth = Effect.fn("makeContextAgentAuth")(function* 
       ),
     );
   const refused = (operation: string, text: string) =>
-    failure(
-      operation,
-      Option.match(decodeRefusal(text), {
-        onNone: () => "The context-agent app refused this request.",
-        onSome: ({ error }) =>
-          REFUSALS[error] ?? `The context-agent app refused this request (${error}).`,
-      }),
-    );
+    failure(operation, engineRefusalMessage(text));
   const post = (operation: string, path: string, body: object) =>
     call(
       operation,

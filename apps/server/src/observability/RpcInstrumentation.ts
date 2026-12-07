@@ -1,4 +1,5 @@
 import {
+  CONTEXT_AGENT_SETTINGS_WS_METHODS,
   CONTEXT_AGENT_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -45,6 +46,8 @@ const RPC_AGGREGATES = {
   [CONTEXT_AGENT_WS_METHODS.command]: "contextAgent",
   [CONTEXT_AGENT_WS_METHODS.readCard]: "contextAgent",
   [CONTEXT_AGENT_WS_METHODS.subscribeAttention]: "contextAgent",
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAccounts]: "contextAgent",
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand]: "contextAgent",
   [WS_METHODS.projectsMutate]: "orchestration",
   [WS_METHODS.serverProbe]: "server",
   [WS_METHODS.serverGetConfig]: "server",
