@@ -4,6 +4,8 @@
  */
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
+import type { HttpClientError, HttpClientResponse } from "effect/http";
 import type {
   IssueState,
   IssueCandidates,
@@ -239,6 +241,19 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
       readonly scopes: ReadonlyArray<IssueTrackerScope>;
     },
     IssueTrackerError
+  >;
+  /**
+   * Fetches a file the tracker serves only to a credential, as the account the call runs as.
+   * `url` is one the tracker's own upload URL check accepted. Null when no response came back.
+   */
+  readonly fetchMedia?: (request: {
+    readonly url: string;
+    /** Request headers to forward, such as `range`. */
+    readonly headers: Readonly<Record<string, string>>;
+  }) => Effect.Effect<
+    HttpClientResponse.HttpClientResponse | null,
+    HttpClientError.HttpClientError,
+    Scope.Scope
   >;
 }
 

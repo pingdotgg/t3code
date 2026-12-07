@@ -10,6 +10,8 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
+import type { HttpClientError, HttpClientResponse } from "effect/http";
 import {
   IssueOperationError,
   IssueTrackerKind,
@@ -52,7 +54,10 @@ import {
   type TrackerIssueDetail,
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
-import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import {
+  asIssueTrackerAccount,
+  IssueTrackerAccount,
+} from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -235,6 +240,19 @@ export class IssueService extends Context.Service<
         readonly issue?: IssueDetail;
       },
       IssueError
+    >;
+    /**
+     * Fetches an upload a standalone tracker serves only to its key, with each of the tracker's
+     * accounts in turn: a file reads only with a key from the workspace it was uploaded to, and
+     * nothing on the client says which account that is. Null when no response came back.
+     */
+    readonly fetchMedia: (
+      tracker: IssueTrackerKind,
+      request: { readonly url: string; readonly headers: Readonly<Record<string, string>> },
+    ) => Effect.Effect<
+      HttpClientResponse.HttpClientResponse | null,
+      HttpClientError.HttpClientError,
+      Scope.Scope
     >;
   }
 >()("t3/issue/IssueService") {}
@@ -1045,6 +1063,34 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const fetchMedia: IssueService["Service"]["fetchMedia"] = Effect.fn("IssueService.fetchMedia")(
+    function* (tracker, request) {
+      const api = yield* registry.get(tracker);
+      if (api === null || !isStandaloneIssueTracker(api) || api.fetchMedia === undefined) {
+        return null;
+      }
+      const added = yield* bindings.listAccounts.pipe(Effect.orElseSucceed(() => []));
+      const accounts = [
+        null,
+        ...added
+          .filter((account) => account.tracker === tracker)
+          .map((account) => account.accountId),
+      ];
+      let refused: HttpClientResponse.HttpClientResponse | null = null;
+      for (const accountId of accounts) {
+        const response = yield* api
+          .fetchMedia(request)
+          .pipe(Effect.provideService(IssueTrackerAccount, accountId));
+        if (response === null) continue;
+        if (response.status !== 401 && response.status !== 403 && response.status !== 404) {
+          return response;
+        }
+        refused = response;
+      }
+      return refused;
+    },
+  );
+
   return IssueService.of({
     list,
     detail: traced("detail", detail),
@@ -1059,6 +1105,7 @@ const make = Effect.gen(function* () {
     react: interactive(traced("react", react)),
     projectScope,
     resolveUrl,
+    fetchMedia,
   });
 });
 

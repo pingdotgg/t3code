@@ -16,9 +16,17 @@ import {
   GraphQLMiddleware,
   GraphQLProtocol,
 } from "effect/graphql";
-import { HttpClient } from "effect/http";
+import type * as Scope from "effect/Scope";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientError,
+  type HttpClientResponse,
+} from "effect/http";
 import * as Headers from "effect/http/Headers";
 import { LINEAR_KIND } from "../shared/issueUrl.ts";
+import { linearUploadMediaUrl } from "../shared/mediaUrl.ts";
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
@@ -93,6 +101,18 @@ export interface LinearTeamScope {
 export class LinearApi extends Context.Service<
   LinearApi,
   {
+    /**
+     * An upload's bytes, fetched with the stored key. Null when no key is stored, the URL is not
+     * an upload, or Linear redirects, since the key never goes to any other host.
+     */
+    readonly fetchUpload: (request: {
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+    }) => Effect.Effect<
+      HttpClientResponse.HttpClientResponse | null,
+      HttpClientError.HttpClientError,
+      Scope.Scope
+    >;
     /** Who a credential is, and the teams it reaches. Takes the token so it can vet a new one. */
     readonly viewer: (token?: string) => Effect.Effect<
       {
@@ -289,6 +309,36 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const uploadClient = HttpClient.withScope(httpClient);
+  const fetchUpload: LinearApi["Service"]["fetchUpload"] = Effect.fn("LinearApi.fetchUpload")(
+    function* (request) {
+      const upload = URL.canParse(request.url) ? linearUploadMediaUrl(new URL(request.url)) : null;
+      if (upload?.fetchUrl !== request.url) return null;
+      const credential = yield* host.credentials
+        .get(KIND)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(credential)) return null;
+      const response = yield* uploadClient
+        .execute(
+          HttpClientRequest.get(upload.fetchUrl).pipe(
+            HttpClientRequest.setHeaders({
+              ...request.headers,
+              // The bytes are streamed straight through, so never let an encoding layer in.
+              "accept-encoding": "identity",
+              authorization: credential.value.token,
+            }),
+          ),
+        )
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        );
+      return response.status >= 300 && response.status < 400 && response.status !== 304
+        ? null
+        : response;
+    },
+  );
+
   const applied = (operation: string, result: { readonly success: boolean }) =>
     result.success
       ? Effect.void
@@ -424,6 +474,7 @@ export const make = Effect.gen(function* () {
         );
 
   return LinearApi.of({
+    fetchUpload,
     viewer,
     listIssues,
     getIssue,

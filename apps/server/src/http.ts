@@ -53,7 +53,11 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
-import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
+import * as IssueService from "./issue/IssueService.ts";
+import {
+  issueTrackerMediaResponse,
+  sourceControlMediaResponse,
+} from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
@@ -694,86 +698,111 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     ),
   );
 
-export const layerAssetRoute = HttpRouter.add(
-  "GET",
-  `${ASSET_ROUTE_PREFIX}/*`,
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const url = requestUrl(request);
-    if (Option.isNone(url)) {
-      return HttpServerResponse.text("Bad Request", { status: 400 });
-    }
+const assetRouteHandler = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const url = requestUrl(request);
+  if (Option.isNone(url)) {
+    return HttpServerResponse.text("Bad Request", { status: 400 });
+  }
 
-    const suffix = url.value.pathname.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-    const separatorIndex = suffix.indexOf("/");
-    if (separatorIndex <= 0) {
-      return HttpServerResponse.text("Not Found", { status: 404 });
-    }
+  const suffix = url.value.pathname.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+  const separatorIndex = suffix.indexOf("/");
+  if (separatorIndex <= 0) {
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
 
-    const asset = yield* resolveAsset(
-      suffix.slice(0, separatorIndex),
-      suffix.slice(separatorIndex + 1),
-    );
-    if (!asset) {
-      return HttpServerResponse.text("Not Found", { status: 404 });
+  const asset = yield* resolveAsset(
+    suffix.slice(0, separatorIndex),
+    suffix.slice(separatorIndex + 1),
+  );
+  if (!asset) {
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
+  if (asset.kind === "bytes") {
+    const digest = yield* Digest.Digest;
+    const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
+    const etag = `W/"b-${hash.slice(0, 32)}"`;
+    const headers = {
+      "cache-control": "private, max-age=3600",
+      "x-content-type-options": "nosniff",
+      etag,
+    };
+    if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+      return HttpServerResponse.empty({
+        status: 304,
+        headers: { ...headers, vary: "Accept-Encoding" },
+      });
     }
-    if (asset.kind === "bytes") {
-      const digest = yield* Digest.Digest;
-      const hash = yield* digest.digestHex(Digest.sha256, asset.bytes);
-      const etag = `W/"b-${hash.slice(0, 32)}"`;
-      const headers = {
-        "cache-control": "private, max-age=3600",
-        "x-content-type-options": "nosniff",
-        etag,
-      };
-      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
-        return HttpServerResponse.empty({
-          status: 304,
-          headers: { ...headers, vary: "Accept-Encoding" },
-        });
-      }
-      return bytesOrHeadResponse(
-        asset.bytes,
-        headers,
-        request.method === "HEAD" ? "HEAD" : "GET",
-        asset.mimeType,
-      );
-    }
-    if (asset.kind === "source-control-media") {
-      return yield* sourceControlMediaResponse(asset, request.headers).pipe(
-        Effect.tapError((cause) =>
-          // The URL can carry a token in its query string, and the error keeps the request it
-          // failed on; the host and the failure kind are enough to diagnose.
-          Effect.logWarning("Failed to fetch source control media.", {
-            host: URL.canParse(asset.url) ? new URL(asset.url).host : undefined,
-            reason: cause.reason._tag,
-          }),
-        ),
-        Effect.orElseSucceed(() =>
-          HttpServerResponse.empty({
-            status: 502,
-            headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
-          }),
-        ),
-      );
-    }
-    return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
-      request.method === "GET" ? request.headers.range : undefined,
-      request.headers["if-range"],
+    return bytesOrHeadResponse(
+      asset.bytes,
+      headers,
       request.method === "HEAD" ? "HEAD" : "GET",
-      request.headers.origin === undefined &&
-        (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
-        (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
-      {
-        ifNoneMatch: request.headers["if-none-match"],
-        ifModifiedSince: request.headers["if-modified-since"],
-      },
-    ).pipe(
-      Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
+      asset.mimeType,
+    );
+  }
+  if (asset.kind === "issue-tracker-media") {
+    return yield* issueTrackerMediaResponse(asset, request.headers).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to fetch issue tracker media.", {
+          tracker: asset.tracker,
+          reason: cause.reason._tag,
+        }),
+      ),
+      Effect.orElseSucceed(() =>
+        HttpServerResponse.empty({
+          status: 502,
+          headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+        }),
+      ),
+    );
+  }
+  if (asset.kind === "source-control-media") {
+    return yield* sourceControlMediaResponse(asset, request.headers).pipe(
+      Effect.tapError((cause) =>
+        // The URL can carry a token in its query string, and the error keeps the request it
+        // failed on; the host and the failure kind are enough to diagnose.
+        Effect.logWarning("Failed to fetch source control media.", {
+          host: URL.canParse(asset.url) ? new URL(asset.url).host : undefined,
+          reason: cause.reason._tag,
+        }),
+      ),
+      Effect.orElseSucceed(() =>
+        HttpServerResponse.empty({
+          status: 502,
+          headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+        }),
+      ),
+    );
+  }
+  return yield* assetFileResponse(
+    { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
+    request.method === "GET" ? request.headers.range : undefined,
+    request.headers["if-range"],
+    request.method === "HEAD" ? "HEAD" : "GET",
+    request.headers.origin === undefined &&
+      (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
+      (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
+    {
+      ifNoneMatch: request.headers["if-none-match"],
+      ifModifiedSince: request.headers["if-modified-since"],
+    },
+  ).pipe(
+    Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
+  );
+});
+
+export const layerAssetRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    // Issue tracker media is fetched with the trackers' own credentials, which the issue
+    // service holds; the route takes the instance the rest of the server shares.
+    const issues = yield* IssueService.IssueService;
+    return HttpRouter.add(
+      "GET",
+      `${ASSET_ROUTE_PREFIX}/*`,
+      assetRouteHandler.pipe(Effect.provideService(IssueService.IssueService, issues)),
+      SIGNED_URL_ROUTE_OPTIONS,
     );
   }),
-  SIGNED_URL_ROUTE_OPTIONS,
 );
 
 export const layerAttachmentUploadRoute = HttpRouter.add(

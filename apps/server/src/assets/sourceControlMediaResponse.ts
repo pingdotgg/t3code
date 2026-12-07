@@ -2,8 +2,11 @@ import * as Mime from "effect/http/Mime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { HttpServerResponse } from "effect/http";
+import { HttpServerResponse, type HttpClientResponse } from "effect/http";
+import type { IssueTrackerKind } from "@t3tools/contracts";
 
+import * as IssueService from "../issue/IssueService.ts";
+import { issueTrackerMediaUrl } from "../issue/issueTrackerMedia.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -57,48 +60,28 @@ function upstreamFreshSeconds(
   return Number.isFinite(age) && age >= 0 ? Number(maxAge) - age - elapsedSeconds : 0;
 }
 
-export const sourceControlMediaResponse = Effect.fn(
-  "SourceControlMediaResponse.sourceControlMediaResponse",
-)(function* (
-  asset: {
-    readonly url: string;
-    readonly cwd: string;
-    readonly repository?: string;
-    readonly expiresAt: number;
-  },
-  requestHeaders: Record<string, string | undefined>,
-) {
-  const requestedAt = yield* Clock.currentTimeMillis;
-  const headers: Record<string, string> = {
-    "cache-control": NO_STORE,
-    "x-content-type-options": "nosniff",
-  };
-  const media = sourceControlDefinitions.mediaUrl(asset.url);
-  if (media === null) return HttpServerResponse.empty({ status: 404, headers });
-  const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-  const fetchMedia = (yield* drivers.get(media.definition.kind))?.fetchMedia;
-  if (fetchMedia === undefined) {
-    return HttpServerResponse.empty({ status: 404, headers });
-  }
+const emptyHeaders = (): Record<string, string> => ({
+  "cache-control": NO_STORE,
+  "x-content-type-options": "nosniff",
+});
+
+function forwardedHeaders(requestHeaders: Record<string, string | undefined>) {
   const forwarded: Record<string, string> = {};
   for (const name of FORWARDED_REQUEST_HEADERS) {
     const value = requestHeaders[name];
     if (value !== undefined) forwarded[name] = value;
   }
-  // Clients that predate `repository` fall back to the repository checked out at `cwd`.
-  let repository = asset.repository;
-  if (repository === undefined) {
-    const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-    const identity = yield* identities.resolve(asset.cwd);
-    if (identity?.provider === media.definition.kind && identity.owner && identity.name) {
-      repository = `${identity.owner}/${identity.name}`;
-    }
-  }
-  const response = yield* fetchMedia({
-    url: asset.url,
-    headers: forwarded,
-    ...(repository === undefined ? {} : { repository }),
-  });
+  return forwarded;
+}
+
+/** Streams a credentialed upstream's answer back, keeping only what is safe to serve as media. */
+const mediaResponse = Effect.fnUntraced(function* (
+  response: HttpClientResponse.HttpClientResponse | null,
+  media: { readonly fileName: string; readonly immutable?: boolean | undefined },
+  expiresAt: number,
+  requestedAt: number,
+) {
+  const headers = emptyHeaders();
   if (response === null) return HttpServerResponse.empty({ status: 502, headers });
   // It carries none of the upstream entity headers: a `content-length` with no body behind it
   // holds the connection open until the browser gives up on it.
@@ -111,7 +94,7 @@ export const sourceControlMediaResponse = Effect.fn(
   const cacheControlFor = (receivedAt: number) => {
     const maxAge = Math.floor(
       Math.min(
-        (asset.expiresAt - receivedAt) / 1000,
+        (expiresAt - receivedAt) / 1000,
         upstreamFreshSeconds(
           response.headers,
           media.immutable === true,
@@ -152,4 +135,63 @@ export const sourceControlMediaResponse = Effect.fn(
     headers,
     contentType,
   });
+});
+
+export const sourceControlMediaResponse = Effect.fn(
+  "SourceControlMediaResponse.sourceControlMediaResponse",
+)(function* (
+  asset: {
+    readonly url: string;
+    readonly cwd: string;
+    readonly repository?: string;
+    readonly expiresAt: number;
+  },
+  requestHeaders: Record<string, string | undefined>,
+) {
+  const requestedAt = yield* Clock.currentTimeMillis;
+  const media = sourceControlDefinitions.mediaUrl(asset.url);
+  if (media === null) return HttpServerResponse.empty({ status: 404, headers: emptyHeaders() });
+  const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+  const fetchMedia = (yield* drivers.get(media.definition.kind))?.fetchMedia;
+  if (fetchMedia === undefined) {
+    return HttpServerResponse.empty({ status: 404, headers: emptyHeaders() });
+  }
+  // Clients that predate `repository` fall back to the repository checked out at `cwd`.
+  let repository = asset.repository;
+  if (repository === undefined) {
+    const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+    const identity = yield* identities.resolve(asset.cwd);
+    if (identity?.provider === media.definition.kind && identity.owner && identity.name) {
+      repository = `${identity.owner}/${identity.name}`;
+    }
+  }
+  const response = yield* fetchMedia({
+    url: asset.url,
+    headers: forwardedHeaders(requestHeaders),
+    ...(repository === undefined ? {} : { repository }),
+  });
+  return yield* mediaResponse(response, media, asset.expiresAt, requestedAt);
+});
+
+export const issueTrackerMediaResponse = Effect.fn(
+  "SourceControlMediaResponse.issueTrackerMediaResponse",
+)(function* (
+  asset: { readonly tracker: IssueTrackerKind; readonly url: string; readonly expiresAt: number },
+  requestHeaders: Record<string, string | undefined>,
+) {
+  const requestedAt = yield* Clock.currentTimeMillis;
+  const media = issueTrackerMediaUrl(asset.tracker, asset.url);
+  if (media === null) return HttpServerResponse.empty({ status: 404, headers: emptyHeaders() });
+  const issues = yield* IssueService.IssueService;
+  const response = yield* issues.fetchMedia(asset.tracker, {
+    url: media.fetchUrl,
+    headers: forwardedHeaders(requestHeaders),
+  });
+  // Uploads are named by id and never rewritten.
+  return yield* mediaResponse(
+    response,
+    { ...media, immutable: true },
+    asset.expiresAt,
+    requestedAt,
+  );
 });

@@ -47,6 +47,7 @@ import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
+import * as IssueService from "../issue/IssueService.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
@@ -1909,7 +1910,10 @@ describe("AssetAccess", () => {
         }).pipe(Effect.provide(shared));
 
         const { handler, dispose } = HttpRouter.toWebHandler(
-          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          layerAssetRoute.pipe(
+            Layer.provide(Layer.mock(IssueService.IssueService)({})),
+            Layer.provideMerge(Layer.succeedContext(shared)),
+          ),
           { disableLogger: true },
         );
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
@@ -1979,7 +1983,10 @@ describe("AssetAccess", () => {
           }).pipe(Effect.provide(shared));
 
           const { handler, dispose } = HttpRouter.toWebHandler(
-            layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+            layerAssetRoute.pipe(
+              Layer.provide(Layer.mock(IssueService.IssueService)({})),
+              Layer.provideMerge(Layer.succeedContext(shared)),
+            ),
             { disableLogger: true },
           );
           yield* Effect.addFinalizer(() => Effect.promise(dispose));

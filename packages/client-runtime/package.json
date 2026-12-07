@@ -688,6 +688,10 @@
       "types": "./src/state/mcpApps.ts",
       "default": "./src/state/mcpApps.ts"
     },
+    "./credentialed-media": {
+      "types": "./src/credentialedMedia.ts",
+      "default": "./src/credentialedMedia.ts"
+    },
     "./source-control-clients": {
       "types": "./src/sourceControlClients.ts",
       "default": "./src/sourceControlClients.ts"

@@ -6,6 +6,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "./chatAttachment.ts";
+import { IssueTrackerKind } from "./issue.ts";
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
@@ -17,6 +18,9 @@ const ASSET_PATH_MAX_LENGTH = 1024;
  * it first, and servers and clients of different releases must keep understanding each other.
  */
 export const SOURCE_CONTROL_MEDIA_ASSET = "github-media" as const;
+
+/** The wire tag of a standalone issue tracker's credentialed media, such as a Linear upload. */
+export const ISSUE_TRACKER_MEDIA_ASSET = "issue-tracker-media" as const;
 
 export const NativeAppIconReference = Schema.Union([
   ToolActivityNativeAppReference,
@@ -76,6 +80,11 @@ export const AssetResource = Schema.Union([
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
     repository: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  }),
+  // Fetched with the tracker's stored credential; the tracker's own URL check decides `url`.
+  Schema.TaggedStruct(ISSUE_TRACKER_MEDIA_ASSET, {
+    tracker: IssueTrackerKind,
+    url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
   }),
 ]);
 export type AssetResource = typeof AssetResource.Type;
@@ -328,7 +337,7 @@ export class AssetSourceControlMediaUrlValidationError extends Schema.TaggedErro
   {},
 ) {
   override get message(): string {
-    return "Only media a source control host keeps behind a credential can be fetched with one.";
+    return "Only media a source control host or issue tracker keeps behind a credential can be fetched with one.";
   }
 }
 
