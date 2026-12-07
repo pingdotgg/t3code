@@ -4660,6 +4660,442 @@ describe("watchAntigravityPromptOutcome", () => {
         "completed",
         "reanchored C after a short resolved E=1 chain must complete on its own reply",
       );
+
+      // P1: Frozen-chain proof reduction must restrict successor proof to rows at or before
+      // frozenAtStepIndex so a post-reanchor prompt E cannot move B forward onto duplicate C.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const frozenForwardBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenForwardChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "frozen-forward-dup",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+          {
+            needle: "frozen-forward-dup",
+            settled: true,
+            maybeRejected: true,
+            confirmedAbsent: false,
+          },
+          {
+            needle: "frozen-forward-distinct-d",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      const frozenForwardBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        frozenForwardBase,
+        {
+          promptCountBaseline: frozenForwardBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: frozenForwardChain, targetIndex: 0 },
+        },
+      );
+      frozenForwardBCheck.noteSubsequentPrompt!();
+      frozenForwardBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("frozen-forward-dup")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("frozen-forward-dup")],
+        [USER_INPUT, 3, Buffer.from("frozen-forward-distinct-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const frozenForwardBIdxBeforeE = yield* frozenForwardBCheck.ownUserInputIndex!();
+      assert.isDefined(frozenForwardBIdxBeforeE, "B must resolve its own earlier row before E");
+      assert.equal(
+        failureOf(
+          yield* frozenForwardBCheck(
+            { stopReason: "end_turn" },
+            { retired: true, boundErrorToOwnUserInput: true, requireUserInputBeforeComplete: true },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "B must report its own 502 before E is dispatched",
+      );
+      assert.isUndefined(
+        yield* frozenForwardBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => frozenForwardBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "prior wake bounded by B must stop at B's earlier row and not inherit B's 502",
+      );
+      const frozenForwardECheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenForwardEChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "frozen-forward-e",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      frozenForwardECheck.attachPromptSequence!({
+        chain: frozenForwardEChain,
+        targetEntry: frozenForwardEChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+        freezePriorChain: frozenForwardChain,
+      });
+      frozenForwardBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("frozen-forward-e")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        yield* frozenForwardBCheck.ownUserInputIndex!(),
+        frozenForwardBIdxBeforeE,
+        "post-reanchor E must not supply proof to move frozen B forward onto duplicate C",
+      );
+      assert.equal(
+        failureOf(
+          yield* frozenForwardBCheck(
+            { stopReason: "end_turn" },
+            { retired: true, boundErrorToOwnUserInput: true, requireUserInputBeforeComplete: true },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "frozen B must still report its own 502 after E inserts",
+      );
+      assert.isUndefined(
+        yield* frozenForwardBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => frozenForwardBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "prior wake bounded by frozen B must not inherit B's 502 after E inserts",
+      );
+
+      // P1: A post-reanchor trailing row must not falsely mark a tail-unmatched maybeRejected
+      // entry as proven absent and move frozen B forward.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const trailingAbsentBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const trailingAbsentChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "trailing-absent-dup",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+          {
+            needle: "trailing-absent-other-c",
+            settled: true,
+            maybeRejected: true,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      const trailingAbsentBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        trailingAbsentBase,
+        {
+          promptCountBaseline: trailingAbsentBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: trailingAbsentChain, targetIndex: 0 },
+        },
+      );
+      trailingAbsentBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("trailing-absent-dup")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("trailing-absent-dup")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const trailingAbsentBIdxBeforeE = yield* trailingAbsentBCheck.ownUserInputIndex!();
+      const trailingAbsentECheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const trailingAbsentEChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "trailing-absent-e",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      trailingAbsentECheck.attachPromptSequence!({
+        chain: trailingAbsentEChain,
+        targetEntry: trailingAbsentEChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+        freezePriorChain: trailingAbsentChain,
+      });
+      trailingAbsentBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("trailing-absent-e")]]);
+      assert.equal(
+        yield* trailingAbsentBCheck.ownUserInputIndex!(),
+        trailingAbsentBIdxBeforeE,
+        "trailing post-reanchor row E must not mark tail-unmatched C proven absent or move frozen B forward",
+      );
+
+      // P1: Fallback steers must preserve predecessor B's error boundary even when the chain is
+      // clean and uncompacted, and on the first aligned lookup that compacts A and B.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const cleanFallbackBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const cleanFallbackEntryA = {
+        needle: "clean-fallback-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const cleanFallbackEntryB = {
+        needle: "clean-fallback-b",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const cleanFallbackEntryC = {
+        needle: "clean-fallback-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const cleanFallbackChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [cleanFallbackEntryA, cleanFallbackEntryB, cleanFallbackEntryC],
+      };
+      const cleanFallbackBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        cleanFallbackBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: cleanFallbackBase,
+          promptSequence: { chain: cleanFallbackChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("clean-fallback-a")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("clean-fallback-b")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const cleanFallbackBIdx = yield* cleanFallbackBCheck.ownUserInputIndex!();
+      assert.isDefined(cleanFallbackBIdx);
+      assert.isUndefined(
+        yield* cleanFallbackBCheck.ownUserInputIndex!(1, {
+          targetSequenceEntry: cleanFallbackEntryC,
+        }),
+        "missing fallback steer C must keep ownUserInputIndex unresolved",
+      );
+      assert.equal(
+        yield* cleanFallbackBCheck.errorExclusionIndex!(1, {
+          targetSequenceEntry: cleanFallbackEntryC,
+        }),
+        cleanFallbackBIdx,
+        "clean uncompacted chain must preserve predecessor B's row as fallback steer C's errorExclusionIndex",
+      );
+      assert.isUndefined(
+        yield* cleanFallbackBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: cleanFallbackEntryC,
+          },
+        ),
+        "missing fallback steer C on a clean uncompacted chain must not inherit A's 502",
+      );
+
+      // First-read compaction twin: A is maybeRejected (so DP alignment compacts A and B on the
+      // very first lookup for C); that first lookup must already exclude A's 502.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const firstCompactFallbackBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const firstCompactEntryA = {
+        needle: "first-compact-fallback-a",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const firstCompactEntryB = {
+        needle: "first-compact-fallback-b",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const firstCompactEntryC = {
+        needle: "first-compact-fallback-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const firstCompactChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [firstCompactEntryA, firstCompactEntryB, firstCompactEntryC],
+      };
+      const firstCompactBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        firstCompactFallbackBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: firstCompactFallbackBase,
+          promptSequence: { chain: firstCompactChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("first-compact-fallback-a")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("first-compact-fallback-b")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* firstCompactBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: firstCompactEntryC,
+          },
+        ),
+        "first fallback steer C lookup that compacts A and B must already exclude A's 502",
+      );
+      assert.equal(firstCompactChain.baseIndex, 2);
+      assert.isUndefined(
+        yield* firstCompactBCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            userInputOffsetDelta: 1,
+            targetSequenceEntry: firstCompactEntryC,
+          },
+        ),
+        "repeat fallback steer C lookup must match the first lookup",
+      );
+
+      // P2: A proven absent upper bound with a matched pre-reanchor successor B must stay absent
+      // (not degrade to ambiguous) after reanchoring and freezing the chain for C.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const frozenAbsentWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenAbsentChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "frozen-absent-a-rejected",
+            settled: true,
+            maybeRejected: true,
+            confirmedAbsent: false,
+          },
+          {
+            needle: "frozen-absent-b-ok",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      const frozenAbsentACheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        frozenAbsentWakeBase,
+        {
+          promptCountBaseline: frozenAbsentWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: frozenAbsentChain, targetIndex: 0 },
+        },
+      );
+      frozenAbsentACheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-x-frozen-absent")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("frozen-absent-b-ok")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        failureOf(
+          yield* frozenAbsentWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => frozenAbsentACheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "strict wake bounded by absent A must advance to B and report X's 502 before C reanchors",
+      );
+      const frozenAbsentCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const frozenAbsentCChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "frozen-absent-c",
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      frozenAbsentCCheck.attachPromptSequence!({
+        chain: frozenAbsentCChain,
+        targetEntry: frozenAbsentCChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+        freezePriorChain: frozenAbsentChain,
+      });
+      frozenAbsentACheck.noteSubsequentPrompt!();
+      assert.equal(
+        failureOf(
+          yield* frozenAbsentWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => frozenAbsentACheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "strict wake bounded by absent A must stay proven absent (not ambiguous) after C freezes the chain",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

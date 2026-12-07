@@ -6978,6 +6978,158 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each([
+    {
+      label: "updates past 16 absent reanchored fallbacks to bound at the 17th",
+      definiteFallbackIndex: 17,
+    },
+    {
+      label: "preserves the earliest definite fallback when 16 more turns follow",
+      definiteFallbackIndex: 1,
+    },
+  ])("bounded wake fallback upper bounds: $label", ({ definiteFallbackIndex }) =>
+    Effect.gen(function* () {
+      const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+        `t3-agy-fallback-cap-${definiteFallbackIndex}-`,
+      );
+      const badGateway = Buffer.from(
+        "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+      );
+      const targetTurnOrdinal = 2 + definiteFallbackIndex;
+      const targetTurnAttempt = targetTurnOrdinal;
+      const targetTurnReached = yield* Deferred.make<void>();
+      const targetTurnRelease = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const postSettleUsageChecks = yield* Queue.unbounded<void>();
+      const opened = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        {
+          profileDirectory,
+          onPostSettleUsageOutcomeCheck: () =>
+            Queue.offer(postSettleUsageChecks, undefined).pipe(Effect.asVoid),
+          onSteerPrompt: ({ attempt, send }) => {
+            if (attempt === 1) {
+              return Effect.succeed({ stopReason: "end_turn" as const });
+            }
+            if (attempt < targetTurnAttempt) {
+              return Effect.succeed({ stopReason: "refusal" as const });
+            }
+            if (attempt === targetTurnAttempt) {
+              return Effect.gen(function* () {
+                yield* Deferred.succeed(targetTurnReached, undefined);
+                const result = yield* Deferred.await(targetTurnRelease);
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: `Turn ${targetTurnOrdinal} answered.` },
+                });
+                yield* send({ sessionUpdate: "usage_update", used: 9500, size: 1048576 });
+                return result;
+              });
+            }
+            return Effect.gen(function* () {
+              yield* send({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: `Later turn ${attempt} answered.` },
+              });
+              yield* send({ sessionUpdate: "usage_update", used: 9600, size: 1048576 });
+              return { stopReason: "end_turn" as const };
+            });
+          },
+        },
+      );
+      yield* opened.startTurn(1, false, "Prompt A");
+      const settled1 = yield* opened.throughPromptSettled;
+      yield* Queue.take(opened.promptSettledWithBackgroundWork);
+      const turn1Id = settled1.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      appendStatusSteps([
+        [14, 3, Buffer.from("Prompt A")],
+        [15, 3, Buffer.from("Started command.")],
+      ]);
+      yield* opened.session.steerTurn({
+        threadId: ThreadId.make("thread-antigravity-wake"),
+        runId: RunId.make("run-antigravity-wake-1"),
+        providerThread: opened.providerThread,
+        providerTurnId: turn1Id,
+        message: {
+          messageId: MessageId.make(`message-antigravity-cap-${definiteFallbackIndex}-b`),
+          text: "Steer B",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* Queue.take(opened.promptSettledWithBackgroundWork);
+      appendStatusSteps([[17, 3, badGateway]]);
+      yield* opened.session.interruptTurn({
+        providerThread: opened.providerThread,
+        providerTurnId: turn1Id,
+      });
+      const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+      const turn1Terminal = turn1Done.at(-1);
+      assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "interrupted");
+      yield* opened.send({
+        sessionUpdate: "tool_call_update",
+        ...opened.command,
+        status: "completed",
+        rawOutput: { output: "Command finished.", exit_code: 0 },
+      });
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Wake reply." },
+      });
+      yield* opened.send(opened.usage);
+      yield* Queue.take(postSettleUsageChecks);
+      assert.lengthOf(opened.offers, 1);
+
+      // Commit Steer B cleanly before intervening turns so each intervening turn reanchors its
+      // own sequence chain and only fallbackUpperBoundChecks can reach the target boundary.
+      appendStatusSteps([
+        [14, 3, Buffer.from("Steer B")],
+        [15, 3, Buffer.from("Steer B clean reply.")],
+      ]);
+      for (let turnOrdinal = 2; turnOrdinal < targetTurnOrdinal; turnOrdinal += 1) {
+        yield* opened.startTurn(turnOrdinal, false, `Refused Turn ${turnOrdinal}`);
+        const done = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = done.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "failed");
+      }
+      // The target fallback inserts its own USER_INPUT + 502 before settling.
+      yield* opened.startTurn(targetTurnOrdinal, false, `Target Turn ${targetTurnOrdinal}`);
+      yield* Deferred.await(targetTurnReached);
+      appendStatusSteps([
+        [14, 3, Buffer.from(`Target Turn ${targetTurnOrdinal}`)],
+        [17, 3, badGateway],
+      ]);
+      yield* Deferred.succeed(targetTurnRelease, { stopReason: "end_turn" });
+      const targetDone = yield* opened.until((event) => event.type === "turn.terminal");
+      const targetTerminal = targetDone.at(-1);
+      assert.equal(targetTerminal?.type === "turn.terminal" && targetTerminal.status, "failed");
+      // If target was fallback #1, run 16 more ordinary turns to verify target is not evicted.
+      for (let turnOrdinal = targetTurnOrdinal + 1; turnOrdinal <= 19; turnOrdinal += 1) {
+        appendStatusSteps([
+          [14, 3, Buffer.from(`Later Turn ${turnOrdinal}`)],
+          [15, 3, Buffer.from(`Later Turn ${turnOrdinal} reply.`)],
+        ]);
+        yield* opened.startTurn(turnOrdinal, false, `Later Turn ${turnOrdinal}`);
+        const done = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = done.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      }
+      yield* opened.startTurn(20, true);
+      yield* TestClock.adjust("3 seconds");
+      const turn20Done = yield* opened.until((event) => event.type === "turn.terminal");
+      const turn20Terminal = turn20Done.at(-1);
+      assert.equal(
+        turn20Terminal?.type === "turn.terminal" && turn20Terminal.status,
+        "completed",
+        "bounded wake watcher must retain the earliest usable fallback boundary and ignore later turns' 502",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect(
     "does not prematurely roll back a cancelled prompt whose delayed SQLite writes arrive while the next prompt is unanswered",
     () =>
@@ -8384,6 +8536,224 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             `superseded deferred steer with stopReason ${stopReason} must never be reported as completed`,
           );
           assert.equal(steerBStatuses.at(-1), "pending");
+          assert.equal(steerCStatuses.at(-1), "completed");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect.each(["refusal", "error", "cancelled"] as const)(
+      "does not mark a deferred steer completed when it settles with stopReason %s while a newer steer holds the callback permit in hasPendingReply",
+      (stopReason) =>
+        Effect.gen(function* () {
+          const steerBStarted = yield* Deferred.make<void>();
+          const steerBGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const steerCStarted = yield* Deferred.make<void>();
+          const steerCGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const probeEntered = yield* Deferred.make<void>();
+          const probeRelease = yield* Deferred.make<boolean>();
+          const steerBWireSettled = yield* Deferred.make<void>();
+          const steerBId = MessageId.make(`message-antigravity-permit-race-${stopReason}-b`);
+          const steerCId = MessageId.make(`message-antigravity-permit-race-${stopReason}-c`);
+          let wireSettledCount = 0;
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              hasPendingReply: () =>
+                Deferred.succeed(probeEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(probeRelease)),
+                ),
+              onPromptWireSettled: () => {
+                wireSettledCount += 1;
+                return wireSettledCount >= 2
+                  ? Deferred.succeed(steerBWireSettled, undefined).pipe(Effect.asVoid)
+                  : Effect.void;
+              },
+              onSteerPrompt: ({ attempt }) => {
+                if (attempt === 1) {
+                  return Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  );
+                }
+                return Deferred.succeed(steerCStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerCGate)),
+                );
+              },
+            },
+          );
+          const { session, providerThread, send, startTurn, until } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+
+          yield* startTurn(1, false, "Prompt A");
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Prompt A thinking." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerBId, `Steer B ${stopReason}`),
+          });
+          yield* Deferred.await(steerBStarted);
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerCId, "Steer C completes"),
+          });
+          yield* Deferred.await(steerCStarted);
+          // C finishes first and pauses inside hasPendingReply while holding runtimeCallbackPermit.
+          yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+          yield* Deferred.await(probeEntered);
+          // While C holds the permit, B settles on the wire with refusal/error/cancelled.
+          yield* Deferred.succeed(steerBGate, { stopReason });
+          yield* Deferred.await(steerBWireSettled);
+          // Now release C's probe to finalize the turn.
+          yield* Deferred.succeed(probeRelease, false);
+          const finished = yield* until((event) => event.type === "turn.terminal");
+          const terminal = finished.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          const allSteerEvents = steerEvents([...started, ...finished]);
+          const steerBStatuses = allSteerEvents
+            .filter(([id]) => id === steerBId)
+            .map(([, status]) => status);
+          const steerCStatuses = allSteerEvents
+            .filter(([id]) => id === steerCId)
+            .map(([, status]) => status);
+          assert.notInclude(
+            steerBStatuses,
+            "completed",
+            `deferred steer rejected with ${stopReason} while C held runtimeCallbackPermit must never be marked completed`,
+          );
+          assert.equal(steerBStatuses.at(-1), "pending");
+          assert.equal(steerCStatuses.at(-1), "completed");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "restores pending status when a superseded deferred steer refuses after background settlement drained pending steers",
+      () =>
+        Effect.gen(function* () {
+          const steerBStarted = yield* Deferred.make<void>();
+          const steerBGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const steerBHandled = yield* Deferred.make<void>();
+          const steerCStarted = yield* Deferred.make<void>();
+          const steerCGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const steerBId = MessageId.make("message-antigravity-bg-drain-refusal-b");
+          const steerCId = MessageId.make("message-antigravity-bg-drain-refusal-c");
+          let settledCallbacks = 0;
+          const opened = yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              onPromptCallback: () => {
+                settledCallbacks += 1;
+                return settledCallbacks >= 2
+                  ? Deferred.succeed(steerBHandled, undefined).pipe(Effect.asVoid)
+                  : Effect.void;
+              },
+              onSteerPrompt: ({ attempt }) => {
+                if (attempt === 1) {
+                  return Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  );
+                }
+                return Deferred.succeed(steerCStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerCGate)),
+                );
+              },
+            },
+          );
+          const { session, providerThread, send, startTurn, until } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+
+          yield* startTurn(1, false, "Prompt A");
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Prompt A thinking." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerBId, "Steer B refuses late"),
+          });
+          yield* Deferred.await(steerBStarted);
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerCId, "Steer C settles first"),
+          });
+          yield* Deferred.await(steerCStarted);
+          // C settles first while background work keeps the turn open, draining pending steers.
+          yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+          yield* Queue.take(opened.promptSettledWithBackgroundWork);
+          // Now B refuses while the turn is still open.
+          yield* Deferred.succeed(steerBGate, { stopReason: "refusal" });
+          yield* Deferred.await(steerBHandled);
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            ...opened.command,
+            status: "completed",
+            rawOutput: { output: "Done.", exit_code: 0 },
+          });
+          yield* send(opened.usage);
+          yield* TestClock.adjust("5 seconds");
+          const finished = yield* until((event) => event.type === "turn.terminal");
+          const terminal = finished.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          const allSteerEvents = steerEvents([...started, ...finished]);
+          const steerBStatuses = allSteerEvents
+            .filter(([id]) => id === steerBId)
+            .map(([, status]) => status);
+          const steerCStatuses = allSteerEvents
+            .filter(([id]) => id === steerCId)
+            .map(([, status]) => status);
+          assert.equal(
+            steerBStatuses.at(-1),
+            "pending",
+            "refusing after background settlement drained pending steers must restore B to pending",
+          );
           assert.equal(steerCStatuses.at(-1), "completed");
         }).pipe(Effect.provide(layerSession)),
     );

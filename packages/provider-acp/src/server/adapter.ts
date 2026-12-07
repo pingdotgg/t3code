@@ -496,6 +496,7 @@ type AcpPromptOutcomeCheck = ((
   readonly remainingUnanchoredPriorPromptCount?: number;
   readonly outstandingPriorPromptCount?: number;
   readonly outstandingCompletionPromptCount?: number;
+  readonly upperBoundStatus?: "confirmed_absent" | "definite" | "uncertain";
   readonly baseCheck?: AcpPromptOutcomeCheck;
   readonly minTurnStartIndex?: number;
   readonly errorOwnedAfterOwnUserInput?: boolean;
@@ -931,6 +932,60 @@ const boundFreshPostSettleToPriorOwnUserInput = (
 // Subsequent ordinary turns append fallback upper bounds used only if earlier ones prove absent.
 const MAX_FALLBACK_UPPER_BOUND_CHECKS = 16;
 
+const upperBoundCandidateStatus = (
+  candidate: AcpPromptOutcomeCheck,
+): "confirmed_absent" | "definite" | "uncertain" =>
+  candidate.upperBoundStatus ?? unwrapOutcomeCheck(candidate)?.upperBoundStatus ?? "uncertain";
+
+const mergeFallbackUpperBoundChecks = (
+  primaryUpper: AcpPromptOutcomeCheck,
+  existingFallbacks: ReadonlyArray<AcpPromptOutcomeCheck>,
+  incomingCandidates: ReadonlyArray<AcpPromptOutcomeCheck>,
+): {
+  readonly fallbacks: Array<AcpPromptOutcomeCheck>;
+  readonly changed: boolean;
+} => {
+  const combined: Array<AcpPromptOutcomeCheck> = [...existingFallbacks];
+  for (const candidate of incomingCandidates) {
+    if (
+      candidate.baselineUnavailable === true ||
+      sameOutcomeCheckIdentity(candidate, primaryUpper) ||
+      combined.some((existing) => sameOutcomeCheckIdentity(existing, candidate))
+    ) {
+      continue;
+    }
+    combined.push(candidate);
+  }
+  if (combined.length > MAX_FALLBACK_UPPER_BOUND_CHECKS) {
+    for (
+      let i = combined.length - 1;
+      i >= 0 && combined.length > MAX_FALLBACK_UPPER_BOUND_CHECKS;
+      i -= 1
+    ) {
+      if (upperBoundCandidateStatus(combined[i]!) === "confirmed_absent") {
+        combined.splice(i, 1);
+      }
+    }
+  }
+  if (combined.length > MAX_FALLBACK_UPPER_BOUND_CHECKS) {
+    const firstDefiniteIdx = combined.findIndex(
+      (candidate) => upperBoundCandidateStatus(candidate) === "definite",
+    );
+    if (firstDefiniteIdx !== -1 && firstDefiniteIdx < MAX_FALLBACK_UPPER_BOUND_CHECKS) {
+      const keepPrefixCount = firstDefiniteIdx + 1;
+      const keepSuffixCount = MAX_FALLBACK_UPPER_BOUND_CHECKS - keepPrefixCount;
+      const suffix = keepSuffixCount > 0 ? combined.slice(combined.length - keepSuffixCount) : [];
+      combined.splice(keepPrefixCount, combined.length - keepPrefixCount, ...suffix);
+    } else {
+      combined.splice(0, combined.length - MAX_FALLBACK_UPPER_BOUND_CHECKS);
+    }
+  }
+  const changed =
+    combined.length !== existingFallbacks.length ||
+    combined.some((candidate, idx) => !sameOutcomeCheckIdentity(candidate, existingFallbacks[idx]));
+  return { fallbacks: combined, changed };
+};
+
 const boundOutcomeCheckBeforeUserInput = (
   check: AcpPromptOutcomeCheck,
   upperBoundCheck: AcpPromptOutcomeCheck,
@@ -942,32 +997,19 @@ const boundOutcomeCheckBeforeUserInput = (
       ? (check.upperBoundCheck ?? upperBoundCheck)
       : upperBoundCheck;
   const existingFallbacks = check.fallbackUpperBoundChecks ?? [];
-  const combinedFallbacks: Array<AcpPromptOutcomeCheck> = [...existingFallbacks];
-  const appendCandidate = (candidate: AcpPromptOutcomeCheck) => {
-    if (
-      candidate.baselineUnavailable === true ||
-      sameOutcomeCheckIdentity(candidate, primaryUpper) ||
-      combinedFallbacks.some((existing) => sameOutcomeCheckIdentity(existing, candidate))
-    ) {
-      return;
-    }
-    combinedFallbacks.push(candidate);
-    if (combinedFallbacks.length > MAX_FALLBACK_UPPER_BOUND_CHECKS) {
-      combinedFallbacks.splice(0, combinedFallbacks.length - MAX_FALLBACK_UPPER_BOUND_CHECKS);
-    }
-  };
+  const incomingCandidates: Array<AcpPromptOutcomeCheck> = [];
   if (check.boundedBeforeUserInput === true) {
-    appendCandidate(upperBoundCheck);
+    incomingCandidates.push(upperBoundCheck);
   }
   if (fallbackUpperBoundChecks !== undefined) {
-    for (const fallback of fallbackUpperBoundChecks) {
-      appendCandidate(fallback);
-    }
+    incomingCandidates.push(...fallbackUpperBoundChecks);
   }
-  if (
-    check.boundedBeforeUserInput === true &&
-    combinedFallbacks.length === existingFallbacks.length
-  ) {
+  const { fallbacks: combinedFallbacks, changed: fallbacksChanged } = mergeFallbackUpperBoundChecks(
+    primaryUpper,
+    existingFallbacks,
+    incomingCandidates,
+  );
+  if (check.boundedBeforeUserInput === true && !fallbacksChanged) {
     return check;
   }
   const baseCheck = inner.baseCheck ?? inner;
@@ -2897,10 +2939,12 @@ interface PendingPromptSteer {
   readonly messageId: MessageId;
   /** Completes once any attempt of this steer has been dispatched onto the wire. */
   readonly dispatched: Deferred.Deferred<void, never>;
-  /** Dispatch signal for the current attempt; cleared when an attempt errors. */
+  /** Dispatch signal for the current attempt; cleared when an attempt errors or rejects. */
   attemptDispatched: Deferred.Deferred<void, never> | null;
-  pendingEmitted: boolean;
-  released: boolean;
+  /** Set immediately on wire rejection/error/cancellation before acquiring the callback permit. */
+  wireRejected: boolean;
+  /** Last status emitted for this deferred steer across release and settlement paths. */
+  lastEmittedStatus: "pending" | "completed" | null;
 }
 
 interface ActiveAcpTurn {
@@ -3021,6 +3065,8 @@ interface ActiveAcpTurn {
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
   /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
+  /** Non-deferred superseded steers rejected on the wire before acquiring the callback permit. */
+  readonly wireRejectedSteerMessageIds: Array<MessageId>;
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
   completedPreSteerReply: ActiveTextSegment | null;
   /** The outcome check of the turn's latest prompt or continuation, checked before deferred completion. */
@@ -6487,8 +6533,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context: ActiveAcpTurn,
           steer: PendingPromptSteer,
         ) {
-          if (steer.pendingEmitted) return;
-          steer.pendingEmitted = true;
+          if (steer.lastEmittedStatus === "pending") return;
+          steer.lastEmittedStatus = "pending";
           yield* emitSteerStatus(context, steer.messageId, "pending");
         });
 
@@ -6500,9 +6546,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const steer of context.pendingPromptSteers.splice(0)) {
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
-              steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
+              !steer.wireRejected &&
+              steer.attemptDispatched !== null &&
+              (yield* Deferred.isDone(steer.attemptDispatched));
             if (settledStatus === "completed" && inFlight) {
-              if (steer.pendingEmitted) {
+              if (steer.lastEmittedStatus === "pending") {
+                steer.lastEmittedStatus = "completed";
                 yield* emitSteerStatus(context, steer.messageId, "completed");
               }
               continue;
@@ -6510,6 +6559,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // Interrupted, failed, cancelled, or unaccepted: leave pending so orchestration
             // either reports delivery unconfirmed on Stop or requeues the unread steer.
             if (everDispatched) yield* emitPendingSteer(context, steer);
+          }
+          for (const messageId of context.wireRejectedSteerMessageIds.splice(0)) {
+            yield* emitSteerStatus(context, messageId, "pending");
           }
         });
 
@@ -6521,7 +6573,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const remaining: Array<PendingPromptSteer> = [];
           for (const steer of context.pendingPromptSteers) {
             const inFlight =
-              steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
+              !steer.wireRejected &&
+              steer.attemptDispatched !== null &&
+              (yield* Deferred.isDone(steer.attemptDispatched));
             (inFlight ? ready : remaining).push(steer);
           }
           if (ready.length === 0) return;
@@ -6529,7 +6583,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* finalizePreSteerReply(context, preSteerReply);
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
-            steer.released = true;
+            steer.lastEmittedStatus = "completed";
             yield* emitSteerStatus(context, steer.messageId, "completed", true);
           }
         });
@@ -18584,6 +18638,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.appContextOffered = settle.appContext.before;
             }
           };
+          let queuedNonDeferredPending = false;
           return prompt(superseded).pipe(
             // Settle the wire before the completion callback's permit so a settled-soft
             // Stop sees the native return. Capture usage only before finalize: a late
@@ -18596,6 +18651,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   !(yield* Deferred.isDone(settle.promptDispatchTrack.abortedBeforeSend))
                 ) {
                   yield* Deferred.succeed(settle.promptDispatchTrack.dispatched, undefined);
+                }
+                if (
+                  settle.steerTrack !== undefined &&
+                  (result.stopReason === "refusal" ||
+                    result.stopReason === "error" ||
+                    result.stopReason === "cancelled")
+                ) {
+                  const {
+                    trackedSteer,
+                    messageId,
+                    dispatched: steerDispatched,
+                  } = settle.steerTrack;
+                  if (trackedSteer !== undefined) {
+                    trackedSteer.wireRejected = true;
+                    trackedSteer.attemptDispatched = null;
+                  } else if (
+                    !context.finalized &&
+                    superseded() &&
+                    (yield* Deferred.isDone(steerDispatched))
+                  ) {
+                    if (!context.wireRejectedSteerMessageIds.includes(messageId)) {
+                      context.wireRejectedSteerMessageIds.push(messageId);
+                    }
+                    queuedNonDeferredPending = true;
+                  }
                 }
                 if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
@@ -18653,14 +18733,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       dispatched: steerDispatched,
                     } = settle.steerTrack;
                     if (trackedSteer !== undefined) {
+                      trackedSteer.wireRejected = true;
                       trackedSteer.attemptDispatched = null;
                       const idx = context.pendingPromptSteers.indexOf(trackedSteer);
                       if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
                       if (!context.finalized && (yield* Deferred.isDone(trackedSteer.dispatched))) {
-                        if (trackedSteer.released) {
-                          trackedSteer.released = false;
-                          trackedSteer.pendingEmitted = false;
-                        }
                         yield* emitPendingSteer(context, trackedSteer);
                       }
                     } else if (
@@ -18668,7 +18745,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       superseded() &&
                       (yield* Deferred.isDone(steerDispatched))
                     ) {
-                      yield* emitSteerStatus(context, messageId, "pending");
+                      const queuedIdx = context.wireRejectedSteerMessageIds.indexOf(messageId);
+                      if (queuedIdx !== -1) {
+                        context.wireRejectedSteerMessageIds.splice(queuedIdx, 1);
+                        yield* emitSteerStatus(context, messageId, "pending");
+                      } else if (!queuedNonDeferredPending) {
+                        yield* emitSteerStatus(context, messageId, "pending");
+                      }
                     }
                   }
                   // Record delivery only for this runtime: a replacement can reuse the session id.
@@ -19807,6 +19890,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 turnOutcomeCheck: undefined,
                 steerBoundary: flavor.promptSteerBoundary?.(),
                 pendingPromptSteers: [],
+                wireRejectedSteerMessageIds: [],
                 completedPreSteerReply: null,
                 latestOutcomeCheck: undefined,
                 capturedWakeFailure: undefined,
@@ -20512,19 +20596,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           upperBoundCheck.baselineUnavailable !== true &&
                           !sameOutcomeCheckIdentity(entry.upperBoundCheck, upperBoundCheck)
                         ) {
-                          const fallbacks = (entry.fallbackUpperBoundChecks ??= []);
-                          if (
-                            !fallbacks.some((existing) =>
-                              sameOutcomeCheckIdentity(existing, upperBoundCheck),
-                            )
-                          ) {
-                            fallbacks.push(upperBoundCheck);
-                            if (fallbacks.length > MAX_FALLBACK_UPPER_BOUND_CHECKS) {
-                              fallbacks.splice(
-                                0,
-                                fallbacks.length - MAX_FALLBACK_UPPER_BOUND_CHECKS,
-                              );
-                            }
+                          const merged = mergeFallbackUpperBoundChecks(
+                            entry.upperBoundCheck,
+                            entry.fallbackUpperBoundChecks ?? [],
+                            [upperBoundCheck],
+                          );
+                          if (merged.changed) {
+                            entry.fallbackUpperBoundChecks = merged.fallbacks;
                           }
                         }
                       }
@@ -20586,12 +20664,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     noteEarlierUpperBound(existingOwnCheck);
                     if (existingOwnCheck?.boundedBeforeUserInput === true) {
                       noteEarlierUpperBound(existingOwnCheck.upperBoundCheck);
+                      if (existingOwnCheck.fallbackUpperBoundChecks !== undefined) {
+                        for (const fallback of existingOwnCheck.fallbackUpperBoundChecks) {
+                          noteEarlierUpperBound(fallback);
+                        }
+                      }
                     }
                     const boundedOwnCheck =
                       existingOwnCheck === undefined
                         ? undefined
                         : existingOwnCheck.boundedBeforeUserInput === true
-                          ? existingOwnCheck
+                          ? upperBoundCheck !== undefined &&
+                            upperBoundCheck.baselineUnavailable !== true
+                            ? boundOutcomeCheckBeforeUserInput(existingOwnCheck, upperBoundCheck)
+                            : existingOwnCheck
                           : nextFailure.tentative === true &&
                               upperBoundCheck !== undefined &&
                               upperBoundCheck.baselineUnavailable !== true
@@ -23964,8 +24050,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           messageId: turnInput.message.messageId,
                           dispatched,
                           attemptDispatched: null,
-                          pendingEmitted: false,
-                          released: false,
+                          wireRejected: false,
+                          lastEmittedStatus: null,
                         };
                         context.pendingPromptSteers.push(pendingSteer);
                       }
@@ -24037,6 +24123,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         });
                       }
                       const attempt = yield* Deferred.make<void, never>();
+                      trackedSteer.wireRejected = false;
                       trackedSteer.attemptDispatched = attempt;
                       const forward = yield* Deferred.await(attempt).pipe(
                         Effect.andThen(Deferred.succeed(dispatched, undefined)),
@@ -24103,28 +24190,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 signalTerminalSteerWireSettled(error, true).pipe(
                                   Effect.andThen(
                                     trackedSteer !== undefined
-                                      ? runRuntimeCallbackAtGeneration(
-                                          generation,
-                                          Effect.gen(function* () {
-                                            trackedSteer.attemptDispatched = null;
-                                            // Output from an earlier reply may have released this steer
-                                            // while its rejected RPC was in flight: revert it to pending
-                                            // so a retry or failed settlement still accounts for it.
-                                            if (
-                                              context.finalized ||
-                                              superseded() ||
-                                              !trackedSteer.released
-                                            )
-                                              return;
-                                            trackedSteer.released = false;
-                                            trackedSteer.pendingEmitted = false;
-                                            if (
-                                              !context.pendingPromptSteers.includes(trackedSteer)
-                                            ) {
-                                              context.pendingPromptSteers.push(trackedSteer);
-                                            }
-                                            yield* emitPendingSteer(context, trackedSteer);
-                                          }),
+                                      ? Effect.sync(() => {
+                                          trackedSteer.attemptDispatched = null;
+                                        }).pipe(
+                                          Effect.andThen(
+                                            runRuntimeCallbackAtGeneration(
+                                              generation,
+                                              Effect.gen(function* () {
+                                                trackedSteer.attemptDispatched = null;
+                                                // Output from an earlier reply may have released this steer
+                                                // while its rejected RPC was in flight: revert it to pending
+                                                // so a retry or failed settlement still accounts for it.
+                                                if (
+                                                  context.finalized ||
+                                                  superseded() ||
+                                                  trackedSteer.lastEmittedStatus !== "completed"
+                                                )
+                                                  return;
+                                                if (
+                                                  !context.pendingPromptSteers.includes(
+                                                    trackedSteer,
+                                                  )
+                                                ) {
+                                                  context.pendingPromptSteers.push(trackedSteer);
+                                                }
+                                                yield* emitPendingSteer(context, trackedSteer);
+                                              }),
+                                            ),
+                                          ),
                                         )
                                       : Effect.void,
                                   ),
@@ -24133,8 +24226,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             ),
                           superseded,
                         ).pipe(
-                          Effect.tapError((error) =>
-                            signalTerminalSteerWireSettled(error, false).pipe(
+                          Effect.tapError((error) => {
+                            let queuedNonDeferredErrorPending = false;
+                            return signalTerminalSteerWireSettled(error, false).pipe(
+                              Effect.andThen(
+                                Effect.gen(function* () {
+                                  if (trackedSteer !== undefined) {
+                                    trackedSteer.wireRejected = true;
+                                    trackedSteer.attemptDispatched = null;
+                                  } else if (
+                                    trackSteer &&
+                                    context.steerBoundary !== undefined &&
+                                    !context.finalized &&
+                                    superseded() &&
+                                    (yield* Deferred.isDone(dispatched))
+                                  ) {
+                                    if (
+                                      !context.wireRejectedSteerMessageIds.includes(
+                                        turnInput.message.messageId,
+                                      )
+                                    ) {
+                                      context.wireRejectedSteerMessageIds.push(
+                                        turnInput.message.messageId,
+                                      );
+                                    }
+                                    queuedNonDeferredErrorPending = true;
+                                  }
+                                }),
+                              ),
                               Effect.andThen(
                                 trackSteer && context.steerBoundary !== undefined && superseded()
                                   ? runRuntimeCallbackAtGeneration(
@@ -24142,30 +24261,44 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       Effect.gen(function* () {
                                         if (context.finalized) return;
                                         if (trackedSteer !== undefined) {
+                                          trackedSteer.wireRejected = true;
+                                          trackedSteer.attemptDispatched = null;
                                           const idx =
                                             context.pendingPromptSteers.indexOf(trackedSteer);
                                           if (idx !== -1)
                                             context.pendingPromptSteers.splice(idx, 1);
                                           if (yield* Deferred.isDone(trackedSteer.dispatched)) {
-                                            if (trackedSteer.released) {
-                                              trackedSteer.released = false;
-                                              trackedSteer.pendingEmitted = false;
-                                            }
                                             yield* emitPendingSteer(context, trackedSteer);
                                           }
                                         } else if (yield* Deferred.isDone(dispatched)) {
-                                          yield* emitSteerStatus(
-                                            context,
-                                            turnInput.message.messageId,
-                                            "pending",
-                                          );
+                                          const queuedIdx =
+                                            context.wireRejectedSteerMessageIds.indexOf(
+                                              turnInput.message.messageId,
+                                            );
+                                          if (queuedIdx !== -1) {
+                                            context.wireRejectedSteerMessageIds.splice(
+                                              queuedIdx,
+                                              1,
+                                            );
+                                            yield* emitSteerStatus(
+                                              context,
+                                              turnInput.message.messageId,
+                                              "pending",
+                                            );
+                                          } else if (!queuedNonDeferredErrorPending) {
+                                            yield* emitSteerStatus(
+                                              context,
+                                              turnInput.message.messageId,
+                                              "pending",
+                                            );
+                                          }
                                         }
                                       }),
                                     )
                                   : Effect.void,
                               ),
-                            ),
-                          ),
+                            );
+                          }),
                         );
                       },
                       {

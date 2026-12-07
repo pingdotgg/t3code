@@ -889,6 +889,7 @@ const alignPromptSequenceTarget = (
       readonly maxIndex: number | undefined;
       readonly errorExclusionIndex: number | undefined;
       readonly effectiveM: number;
+      readonly minTrailingPrefixM: number;
       readonly canMatch: ReadonlyArray<Uint8Array>;
       readonly fwd: ReadonlyArray<Uint8Array>;
       readonly bwd: ReadonlyArray<Uint8Array>;
@@ -964,10 +965,85 @@ const alignPromptSequenceTarget = (
     maxIndex: canBeUnmatched ? undefined : maxIndex,
     errorExclusionIndex: minIndex,
     effectiveM,
+    minTrailingPrefixM,
     canMatch,
     fwd,
     bwd,
   };
+};
+
+const maxDefined = (...values: ReadonlyArray<number | undefined>): number | undefined => {
+  let result: number | undefined = undefined;
+  for (const value of values) {
+    if (value !== undefined && (result === undefined || value > result)) {
+      result = value;
+    }
+  }
+  return result;
+};
+
+const selectLastWithinLimit = (
+  database: NodeSqlite.DatabaseSync,
+  afterIndex: number,
+  limit: number,
+  exclusiveUpperIndex?: number,
+): number | undefined => {
+  if (limit <= 0) return undefined;
+  const rows =
+    exclusiveUpperIndex === undefined
+      ? database
+          .prepare("SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT ?")
+          .all(afterIndex, USER_INPUT_STEP_TYPE, limit)
+      : database
+          .prepare(
+            "SELECT idx FROM steps WHERE idx > ? AND idx < ? AND step_type = ? ORDER BY idx ASC LIMIT ?",
+          )
+          .all(afterIndex, exclusiveUpperIndex, USER_INPUT_STEP_TYPE, limit);
+  const last = rows.at(-1)?.idx;
+  return typeof last === "number" ? last : undefined;
+};
+
+const alignedPredecessorFloor = (
+  seq: ReadonlyArray<PromptSequenceEntry>,
+  aligned: Extract<ReturnType<typeof alignPromptSequenceTarget>, { readonly matched: true }>,
+  rows: ReadonlyArray<AlignmentRow>,
+  targetIndex: number,
+): number | undefined => {
+  let maxGuaranteedMinRowIdx: number | undefined = undefined;
+  for (let i = 0; i < targetIndex; i += 1) {
+    let canBeTailUnmatched = false;
+    for (let j = aligned.minTrailingPrefixM; j <= aligned.effectiveM; j += 1) {
+      if (aligned.fwd[i]![j] === 1) {
+        canBeTailUnmatched = true;
+        break;
+      }
+    }
+    if (canBeTailUnmatched) continue;
+    let canBeMidSkipped = false;
+    if (canSkipSequenceEntry(seq[i]!)) {
+      for (let j = 0; j < aligned.effectiveM; j += 1) {
+        if (aligned.fwd[i]![j] === 1 && aligned.bwd[i + 1]![j] === 1) {
+          canBeMidSkipped = true;
+          break;
+        }
+      }
+    }
+    if (canBeMidSkipped) continue;
+    for (let j = 0; j < aligned.effectiveM; j += 1) {
+      if (
+        aligned.fwd[i]![j] === 1 &&
+        aligned.canMatch[i]![j] === 1 &&
+        aligned.bwd[i + 1]![j + 1] === 1
+      ) {
+        const minRowIdx = rows[j]!.idx;
+        if (maxGuaranteedMinRowIdx === undefined || minRowIdx > maxGuaranteedMinRowIdx) {
+          maxGuaranteedMinRowIdx = minRowIdx;
+        }
+        break;
+      }
+    }
+  }
+  return maxGuaranteedMinRowIdx;
 };
 
 const countTrailingActiveChainEntries = (
@@ -1026,8 +1102,10 @@ const isEntryProvenAbsentInAlignment = (
   ) {
     return false;
   }
-  if (evalAligned.fwd[evalIndex]![evalAligned.effectiveM] !== 0) {
-    return false;
+  for (let j = evalAligned.minTrailingPrefixM; j <= evalAligned.effectiveM; j += 1) {
+    if (evalAligned.fwd[evalIndex]![j] === 1) {
+      return false;
+    }
   }
   for (let j = 0; j < evalAligned.effectiveM; j += 1) {
     if (
@@ -1112,9 +1190,12 @@ const resolvePromptSequenceUserInputIndex = (
   const anchorStartIndex = chain.anchorStartIndex ?? baseline.startIndex;
   const filterUpper = (idx: number | undefined): number | undefined =>
     idx !== undefined && (exclusiveUpper === undefined || idx < exclusiveUpper) ? idx : undefined;
-  const pinnedSelfRowIdx =
+  const currentPinnedSelfRowIdx = (): number | undefined =>
     baseline.resolvedBeforeLaterPrompt ?? sequence.targetEntry?.resolvedRowIndex;
-  const pinnedSelfFloorIdx = pinnedSelfRowIdx ?? sequence.targetEntry?.resolvedBounds?.index;
+  const currentPinnedSelfFloorIdx = (): number | undefined =>
+    currentPinnedSelfRowIdx() ?? sequence.targetEntry?.resolvedBounds?.index;
+  const pinnedSelfRowIdx = currentPinnedSelfRowIdx();
+  const pinnedSelfFloorIdx = currentPinnedSelfFloorIdx();
   const activeTargetEntry = targetSequenceEntry ?? (delta === 0 ? sequence.targetEntry : undefined);
   if (activeTargetEntry !== undefined) {
     const isFallbackSteerTarget =
@@ -1248,11 +1329,20 @@ const resolvePromptSequenceUserInputIndex = (
       (cleanSelfLocal >= 0
         ? postCompactTarget > cleanSelfLocal
         : sequence.targetIndex < chain.baseIndex);
+    const cleanPredecessorFloor =
+      baseIdx === undefined && cleanIsStrictlyAfterSelf
+        ? maxDefined(
+            activeOffset > 0
+              ? selectLastWithinLimit(database, postCompactAnchor, activeOffset, exclusiveUpper)
+              : undefined,
+            filterUpper(postCompactAnchor),
+            filterUpper(currentPinnedSelfFloorIdx()),
+          )
+        : undefined;
     return {
       index: baseIdx,
       completionIndex: baseIdx,
-      errorExclusionIndex:
-        baseIdx ?? (cleanIsStrictlyAfterSelf ? filterUpper(pinnedSelfFloorIdx) : undefined),
+      errorExclusionIndex: baseIdx ?? cleanPredecessorFloor,
     };
   }
   const selfLocal =
@@ -1301,6 +1391,9 @@ const resolvePromptSequenceUserInputIndex = (
       chain.frozenAtReanchor === true ? chain.frozenAtStepIndex : undefined,
     );
     if (!baseAligned.matched) return undefined;
+    const basePredecessorFloor = isStrictlyAfterSelf
+      ? alignedPredecessorFloor(seq, baseAligned, rows, effectiveTarget)
+      : undefined;
     if (
       chain.frozenAtReanchor !== true &&
       rows.length < rowLimit &&
@@ -1321,7 +1414,9 @@ const resolvePromptSequenceUserInputIndex = (
       completionIndex: filterUpper(baseAligned.maxIndex),
       errorExclusionIndex:
         filterUpper(baseAligned.errorExclusionIndex) ??
-        (isStrictlyAfterSelf ? filterUpper(pinnedSelfFloorIdx) : undefined),
+        (isStrictlyAfterSelf
+          ? maxDefined(filterUpper(basePredecessorFloor), filterUpper(currentPinnedSelfFloorIdx()))
+          : undefined),
     };
   }
   const trailingActiveEntries = countTrailingActiveChainEntries(chain, effectiveTarget);
@@ -1368,17 +1463,27 @@ const resolvePromptSequenceUserInputIndex = (
   const provenAbsentAfterTarget = countProvenAbsentAfterInAllViable(chain, viable, effectiveTarget);
   const effectiveSubsequentCount = Math.max(0, subsequentCount - provenAbsentAfterTarget);
   const hasOwnershipProof = (candidate: (typeof viable)[number]): boolean => {
-    if (candidate.aligned.maxIndex === undefined) return false;
-    const requiredSubsequent =
+    const candidateMaxIndex = candidate.aligned.maxIndex;
+    if (candidateMaxIndex === undefined) return false;
+    if (
+      effectiveSubsequentCount === 0 ||
+      selectAfter(candidateMaxIndex, effectiveSubsequentCount - 1) !== undefined
+    ) {
+      return true;
+    }
+    if (
       chain.frozenAtReanchor === true &&
       chain.frozenAtStepIndex !== undefined &&
-      candidate.aligned.maxIndex <= chain.frozenAtStepIndex
-        ? Math.max(0, trailingActiveEntries - provenAbsentAfterTarget)
-        : effectiveSubsequentCount;
-    return (
-      requiredSubsequent === 0 ||
-      selectAfter(candidate.aligned.maxIndex, requiredSubsequent - 1) !== undefined
-    );
+      candidateMaxIndex <= chain.frozenAtStepIndex
+    ) {
+      const frozenRequired = Math.max(0, trailingActiveEntries - provenAbsentAfterTarget);
+      return (
+        frozenRequired === 0 ||
+        selectAfter(candidateMaxIndex, frozenRequired - 1, chain.frozenAtStepIndex + 1) !==
+          undefined
+      );
+    }
+    return false;
   };
   const maxViable = viable[viable.length - 1]!;
   const completionIndex = hasOwnershipProof(maxViable)
@@ -1424,9 +1529,28 @@ const resolvePromptSequenceUserInputIndex = (
       }
     }
   }
-  const filteredErrorExclusionIndex =
-    filterUpper(chosenErrorExclusionIndex) ??
-    (isStrictlyAfterSelf ? filterUpper(pinnedSelfFloorIdx) : undefined);
+  let viablePredecessorFloor: number | undefined = undefined;
+  if (isStrictlyAfterSelf && filterUpper(chosenErrorExclusionIndex) === undefined) {
+    let allHaveFloor = true;
+    for (const candidate of viable) {
+      const floor = alignedPredecessorFloor(
+        candidate.evalSeq,
+        candidate.aligned,
+        rows,
+        effectiveTarget + candidate.w,
+      );
+      if (floor === undefined) {
+        allHaveFloor = false;
+        break;
+      }
+      if (viablePredecessorFloor === undefined || floor < viablePredecessorFloor) {
+        viablePredecessorFloor = floor;
+      }
+    }
+    if (!allHaveFloor) {
+      viablePredecessorFloor = undefined;
+    }
+  }
   if (
     viable.length === 1 &&
     completionIndex !== undefined &&
@@ -1454,6 +1578,11 @@ const resolvePromptSequenceUserInputIndex = (
       chain.extraCompletionResolved = true;
     }
   }
+  const filteredErrorExclusionIndex =
+    filterUpper(chosenErrorExclusionIndex) ??
+    (isStrictlyAfterSelf
+      ? maxDefined(filterUpper(viablePredecessorFloor), filterUpper(currentPinnedSelfFloorIdx()))
+      : undefined);
   return {
     index: filterUpper(resolvedOwnIndex),
     completionIndex,
@@ -1534,8 +1663,27 @@ const resolveBaselineUserInputIndex = (
   const ownOffset = baseline.ownUserInputOffset + delta;
   const completionOffset = baseline.completionUserInputOffset + delta;
   const baseIndex = selectAfter(baseline.startIndex, ownOffset, exclusiveUpper);
+  const canUsePositionalPredecessorFloor =
+    delta > 0 &&
+    ownOffset > 0 &&
+    (baseline.promptSequence === undefined ||
+      !baseline.promptSequence.chain.entries.some(
+        (entry, idx) =>
+          entry.maybeRejected ||
+          (!entry.settled &&
+            !entry.confirmedAbsent &&
+            idx < baseline.promptSequence!.chain.entries.length - 1),
+      ));
+  const positionalPredecessorFloor =
+    baseIndex === undefined && canUsePositionalPredecessorFloor
+      ? selectLastWithinLimit(database, baseline.startIndex, ownOffset, exclusiveUpper)
+      : undefined;
   if (completionOffset === ownOffset) {
-    return { index: baseIndex, completionIndex: baseIndex, errorExclusionIndex: baseIndex };
+    return {
+      index: baseIndex,
+      completionIndex: baseIndex,
+      errorExclusionIndex: baseIndex ?? positionalPredecessorFloor,
+    };
   }
   const subsequentCount = Math.max(
     0,
@@ -1555,7 +1703,7 @@ const resolveBaselineUserInputIndex = (
   return {
     index: completionIndex ?? baseIndex,
     completionIndex,
-    errorExclusionIndex: completionIndex ?? baseIndex,
+    errorExclusionIndex: completionIndex ?? baseIndex ?? positionalPredecessorFloor,
   };
 };
 
@@ -1847,16 +1995,25 @@ const resolveSingleUpperBound = (
       const effectiveSubsequentCount = Math.max(0, subsequentCount - provenAbsentAfterTarget);
       const hasFoundProof = (candidate: (typeof viable)[number]): boolean => {
         if (candidate.evalResult.resolution._tag !== "found") return false;
-        const requiredSubsequent =
+        const foundIndex = candidate.evalResult.resolution.index;
+        if (
+          effectiveSubsequentCount === 0 ||
+          selectAfter(foundIndex, effectiveSubsequentCount - 1) !== undefined
+        ) {
+          return true;
+        }
+        if (
           chain.frozenAtReanchor === true &&
           chain.frozenAtStepIndex !== undefined &&
-          candidate.evalResult.resolution.index <= chain.frozenAtStepIndex
-            ? Math.max(0, trailingActiveEntries - provenAbsentAfterTarget)
-            : effectiveSubsequentCount;
-        return (
-          requiredSubsequent === 0 ||
-          selectAfter(candidate.evalResult.resolution.index, requiredSubsequent - 1) !== undefined
-        );
+          foundIndex <= chain.frozenAtStepIndex
+        ) {
+          const frozenRequired = Math.max(0, trailingActiveEntries - provenAbsentAfterTarget);
+          return (
+            frozenRequired === 0 ||
+            selectAfter(foundIndex, frozenRequired - 1, chain.frozenAtStepIndex + 1) !== undefined
+          );
+        }
+        return false;
       };
       const hasAbsentProof = (candidate: (typeof viable)[number]): boolean => {
         const { resolution, matchedSuccessorOffset, matchedSuccessorChainDelta } =
@@ -1869,19 +2026,42 @@ const resolveSingleUpperBound = (
         ) {
           return false;
         }
+        const successorLocalIndex = localIndex + matchedSuccessorChainDelta;
         const provenAbsentAfterSuccessor = countProvenAbsentAfterInAllViable(
           chain,
           viable,
-          localIndex + matchedSuccessorChainDelta,
+          successorLocalIndex,
         );
         const remainingSubsequent = Math.max(
           0,
           subsequentCount - matchedSuccessorOffset - provenAbsentAfterSuccessor,
         );
-        return (
+        if (
           remainingSubsequent === 0 ||
           selectAfter(resolution.nextInsertedIndex, remainingSubsequent - 1) !== undefined
-        );
+        ) {
+          return true;
+        }
+        if (
+          chain.frozenAtReanchor === true &&
+          chain.frozenAtStepIndex !== undefined &&
+          resolution.nextInsertedIndex <= chain.frozenAtStepIndex
+        ) {
+          const frozenRemainingAfterSuccessor = Math.max(
+            0,
+            countTrailingActiveChainEntries(chain, successorLocalIndex) -
+              provenAbsentAfterSuccessor,
+          );
+          return (
+            frozenRemainingAfterSuccessor === 0 ||
+            selectAfter(
+              resolution.nextInsertedIndex,
+              frozenRemainingAfterSuccessor - 1,
+              chain.frozenAtStepIndex + 1,
+            ) !== undefined
+          );
+        }
+        return false;
       };
       const candidateIndexOf = (resolution: SingleUpperBoundResolution): number | undefined =>
         resolution._tag === "found"
@@ -2556,6 +2736,7 @@ type PromptOutcomeCheck = ((
   readonly remainingUnanchoredPriorPromptCount?: number;
   readonly outstandingPriorPromptCount?: number;
   readonly outstandingCompletionPromptCount?: number;
+  readonly upperBoundStatus?: "confirmed_absent" | "definite" | "uncertain";
   readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
   readonly ownUserInputIndex?: (
     userInputOffsetDelta?: number,
@@ -3776,6 +3957,27 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       ...(completionUserInputOffset !== ownUserInputOffset ? { noteSubsequentPrompt } : {}),
     },
   );
+  Object.defineProperty(check, "upperBoundStatus", {
+    enumerable: true,
+    get: (): "confirmed_absent" | "definite" | "uncertain" => {
+      if (selfBaseline.resolvedBeforeLaterPrompt !== undefined) return "definite";
+      const sequence = selfBaseline.promptSequence;
+      const entry = sequence?.targetEntry;
+      if (entry === undefined) return "uncertain";
+      if (entry.resolvedRowIndex !== undefined) return "definite";
+      if (entry.confirmedAbsent) {
+        if (entry.resolvedAbsentSuccessor !== undefined) return "uncertain";
+        const localIdx = sequence!.chain.entries.indexOf(entry);
+        if (localIdx === -1) return "confirmed_absent";
+        for (let i = localIdx + 1; i < sequence!.chain.entries.length; i += 1) {
+          if (!sequence!.chain.entries[i]!.confirmedAbsent) return "uncertain";
+        }
+        return "confirmed_absent";
+      }
+      if (entry.settled && !entry.maybeRejected) return "definite";
+      return "uncertain";
+    },
+  });
   if (hasCountAnchor) {
     Object.defineProperties(check, {
       outstandingPriorPromptCount: {
