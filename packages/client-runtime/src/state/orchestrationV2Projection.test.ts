@@ -8,9 +8,11 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  EventId,
   MessageId,
   PlanId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   NodeId,
   ProviderThreadId,
@@ -1086,5 +1088,238 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
       }),
     ).toBeNull();
     expect(baseProjection.messages[0]?.text).toBe("Hel");
+  });
+
+  it("preserves pending background task nativeItemRef and retained messages across live updates", () => {
+    const bgRunId = RunId.make("run-bg-live");
+    const activeRunId = RunId.make("run-active-live");
+    const bgMsgId = MessageId.make("msg-bg-live");
+    const streamMsgId = MessageId.make("msg-stream-live");
+    const bgCmdItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-bg-cmd-live"),
+      threadId,
+      runId: bgRunId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        nativeId: "bg_task_1",
+        strength: "strong",
+      },
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: "tail -f server.log",
+      type: "command_execution",
+      input: "tail -f server.log",
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const streamingMsg: OrchestrationV2ConversationMessage = {
+      id: streamMsgId,
+      threadId,
+      runId: activeRunId,
+      nodeId: null,
+      role: "assistant",
+      text: "Working",
+      attachments: [],
+      streaming: true,
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: now,
+      updatedAt: now,
+    };
+    const streamingItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-stream-live"),
+      threadId,
+      runId: activeRunId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "running",
+      title: null,
+      type: "assistant_message",
+      messageId: streamMsgId,
+      text: "Working",
+      streaming: true,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const projection: OrchestrationV2ThreadProjection = {
+      ...baseProjection,
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("pt-bg-live"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: baseProjection.thread.providerInstanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "active",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 2,
+          handoffIds: [],
+          forkedFrom: null,
+          pendingBackgroundTasks: [{ kind: "command", taskId: "bg_task_1", runId: bgRunId }],
+          contextUsage: null,
+          nativeMetadata: null,
+          goal: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      messages: [
+        {
+          id: bgMsgId,
+          threadId,
+          runId: bgRunId,
+          nodeId: null,
+          role: "assistant",
+          text: "Background task started",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: now,
+          updatedAt: now,
+        },
+        streamingMsg,
+      ],
+      turnItems: [bgCmdItem, streamingItem],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: bgCmdItem.id,
+          item: bgCmdItem,
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: streamingItem.id,
+          item: streamingItem,
+        },
+      ],
+    };
+
+    const settledBgEvent: OrchestrationV2DomainEvent = {
+      id: EventId.make("ev-bg-settled"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...bgCmdItem, status: "completed", exitCode: 0, completedAt: now },
+    };
+    const afterBgUpdate = applyOrchestrationV2ProjectionEvent(projection, settledBgEvent, {
+      partialTimeline: true,
+      latestLocalTurnOrdinal: 2,
+    })!;
+    expect(
+      afterBgUpdate.turnItems.find((item) => item.id === bgCmdItem.id)?.nativeItemRef?.nativeId,
+    ).toBe("bg_task_1");
+    expect(afterBgUpdate.messages.map((message) => message.id)).toEqual([bgMsgId, streamMsgId]);
+
+    const afterDelta = applyOrchestrationV2ThreadTextDelta(
+      afterBgUpdate,
+      {
+        kind: "text-delta",
+        sequence: 10,
+        target: "message",
+        id: streamMsgId,
+        mirrorItemId: streamingItem.id,
+        offset: 7,
+        chunk: " on it",
+        occurredAt: now,
+        done: true,
+      },
+      { partialTimeline: true, latestLocalTurnOrdinal: 2 },
+    )!;
+    expect(afterDelta.messages.map((message) => [message.id, message.text])).toEqual([
+      [bgMsgId, "Background task started"],
+      [streamMsgId, "Working on it"],
+    ]);
+    expect(
+      afterDelta.turnItems.find((item) => item.id === bgCmdItem.id)?.nativeItemRef?.nativeId,
+    ).toBe("bg_task_1");
+  });
+});
+
+describe("compacted reasoning live settle", () => {
+  const streamedText = `**Old heading**\n\n${"Full live reasoning trace streamed to an open row. ".repeat(10)}`;
+
+  // Previews mirror the server compactor: heading line, then collapsed body cut with `…`.
+  it.each([
+    [
+      "keeps streamed text when the preview agrees",
+      "**Old heading**\nFull live reasoning trace…",
+      streamedText,
+    ],
+    [
+      "shows the preview when settled text was corrected",
+      "**Correct heading**\nFull live reasoning trace…",
+      "**Correct heading**\nFull live reasoning trace…",
+    ],
+  ])("%s", (_name, preview, expectedText) => {
+    const reasoningId = TurnItemId.make("reasoning-live-settle");
+    const streamingReasoning: OrchestrationV2TurnItem = {
+      id: reasoningId,
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 10,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "reasoning",
+      text: streamedText,
+      streaming: true,
+    };
+    const settledCompacted: OrchestrationV2TurnItem = {
+      ...streamingReasoning,
+      status: "completed",
+      completedAt: now,
+      text: preview,
+      textOmitted: true,
+      streaming: false,
+    };
+
+    const duringStream = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: "event-reasoning-stream",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: streamingReasoning,
+    } as OrchestrationV2DomainEvent);
+    const afterSettle = applyOrchestrationV2ProjectionEvent(duringStream, {
+      id: "event-reasoning-settled",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: settledCompacted,
+    } as OrchestrationV2DomainEvent);
+
+    const settledItem = afterSettle?.turnItems.find((item) => item.id === reasoningId);
+    expect(settledItem).toMatchObject({
+      type: "reasoning",
+      status: "completed",
+      text: expectedText,
+      textOmitted: true,
+      streaming: false,
+    });
   });
 });
