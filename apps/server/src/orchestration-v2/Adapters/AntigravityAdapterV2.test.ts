@@ -4608,6 +4608,17 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
         ["Create a.txt", "completed"],
         ["Create b.txt", "running"],
       ]);
+      // agy ended the turn without a final update_steps call; the completed turn owns the list.
+      const todoNodes = events.flatMap((event) =>
+        event.type === "node.updated" && event.node.kind === "todo_list" ? [event.node.status] : [],
+      );
+      const todoItems = events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "todo_list"
+          ? [event.turnItem.status]
+          : [],
+      );
+      assert.strictEqual(todoNodes.at(-1), "completed");
+      assert.strictEqual(todoItems.at(-1), "completed");
     }).pipe(Effect.provide(layerSession)),
   );
 });
