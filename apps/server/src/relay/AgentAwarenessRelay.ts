@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import {
   RelayApi,
+  RelayAgentActivityPublishRateLimitedError,
   RelayAuthInvalidError,
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
@@ -25,6 +26,7 @@ import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -210,6 +212,7 @@ const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
 const REDACTED_RELAY_AGENT_FAILURE_DETAIL = "The agent run failed.";
 const RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
 const isRelayAuthInvalidError = Schema.is(RelayAuthInvalidError);
+const isRelayPublishRateLimitedError = Schema.is(RelayAgentActivityPublishRateLimitedError);
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
 
@@ -501,6 +504,33 @@ export const make = Effect.gen(function* () {
   // A not_authorized rejection is permanent for this credential; relinking stores a new one.
   let rejectedEnvironmentCredential: string | undefined;
   let enqueueTopLevelPublish: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
+  // The relay limits publishes per environment, so a 429 pauses every thread. Threads that change
+  // during the pause publish their latest state once when it ends.
+  let publishPausedUntilMs = 0;
+  const pausedThreads = new Set<ThreadId>();
+  const pausePublishing = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    retryAfterSeconds: number,
+  ) {
+    pausedThreads.add(threadId);
+    yield* cancelPublishRetry(threadId);
+    const now = yield* Clock.currentTimeMillis;
+    if (now < publishPausedUntilMs) return;
+    publishPausedUntilMs = now + retryAfterSeconds * 1_000;
+    yield* Effect.logWarning("T3 Connect is rate limiting agent activity; pausing publishes", {
+      retryAfterSeconds,
+    });
+    yield* Effect.sleep(retryAfterSeconds * 1_000).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          const threads = [...pausedThreads];
+          pausedThreads.clear();
+          return Effect.forEach(threads, (id) => enqueueTopLevelPublish(id), { discard: true });
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+  });
   const resetPublishedConnection = Effect.gen(function* () {
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
@@ -814,6 +844,10 @@ export const make = Effect.gen(function* () {
       retry.timer = undefined;
       yield* Fiber.interrupt(timer);
     }
+    if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs) {
+      pausedThreads.add(threadId);
+      return yield* cancelPublishRetry(threadId);
+    }
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
@@ -830,6 +864,9 @@ export const make = Effect.gen(function* () {
           return Effect.logWarning(
             "T3 Connect rejected this environment's link; agent activity publishing stops until it is linked again",
           ).pipe(Effect.andThen(cancelPublishRetries));
+        }
+        if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
+          return pausePublishing(threadId, error.value.retryAfterSeconds);
         }
         return Effect.logWarning("agent activity publish failed", {
           threadId,
