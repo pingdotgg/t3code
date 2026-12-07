@@ -37,20 +37,27 @@ const Sender = Html.component({ name: "Sender", model: Schema.Null, message: Sen
     ),
 });
 
-const HarnessMessage = UiSchema.TaggedEnum({ Opened: { scope: Schema.String } });
+const HarnessMessage = UiSchema.TaggedEnum({
+  Opened: { scope: Schema.String },
+  PressedHold: { held: Schema.Boolean },
+});
 
+// `held` stands in for the pointer resting on the stack, which a test host cannot hover.
 const Harness = Html.component({
   name: "Harness",
-  model: Schema.String,
+  model: Schema.Struct({ scope: Schema.String, held: Schema.Boolean }),
   message: HarnessMessage,
 }).make({
-  init: () => "thread-a",
-  update: { Opened: (_, { scope }) => scope },
-  view: (h, scope) =>
+  init: () => ({ scope: "thread-a", held: false }),
+  update: {
+    Opened: ($, { scope }) => $.evolve({ scope }),
+    PressedHold: ($, { held }) => $.evolve({ held }),
+  },
+  view: (h, { scope, held }) =>
     Toast.Provider(h, {
-      children: (toasts) => [
+      children: (toasts, expanded) => [
         Toast.ScopedOwner(h, {
-          props: { scope, toasts },
+          props: { scope, toasts, expanded: expanded || held },
           view: () =>
             h.div(
               Sender(h, {}),
@@ -60,6 +67,9 @@ const Harness = Html.component({
               h.button
                 .on("click", () => HarnessMessage.Opened({ scope: "thread-b" }))
                 .children("B"),
+              h.button
+                .on("click", () => HarnessMessage.PressedHold({ held: !held }))
+                .children(held ? "Release" : "Hold"),
             ),
         }),
       ],
@@ -126,4 +136,27 @@ it.effect("a thread's toast with a visible time closes once seen that long, as a
     yield* TestClock.adjust("1 second");
     yield* play.expect(shownToast).toBeAbsent();
   }).pipe(Effect.provide(TestHost.layer())),
+);
+
+it.effect(
+  "a hidden thread's toast keeps its time while the stack is held, as apps/web's manager",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Harness, {});
+      yield* play.click(HtmlLocator.role("button", { name: "B" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Notify" }));
+      yield* play.expect(shownToast).toHaveText(/Pushed/);
+      yield* TestClock.adjust("2 seconds");
+      // Held, its five seconds stop counting, shown or hidden.
+      yield* play.click(HtmlLocator.role("button", { name: "Hold" }));
+      yield* play.click(HtmlLocator.role("button", { name: "A" }));
+      yield* TestClock.adjust("1 minute");
+      yield* play.click(HtmlLocator.role("button", { name: "Release" }));
+      yield* TestClock.adjust("2 seconds");
+      yield* play.click(HtmlLocator.role("button", { name: "B" }));
+      yield* play.expect(shownToast).toHaveText(/Pushed/);
+      // It comes back with the one second it had left.
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(shownToast).toBeAbsent();
+    }).pipe(Effect.provide(TestHost.layer())),
 );

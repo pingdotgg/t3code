@@ -1848,9 +1848,9 @@ export const AppNoDeps = Html.component({
                     onPress: AppMessage.SelectedThread({ thread: ref.thread }),
                   };
             },
-            children: (toasts) => [
+            children: (toasts, expanded) => [
               Toast.ScopedOwner(h, {
-                props: { scope: activeThreadScope, toasts },
+                props: { scope: activeThreadScope, toasts, expanded },
                 view: () =>
                   h.div
                     .class("contents")
