@@ -23,6 +23,7 @@ import {
   formatReviewCommentFence,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
+  reviewCommentHighlightLanguage,
 } from "./reviewCommentContext";
 
 describe("review comment context parsing", () => {
@@ -42,6 +43,31 @@ describe("review comment context parsing", () => {
     expect(formatReviewCommentFence(comment.fenceLanguage!, comment.diff)).toBe(
       `\`\`\`\`ts\n${contents}\n\`\`\`\``,
     );
+  });
+  it("fences a file comment's quote in the language its file is highlighted in", () => {
+    for (const [filePath, language] of [
+      ["src/engine.cc", "cpp"],
+      ["include/engine.hpp", "cpp"],
+      ["lib/app.ex", "elixir"],
+      ["public/index.htm", "html"],
+      ["src/server.ts", "typescript"],
+    ] as const) {
+      const comment = buildFileReviewComment({
+        id: "comment-language",
+        filePath,
+        startLine: 1,
+        endLine: 1,
+        text: "Check this",
+        contents: "x\n",
+      });
+      expect(
+        formatReviewCommentFence(
+          reviewCommentHighlightLanguage(comment.fenceLanguage),
+          comment.diff,
+        ),
+      ).toBe(`\`\`\`${language}\nx\n\`\`\``);
+    }
+    expect(reviewCommentHighlightLanguage(undefined)).toBe("diff");
   });
   it("quotes the commented lines of a file that breaks lines with a lone CR or CRLF", () => {
     const lines = ["const a = 1;", "const b = 2;", "const c = 3;"];

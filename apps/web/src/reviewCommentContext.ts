@@ -1,4 +1,5 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
+import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
@@ -95,6 +96,16 @@ export function inferReviewCommentFenceLanguage(filePath: string): string {
     return fileName.slice(1);
   }
   return "text";
+}
+
+/**
+ * The language a sent comment's quote is highlighted in: the one the Files panel and the composer
+ * read from the file's name, since an extension (`cc`, `hpp`, `ex`) is not always a fence language.
+ */
+export function reviewCommentHighlightLanguage(fenceLanguage: string | undefined): string {
+  const language = fenceLanguage ?? "diff";
+  const fileType = getFiletypeFromFileName(`review.${language}`);
+  return fileType === "text" ? language : fileType;
 }
 
 function stripTrailingNewline(value: string): string {

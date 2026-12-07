@@ -13,6 +13,7 @@ import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   buildReviewCommentRenderablePatch,
   formatReviewCommentFence,
+  reviewCommentHighlightLanguage,
   type ReviewCommentContext,
 } from "../../reviewCommentContext";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -57,7 +58,10 @@ export default function UserMessageReviewCommentCard({
       )}
       {patch.length === 0 && comment.diff.trim().length > 0 && (
         <ChatMarkdown
-          text={formatReviewCommentFence(comment.fenceLanguage ?? "diff", comment.diff)}
+          text={formatReviewCommentFence(
+            reviewCommentHighlightLanguage(comment.fenceLanguage),
+            comment.diff,
+          )}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           skills={ctx.skills}
