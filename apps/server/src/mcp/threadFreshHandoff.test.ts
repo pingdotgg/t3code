@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { McpSchema, McpServer } from "effect/ai";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { vi } from "vitest";
+import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
