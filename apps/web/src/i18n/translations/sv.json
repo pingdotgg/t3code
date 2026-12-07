@@ -21902,6 +21902,7 @@
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % kvar"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Tak på 0 $",
+  "1749b3e966982757": ["Fler gränser för ", ["provider"]],
   "809a44f7d19a7a67": "Hantera användning",
   "a00e74aaa421c524": "kvar",
   "79dc57b3b1a40f91": [
@@ -21924,6 +21925,7 @@
       "v": "v"
     }
   ],
+  "848461e6dfe1fff8": "Visa även",
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "d57eef71f53204b9": "Kostnad",

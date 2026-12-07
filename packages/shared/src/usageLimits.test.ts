@@ -6,7 +6,7 @@ import {
   type ServerProvider,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
@@ -22,6 +22,7 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
+  shownLimitWindows,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -1032,6 +1033,35 @@ describe("pooled account columns", () => {
       `${secondId}-5h`,
       `${secondId}-weekly`,
     ]);
+
+    assert(pool);
+    const ids = (shown: ReturnType<typeof shownLimitWindows>) => ({
+      windows: shown.windows.map((row) => row.id),
+      optionalGroups: shown.optionalGroups,
+    });
+    const allIds = pool.windows.map((row) => row.id);
+    const optionalId = "antigravity:3p";
+    if (unnamed) {
+      expect(ids(shownLimitWindows(pool, new Set()))).toEqual({
+        windows: allIds,
+        optionalGroups: [],
+      });
+    } else {
+      const group = { id: optionalId, label: "Claude and GPT models" };
+      expect.soft(ids(shownLimitWindows(pool, new Set()))).toEqual({
+        windows: ["gemini-5h", "gemini-weekly"],
+        optionalGroups: [{ ...group, shown: false }],
+      });
+      expect.soft(ids(shownLimitWindows(pool, new Set([optionalId])))).toEqual({
+        windows: allIds,
+        optionalGroups: [{ ...group, shown: true }],
+      });
+      const onlyOptional = { ...pool, windows: pool.windows.slice(2) };
+      expect(ids(shownLimitWindows(onlyOptional, new Set()))).toEqual({
+        windows: ["3p-5h", "3p-weekly"],
+        optionalGroups: [],
+      });
+    }
 
     const agyInstance = provider({
       driver: antigravity,

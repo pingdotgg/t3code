@@ -582,6 +582,34 @@ export function displayLimitWindows(pool: LimitPool) {
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
 }
 
+// Named non-Gemini Antigravity families are opt-in, unless they are all the pool has.
+export function shownLimitWindows(pool: LimitPool, shownGroups: ReadonlySet<string>) {
+  const grouped = displayLimitWindows(pool).map((window) => {
+    const group = pool.driver === "antigravity" ? antigravityWindowGroup(window) : null;
+    return {
+      window,
+      group:
+        group && group.rank > 0 && group.name !== null
+          ? { id: `${pool.driver}:${group.id}`, label: group.name }
+          : null,
+    };
+  });
+  if (grouped.every(({ group }) => group !== null)) {
+    return { windows: grouped.map(({ window }) => window), optionalGroups: [] };
+  }
+  const optionalGroups = new Map(
+    grouped.flatMap(({ group }) =>
+      group ? [[group.id, { ...group, shown: shownGroups.has(group.id) }] as const] : [],
+    ),
+  );
+  return {
+    windows: grouped
+      .filter(({ group }) => group === null || shownGroups.has(group.id))
+      .map(({ window }) => window),
+    optionalGroups: [...optionalGroups.values()],
+  };
+}
+
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,
@@ -592,18 +620,22 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
 function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
   readonly rank: number;
   readonly key: string;
+  readonly id: string;
+  readonly name: string | null;
 } {
   const separator = window.label.indexOf(" · ");
-  const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
+  const prefix = separator > 0 ? window.label.slice(0, separator).trim() : null;
+  const labelGroup = prefix?.toLowerCase() ?? null;
+  const name = prefix && labelGroup !== "antigravity" ? prefix : null;
   const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
-  const key =
-    (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
+  const key = name?.toLowerCase() ?? idPrefix ?? window.id.toLowerCase();
+  const id = idPrefix ?? key;
   if (
     idPrefix === "gemini" ||
     idPrefix?.startsWith("gemini-") ||
     labelGroup?.startsWith("gemini")
   ) {
-    return { rank: 0, key };
+    return { rank: 0, key, id, name };
   }
   if (
     idPrefix === "3p" ||
@@ -611,9 +643,9 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
     labelGroup?.includes("claude") ||
     labelGroup?.includes("gpt")
   ) {
-    return { rank: 1, key };
+    return { rank: 1, key, id, name };
   }
-  return { rank: 2, key };
+  return { rank: 2, key, id, name };
 }
 
 function compareUsageWindows(
