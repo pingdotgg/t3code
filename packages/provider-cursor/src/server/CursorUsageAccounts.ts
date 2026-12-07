@@ -2,7 +2,6 @@ import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type { ProviderUsageScan } from "@t3tools/provider-core/server/usage";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -30,7 +29,6 @@ import {
 } from "./accountCache.ts";
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
-import { makeCursorLocalSdkUsageReader } from "./localSdkUsage.ts";
 
 const CURSOR_ACCOUNT_READ_ERROR = "Cursor account usage could not be read.";
 
@@ -49,10 +47,6 @@ export class CursorUsageAccounts extends Context.Service<
       readonly windowStartMs: number;
       readonly retentionCutoffMs: number;
       readonly awaitRefresh: boolean;
-      readonly fromMemory?: boolean;
-      readonly maxStaleMs?: number;
-      /** Every Cursor instance on this server is in `instances`, so none is denied usage access. */
-      readonly everyInstanceAllowed: boolean;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>>;
     readonly awaitPersisted: Effect.Effect<void>;
   }
@@ -62,15 +56,8 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
-  const home = yield* HostProcess.HomeDirectory;
   const accountReader = yield* CursorAccountReader.CursorAccountReader;
   const digest = yield* Digest.Digest;
-  const localSdkUsage = yield* makeCursorLocalSdkUsageReader;
-  const textEncoder = new TextEncoder();
-  const credentialKeyFor = (apiKey: string) =>
-    digest
-      .digest(Digest.sha256, textEncoder.encode(apiKey))
-      .pipe(Effect.map((bytes) => `api-key:${Hex.encode(bytes)}`));
 
   const cachePath = path.join(host.paths.stateDir, CURSOR_ACCOUNT_CACHE_FILE_NAME);
   const caches = new Map<string, CursorAccountCache>();
@@ -222,12 +209,12 @@ const make = Effect.gen(function* () {
 
   const accountSource = Effect.fn("CursorUsageAccounts.accountSource")(function* (
     credential: CursorCredentialSource,
-    credentialKey: string,
     windowStartMs: number,
     retentionStartMs: number,
     awaitRefresh: boolean,
   ) {
     yield* ensureLoaded;
+    const credentialKey = `api-key:${Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(credential.apiKey)))}`;
     const nowMs = yield* Clock.currentTimeMillis;
     const recentFailure = failures.get(credentialKey);
     let refreshing = false;
@@ -280,16 +267,7 @@ const make = Effect.gen(function* () {
   });
 
   const scan: CursorUsageAccounts["Service"]["scan"] = Effect.fn("CursorUsageAccounts.scan")(
-    function* ({
-      instances,
-      windowStartMs,
-      retentionCutoffMs,
-      awaitRefresh,
-      fromMemory,
-      maxStaleMs,
-      everyInstanceAllowed,
-    }) {
-      if (instances.length === 0) return [];
+    function* ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) {
       const apiKeys = yield* Effect.forEach(instances, ({ instanceId, environment }) =>
         environment.CURSOR_API_KEY?.trim()
           ? Effect.succeed(environment.CURSOR_API_KEY.trim())
@@ -298,21 +276,13 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => undefined),
             ),
       );
-      const uniqueApiKeys = [
-        ...new Set(apiKeys.filter((apiKey): apiKey is string => apiKey !== undefined)),
-      ];
-      const credentialKeys = new Map<string, string>();
-      for (const apiKey of uniqueApiKeys) {
-        credentialKeys.set(apiKey, yield* credentialKeyFor(apiKey));
-      }
-      let remoteSources: ReadonlyArray<ProviderUsageScan> = [];
+      const uniqueApiKeys = [...new Set(apiKeys.filter((apiKey) => apiKey !== undefined))];
       if (uniqueApiKeys.length > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
           (apiKey) =>
             accountSource(
               { kind: "apiKey", apiKey },
-              credentialKeys.get(apiKey)!,
               windowStartMs,
               retentionCutoffMs,
               awaitRefresh,
@@ -332,41 +302,9 @@ const make = Effect.gen(function* () {
             byAccount.set(source.dir, source);
           }
         }
-        remoteSources = [...byAccount.values()];
+        return [...byAccount.values()];
       }
-
-      // The shared SDK worker inherits the server's environment, so every instance's runs land in
-      // the server home's store without an account. Read it only when all of them belong to one
-      // allowed account whose history was read, and publish the remainder inside that account's
-      // source: it has one fingerprint on every server, so environments never sum both copies.
-      const [account] = remoteSources;
-      if (
-        !everyInstanceAllowed ||
-        remoteSources.length !== 1 ||
-        account === undefined ||
-        account.status !== "ok" ||
-        account.files === null ||
-        apiKeys.some((apiKey) => apiKey !== uniqueApiKeys[0])
-      ) {
-        return remoteSources;
-      }
-      const local = yield* localSdkUsage.scan({
-        projectsDir: path.join(home, ".cursor", "projects"),
-        remoteRecords: account.files.flatMap((file) => file.records),
-        windowStartMs,
-        retentionCutoffMs,
-        ...(fromMemory === undefined ? {} : { fromMemory }),
-        ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
-      });
-      if (local === null || local.files === null) return remoteSources;
-      return [
-        {
-          ...account,
-          files: [...account.files, ...local.files],
-          ...(local.status === "partial" ? { status: "partial", message: local.message } : {}),
-          ...(local.refreshing ? { refreshing: true } : {}),
-        },
-      ];
+      return [];
     },
   );
 
