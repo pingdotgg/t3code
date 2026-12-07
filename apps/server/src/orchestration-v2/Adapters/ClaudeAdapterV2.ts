@@ -7282,8 +7282,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               readonly token: symbol;
               readonly end: SDKMessage | undefined;
               readonly retired: "unopened" | "opened" | null;
-              // Offered as Monitor progress, which starts no delegated follow-up.
-              readonly monitorEvent: boolean;
             }
           >(),
         );
@@ -11663,7 +11661,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (entry) => entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
               ),
               retired: null,
-              monitorEvent,
             });
             return [true, updated] as const;
           });
@@ -15739,7 +15736,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ];
                     const next = new Map(current);
                     if (messages.length === 0) next.delete(nativeThreadId);
-                    else next.set(nativeThreadId, { ...buffered, messages });
+                    else
+                      next.set(nativeThreadId, {
+                        messages,
+                        detail: claudeWakeBufferDetail(messages),
+                      });
                     return next;
                   });
                 }
