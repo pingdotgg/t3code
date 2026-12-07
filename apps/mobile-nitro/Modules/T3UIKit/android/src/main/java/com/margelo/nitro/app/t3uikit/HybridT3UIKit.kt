@@ -880,6 +880,45 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+  override fun takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+    Promise.async {
+      if (!requestCameraPermission().await()) throw Error("Camera access was denied.")
+      val dir = File(AndroidHost.context.cacheDir, "t3code/camera").apply { mkdirs() }
+      val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+      try {
+        val taken = suspendCancellableCoroutine<Boolean> { cont ->
+          mainHandler.post {
+            val activity = runCatching { AndroidHost.activity }.getOrNull()
+            if (activity == null) {
+              if (cont.isActive) cont.resume(false)
+              return@post
+            }
+            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+            val key = "t3_uikit_camera_photo_${requestSeq.incrementAndGet()}"
+            val launcher = activity.activityResultRegistry.register(
+              key,
+              ActivityResultContracts.TakePicture(),
+            ) { saved ->
+              if (cont.isActive) cont.resume(saved)
+            }
+            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
+            launcher.launch(uri)
+          }
+        }
+        if (!taken || file.length() == 0L) return@async AttachmentPickResult(emptyArray(), emptyArray())
+        withContext(Dispatchers.IO) {
+          AttachmentImporter.importUris(
+            AndroidHost.context,
+            listOf(Uri.fromFile(file)),
+            options,
+            treatImagesOnlyAsImage = true,
+          )
+        }
+      } finally {
+        file.delete()
+      }
+    }
+
   override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
     Promise.async {
       val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
