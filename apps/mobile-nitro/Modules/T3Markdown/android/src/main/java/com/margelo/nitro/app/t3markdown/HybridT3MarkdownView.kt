@@ -115,6 +115,13 @@ private constructor(
   // The document already measures to its content when offered more width than it needs.
   override var hugsContent: Boolean = false
 
+  override var preserveSoftBreaks: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      dirty = true
+    }
+
   override var blockSlotsJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) {
@@ -146,7 +153,7 @@ private constructor(
     val density = AndroidHost.context.resources.displayMetrics.density
     val style = parseStyle(styleJson)
     val links = parseLinkVariants(linksJson)
-    val document = renderCached(markdown, styleJson, linksJson, style, links, density, null)
+    val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
     // A code block's and a table's layout do not depend on the width, so they are built here too.
     for (segment in document.segments) {
       if (segment is CodeSegment) segment.layout else if (segment is TableSegment) segment.grid
@@ -216,7 +223,7 @@ private constructor(
     val selfRef = WeakReference(this)
     val timed = Log.isLoggable(LOG_TAG, Log.DEBUG)
     val started = if (timed) System.nanoTime() else 0L
-    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density) {
+    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density, preserveSoftBreaks) {
       mainHandler.post {
         val host = selfRef.get() ?: return@post
         host.onImageBitmapLoaded()
@@ -235,7 +242,7 @@ private constructor(
   private fun onImageBitmapLoaded() {
     // Evict stale rendered cache entry containing placeholder and re-render with loaded bitmap.
     val density = container.resources.displayMetrics.density
-    val key = cacheKey(styleJson, linksJson, density, shownMarkdown())
+    val key = cacheKey(styleJson, linksJson, density, preserveSoftBreaks, shownMarkdown())
     renderedCache.remove(key)
     applyRenderedMarkdown(false)
     onLayoutInvalidatedListener?.callAndForget()
@@ -293,8 +300,15 @@ private constructor(
       return HybridT3MarkdownView(container, ViewState(container, measure))
     }
 
-    private fun cacheKey(styleJson: String, linksJson: String, density: Float, markdown: String): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:$markdown"
+    // The same text renders differently with its soft breaks kept, so that is part of the key.
+    private fun cacheKey(
+      styleJson: String,
+      linksJson: String,
+      density: Float,
+      softBreaks: Boolean,
+      markdown: String,
+    ): String =
+      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:$markdown"
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
@@ -510,14 +524,15 @@ private constructor(
       style: MarkdownStyle,
       links: DocumentLinks,
       density: Float,
+      softBreaks: Boolean,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       if (markdown.isEmpty()) return EMPTY_DOCUMENT
-      val key = cacheKey(styleJson, linksJson, density, markdown)
+      val key = cacheKey(styleJson, linksJson, density, softBreaks, markdown)
       // A render with placeholders is not reused by a view that can wait for the images: it renders
       // again, which asks for them (another view of the same text may be the one waiting so far).
       renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
-      val built = renderMarkdown(markdown, style, links, density, onImageLoaded)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, onImageLoaded)
       renderedCache.put(key, built)
       return built
     }
@@ -689,6 +704,8 @@ private constructor(
       val style: MarkdownStyle,
       val links: DocumentLinks,
       val density: Float,
+      /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
+      val softBreaks: Boolean,
       val onImageLoaded: (() -> Unit)?,
       /** Link reference definitions by their label, lower case with single spaces. */
       val references: Map<String, String>,
@@ -830,11 +847,12 @@ private constructor(
       style: MarkdownStyle,
       links: DocumentLinks,
       density: Float,
+      softBreaks: Boolean,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       val lines = raw.replace("\r\n", "\n").split("\n")
       val references = if (raw.contains("]:")) collectReferences(lines) else emptyMap()
-      val out = DocumentBuilder(RenderContext(style, links, density, onImageLoaded, references))
+      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
       return RenderedDocument(out.segments, out.context.missingImages)
@@ -1208,7 +1226,7 @@ private constructor(
 
         // Paragraph: its lines run on, unless one ends in a hard break (two spaces or a backslash).
         // One that ends in a line of `=` or `-` is a heading.
-        val setext = setextLevel(lines, i)
+        val setext = if (context.softBreaks) 0 else setextLevel(lines, i)
         beginText(if (setext > 0) BLOCK_MARGIN_DP else 0f)
         afterList = false
         val paraStart = sb.length
@@ -1223,7 +1241,7 @@ private constructor(
           if (curTrim.isEmpty() || startsBlock(curTrim) || UL_RE.matches(cur) || OL_RE.matches(cur)) {
             break
           }
-          if (sb.length > paraStart) sb.append(if (hardBreak) '\n' else ' ')
+          if (sb.length > paraStart) sb.append(if (hardBreak || context.softBreaks) '\n' else ' ')
           val continues = i + 1 < lines.size && lines[i + 1].isNotBlank()
           val backslash = continues && curTrim.endsWith("\\") && !curTrim.endsWith("\\\\")
           hardBreak = backslash || cur.endsWith("  ")

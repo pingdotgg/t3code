@@ -900,7 +900,11 @@ function MessageImage(props: {
   if (resolved.kind === "direct-video") {
     return (
       <View layout={IMAGE_BLOCK_LAYOUT}>
-        <VideoFilePreview url={resolved.uri} inline />
+        <VideoFilePreview
+          url={resolved.uri}
+          inline
+          media={{ name: resolved.name, mimeType: resolved.mimeType }}
+        />
         <ImageCaption alt={resolved.alt} />
       </View>
     );
@@ -912,6 +916,8 @@ function MessageImage(props: {
         environmentId={threadRef.environmentId}
         resource={resolved.resource}
         srcFragment={resolved.srcFragment}
+        name={resolved.name}
+        mimeType={resolved.mimeType}
         alt={resolved.alt}
       />
     );
@@ -954,13 +960,15 @@ function EnvironmentVideoEmbed(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: AssetResource;
   readonly srcFragment: string;
+  readonly name: string;
+  readonly mimeType: string;
   readonly alt: string;
 }) {
   const state = useAssetUrlState(props.environmentId, props.resource);
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
-      <VideoFilePreview url={url} inline />
+      <VideoFilePreview url={url} inline media={{ name: props.name, mimeType: props.mimeType }} />
       <ImageCaption alt={props.alt} />
     </View>
   );

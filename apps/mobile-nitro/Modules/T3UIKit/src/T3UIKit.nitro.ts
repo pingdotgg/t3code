@@ -70,10 +70,9 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (with a React root already rendered into it) as a page sheet inside a
-   * navigation controller: medium and large detents, a close button and a native search field;
-   * an empty placeholder leaves the search field out.
-   * One sheet at a time; presenting again replaces the callbacks.
+   * Presents `content` (its React root already rendered) as a page sheet with medium and large
+   * detents. An empty title leaves the bar and its close button out; an empty placeholder leaves
+   * the search field out. A sheet presented over another stacks on iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
@@ -83,6 +82,7 @@ export declare class T3UIKit extends HybridObject {
     onDismiss: () => void,
   ): void;
 
+  /** Dismisses the topmost sheet. */
   dismissSheet(): void;
 
   /**
