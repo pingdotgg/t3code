@@ -9,6 +9,7 @@ const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContex
 const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
 const longTagName = `custom-${"x".repeat(260)}`;
 const longFileName = `/repo/${"f".repeat(2_100)}.tsx`;
+const longStyleValue = "8px ".repeat(2_100);
 
 const annotation: PreviewAnnotationPayload = {
   id: "ann_1",
@@ -45,8 +46,8 @@ const annotation: PreviewAnnotationPayload = {
       targetId: "el_1",
       selector: longSelector,
       property: "font-size",
-      previousValue: "",
-      value: "20px",
+      previousValue: longStyleValue,
+      value: longStyleValue,
     },
   ],
   screenshot: null,
@@ -74,5 +75,9 @@ describe("previewAnnotationContextRecord", () => {
       record.styleChangeDetails?.[0]?.selector,
       `${longSelector.slice(0, 2_047)}…`,
     );
+    const clampedStyleValue = `${longStyleValue.slice(0, 7_999)}…`;
+    assert.strictEqual(record.styleChangeDetails?.[0]?.previousValue, clampedStyleValue);
+    assert.strictEqual(record.styleChangeDetails?.[0]?.value, clampedStyleValue);
+    assert.strictEqual(record.styleChanges[0], `font-size: ${longStyleValue.slice(0, 2_036)}…`);
   });
 });
