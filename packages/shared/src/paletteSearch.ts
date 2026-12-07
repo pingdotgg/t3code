@@ -739,14 +739,41 @@ function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | n
 }
 
 /**
- * Matches the query's words side by side as whole words, as typed, whatever
- * whitespace is between them and ignoring case; null for a single word.
- * An exact query allows EXACT_PHRASE_GAP of whitespace between two words, and
- * its pattern also matches inside longer words.
+ * Finds the query's words side by side as whole words, whatever whitespace is
+ * between them, ignoring case and accents; null for a single word. An exact
+ * query allows EXACT_PHRASE_GAP of whitespace between two words.
  */
-export function messagePhrase(query: string): RegExp | null {
+function messagePhraseFinder(query: string) {
   const { words, exact } = messageSearchTokens(query);
-  return wordsTogether(words, exact);
+  const phrase = wordsTogether(words, exact);
+  // Accents typed or left out still read as written together: "cafe open"
+  // in "Café open".
+  const foldedPhrase = wordsTogether(
+    words.map((word) => stripCombiningAccents(foldInPlace(word))),
+    exact,
+  );
+  const queryNonAscii = NON_ASCII.test(query);
+  // Apostrophes are straight in the query, and straightening keeps offsets.
+  const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
+  return (text: string, plain: string, folded: () => string): SearchRange | null =>
+    (phrase && findPhrase(text, straight(plain), phrase)) ??
+    (foldedPhrase && (queryNonAscii || NON_ASCII.test(text))
+      ? findPhrase(text, straight(folded()), foldedPhrase)
+      : null);
+}
+
+// "İ" lowercases to two units, which would shift every offset after it.
+function lowerInPlace(text: string): string {
+  const lower = text.toLowerCase();
+  return lower.length === text.length ? lower : foldInPlace(text);
+}
+
+/**
+ * Where the query's words are written together in `text`, as message search
+ * reads them: whole words, ignoring case and accents; null for a single word.
+ */
+export function findMessagePhrase(text: string, query: string): SearchRange | null {
+  return messagePhraseFinder(query)(text, lowerInPlace(text), () => foldInPlace(text));
 }
 
 // Words written together, as typed, rank above the same words apart, as in
@@ -935,18 +962,9 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       grades: long.includes(token),
     };
   });
-  const phrase = messagePhrase(query);
-  // Accents typed or left out still read as written together: "cafe open"
-  // in "Café open".
-  const foldedPhrase = wordsTogether(
-    words.map((word) => stripCombiningAccents(foldInPlace(word))),
-    exact,
-  );
-  const queryNonAscii = NON_ASCII.test(query);
+  const findTogether = messagePhraseFinder(query);
   return (text) => {
-    const lower = text.toLowerCase();
-    // "İ" lowercases to two units, which would shift every offset after it.
-    const plain = lower.length === text.length ? lower : foldInPlace(text);
+    const plain = lowerInPlace(text);
     let folded: string | null = null;
     let quality = 1;
     const positions: Array<ReadonlyArray<number>> = [];
@@ -977,17 +995,11 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       if (grades) quality = Math.min(quality, found.quality);
       positions.push(found.at);
     }
-    // Written together as typed: the snippet starts there. Apostrophes are
-    // straight in the query, and straightening keeps offsets.
-    const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
-    const phraseAt = (pattern: RegExp | null, searched: string) =>
-      pattern === null ? null : (findPhrase(text, searched, pattern)?.start ?? null);
-    const together =
-      phraseAt(phrase, straight(plain)) ??
-      (queryNonAscii || NON_ASCII.test(text)
-        ? phraseAt(foldedPhrase, straight((folded ??= foldInPlace(text))))
-        : null);
-    if (together !== null) return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together };
+    // Written together as typed: the snippet starts there.
+    const together = findTogether(text, plain, () => (folded ??= foldInPlace(text)));
+    if (together !== null) {
+      return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together.start };
+    }
     // An exact query matches only written together; a single word must be whole.
     if (exact && (words.length > 1 || quality < 1)) return null;
     // Else the shortest stretch that holds every word: the snippet starts
