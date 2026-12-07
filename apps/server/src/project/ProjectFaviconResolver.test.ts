@@ -273,5 +273,116 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         expect(resolved).toBeNull();
       }),
     );
+
+    it.effect("finds an Android app's launcher icon at its highest density", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const res = "android/app/src/main/res";
+        yield* writeTextFile(cwd, `${res}/mipmap-anydpi-v26/ic_launcher.xml`, "<adaptive-icon/>");
+        yield* writeTextFile(cwd, `${res}/drawable/ic_launcher_foreground.xml`, "<vector/>");
+        yield* writeTextFile(cwd, `${res}/mipmap-mdpi/ic_launcher.png`, "mdpi");
+        yield* writeTextFile(cwd, `${res}/mipmap-xxxhdpi/ic_launcher.png`, "xxxhdpi");
+        yield* writeTextFile(cwd, `${res}/mipmap-xxxhdpi/ic_launcher_foreground.png`, "fg");
+        yield* writeTextFile(cwd, `${res}/drawable/icon_close.png`, "glyph");
+        yield* writeTextFile(cwd, "android/app/build/res/mipmap-xxxhdpi/ic_launcher.png", "copy");
+
+        expect(yield* resolver.resolvePath(cwd)).toBe(
+          path.join(cwd, res, "mipmap-xxxhdpi", "ic_launcher.png"),
+        );
+
+        // Vector-only launcher icons cannot be drawn by a browser, so the letter tile stays.
+        const vectorCwd = yield* makeTempDir;
+        yield* writeTextFile(vectorCwd, `${res}/mipmap-anydpi/ic_launcher.xml`, "<adaptive-icon/>");
+        yield* writeTextFile(vectorCwd, `${res}/drawable/ic_launcher_foreground.xml`, "<vector/>");
+        yield* writeTextFile(vectorCwd, "e2e/gear_icon.png", "test screenshot");
+        expect(yield* resolver.resolvePath(vectorCwd)).toBeNull();
+      }),
+    );
+
+    it.effect("uses the largest any-purpose icon a nested web app manifest declares", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(
+          cwd,
+          "crates/web/www/manifest.webmanifest",
+          JSON.stringify({
+            icons: [
+              { src: "/android-chrome-192x192.png", sizes: "192x192" },
+              { src: "/android-chrome-512x512.png", sizes: "512x512" },
+              { src: "/maskable-1024.png", sizes: "1024x1024", purpose: "maskable" },
+              { src: "../../../../outside.png", sizes: "2048x2048" },
+            ],
+          }),
+        );
+        for (const name of ["android-chrome-192x192", "android-chrome-512x512", "maskable-1024"]) {
+          yield* writeTextFile(cwd, `crates/web/www/${name}.png`, name);
+        }
+        yield* writeTextFile(cwd, "docs/assets/logo.png", "readme logo");
+
+        expect(yield* resolver.resolvePath(cwd)).toBe(
+          path.join(cwd, "crates", "web", "www", "android-chrome-512x512.png"),
+        );
+
+        const extensionCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          extensionCwd,
+          "manifest.json",
+          JSON.stringify({ icons: { "16": "art/pin-16.png", "128": "art/pin-128.png" } }),
+        );
+        yield* writeTextFile(extensionCwd, "art/pin-16.png", "16");
+        yield* writeTextFile(extensionCwd, "art/pin-128.png", "128");
+        expect(yield* resolver.resolvePath(extensionCwd)).toBe(
+          path.join(extensionCwd, "art", "pin-128.png"),
+        );
+      }),
+    );
+
+    it.effect("prefers an svg named after the project over icons of its sub-apps", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = path.join(yield* makeTempDir, "neuland-t3-pilot");
+        yield* writeTextFile(
+          cwd,
+          "apps/captcha-extension/manifest.json",
+          JSON.stringify({ icons: { "128": "icons/neucap-128.png" } }),
+        );
+        yield* writeTextFile(cwd, "apps/captcha-extension/icons/neucap-128.png", "sub-app");
+        yield* writeTextFile(cwd, "bins/other/data/install/icon.svg", "<svg>other</svg>");
+        yield* writeTextFile(cwd, "bins/server/src/icons/neuland-192.png", "png");
+        yield* writeTextFile(cwd, "bins/server/src/icons/neuland.svg", "<svg>neuland</svg>");
+
+        expect(yield* resolver.resolvePath(cwd)).toBe(
+          path.join(cwd, "bins", "server", "src", "icons", "neuland.svg"),
+        );
+
+        const rootLogoCwd = yield* makeTempDir;
+        yield* writeTextFile(rootLogoCwd, "opentagviewer_icon.png", "root icon");
+        yield* writeTextFile(rootLogoCwd, "src/ui/close_icon.png", "glyph");
+        expect(yield* resolver.resolvePath(rootLogoCwd)).toBe(
+          path.join(rootLogoCwd, "opentagviewer_icon.png"),
+        );
+      }),
+    );
+
+    it.effect("finds a Tauri app's bundle icon", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "src-tauri/tauri.conf.json", '{ "bundle": { "icon": [] } }');
+        for (const name of ["32x32.png", "128x128@2x.png", "icon.icns", "icon.ico", "icon.png"]) {
+          yield* writeTextFile(cwd, `src-tauri/icons/${name}`, name);
+        }
+
+        expect(yield* resolver.resolvePath(cwd)).toBe(
+          path.join(cwd, "src-tauri", "icons", "icon.png"),
+        );
+      }),
+    );
   });
 });

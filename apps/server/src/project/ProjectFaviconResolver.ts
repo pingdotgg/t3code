@@ -16,6 +16,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { scanWorkspaceIcons } from "./projectIconScan.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const FAVICON_CACHE_CAPACITY = 512;
@@ -64,6 +65,9 @@ const FAVICON_CANDIDATES = [
   ".idea/icon.svg",
   "Resources/AppIcon.icns",
   "AppIcon.icns",
+  // electron-builder's default buildResources folder, which the workspace scan skips as output.
+  "build/icon.png",
+  "build/icon.icns",
 ] as const;
 
 // Flutter's default favicon ranks below icons a project declares in its source.
@@ -433,6 +437,15 @@ const make = Effect.gen(function* () {
     );
     if (sourceDeclared) {
       return sourceDeclared;
+    }
+
+    const scanned = yield* scanWorkspaceIcons(projectCwd).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const scannedIcon = yield* findExistingFile(projectCwd, scanned, "workspace");
+    if (scannedIcon) {
+      return scannedIcon;
     }
 
     return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
