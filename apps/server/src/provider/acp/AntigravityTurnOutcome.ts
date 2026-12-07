@@ -1609,12 +1609,8 @@ const resolvePromptSequenceUserInputIndex = (
     chain.baseIndex > 0 ? filterUpper(chain.anchorStartIndex) : undefined;
   const pinnedSelfRowIdx = currentPinnedSelfRowIdx();
   const pinnedSelfFloorIdx = currentPinnedSelfFloorIdx();
-  const activeTargetEntry = targetSequenceEntry ?? (delta === 0 ? sequence.targetEntry : undefined);
-  if (activeTargetEntry !== undefined) {
-    const isFallbackSteerTarget =
-      delta > 0 ||
-      (sequence.targetEntry !== undefined && activeTargetEntry !== sequence.targetEntry);
-    if (activeTargetEntry.confirmedAbsent) {
+  const resolveKnownEntry = (entry: PromptSequenceEntry, isFallbackSteerTarget: boolean) => {
+    if (entry.confirmedAbsent) {
       return {
         index: undefined,
         provenOwnIndex: undefined,
@@ -1622,14 +1618,14 @@ const resolvePromptSequenceUserInputIndex = (
         errorExclusionIndex: isFallbackSteerTarget
           ? maxDefined(
               filterUpper(pinnedSelfFloorIdx),
-              filterUpper(activeTargetEntry.resolvedPredecessorIndex),
-              chain.entries.includes(activeTargetEntry) ? currentCompactedAnchorFloor() : undefined,
+              filterUpper(entry.resolvedPredecessorIndex),
+              chain.entries.includes(entry) ? currentCompactedAnchorFloor() : undefined,
             )
           : undefined,
       };
     }
-    if (activeTargetEntry.resolvedRowIndex !== undefined) {
-      const pinned = filterUpper(activeTargetEntry.resolvedRowIndex);
+    if (entry.resolvedRowIndex !== undefined) {
+      const pinned = filterUpper(entry.resolvedRowIndex);
       return {
         index: pinned,
         provenOwnIndex: pinned,
@@ -1637,34 +1633,41 @@ const resolvePromptSequenceUserInputIndex = (
         errorExclusionIndex: pinned,
       };
     }
-    if (activeTargetEntry.resolvedBounds !== undefined) {
-      const boundsIndex = filterUpper(activeTargetEntry.resolvedBounds.index);
-      const boundsCompletionIndex = filterUpper(activeTargetEntry.resolvedBounds.completionIndex);
+    if (entry.resolvedBounds !== undefined) {
+      const boundsIndex = filterUpper(entry.resolvedBounds.index);
+      const boundsCompletionIndex = filterUpper(entry.resolvedBounds.completionIndex);
       return {
         index: boundsIndex,
         provenOwnIndex: boundsCompletionIndex,
         completionIndex: boundsCompletionIndex,
         errorExclusionIndex:
-          filterUpper(activeTargetEntry.resolvedBounds.errorExclusionIndex) ??
+          filterUpper(entry.resolvedBounds.errorExclusionIndex) ??
           (isFallbackSteerTarget
             ? maxDefined(
                 filterUpper(pinnedSelfFloorIdx),
-                filterUpper(activeTargetEntry.resolvedPredecessorIndex),
-                chain.entries.includes(activeTargetEntry)
-                  ? currentCompactedAnchorFloor()
-                  : undefined,
+                filterUpper(entry.resolvedPredecessorIndex),
+                chain.entries.includes(entry) ? currentCompactedAnchorFloor() : undefined,
               )
             : undefined),
       };
     }
+    return undefined;
+  };
+  const activeTargetEntry = targetSequenceEntry ?? (delta === 0 ? sequence.targetEntry : undefined);
+  if (activeTargetEntry !== undefined) {
+    const isFallbackSteerTarget =
+      delta > 0 ||
+      (sequence.targetEntry !== undefined && activeTargetEntry !== sequence.targetEntry);
+    const known = resolveKnownEntry(activeTargetEntry, isFallbackSteerTarget);
+    if (known !== undefined) return known;
   }
   let effectiveTarget: number;
   if (activeTargetEntry !== undefined) {
     effectiveTarget = chain.entries.indexOf(activeTargetEntry);
     if (effectiveTarget === -1) return undefined;
   } else {
-    const rawBaseLocal = sequence.targetIndex - chain.baseIndex;
-    if (rawBaseLocal < 0) {
+    const rawTargetLocal = sequence.targetIndex + delta - chain.baseIndex;
+    if (rawTargetLocal < 0) {
       if (delta === 0) {
         const pinned = filterUpper(sequence.targetEntry?.resolvedRowIndex);
         return pinned === undefined
@@ -1691,29 +1694,18 @@ const resolvePromptSequenceUserInputIndex = (
       }
       return undefined;
     }
-    const baseLocal = rawBaseLocal;
-    effectiveTarget = baseLocal;
-    if (delta > 0) {
-      let remaining = delta;
-      let cursor = baseLocal + 1;
-      while (cursor < chain.entries.length && remaining > 0) {
-        if (!chain.entries[cursor]!.confirmedAbsent) {
-          remaining -= 1;
-          if (remaining === 0) {
-            effectiveTarget = cursor;
-            break;
-          }
-        }
-        cursor += 1;
-      }
-      if (remaining > 0) {
-        effectiveTarget = chain.entries.length + remaining - 1;
-      }
-    }
+    effectiveTarget = rawTargetLocal;
   }
   const effectiveExtraCompletion = effectiveSequenceExtraCompletionCount(sequence);
   if (isConflictingUnattachedSequence(baseline, sequence, effectiveTarget, targetSequenceEntry)) {
     return UNRESOLVED_SEQUENCE_USER_INPUT;
+  }
+  const resolvedTargetEntry =
+    activeTargetEntry ??
+    (effectiveTarget < chain.entries.length ? chain.entries[effectiveTarget] : undefined);
+  if (activeTargetEntry === undefined && resolvedTargetEntry !== undefined) {
+    const known = resolveKnownEntry(resolvedTargetEntry, delta > 0);
+    if (known !== undefined) return known;
   }
   const canCompactChain =
     sequence.allowChainCompaction !== false && chain.frozenAtReanchor !== true;
@@ -1721,8 +1713,8 @@ const resolvePromptSequenceUserInputIndex = (
   if (effectiveExtraCompletion === 0 && !needsAlignment) {
     if (canCompactChain) {
       compactCleanSettledPrefix(database, chain, anchorStartIndex);
-      if (activeTargetEntry?.resolvedRowIndex !== undefined) {
-        const pinned = filterUpper(activeTargetEntry.resolvedRowIndex);
+      if (resolvedTargetEntry?.resolvedRowIndex !== undefined) {
+        const pinned = filterUpper(resolvedTargetEntry.resolvedRowIndex);
         return {
           index: pinned,
           provenOwnIndex: pinned,
@@ -1731,16 +1723,22 @@ const resolvePromptSequenceUserInputIndex = (
         };
       }
     }
-    if (chain.baseIndex === 0) {
+    const hasChainAnchor =
+      chain.anchorStartIndex !== undefined ||
+      (sequence.targetIndex === 0 && baseline.ownUserInputOffset === 0);
+    const hasConfirmedAbsentBeforeTarget =
+      hasChainAnchor &&
+      chain.entries.slice(0, effectiveTarget).some((entry) => entry.confirmedAbsent);
+    if (chain.baseIndex === 0 && !hasConfirmedAbsentBeforeTarget) {
       return undefined;
     }
     const postCompactAnchor = chain.anchorStartIndex ?? anchorStartIndex;
     let postCompactTarget: number;
-    if (activeTargetEntry !== undefined) {
-      postCompactTarget = chain.entries.indexOf(activeTargetEntry);
+    if (resolvedTargetEntry !== undefined) {
+      postCompactTarget = chain.entries.indexOf(resolvedTargetEntry);
     } else {
-      const postCompactBase = sequence.targetIndex - chain.baseIndex;
-      if (postCompactBase < 0) {
+      const postCompactTargetLocal = sequence.targetIndex + delta - chain.baseIndex;
+      if (postCompactTargetLocal < 0) {
         if (delta === 0) {
           const pinned = filterUpper(sequence.targetEntry?.resolvedRowIndex);
           return pinned === undefined
@@ -1767,7 +1765,7 @@ const resolvePromptSequenceUserInputIndex = (
         }
         return undefined;
       }
-      postCompactTarget = postCompactBase + delta;
+      postCompactTarget = postCompactTargetLocal;
     }
     if (postCompactTarget < 0) return undefined;
     let activeOffset = 0;

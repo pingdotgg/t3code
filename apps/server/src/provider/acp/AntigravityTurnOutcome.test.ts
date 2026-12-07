@@ -6953,6 +6953,103 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "stale preAdmission watcher must not complete from a delayed planner response without its own user input",
       );
+
+      // Reusing A's watcher for fallback steers B (confirmedAbsent) and C on an uncompacted chain
+      // (baseIndex === 0) must skip confirmed-absent B when computing C's active offset.
+      const absentFallbackSessionId = "session-absent-fallback-uncompacted";
+      const absentFallbackDbPath = path.join(conversations, `${absentFallbackSessionId}.db`);
+      let absentFallbackNextIdx = 0;
+      const writeAbsentFallbackSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(absentFallbackDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(absentFallbackNextIdx, type, status, payload);
+            absentFallbackNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeAbsentFallbackSteps([]);
+      const absentFallbackEntryA = {
+        needle: "prompt-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const absentFallbackEntryB = {
+        needle: "prompt-b-absent",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: true,
+      };
+      const absentFallbackEntryC = {
+        needle: "prompt-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const absentFallbackChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [absentFallbackEntryA, absentFallbackEntryB, absentFallbackEntryC],
+      };
+      const absentFallbackCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        absentFallbackSessionId,
+      );
+      absentFallbackCheckA.attachPromptSequence!({
+        chain: absentFallbackChain,
+        targetEntry: absentFallbackEntryA,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      writeAbsentFallbackSteps([
+        [USER_INPUT, 3, Buffer.from("prompt-a")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("prompt-c")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(absentFallbackChain.baseIndex, 0);
+      assert.equal(
+        yield* absentFallbackCheckA.ownUserInputIndex!(2, {
+          targetSequenceEntry: absentFallbackEntryC,
+        }),
+        2,
+        "explicit target C on an uncompacted chain must skip confirmed-absent B and select C's row",
+      );
+      writeAbsentFallbackSteps([[USER_INPUT, 3, Buffer.from("prompt-d")]]);
+      assert.equal(
+        yield* absentFallbackCheckA.ownUserInputIndex!(2, {
+          targetSequenceEntry: absentFallbackEntryC,
+        }),
+        2,
+        "appending a later row D must not shift explicit target C past its own row",
+      );
+      assert.equal(
+        yield* absentFallbackCheckA.ownUserInputIndex!(2),
+        2,
+        "delta-only lookup for C on an uncompacted chain must also skip confirmed-absent B",
+      );
+      assert.isUndefined(
+        yield* absentFallbackCheckA.ownUserInputIndex!(1),
+        "delta-only lookup for confirmed-absent B must not steal C's row",
+      );
+      assert.equal(
+        yield* absentFallbackCheckA.errorExclusionIndex!(2, {
+          targetSequenceEntry: absentFallbackEntryC,
+        }),
+        2,
+        "error exclusion boundary for explicit target C must stay pinned to C's row",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

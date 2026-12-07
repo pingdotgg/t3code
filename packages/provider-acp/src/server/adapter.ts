@@ -1915,6 +1915,11 @@ export interface AcpAdapterV2Options {
     readonly afterUsageOutcomeCheck?: () => Effect.Effect<void>;
     readonly afterPostSettleUsageOutcomeCheck?: () => Effect.Effect<void>;
     readonly beforeOutcomeRetry?: () => Effect.Effect<void>;
+    readonly onOutcomeRetryWaitingForUserSteer?: () => Effect.Effect<void>;
+    readonly afterOutcomeRetrySuperseded?: () => Effect.Effect<void>;
+    readonly onUserSteerRegistered?: () => Effect.Effect<void>;
+    readonly beforeSteerCommitAttempt?: () => Effect.Effect<void>;
+    readonly onSteerTransitionPermitContention?: () => Effect.Effect<void>;
     readonly onAwaitWakeReplay?: () => Effect.Effect<void>;
     readonly onInterruptBeforeAmbiguousDrain?: () => Effect.Effect<void>;
     readonly beforeInterruptPermit?: () => Effect.Effect<void>;
@@ -4371,6 +4376,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           effect: Effect.Effect<A, E, R>,
         ) =>
           runtimeCallbackPermit.withPermit(
+            Effect.gen(function* () {
+              if ((yield* Ref.get(runtimeTeardownState))._tag !== "Idle") {
+                return Option.none<A>();
+              }
+              if ((yield* Ref.get(runtimeCallbackGeneration)) !== generation) {
+                return Option.none<A>();
+              }
+              return Option.some(yield* effect);
+            }),
+          );
+        const runRuntimeCallbackAtGenerationIfAvailable = <A, E, R>(
+          generation: number,
+          effect: Effect.Effect<A, E, R>,
+        ) =>
+          runtimeCallbackPermit.withPermitsIfAvailable(1)(
             Effect.gen(function* () {
               if ((yield* Ref.get(runtimeTeardownState))._tag !== "Idle") {
                 return Option.none<A>();
@@ -16490,6 +16510,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 const drained = context.pendingUserSteersDrained;
                 if (drained === null) break;
+                yield* options.testHooks?.onOutcomeRetryWaitingForUserSteer?.() ?? Effect.void;
                 yield* Deferred.await(drained);
               }
             });
@@ -16509,7 +16530,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ) {
                       return;
                     }
-                    yield* steerWithPrompt(
+                    const retryOutcome = yield* steerWithPrompt(
                       {
                         threadId: context.input.threadId,
                         runId: context.input.runId,
@@ -16540,15 +16561,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         }),
                       },
                     );
-                    if (
-                      !context.finalized &&
-                      !context.interrupted &&
-                      context.promptSequence === expectedPromptSequence &&
-                      context.pendingUserSteers > 0
-                    ) {
-                      // A competing user steer started while this retry prepared; keep retry
-                      // ownership until the user steer either commits or releases without commit.
-                      continue;
+                    if (retryOutcome === "superseded") {
+                      yield* options.testHooks?.afterOutcomeRetrySuperseded?.() ?? Effect.void;
+                      if (
+                        !context.finalized &&
+                        !context.interrupted &&
+                        context.promptSequence === expectedPromptSequence
+                      ) {
+                        // A competing user steer started while this retry prepared (and may have
+                        // already withdrawn before committing); keep retry ownership until it commits.
+                        continue;
+                      }
                     }
                     return;
                   }
@@ -22808,7 +22831,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             initialContext.providerTurnId !== turnInput.providerTurnId
           ) {
             if (steerOptions?.expectedPromptSequence !== undefined) {
-              return;
+              return "ended" as const;
             }
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
@@ -22820,7 +22843,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (initialContext.promptSequence !== steerOptions.expectedPromptSequence ||
               initialContext.pendingUserSteers > 0)
           ) {
-            return;
+            return "superseded" as const;
           }
           const context = initialContext;
           const isUserSteer = steerOptions?.expectedPromptSequence === undefined;
@@ -23581,237 +23604,280 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const canRetryPrepare =
                 attempt + 1 < maxSteerPrepareAttempts &&
                 (yield* remainingSteerBudget) !== undefined;
-              // Wait for any in-flight callback to finish before taking runtimeTransitionPermit so
-              // Stop is not blocked behind steer admission if a callback holds runtimeCallbackPermit.
-              yield* runtimeCallbackPermit.withPermit(
-                Effect.gen(function* () {
-                  if (
-                    context.finalized ||
-                    context.interrupted ||
-                    context.pendingAmbiguousPreAttachWake.length === 0
-                  ) {
-                    return;
-                  }
-                  const resolveBudget = yield* remainingSteerBudget;
-                  if (resolveBudget !== undefined) {
-                    yield* resolvePendingAmbiguousPreAttachWake(
-                      context,
-                      Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
-                      { remainingBudget: remainingSteerBudget },
-                    );
-                  }
-                }),
-              );
-              if (context.finalized || context.interrupted) return "ended" as const;
-              const commitAttempt = yield* runtimeTransitionPermit.withPermit(
-                runRuntimeCallbackAtGeneration(
-                  generation,
+              let commitAttempt: Option.Option<
+                | { readonly _tag: "retry" }
+                | { readonly _tag: "done"; readonly value: "ended" | "superseded" | "steered" }
+              > = Option.none();
+              while (true) {
+                // Wait for any in-flight callback to finish before taking runtimeTransitionPermit so
+                // Stop is not blocked behind steer admission if a callback holds runtimeCallbackPermit.
+                yield* runtimeCallbackPermit.withPermit(
                   Effect.gen(function* () {
                     if (
-                      (yield* Ref.get(activeTurn)) !== context ||
                       context.finalized ||
-                      context.interrupted
+                      context.interrupted ||
+                      context.pendingAmbiguousPreAttachWake.length === 0
                     ) {
-                      return { _tag: "done" as const, value: "ended" as const };
+                      return;
                     }
-                    if (
-                      steerOptions?.expectedPromptSequence !== undefined &&
-                      (yield* Ref.get(runtimeRestartRequired))
-                    ) {
-                      return { _tag: "done" as const, value: "ended" as const };
+                    const resolveBudget = yield* remainingSteerBudget;
+                    if (resolveBudget !== undefined) {
+                      yield* resolvePendingAmbiguousPreAttachWake(
+                        context,
+                        Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
+                        { remainingBudget: remainingSteerBudget },
+                      );
                     }
-                    if (
-                      steerOptions?.expectedPromptSequence !== undefined &&
-                      (context.promptSequence !== steerOptions.expectedPromptSequence ||
-                        context.pendingUserSteers > 0)
-                    ) {
-                      return { _tag: "done" as const, value: "superseded" as const };
-                    }
-                    const polledPendingFailures: Array<AcpPromptOutcomeFailure> = [];
-                    if (trackSteer) {
-                      for (const entry of context.pendingUsageOutcomeChecks) {
-                        const belongsToPriorPrompt =
-                          matchesActiveOutcomeCheck(
-                            context,
-                            entry.check,
-                            entry.promptSequence ?? entry.attachedPromptSequence,
-                          ) ||
-                          (entry.preserveForContinuation === true &&
-                            entry.attachedPromptSequence === context.promptSequence);
-                        if (!belongsToPriorPrompt || resolvedPendingEntries.has(entry)) continue;
-                        const polled = yield* Deferred.poll(entry.outcome);
-                        if (Option.isSome(polled)) {
-                          const resolved = yield* polled.value;
-                          if (
-                            resolved !== undefined &&
-                            resolved !== "completed" &&
-                            resolved !== "inconclusive"
-                          ) {
-                            const candidateFailure =
-                              entry.preserveForContinuation === true
-                                ? stripOutcomeResumeWith(resolved)
-                                : resolved;
-                            const entryOwnedAfterUserInput =
-                              entry.check.errorOwnedAfterOwnUserInput === true &&
-                              entry.observedOwnUserInputIndex === undefined &&
-                              entry.preserveForContinuation !== true &&
-                              sameOutcomeCheckIdentity(
-                                wakeOwnershipCheckOf(entry.check),
-                                priorOwnershipCheck,
-                              );
+                  }),
+                );
+                if (context.finalized || context.interrupted) return "ended" as const;
+                yield* options.testHooks?.beforeSteerCommitAttempt?.() ?? Effect.void;
+                if (context.finalized || context.interrupted) return "ended" as const;
+                const acquiredCommitAttempt = yield* runtimeTransitionPermit.withPermit(
+                  runRuntimeCallbackAtGenerationIfAvailable(
+                    generation,
+                    Effect.gen(function* () {
+                      if (
+                        (yield* Ref.get(activeTurn)) !== context ||
+                        context.finalized ||
+                        context.interrupted
+                      ) {
+                        return { _tag: "done" as const, value: "ended" as const };
+                      }
+                      if (
+                        steerOptions?.expectedPromptSequence !== undefined &&
+                        (yield* Ref.get(runtimeRestartRequired))
+                      ) {
+                        return { _tag: "done" as const, value: "ended" as const };
+                      }
+                      if (
+                        steerOptions?.expectedPromptSequence !== undefined &&
+                        (context.promptSequence !== steerOptions.expectedPromptSequence ||
+                          context.pendingUserSteers > 0)
+                      ) {
+                        return { _tag: "done" as const, value: "superseded" as const };
+                      }
+                      const polledPendingFailures: Array<AcpPromptOutcomeFailure> = [];
+                      if (trackSteer) {
+                        for (const entry of context.pendingUsageOutcomeChecks) {
+                          const belongsToPriorPrompt =
+                            matchesActiveOutcomeCheck(
+                              context,
+                              entry.check,
+                              entry.promptSequence ?? entry.attachedPromptSequence,
+                            ) ||
+                            (entry.preserveForContinuation === true &&
+                              entry.attachedPromptSequence === context.promptSequence);
+                          if (!belongsToPriorPrompt || resolvedPendingEntries.has(entry)) continue;
+                          const polled = yield* Deferred.poll(entry.outcome);
+                          if (Option.isSome(polled)) {
+                            const resolved = yield* polled.value;
                             if (
-                              !supersededPriorFailure(candidateFailure, entryOwnedAfterUserInput)
+                              resolved !== undefined &&
+                              resolved !== "completed" &&
+                              resolved !== "inconclusive"
                             ) {
-                              polledPendingFailures.push(candidateFailure);
+                              const candidateFailure =
+                                entry.preserveForContinuation === true
+                                  ? stripOutcomeResumeWith(resolved)
+                                  : resolved;
+                              const entryOwnedAfterUserInput =
+                                entry.check.errorOwnedAfterOwnUserInput === true &&
+                                entry.observedOwnUserInputIndex === undefined &&
+                                entry.preserveForContinuation !== true &&
+                                sameOutcomeCheckIdentity(
+                                  wakeOwnershipCheckOf(entry.check),
+                                  priorOwnershipCheck,
+                                );
+                              if (
+                                !supersededPriorFailure(candidateFailure, entryOwnedAfterUserInput)
+                              ) {
+                                polledPendingFailures.push(candidateFailure);
+                              }
                             }
                           }
                         }
                       }
-                    }
-                    const polledPendingFailure = polledPendingFailures.length > 0;
-                    const priorFailed =
-                      steerOptions?.priorFailed === true ||
-                      prepSnapshot.alreadyFailed ||
-                      effectivePriorHiddenFailure !== undefined ||
-                      polledPendingFailure ||
-                      (context.capturedWakeFailure !== undefined &&
-                        !context.capturedWakeFailureTentative) ||
-                      (context.lastCheckedOutcomeFailure !== undefined &&
-                        matchesActiveOutcomeCheck(
-                          context,
-                          context.lastCheckedOutcomeFailure.check,
-                          context.lastCheckedOutcomeFailure.promptSequence,
-                        ));
-                    const hasNewUnawaitedUsageChecks =
-                      trackSteer &&
-                      [...context.pendingUsageOutcomeChecks].some(
-                        (entry) =>
-                          entry.source === "usage" &&
-                          (matchesActiveOutcomeCheck(
+                      const polledPendingFailure = polledPendingFailures.length > 0;
+                      const priorFailed =
+                        steerOptions?.priorFailed === true ||
+                        prepSnapshot.alreadyFailed ||
+                        effectivePriorHiddenFailure !== undefined ||
+                        polledPendingFailure ||
+                        (context.capturedWakeFailure !== undefined &&
+                          !context.capturedWakeFailureTentative) ||
+                        (context.lastCheckedOutcomeFailure !== undefined &&
+                          matchesActiveOutcomeCheck(
                             context,
-                            entry.check,
-                            entry.promptSequence ?? entry.attachedPromptSequence,
-                          ) ||
-                            (entry.preserveForContinuation === true &&
-                              entry.attachedPromptSequence === context.promptSequence)) &&
-                          !awaitedPendingEntries.has(entry),
-                      );
-                    if (context.promptSequence !== prepSnapshot.promptSequence) {
-                      return canRetryPrepare
-                        ? { _tag: "retry" as const }
-                        : { _tag: "done" as const, value: "ended" as const };
-                    }
-                    const usageChanged =
-                      trackSteer &&
-                      !priorFailed &&
-                      (hasNewUnawaitedUsageChecks ||
-                        context.usageUpdateCount !== prepSnapshot.usageUpdateCount);
-                    if (canRetryPrepare && usageChanged) {
-                      return { _tag: "retry" as const };
-                    }
-                    const priorReplyUnverified =
-                      trackSteer &&
-                      !priorFailed &&
-                      (usageChanged ||
-                        (flavor.watchPromptOutcome !== undefined && !reconciledAfterBaseline));
-                    if (steerOptions?.onAdmitted !== undefined) {
-                      yield* steerOptions.onAdmitted;
-                    }
-                    const hadPriorText =
-                      lastAssistantReply(context) !== null ||
-                      context.completedPreSteerReply !== null;
-                    if (priorFailed || priorReplyUnverified) {
-                      yield* closeTextStreams(context);
-                      context.closingAssistantSegments.length = 0;
-                      context.completedPreSteerReply = null;
-                      if (priorFailed) {
-                        context.tentativeFailedReplyClosed = false;
+                            context.lastCheckedOutcomeFailure.check,
+                            context.lastCheckedOutcomeFailure.promptSequence,
+                          ));
+                      const hasNewUnawaitedUsageChecks =
+                        trackSteer &&
+                        [...context.pendingUsageOutcomeChecks].some(
+                          (entry) =>
+                            entry.source === "usage" &&
+                            (matchesActiveOutcomeCheck(
+                              context,
+                              entry.check,
+                              entry.promptSequence ?? entry.attachedPromptSequence,
+                            ) ||
+                              (entry.preserveForContinuation === true &&
+                                entry.attachedPromptSequence === context.promptSequence)) &&
+                            !awaitedPendingEntries.has(entry),
+                        );
+                      if (context.promptSequence !== prepSnapshot.promptSequence) {
+                        return canRetryPrepare
+                          ? { _tag: "retry" as const }
+                          : { _tag: "done" as const, value: "ended" as const };
                       }
-                    }
-                    const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
-                      context.nativeThreadId,
-                    );
-                    const seenAppContext =
-                      context.appContextOffered ??
-                      (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
-                    const appContextEntries = unsentAcpAppContext(
-                      turnInput.appContext,
-                      seenAppContext,
-                      isNativeSlashCommand,
-                    );
-                    const appContextBefore = context.appContextOffered;
-                    const appContextOffered =
-                      appContextEntries.length === 0
-                        ? undefined
-                        : mergeAcpAppContext(seenAppContext, appContextEntries);
-                    const steerAppContext =
-                      appContextOffered === undefined
-                        ? undefined
-                        : {
-                            entries: appContextEntries,
-                            offered: appContextOffered,
-                            before: appContextBefore,
-                            compactionMarker,
-                            sequence: ++context.appContextSequence,
-                          };
-                    if (appContextOffered !== undefined) {
-                      context.appContextOffered = appContextOffered;
-                    }
-                    const steerPrompt: Array<EffectAcpSchema.ContentBlock> = [
-                      ...appContextEntries.map((entry) => ({
-                        type: "text" as const,
-                        text: formatAcpAppContextEntry(entry),
-                      })),
-                      { type: "text", text },
-                      ...attachmentBlocks,
-                    ];
-                    const steerPromptNeedle = unanchoredPromptTextNeedle(text, steerPrompt);
-                    const steerSequenceEntry: AcpPromptSequenceEntry = {
-                      needle: steerPromptNeedle,
-                      settled: false,
-                      maybeRejected: false,
-                      confirmedAbsent: false,
-                    };
-                    const previousOutcomeCheck = context.latestOutcomeCheck;
-                    let effectiveOutcomeCheck = checkPromptOutcome;
-                    let reusedPriorWatcherFallback = false;
-                    if (
-                      (effectiveOutcomeCheck === undefined ||
-                        effectiveOutcomeCheck.baselineUnavailable === true) &&
-                      previousOutcomeCheck !== undefined &&
-                      previousOutcomeCheck.baselineUnavailable !== true &&
-                      context.promptSequence === prepSnapshot.promptSequence &&
-                      sameOutcomeCheckIdentity(previousOutcomeCheck, prepSnapshot.priorCheck)
-                    ) {
-                      const fallbackUserInputOffsetDelta =
-                        context.isContinuationTurn &&
-                        !context.hasReplacementPrompt &&
-                        previousOutcomeCheck.freshPostSettle === true
-                          ? 0
-                          : 1;
-                      if (trackSteer) {
-                        if (!priorFailed) {
-                          effectiveOutcomeCheck = failureOnlyOutcomeCheck(
-                            previousOutcomeCheck,
-                            undefined,
-                            {
-                              userInputOffsetDelta: fallbackUserInputOffsetDelta,
-                              targetSequenceEntry: steerSequenceEntry,
-                            },
-                          );
-                          reusedPriorWatcherFallback = true;
-                        } else if (steerOptions?.priorFailed !== true) {
-                          const knownFailures: Array<AcpPromptOutcomeFailure> = [
-                            ...(prepSnapshot.alreadyFailedFailure === undefined
-                              ? []
-                              : [prepSnapshot.alreadyFailedFailure]),
-                            ...(effectivePriorHiddenFailure === undefined
-                              ? []
-                              : [effectivePriorHiddenFailure]),
-                            ...polledPendingFailures,
+                      const usageChanged =
+                        trackSteer &&
+                        !priorFailed &&
+                        (hasNewUnawaitedUsageChecks ||
+                          context.usageUpdateCount !== prepSnapshot.usageUpdateCount);
+                      if (canRetryPrepare && usageChanged) {
+                        return { _tag: "retry" as const };
+                      }
+                      const priorReplyUnverified =
+                        trackSteer &&
+                        !priorFailed &&
+                        (usageChanged ||
+                          (flavor.watchPromptOutcome !== undefined && !reconciledAfterBaseline));
+                      if (steerOptions?.onAdmitted !== undefined) {
+                        yield* steerOptions.onAdmitted;
+                      }
+                      const hadPriorText =
+                        lastAssistantReply(context) !== null ||
+                        context.completedPreSteerReply !== null;
+                      if (priorFailed || priorReplyUnverified) {
+                        yield* closeTextStreams(context);
+                        context.closingAssistantSegments.length = 0;
+                        context.completedPreSteerReply = null;
+                        if (priorFailed) {
+                          context.tentativeFailedReplyClosed = false;
+                        }
+                      }
+                      const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
+                        context.nativeThreadId,
+                      );
+                      const seenAppContext =
+                        context.appContextOffered ??
+                        (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
+                      const appContextEntries = unsentAcpAppContext(
+                        turnInput.appContext,
+                        seenAppContext,
+                        isNativeSlashCommand,
+                      );
+                      const appContextBefore = context.appContextOffered;
+                      const appContextOffered =
+                        appContextEntries.length === 0
+                          ? undefined
+                          : mergeAcpAppContext(seenAppContext, appContextEntries);
+                      const steerAppContext =
+                        appContextOffered === undefined
+                          ? undefined
+                          : {
+                              entries: appContextEntries,
+                              offered: appContextOffered,
+                              before: appContextBefore,
+                              compactionMarker,
+                              sequence: ++context.appContextSequence,
+                            };
+                      if (appContextOffered !== undefined) {
+                        context.appContextOffered = appContextOffered;
+                      }
+                      const steerPrompt: Array<EffectAcpSchema.ContentBlock> = [
+                        ...appContextEntries.map((entry) => ({
+                          type: "text" as const,
+                          text: formatAcpAppContextEntry(entry),
+                        })),
+                        { type: "text", text },
+                        ...attachmentBlocks,
+                      ];
+                      const steerPromptNeedle = unanchoredPromptTextNeedle(text, steerPrompt);
+                      const steerSequenceEntry: AcpPromptSequenceEntry = {
+                        needle: steerPromptNeedle,
+                        settled: false,
+                        maybeRejected: false,
+                        confirmedAbsent: false,
+                      };
+                      const previousOutcomeCheck = context.latestOutcomeCheck;
+                      let effectiveOutcomeCheck = checkPromptOutcome;
+                      let reusedPriorWatcherFallback = false;
+                      if (
+                        (effectiveOutcomeCheck === undefined ||
+                          effectiveOutcomeCheck.baselineUnavailable === true) &&
+                        previousOutcomeCheck !== undefined &&
+                        previousOutcomeCheck.baselineUnavailable !== true &&
+                        context.promptSequence === prepSnapshot.promptSequence &&
+                        sameOutcomeCheckIdentity(previousOutcomeCheck, prepSnapshot.priorCheck)
+                      ) {
+                        const fallbackUserInputOffsetDelta =
+                          context.isContinuationTurn &&
+                          !context.hasReplacementPrompt &&
+                          previousOutcomeCheck.freshPostSettle === true
+                            ? 0
+                            : 1;
+                        if (trackSteer) {
+                          if (!priorFailed) {
+                            effectiveOutcomeCheck = failureOnlyOutcomeCheck(
+                              previousOutcomeCheck,
+                              undefined,
+                              {
+                                userInputOffsetDelta: fallbackUserInputOffsetDelta,
+                                targetSequenceEntry: steerSequenceEntry,
+                              },
+                            );
+                            reusedPriorWatcherFallback = true;
+                          } else if (steerOptions?.priorFailed !== true) {
+                            const knownFailures: Array<AcpPromptOutcomeFailure> = [
+                              ...(prepSnapshot.alreadyFailedFailure === undefined
+                                ? []
+                                : [prepSnapshot.alreadyFailedFailure]),
+                              ...(effectivePriorHiddenFailure === undefined
+                                ? []
+                                : [effectivePriorHiddenFailure]),
+                              ...polledPendingFailures,
+                              ...(context.capturedWakeFailure !== undefined &&
+                              !context.capturedWakeFailureTentative
+                                ? [context.capturedWakeFailure]
+                                : []),
+                              ...(context.lastCheckedOutcomeFailure !== undefined &&
+                              matchesActiveOutcomeCheck(
+                                context,
+                                context.lastCheckedOutcomeFailure.check,
+                                context.lastCheckedOutcomeFailure.promptSequence,
+                                previousOutcomeCheck,
+                              )
+                                ? [context.lastCheckedOutcomeFailure.failure]
+                                : []),
+                            ];
+                            if (
+                              knownFailures.length > 0 &&
+                              knownFailures.every((failure) => failure.evidenceId !== undefined)
+                            ) {
+                              const maxEvidenceId = Math.max(
+                                ...knownFailures.map((failure) => failure.evidenceId!),
+                              );
+                              effectiveOutcomeCheck = failureOnlyOutcomeCheck(
+                                previousOutcomeCheck,
+                                maxEvidenceId,
+                                {
+                                  userInputOffsetDelta: fallbackUserInputOffsetDelta,
+                                  targetSequenceEntry: steerSequenceEntry,
+                                },
+                              );
+                              reusedPriorWatcherFallback = true;
+                            }
+                          }
+                        } else if (steerOptions?.priorFailureEvidenceId !== undefined) {
+                          const retryEvidenceIds = [
+                            steerOptions.priorFailureEvidenceId,
                             ...(context.capturedWakeFailure !== undefined &&
-                            !context.capturedWakeFailureTentative
-                              ? [context.capturedWakeFailure]
+                            !context.capturedWakeFailureTentative &&
+                            context.capturedWakeFailure.evidenceId !== undefined
+                              ? [context.capturedWakeFailure.evidenceId]
                               : []),
                             ...(context.lastCheckedOutcomeFailure !== undefined &&
                             matchesActiveOutcomeCheck(
@@ -23819,650 +23885,632 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               context.lastCheckedOutcomeFailure.check,
                               context.lastCheckedOutcomeFailure.promptSequence,
                               previousOutcomeCheck,
-                            )
-                              ? [context.lastCheckedOutcomeFailure.failure]
+                            ) &&
+                            context.lastCheckedOutcomeFailure.failure.evidenceId !== undefined
+                              ? [context.lastCheckedOutcomeFailure.failure.evidenceId]
                               : []),
                           ];
+                          effectiveOutcomeCheck = failureOnlyOutcomeCheck(
+                            previousOutcomeCheck,
+                            Math.max(...retryEvidenceIds),
+                            {
+                              userInputOffsetDelta: fallbackUserInputOffsetDelta,
+                              targetSequenceEntry: steerSequenceEntry,
+                            },
+                          );
+                          reusedPriorWatcherFallback = true;
+                        }
+                      }
+                      const polledEvidenceIds = polledPendingFailures
+                        .map((failure) => failure.evidenceId)
+                        .filter((evidenceId): evidenceId is number => evidenceId !== undefined);
+                      if (effectiveOutcomeCheck !== undefined && polledEvidenceIds.length > 0) {
+                        effectiveOutcomeCheck = boundOutcomeCheck(
+                          effectiveOutcomeCheck,
+                          Math.max(...polledEvidenceIds),
+                        );
+                      }
+                      if (
+                        !reusedPriorWatcherFallback &&
+                        effectiveOutcomeCheck !== undefined &&
+                        effectiveOutcomeCheck.baselineUnavailable !== true
+                      ) {
+                        effectiveOutcomeCheck =
+                          boundOutcomeCheckToOwnUserInput(effectiveOutcomeCheck);
+                      }
+                      const previousTurnStartCheck = context.turnOutcomeCheck;
+                      const notedSteerBaselines = new Set<AcpPromptOutcomeCheck>();
+                      const steerBaselineRollbacks: Array<() => void> = [];
+                      const noteSteerBaseline = (candidate: AcpPromptOutcomeCheck | undefined) => {
+                        const unwrapped = unwrapOutcomeCheck(candidate);
+                        if (
+                          unwrapped === undefined ||
+                          unwrapped.baselineUnavailable === true ||
+                          notedSteerBaselines.has(unwrapped)
+                        ) {
+                          return;
+                        }
+                        notedSteerBaselines.add(unwrapped);
+                        const rollback = unwrapped.noteSubsequentPrompt?.();
+                        if (rollback !== undefined) {
+                          steerBaselineRollbacks.push(rollback);
+                        }
+                      };
+                      noteSteerBaseline(previousTurnStartCheck);
+                      noteSteerBaseline(previousOutcomeCheck);
+                      for (const entry of pendingPostSettleOutcomeChecks) {
+                        if (!entry.retired && entry.sessionId === context.nativeThreadId) {
+                          noteSteerBaseline(entry.check);
+                          noteSteerBaseline(entry.upperBoundCheck);
+                        }
+                      }
+                      const bufferedOnSteer = yield* Ref.get(bufferedWakeState);
+                      const currentBufferedOnSteer = bufferedOnSteer.failure;
+                      if (
+                        currentBufferedOnSteer !== null &&
+                        currentBufferedOnSteer.sessionId === context.nativeThreadId
+                      ) {
+                        noteSteerBaseline(currentBufferedOnSteer.ownUserInputCheck);
+                        if (
+                          currentBufferedOnSteer.ownUserInputCheck?.boundedBeforeUserInput === true
+                        ) {
+                          noteSteerBaseline(
+                            currentBufferedOnSteer.ownUserInputCheck.upperBoundCheck,
+                          );
+                        }
+                      }
+                      for (const boundedOnSteer of bufferedOnSteer.boundedFailures) {
+                        if (boundedOnSteer.sessionId === context.nativeThreadId) {
+                          noteSteerBaseline(boundedOnSteer.ownUserInputCheck);
+                          noteSteerBaseline(boundedOnSteer.ownUserInputCheck.upperBoundCheck);
                           if (
-                            knownFailures.length > 0 &&
-                            knownFailures.every((failure) => failure.evidenceId !== undefined)
+                            boundedOnSteer.ownUserInputCheck.fallbackUpperBoundChecks !== undefined
                           ) {
-                            const maxEvidenceId = Math.max(
-                              ...knownFailures.map((failure) => failure.evidenceId!),
-                            );
-                            effectiveOutcomeCheck = failureOnlyOutcomeCheck(
-                              previousOutcomeCheck,
-                              maxEvidenceId,
-                              {
-                                userInputOffsetDelta: fallbackUserInputOffsetDelta,
-                                targetSequenceEntry: steerSequenceEntry,
-                              },
-                            );
-                            reusedPriorWatcherFallback = true;
+                            for (const fallback of boundedOnSteer.ownUserInputCheck
+                              .fallbackUpperBoundChecks) {
+                              noteSteerBaseline(fallback);
+                            }
                           }
                         }
-                      } else if (steerOptions?.priorFailureEvidenceId !== undefined) {
-                        const retryEvidenceIds = [
-                          steerOptions.priorFailureEvidenceId,
-                          ...(context.capturedWakeFailure !== undefined &&
-                          !context.capturedWakeFailureTentative &&
-                          context.capturedWakeFailure.evidenceId !== undefined
-                            ? [context.capturedWakeFailure.evidenceId]
-                            : []),
-                          ...(context.lastCheckedOutcomeFailure !== undefined &&
-                          matchesActiveOutcomeCheck(
-                            context,
-                            context.lastCheckedOutcomeFailure.check,
-                            context.lastCheckedOutcomeFailure.promptSequence,
-                            previousOutcomeCheck,
-                          ) &&
-                          context.lastCheckedOutcomeFailure.failure.evidenceId !== undefined
-                            ? [context.lastCheckedOutcomeFailure.failure.evidenceId]
-                            : []),
-                        ];
-                        effectiveOutcomeCheck = failureOnlyOutcomeCheck(
-                          previousOutcomeCheck,
-                          Math.max(...retryEvidenceIds),
-                          {
-                            userInputOffsetDelta: fallbackUserInputOffsetDelta,
-                            targetSequenceEntry: steerSequenceEntry,
-                          },
-                        );
-                        reusedPriorWatcherFallback = true;
                       }
-                    }
-                    const polledEvidenceIds = polledPendingFailures
-                      .map((failure) => failure.evidenceId)
-                      .filter((evidenceId): evidenceId is number => evidenceId !== undefined);
-                    if (effectiveOutcomeCheck !== undefined && polledEvidenceIds.length > 0) {
-                      effectiveOutcomeCheck = boundOutcomeCheck(
-                        effectiveOutcomeCheck,
-                        Math.max(...polledEvidenceIds),
-                      );
-                    }
-                    if (
-                      !reusedPriorWatcherFallback &&
-                      effectiveOutcomeCheck !== undefined &&
-                      effectiveOutcomeCheck.baselineUnavailable !== true
-                    ) {
-                      effectiveOutcomeCheck =
-                        boundOutcomeCheckToOwnUserInput(effectiveOutcomeCheck);
-                    }
-                    const previousTurnStartCheck = context.turnOutcomeCheck;
-                    const notedSteerBaselines = new Set<AcpPromptOutcomeCheck>();
-                    const steerBaselineRollbacks: Array<() => void> = [];
-                    const noteSteerBaseline = (candidate: AcpPromptOutcomeCheck | undefined) => {
-                      const unwrapped = unwrapOutcomeCheck(candidate);
-                      if (
-                        unwrapped === undefined ||
-                        unwrapped.baselineUnavailable === true ||
-                        notedSteerBaselines.has(unwrapped)
-                      ) {
-                        return;
-                      }
-                      notedSteerBaselines.add(unwrapped);
-                      const rollback = unwrapped.noteSubsequentPrompt?.();
-                      if (rollback !== undefined) {
-                        steerBaselineRollbacks.push(rollback);
-                      }
-                    };
-                    noteSteerBaseline(previousTurnStartCheck);
-                    noteSteerBaseline(previousOutcomeCheck);
-                    for (const entry of pendingPostSettleOutcomeChecks) {
-                      if (!entry.retired && entry.sessionId === context.nativeThreadId) {
-                        noteSteerBaseline(entry.check);
-                        noteSteerBaseline(entry.upperBoundCheck);
-                      }
-                    }
-                    const bufferedOnSteer = yield* Ref.get(bufferedWakeState);
-                    const currentBufferedOnSteer = bufferedOnSteer.failure;
-                    if (
-                      currentBufferedOnSteer !== null &&
-                      currentBufferedOnSteer.sessionId === context.nativeThreadId
-                    ) {
-                      noteSteerBaseline(currentBufferedOnSteer.ownUserInputCheck);
-                      if (
-                        currentBufferedOnSteer.ownUserInputCheck?.boundedBeforeUserInput === true
-                      ) {
-                        noteSteerBaseline(currentBufferedOnSteer.ownUserInputCheck.upperBoundCheck);
-                      }
-                    }
-                    for (const boundedOnSteer of bufferedOnSteer.boundedFailures) {
-                      if (boundedOnSteer.sessionId === context.nativeThreadId) {
-                        noteSteerBaseline(boundedOnSteer.ownUserInputCheck);
-                        noteSteerBaseline(boundedOnSteer.ownUserInputCheck.upperBoundCheck);
+                      for (const turnBoundedOnSteer of context.boundedWakeFailures) {
+                        noteSteerBaseline(turnBoundedOnSteer.ownUserInputCheck);
+                        noteSteerBaseline(turnBoundedOnSteer.ownUserInputCheck.upperBoundCheck);
                         if (
-                          boundedOnSteer.ownUserInputCheck.fallbackUpperBoundChecks !== undefined
+                          turnBoundedOnSteer.ownUserInputCheck.fallbackUpperBoundChecks !==
+                          undefined
                         ) {
-                          for (const fallback of boundedOnSteer.ownUserInputCheck
+                          for (const fallback of turnBoundedOnSteer.ownUserInputCheck
                             .fallbackUpperBoundChecks) {
                             noteSteerBaseline(fallback);
                           }
                         }
                       }
-                    }
-                    for (const turnBoundedOnSteer of context.boundedWakeFailures) {
-                      noteSteerBaseline(turnBoundedOnSteer.ownUserInputCheck);
-                      noteSteerBaseline(turnBoundedOnSteer.ownUserInputCheck.upperBoundCheck);
+                      // The steer prompt carries the turn on, also past a prompt that already settled.
+                      const wasFreshContinuationWithoutReplacement =
+                        context.isContinuationTurn && !context.hasReplacementPrompt;
+                      context.turnOutcomeCheck = turnStartOutcomeCheck(
+                        context.turnOutcomeCheck,
+                        effectiveOutcomeCheck,
+                      );
+                      context.latestOutcomeCheck = effectiveOutcomeCheck;
+                      context.hasReplacementPrompt = true;
+                      context.latestPromptDispatched = false;
+                      const capturedSteerOutcomeCheck = effectiveOutcomeCheck;
+                      const capturedReusedFallback = reusedPriorWatcherFallback;
+                      const capturedPreviousCheck = previousOutcomeCheck;
+                      const admittedSteerSequence = context.promptSequence + 1;
+                      const projectedBeforeSteer = replayPromptCountCommits(
+                        context.initialPromptCountAnchor,
+                        [
+                          ...context.appliedPromptCountCommits,
+                          ...context.pendingPromptCountCommits,
+                        ],
+                      );
+                      let anchoredSteerChain: AcpPromptSequenceChain | undefined = undefined;
+                      let reanchoredSteerChain: AcpPromptSequenceChain | undefined = undefined;
                       if (
-                        turnBoundedOnSteer.ownUserInputCheck.fallbackUpperBoundChecks !== undefined
+                        projectedBeforeSteer.promptCountBaseline !== undefined ||
+                        projectedBeforeSteer.countFromSessionStart
                       ) {
-                        for (const fallback of turnBoundedOnSteer.ownUserInputCheck
-                          .fallbackUpperBoundChecks) {
-                          noteSteerBaseline(fallback);
+                        anchoredSteerChain =
+                          projectedBeforeSteer.sequenceChain ?? makePromptSequenceChain();
+                        const steerTargetIndex =
+                          anchoredSteerChain.baseIndex + anchoredSteerChain.entries.length;
+                        anchoredSteerChain.entries.push(steerSequenceEntry);
+                        if (
+                          !capturedReusedFallback &&
+                          capturedSteerOutcomeCheck !== undefined &&
+                          capturedSteerOutcomeCheck.baselineUnavailable !== true
+                        ) {
+                          unwrapOutcomeCheck(capturedSteerOutcomeCheck)?.attachPromptSequence?.({
+                            chain: anchoredSteerChain,
+                            targetEntry: steerSequenceEntry,
+                            targetIndex: steerTargetIndex,
+                            extraCompletionPromptCount:
+                              projectedBeforeSteer.ambiguousCompletionPromptCount,
+                          });
+                        } else if (
+                          capturedReusedFallback &&
+                          wasFreshContinuationWithoutReplacement &&
+                          capturedPreviousCheck !== undefined &&
+                          capturedPreviousCheck.baselineUnavailable !== true &&
+                          capturedPreviousCheck.freshPostSettle === true
+                        ) {
+                          unwrapOutcomeCheck(capturedPreviousCheck)?.attachPromptSequence?.({
+                            chain: anchoredSteerChain,
+                            targetEntry: steerSequenceEntry,
+                            targetIndex: steerTargetIndex,
+                            extraCompletionPromptCount:
+                              projectedBeforeSteer.ambiguousCompletionPromptCount,
+                          });
                         }
-                      }
-                    }
-                    // The steer prompt carries the turn on, also past a prompt that already settled.
-                    const wasFreshContinuationWithoutReplacement =
-                      context.isContinuationTurn && !context.hasReplacementPrompt;
-                    context.turnOutcomeCheck = turnStartOutcomeCheck(
-                      context.turnOutcomeCheck,
-                      effectiveOutcomeCheck,
-                    );
-                    context.latestOutcomeCheck = effectiveOutcomeCheck;
-                    context.hasReplacementPrompt = true;
-                    context.latestPromptDispatched = false;
-                    const capturedSteerOutcomeCheck = effectiveOutcomeCheck;
-                    const capturedReusedFallback = reusedPriorWatcherFallback;
-                    const capturedPreviousCheck = previousOutcomeCheck;
-                    const admittedSteerSequence = context.promptSequence + 1;
-                    const projectedBeforeSteer = replayPromptCountCommits(
-                      context.initialPromptCountAnchor,
-                      [...context.appliedPromptCountCommits, ...context.pendingPromptCountCommits],
-                    );
-                    let anchoredSteerChain: AcpPromptSequenceChain | undefined = undefined;
-                    let reanchoredSteerChain: AcpPromptSequenceChain | undefined = undefined;
-                    if (
-                      projectedBeforeSteer.promptCountBaseline !== undefined ||
-                      projectedBeforeSteer.countFromSessionStart
-                    ) {
-                      anchoredSteerChain =
-                        projectedBeforeSteer.sequenceChain ?? makePromptSequenceChain();
-                      const steerTargetIndex =
-                        anchoredSteerChain.baseIndex + anchoredSteerChain.entries.length;
-                      anchoredSteerChain.entries.push(steerSequenceEntry);
-                      if (
+                      } else if (
                         !capturedReusedFallback &&
                         capturedSteerOutcomeCheck !== undefined &&
                         capturedSteerOutcomeCheck.baselineUnavailable !== true
                       ) {
-                        unwrapOutcomeCheck(capturedSteerOutcomeCheck)?.attachPromptSequence?.({
-                          chain: anchoredSteerChain,
+                        const unwrappedCheck = unwrapOutcomeCheck(capturedSteerOutcomeCheck);
+                        const remainingUnanchored =
+                          unwrappedCheck?.remainingUnanchoredPriorPromptCount;
+                        const matchedCount =
+                          remainingUnanchored !== undefined &&
+                          remainingUnanchored < projectedBeforeSteer.unanchoredPromptEntries.length
+                            ? projectedBeforeSteer.unanchoredPromptEntries.length -
+                              remainingUnanchored
+                            : 0;
+                        const keptEntries =
+                          matchedCount > 0
+                            ? projectedBeforeSteer.unanchoredPromptEntries.slice(matchedCount)
+                            : [...projectedBeforeSteer.unanchoredPromptEntries];
+                        reanchoredSteerChain = makePromptSequenceChain([
+                          ...keptEntries,
+                          steerSequenceEntry,
+                        ]);
+                        unwrappedCheck?.attachPromptSequence?.({
+                          chain: reanchoredSteerChain,
                           targetEntry: steerSequenceEntry,
-                          targetIndex: steerTargetIndex,
+                          targetIndex: keptEntries.length,
                           extraCompletionPromptCount:
-                            projectedBeforeSteer.ambiguousCompletionPromptCount,
+                            projectedBeforeSteer.ambiguousCompletionPromptCount + matchedCount,
+                          anchorAtSelfBaseline: true,
                         });
                       } else if (
                         capturedReusedFallback &&
-                        wasFreshContinuationWithoutReplacement &&
                         capturedPreviousCheck !== undefined &&
                         capturedPreviousCheck.baselineUnavailable !== true &&
                         capturedPreviousCheck.freshPostSettle === true
                       ) {
-                        unwrapOutcomeCheck(capturedPreviousCheck)?.attachPromptSequence?.({
-                          chain: anchoredSteerChain,
+                        const unwrappedFresh = unwrapOutcomeCheck(capturedPreviousCheck);
+                        const remainingUnanchored =
+                          unwrappedFresh?.remainingUnanchoredPriorPromptCount;
+                        const matchedCount =
+                          remainingUnanchored !== undefined &&
+                          remainingUnanchored < projectedBeforeSteer.unanchoredPromptEntries.length
+                            ? projectedBeforeSteer.unanchoredPromptEntries.length -
+                              remainingUnanchored
+                            : 0;
+                        const keptEntries =
+                          matchedCount > 0
+                            ? projectedBeforeSteer.unanchoredPromptEntries.slice(matchedCount)
+                            : [...projectedBeforeSteer.unanchoredPromptEntries];
+                        reanchoredSteerChain = makePromptSequenceChain([
+                          ...keptEntries,
+                          steerSequenceEntry,
+                        ]);
+                        unwrappedFresh?.attachPromptSequence?.({
+                          chain: reanchoredSteerChain,
                           targetEntry: steerSequenceEntry,
-                          targetIndex: steerTargetIndex,
+                          targetIndex: keptEntries.length,
                           extraCompletionPromptCount:
-                            projectedBeforeSteer.ambiguousCompletionPromptCount,
+                            projectedBeforeSteer.ambiguousCompletionPromptCount + matchedCount,
+                          anchorAtSelfBaseline: true,
                         });
                       }
-                    } else if (
-                      !capturedReusedFallback &&
-                      capturedSteerOutcomeCheck !== undefined &&
-                      capturedSteerOutcomeCheck.baselineUnavailable !== true
-                    ) {
-                      const unwrappedCheck = unwrapOutcomeCheck(capturedSteerOutcomeCheck);
-                      const remainingUnanchored =
-                        unwrappedCheck?.remainingUnanchoredPriorPromptCount;
-                      const matchedCount =
-                        remainingUnanchored !== undefined &&
-                        remainingUnanchored < projectedBeforeSteer.unanchoredPromptEntries.length
-                          ? projectedBeforeSteer.unanchoredPromptEntries.length -
-                            remainingUnanchored
-                          : 0;
-                      const keptEntries =
-                        matchedCount > 0
-                          ? projectedBeforeSteer.unanchoredPromptEntries.slice(matchedCount)
-                          : [...projectedBeforeSteer.unanchoredPromptEntries];
-                      reanchoredSteerChain = makePromptSequenceChain([
-                        ...keptEntries,
-                        steerSequenceEntry,
-                      ]);
-                      unwrappedCheck?.attachPromptSequence?.({
-                        chain: reanchoredSteerChain,
-                        targetEntry: steerSequenceEntry,
-                        targetIndex: keptEntries.length,
-                        extraCompletionPromptCount:
-                          projectedBeforeSteer.ambiguousCompletionPromptCount + matchedCount,
-                        anchorAtSelfBaseline: true,
-                      });
-                    } else if (
-                      capturedReusedFallback &&
-                      capturedPreviousCheck !== undefined &&
-                      capturedPreviousCheck.baselineUnavailable !== true &&
-                      capturedPreviousCheck.freshPostSettle === true
-                    ) {
-                      const unwrappedFresh = unwrapOutcomeCheck(capturedPreviousCheck);
-                      const remainingUnanchored =
-                        unwrappedFresh?.remainingUnanchoredPriorPromptCount;
-                      const matchedCount =
-                        remainingUnanchored !== undefined &&
-                        remainingUnanchored < projectedBeforeSteer.unanchoredPromptEntries.length
-                          ? projectedBeforeSteer.unanchoredPromptEntries.length -
-                            remainingUnanchored
-                          : 0;
-                      const keptEntries =
-                        matchedCount > 0
-                          ? projectedBeforeSteer.unanchoredPromptEntries.slice(matchedCount)
-                          : [...projectedBeforeSteer.unanchoredPromptEntries];
-                      reanchoredSteerChain = makePromptSequenceChain([
-                        ...keptEntries,
-                        steerSequenceEntry,
-                      ]);
-                      unwrappedFresh?.attachPromptSequence?.({
-                        chain: reanchoredSteerChain,
-                        targetEntry: steerSequenceEntry,
-                        targetIndex: keptEntries.length,
-                        extraCompletionPromptCount:
-                          projectedBeforeSteer.ambiguousCompletionPromptCount + matchedCount,
-                        anchorAtSelfBaseline: true,
-                      });
-                    }
-                    context.pendingPromptCountCommits.push(
-                      makePromptCountCommit({
-                        dispatched,
-                        abortedBeforeSend: steerAbortedBeforeSend,
-                        promptNeedle: steerPromptNeedle,
-                        sequenceEntry: steerSequenceEntry,
-                        markLatestDispatched: () => {
-                          if (context.promptSequence === admittedSteerSequence) {
-                            context.latestPromptDispatched = true;
-                          }
-                        },
-                        ...(steerBaselineRollbacks.length > 0
-                          ? {
-                              rollbackNotedBaselines: () => {
-                                for (const rollback of steerBaselineRollbacks) {
-                                  rollback();
-                                }
-                              },
-                            }
-                          : {}),
-                        apply: (target) => {
-                          if (
-                            target.promptCountBaseline !== undefined ||
-                            target.countFromSessionStart
-                          ) {
-                            target.sentPromptCount += 1;
-                            if (anchoredSteerChain !== undefined) {
-                              target.sequenceChain = anchoredSteerChain;
-                            }
-                          } else if (
-                            !capturedReusedFallback &&
-                            capturedSteerOutcomeCheck !== undefined &&
-                            capturedSteerOutcomeCheck.baselineUnavailable !== true
-                          ) {
-                            const unwrappedCheck = unwrapOutcomeCheck(capturedSteerOutcomeCheck);
-                            target.promptCountBaseline = unwrappedCheck;
-                            target.sentPromptCount = 1;
-                            const remainingUnanchored =
-                              unwrappedCheck?.remainingUnanchoredPriorPromptCount;
-                            if (
-                              remainingUnanchored !== undefined &&
-                              remainingUnanchored < target.unanchoredPromptTexts.length
-                            ) {
-                              const matchedCount =
-                                target.unanchoredPromptTexts.length - remainingUnanchored;
-                              target.ambiguousCompletionPromptCount += matchedCount;
-                              target.unanchoredPromptTexts.splice(0, matchedCount);
-                              target.unanchoredPromptEntries.splice(0, matchedCount);
-                            }
-                            if (reanchoredSteerChain === undefined) {
-                              reanchoredSteerChain = makePromptSequenceChain([
-                                ...target.unanchoredPromptEntries,
-                                steerSequenceEntry,
-                              ]);
-                              unwrappedCheck?.attachPromptSequence?.({
-                                chain: reanchoredSteerChain,
-                                targetEntry: steerSequenceEntry,
-                                targetIndex: target.unanchoredPromptEntries.length,
-                                extraCompletionPromptCount: target.ambiguousCompletionPromptCount,
-                                anchorAtSelfBaseline: true,
-                              });
-                            }
-                            target.sequenceChain = reanchoredSteerChain;
-                          } else if (
-                            capturedReusedFallback &&
-                            capturedPreviousCheck !== undefined &&
-                            capturedPreviousCheck.baselineUnavailable !== true &&
-                            capturedPreviousCheck.freshPostSettle === true
-                          ) {
-                            const unwrappedFresh = unwrapOutcomeCheck(capturedPreviousCheck);
-                            target.promptCountBaseline = unwrappedFresh;
-                            target.sentPromptCount = 1;
-                            const remainingUnanchored =
-                              unwrappedFresh?.remainingUnanchoredPriorPromptCount;
-                            if (
-                              remainingUnanchored !== undefined &&
-                              remainingUnanchored < target.unanchoredPromptTexts.length
-                            ) {
-                              const matchedCount =
-                                target.unanchoredPromptTexts.length - remainingUnanchored;
-                              target.ambiguousCompletionPromptCount += matchedCount;
-                              target.unanchoredPromptTexts.splice(0, matchedCount);
-                              target.unanchoredPromptEntries.splice(0, matchedCount);
-                            }
-                            if (reanchoredSteerChain === undefined) {
-                              reanchoredSteerChain = makePromptSequenceChain([
-                                ...target.unanchoredPromptEntries,
-                                steerSequenceEntry,
-                              ]);
-                              unwrappedFresh?.attachPromptSequence?.({
-                                chain: reanchoredSteerChain,
-                                targetEntry: steerSequenceEntry,
-                                targetIndex: target.unanchoredPromptEntries.length,
-                                extraCompletionPromptCount: target.ambiguousCompletionPromptCount,
-                                anchorAtSelfBaseline: true,
-                              });
-                            }
-                            target.sequenceChain = reanchoredSteerChain;
-                          } else if (flavor.watchPromptOutcome !== undefined) {
-                            target.unanchoredPromptTexts.push(steerPromptNeedle);
-                            target.unanchoredPromptEntries.push(steerSequenceEntry);
-                          }
-                        },
-                      }),
-                    );
-                    if (isUserSteer) {
-                      context.hasSteeredPrompt = true;
-                    }
-                    context.capturedWakeFailure = undefined;
-                    context.capturedWakeFailureTentative = false;
-                    context.capturedWakeFailureOwnershipCheck = undefined;
-                    context.capturedWakeFailureOwnershipSuperseded = false;
-                    context.unresolvedMainOwnershipFailure = undefined;
-                    context.tentativeMainOutcomeFailure = undefined;
-                    context.boundedWakeFailures.length = 0;
-                    context.unresolvedOwnershipRearms = 0;
-                    context.lastCheckedOutcomeFailure = undefined;
-                    // Retire preserved inter-turn wake checks once a steer takes over the turn so
-                    // late callbacks from an earlier turn cannot fail the clean steered reply.
-                    for (const entry of Array.from(context.pendingUsageOutcomeChecks)) {
-                      if (entry.preserveForContinuation === true) {
-                        entry.retired = true;
-                        entry.preserveForContinuation = false;
-                        entry.attachedTurn = null;
-                        entry.attachedTo = null;
-                        entry.attachedPromptSequence = null;
-                        context.pendingUsageOutcomeChecks.delete(entry);
-                      }
-                    }
-                    const released = context.foregroundIdle;
-                    context.foregroundIdle = yield* Deferred.make<void>();
-                    const wasPromptSettled = context.promptSettled;
-                    const wasReplyOpen = context.replyOpen;
-                    context.promptSettled = false;
-                    context.promptSettledStatus = null;
-                    context.backgroundFinalizeGeneration += 1;
-                    context.promptSentAt = yield* Clock.currentTimeMillis;
-                    const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
-                    let steerDeferred = false;
-                    if (trackSteer && context.steerBoundary !== undefined) {
-                      const existingReply =
-                        priorFailed ||
-                        priorReplyUnverified ||
-                        context.failedPreSteerPrompt !== null ||
-                        context.tentativeFailedReplyClosed
-                          ? null
-                          : lastAssistantReply(context);
-                      const decision = context.steerBoundary.onSteerQueued({
-                        previousPromptSettled: previousPromptSettled || wasPromptSettled,
-                        hasPendingSteers: context.pendingPromptSteers.length > 0,
-                        hasAssistantReply:
-                          existingReply !== null &&
-                          existingReply.finalAnswer !== true &&
-                          existingReply.text.trim().length > 0,
-                      });
-                      if (decision === "finalize_prior_reply" && existingReply !== null) {
-                        // Close and mark the finished prior reply before the steer prompt launches
-                        // so an immediate steer chunk cannot merge into the previous segment.
-                        yield* finalizePreSteerReply(context, existingReply);
-                      }
-                      steerDeferred = decision === "defer";
-                      committedTrackedSteer = {
-                        messageId: turnInput.message.messageId,
-                        sequence: admittedSteerSequence,
-                        deferred: steerDeferred,
-                        dispatched,
-                        attemptDispatched: null,
-                        wireRejected: false,
-                        wireSettledCleanly: false,
-                        unconfirmedOnInterrupt: false,
-                        lastEmittedStatus: null,
-                      };
-                      context.trackedPromptSteers.push(committedTrackedSteer);
-                      if (steerDeferred) {
-                        context.pendingPromptSteers.push(committedTrackedSteer);
-                      }
-                    }
-                    const priorReplyAlreadyClosedByUsage =
-                      flavor.replyEndsWithUsageUpdate === true && hadPriorText && !wasReplyOpen;
-                    if (
-                      priorFailed &&
-                      ((!previousPromptSettled &&
-                        !priorReplyAlreadyClosedByUsage &&
-                        context.currentPromptWireSettled !== null) ||
-                        (previousPromptSettled &&
-                          ((wasReplyOpen && flavor.replyEndsWithUsageUpdate === true) ||
-                            steerDeferred)))
-                    ) {
-                      context.failedPreSteerPrompt = {
-                        sequence: context.promptSequence,
-                        wireSettled: previousPromptSettled
-                          ? null
-                          : context.currentPromptWireSettled,
-                      };
-                    } else if (
-                      steerOptions?.priorFailed === true &&
-                      previousPromptSettled &&
-                      !priorReplyAlreadyClosedByUsage &&
-                      flavor.replyEndsWithUsageUpdate === true
-                    ) {
-                      context.failedPreSteerPrompt = {
-                        sequence: context.promptSequence,
-                        wireSettled: null,
-                        tentative: true,
-                      };
-                    } else if (previousPromptSettled && !priorFailed) {
-                      context.failedPreSteerPrompt = null;
-                    }
-                    if (previousPromptSettled) {
-                      context.replyOpen = false;
-                      context.promptWireSettled = yield* Deferred.make<void, never>();
-                      context.promptDispatched = yield* Deferred.make<void, never>();
-                    }
-                    if (promptInactivityTimeoutMillis !== undefined) {
-                      context.inactivityOutcomeCheck = effectiveOutcomeCheck;
-                      const watchdog = context.inactivityWatchdog;
-                      // Replacing an unsettled prompt does not record provider progress.
-                      if (watchdog === undefined || previousPromptSettled) {
-                        if (watchdog !== undefined) {
-                          yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
-                        }
-                        context.inactivityWatchdog = yield* watchPromptInactivity(
-                          context,
-                          generation,
-                          promptInactivityTimeoutMillis,
-                          context.promptDispatched,
-                        ).pipe(Effect.forkIn(sessionScope));
-                      }
-                    }
-                    const releasedForSteer = context.foregroundIdle;
-                    // Once the open prompt has settled, the steer goes out as a plain prompt.
-                    const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
-                    const trackedSteer = committedTrackedSteer;
-                    const steerOwnWireSettled = yield* Deferred.make<void, never>();
-                    yield* followPrompt(
-                      context,
-                      (superseded, steerReject) => {
-                        let promptAttemptOrdinal = 0;
-                        const runPromptAttempt = Effect.fnUntraced(function* (
-                          payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
-                        ) {
-                          promptAttemptOrdinal += 1;
-                          const isRetryAttempt = promptAttemptOrdinal > 1;
-                          if (trackedSteer === undefined && !isRetryAttempt) {
-                            return yield* runtime.prompt(payload, {
-                              dispatched,
-                              released: releasedForSteer,
-                              abortedBeforeSend: steerAbortedBeforeSend,
-                            });
-                          }
-                          const attempt = yield* Deferred.make<void, never>();
-                          let attemptSettled = false;
-                          if (trackedSteer !== undefined) {
-                            trackedSteer.wireRejected = false;
-                            trackedSteer.wireSettledCleanly = false;
-                            trackedSteer.attemptDispatched = attempt;
-                          }
-                          const forward = yield* Deferred.await(attempt).pipe(
-                            Effect.andThen(
-                              Effect.sync(() => {
-                                if (!attemptSettled) {
-                                  steerReject.clearBusyRetryPending();
-                                }
-                              }),
-                            ),
-                            Effect.andThen(Deferred.succeed(dispatched, undefined)),
-                            Effect.forkIn(sessionScope),
-                          );
-                          return yield* runtime
-                            .prompt(payload, {
-                              dispatched: attempt,
-                              released: releasedForSteer,
-                              abortedBeforeSend: steerAbortedBeforeSend,
-                            })
-                            .pipe(
-                              Effect.ensuring(
-                                Effect.sync(() => {
-                                  attemptSettled = true;
-                                }).pipe(
-                                  Effect.andThen(Deferred.isDone(attempt)),
-                                  Effect.flatMap((done) =>
-                                    done ? Deferred.succeed(dispatched, undefined) : Effect.void,
-                                  ),
-                                  Effect.andThen(Fiber.interrupt(forward)),
-                                ),
-                              ),
-                            );
-                        });
-                        return sendPromptWhenIdle(
-                          context,
-                          () =>
-                            runPromptAttempt({
-                              prompt: steerPrompt,
-                              ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
-                            }).pipe(
-                              // The turn ended before it took the steer, so it starts the next
-                              // prompt, unless Stop or a later steer came first.
-                              Effect.catchIf(
-                                (error) =>
-                                  steerMeta !== undefined &&
-                                  error._tag === "AcpRequestError" &&
-                                  error.code === -32600 &&
-                                  !context.interrupted &&
-                                  !context.finalized &&
-                                  !superseded(),
-                                () => runPromptAttempt({ prompt: steerPrompt }),
-                              ),
-                              Effect.tapError((error) => {
-                                const isBusyError = isAgentBusyPromptError(error);
-                                const isRetryableBusy =
-                                  isBusyError &&
-                                  !context.interrupted &&
-                                  !context.finalized &&
-                                  !superseded();
-                                if (!isRetryableBusy) {
-                                  if (trackedSteer !== undefined) {
-                                    trackedSteer.wireRejected = true;
-                                    trackedSteer.wireSettledCleanly = false;
-                                    trackedSteer.attemptDispatched = null;
-                                    trackedSteer.unconfirmedOnInterrupt = true;
-                                  }
-                                  return Effect.void;
-                                }
-                                return steerReject.markBusyRetryPending().pipe(
-                                  Effect.andThen(
-                                    trackedSteer === undefined || !trackedSteer.deferred
-                                      ? Effect.void
-                                      : runRuntimeCallbackAtGeneration(
-                                          generation,
-                                          Effect.gen(function* () {
-                                            trackedSteer.attemptDispatched = null;
-                                            // Output from an earlier reply may have released this steer
-                                            // while its rejected RPC was in flight: revert it to pending
-                                            // so a retry or failed settlement still accounts for it.
-                                            if (
-                                              context.finalized ||
-                                              trackedSteer.lastEmittedStatus !== "completed"
-                                            )
-                                              return;
-                                            if (
-                                              !superseded() &&
-                                              !context.pendingPromptSteers.includes(trackedSteer)
-                                            ) {
-                                              context.pendingPromptSteers.push(trackedSteer);
-                                            }
-                                            yield* emitPendingSteer(context, trackedSteer);
-                                          }),
-                                        ),
-                                  ),
-                                );
-                              }),
-                            ),
-                          superseded,
-                          options.testHooks?.onBusyPromptRetrySleep,
-                        );
-                      },
-                      {
-                        generation,
-                        checkPromptOutcome: effectiveOutcomeCheck,
-                        promptParts: null,
-                        appContext: steerAppContext,
-                        compactSession: undefined,
-                        ownWireSettled: steerOwnWireSettled,
-                        promptDispatchTrack: {
+                      context.pendingPromptCountCommits.push(
+                        makePromptCountCommit({
                           dispatched,
                           abortedBeforeSend: steerAbortedBeforeSend,
-                        },
-                        ...(trackedSteer !== undefined
-                          ? {
-                              steerTrack: {
-                                trackedSteer,
-                              },
+                          promptNeedle: steerPromptNeedle,
+                          sequenceEntry: steerSequenceEntry,
+                          markLatestDispatched: () => {
+                            if (context.promptSequence === admittedSteerSequence) {
+                              context.latestPromptDispatched = true;
                             }
-                          : {}),
-                      },
-                    ).pipe(Effect.forkIn(sessionScope));
-                    if (isUserSteer) {
-                      context.outcomeRetryPendingSequence = null;
-                      const supersededRetryFiber = context.outcomeRetryFiber;
-                      context.outcomeRetryFiber = undefined;
-                      if (supersededRetryFiber !== undefined) {
-                        yield* Fiber.interrupt(supersededRetryFiber).pipe(
-                          Effect.forkDetach,
-                          Effect.asVoid,
-                        );
+                          },
+                          ...(steerBaselineRollbacks.length > 0
+                            ? {
+                                rollbackNotedBaselines: () => {
+                                  for (const rollback of steerBaselineRollbacks) {
+                                    rollback();
+                                  }
+                                },
+                              }
+                            : {}),
+                          apply: (target) => {
+                            if (
+                              target.promptCountBaseline !== undefined ||
+                              target.countFromSessionStart
+                            ) {
+                              target.sentPromptCount += 1;
+                              if (anchoredSteerChain !== undefined) {
+                                target.sequenceChain = anchoredSteerChain;
+                              }
+                            } else if (
+                              !capturedReusedFallback &&
+                              capturedSteerOutcomeCheck !== undefined &&
+                              capturedSteerOutcomeCheck.baselineUnavailable !== true
+                            ) {
+                              const unwrappedCheck = unwrapOutcomeCheck(capturedSteerOutcomeCheck);
+                              target.promptCountBaseline = unwrappedCheck;
+                              target.sentPromptCount = 1;
+                              const remainingUnanchored =
+                                unwrappedCheck?.remainingUnanchoredPriorPromptCount;
+                              if (
+                                remainingUnanchored !== undefined &&
+                                remainingUnanchored < target.unanchoredPromptTexts.length
+                              ) {
+                                const matchedCount =
+                                  target.unanchoredPromptTexts.length - remainingUnanchored;
+                                target.ambiguousCompletionPromptCount += matchedCount;
+                                target.unanchoredPromptTexts.splice(0, matchedCount);
+                                target.unanchoredPromptEntries.splice(0, matchedCount);
+                              }
+                              if (reanchoredSteerChain === undefined) {
+                                reanchoredSteerChain = makePromptSequenceChain([
+                                  ...target.unanchoredPromptEntries,
+                                  steerSequenceEntry,
+                                ]);
+                                unwrappedCheck?.attachPromptSequence?.({
+                                  chain: reanchoredSteerChain,
+                                  targetEntry: steerSequenceEntry,
+                                  targetIndex: target.unanchoredPromptEntries.length,
+                                  extraCompletionPromptCount: target.ambiguousCompletionPromptCount,
+                                  anchorAtSelfBaseline: true,
+                                });
+                              }
+                              target.sequenceChain = reanchoredSteerChain;
+                            } else if (
+                              capturedReusedFallback &&
+                              capturedPreviousCheck !== undefined &&
+                              capturedPreviousCheck.baselineUnavailable !== true &&
+                              capturedPreviousCheck.freshPostSettle === true
+                            ) {
+                              const unwrappedFresh = unwrapOutcomeCheck(capturedPreviousCheck);
+                              target.promptCountBaseline = unwrappedFresh;
+                              target.sentPromptCount = 1;
+                              const remainingUnanchored =
+                                unwrappedFresh?.remainingUnanchoredPriorPromptCount;
+                              if (
+                                remainingUnanchored !== undefined &&
+                                remainingUnanchored < target.unanchoredPromptTexts.length
+                              ) {
+                                const matchedCount =
+                                  target.unanchoredPromptTexts.length - remainingUnanchored;
+                                target.ambiguousCompletionPromptCount += matchedCount;
+                                target.unanchoredPromptTexts.splice(0, matchedCount);
+                                target.unanchoredPromptEntries.splice(0, matchedCount);
+                              }
+                              if (reanchoredSteerChain === undefined) {
+                                reanchoredSteerChain = makePromptSequenceChain([
+                                  ...target.unanchoredPromptEntries,
+                                  steerSequenceEntry,
+                                ]);
+                                unwrappedFresh?.attachPromptSequence?.({
+                                  chain: reanchoredSteerChain,
+                                  targetEntry: steerSequenceEntry,
+                                  targetIndex: target.unanchoredPromptEntries.length,
+                                  extraCompletionPromptCount: target.ambiguousCompletionPromptCount,
+                                  anchorAtSelfBaseline: true,
+                                });
+                              }
+                              target.sequenceChain = reanchoredSteerChain;
+                            } else if (flavor.watchPromptOutcome !== undefined) {
+                              target.unanchoredPromptTexts.push(steerPromptNeedle);
+                              target.unanchoredPromptEntries.push(steerSequenceEntry);
+                            }
+                          },
+                        }),
+                      );
+                      if (isUserSteer) {
+                        context.hasSteeredPrompt = true;
                       }
-                    }
-                    yield* Deferred.succeed(released, undefined);
-                    return { _tag: "done" as const, value: "steered" as const };
-                  }),
-                ),
-              );
+                      context.capturedWakeFailure = undefined;
+                      context.capturedWakeFailureTentative = false;
+                      context.capturedWakeFailureOwnershipCheck = undefined;
+                      context.capturedWakeFailureOwnershipSuperseded = false;
+                      context.unresolvedMainOwnershipFailure = undefined;
+                      context.tentativeMainOutcomeFailure = undefined;
+                      context.boundedWakeFailures.length = 0;
+                      context.unresolvedOwnershipRearms = 0;
+                      context.lastCheckedOutcomeFailure = undefined;
+                      // Retire preserved inter-turn wake checks once a steer takes over the turn so
+                      // late callbacks from an earlier turn cannot fail the clean steered reply.
+                      for (const entry of Array.from(context.pendingUsageOutcomeChecks)) {
+                        if (entry.preserveForContinuation === true) {
+                          entry.retired = true;
+                          entry.preserveForContinuation = false;
+                          entry.attachedTurn = null;
+                          entry.attachedTo = null;
+                          entry.attachedPromptSequence = null;
+                          context.pendingUsageOutcomeChecks.delete(entry);
+                        }
+                      }
+                      const released = context.foregroundIdle;
+                      context.foregroundIdle = yield* Deferred.make<void>();
+                      const wasPromptSettled = context.promptSettled;
+                      const wasReplyOpen = context.replyOpen;
+                      context.promptSettled = false;
+                      context.promptSettledStatus = null;
+                      context.backgroundFinalizeGeneration += 1;
+                      context.promptSentAt = yield* Clock.currentTimeMillis;
+                      const previousPromptSettled = yield* Deferred.isDone(
+                        context.promptWireSettled,
+                      );
+                      let steerDeferred = false;
+                      if (trackSteer && context.steerBoundary !== undefined) {
+                        const existingReply =
+                          priorFailed ||
+                          priorReplyUnverified ||
+                          context.failedPreSteerPrompt !== null ||
+                          context.tentativeFailedReplyClosed
+                            ? null
+                            : lastAssistantReply(context);
+                        const decision = context.steerBoundary.onSteerQueued({
+                          previousPromptSettled: previousPromptSettled || wasPromptSettled,
+                          hasPendingSteers: context.pendingPromptSteers.length > 0,
+                          hasAssistantReply:
+                            existingReply !== null &&
+                            existingReply.finalAnswer !== true &&
+                            existingReply.text.trim().length > 0,
+                        });
+                        if (decision === "finalize_prior_reply" && existingReply !== null) {
+                          // Close and mark the finished prior reply before the steer prompt launches
+                          // so an immediate steer chunk cannot merge into the previous segment.
+                          yield* finalizePreSteerReply(context, existingReply);
+                        }
+                        steerDeferred = decision === "defer";
+                        committedTrackedSteer = {
+                          messageId: turnInput.message.messageId,
+                          sequence: admittedSteerSequence,
+                          deferred: steerDeferred,
+                          dispatched,
+                          attemptDispatched: null,
+                          wireRejected: false,
+                          wireSettledCleanly: false,
+                          unconfirmedOnInterrupt: false,
+                          lastEmittedStatus: null,
+                        };
+                        context.trackedPromptSteers.push(committedTrackedSteer);
+                        if (steerDeferred) {
+                          context.pendingPromptSteers.push(committedTrackedSteer);
+                        }
+                      }
+                      const priorReplyAlreadyClosedByUsage =
+                        flavor.replyEndsWithUsageUpdate === true && hadPriorText && !wasReplyOpen;
+                      if (
+                        priorFailed &&
+                        ((!previousPromptSettled &&
+                          !priorReplyAlreadyClosedByUsage &&
+                          context.currentPromptWireSettled !== null) ||
+                          (previousPromptSettled &&
+                            ((wasReplyOpen && flavor.replyEndsWithUsageUpdate === true) ||
+                              steerDeferred)))
+                      ) {
+                        context.failedPreSteerPrompt = {
+                          sequence: context.promptSequence,
+                          wireSettled: previousPromptSettled
+                            ? null
+                            : context.currentPromptWireSettled,
+                        };
+                      } else if (
+                        steerOptions?.priorFailed === true &&
+                        previousPromptSettled &&
+                        !priorReplyAlreadyClosedByUsage &&
+                        flavor.replyEndsWithUsageUpdate === true
+                      ) {
+                        context.failedPreSteerPrompt = {
+                          sequence: context.promptSequence,
+                          wireSettled: null,
+                          tentative: true,
+                        };
+                      } else if (previousPromptSettled && !priorFailed) {
+                        context.failedPreSteerPrompt = null;
+                      }
+                      if (previousPromptSettled) {
+                        context.replyOpen = false;
+                        context.promptWireSettled = yield* Deferred.make<void, never>();
+                        context.promptDispatched = yield* Deferred.make<void, never>();
+                      }
+                      if (promptInactivityTimeoutMillis !== undefined) {
+                        context.inactivityOutcomeCheck = effectiveOutcomeCheck;
+                        const watchdog = context.inactivityWatchdog;
+                        // Replacing an unsettled prompt does not record provider progress.
+                        if (watchdog === undefined || previousPromptSettled) {
+                          if (watchdog !== undefined) {
+                            yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
+                          }
+                          context.inactivityWatchdog = yield* watchPromptInactivity(
+                            context,
+                            generation,
+                            promptInactivityTimeoutMillis,
+                            context.promptDispatched,
+                          ).pipe(Effect.forkIn(sessionScope));
+                        }
+                      }
+                      const releasedForSteer = context.foregroundIdle;
+                      // Once the open prompt has settled, the steer goes out as a plain prompt.
+                      const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
+                      const trackedSteer = committedTrackedSteer;
+                      const steerOwnWireSettled = yield* Deferred.make<void, never>();
+                      yield* followPrompt(
+                        context,
+                        (superseded, steerReject) => {
+                          let promptAttemptOrdinal = 0;
+                          const runPromptAttempt = Effect.fnUntraced(function* (
+                            payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+                          ) {
+                            promptAttemptOrdinal += 1;
+                            const isRetryAttempt = promptAttemptOrdinal > 1;
+                            if (trackedSteer === undefined && !isRetryAttempt) {
+                              return yield* runtime.prompt(payload, {
+                                dispatched,
+                                released: releasedForSteer,
+                                abortedBeforeSend: steerAbortedBeforeSend,
+                              });
+                            }
+                            const attempt = yield* Deferred.make<void, never>();
+                            let attemptSettled = false;
+                            if (trackedSteer !== undefined) {
+                              trackedSteer.wireRejected = false;
+                              trackedSteer.wireSettledCleanly = false;
+                              trackedSteer.attemptDispatched = attempt;
+                            }
+                            const forward = yield* Deferred.await(attempt).pipe(
+                              Effect.andThen(
+                                Effect.sync(() => {
+                                  if (!attemptSettled) {
+                                    steerReject.clearBusyRetryPending();
+                                  }
+                                }),
+                              ),
+                              Effect.andThen(Deferred.succeed(dispatched, undefined)),
+                              Effect.forkIn(sessionScope),
+                            );
+                            return yield* runtime
+                              .prompt(payload, {
+                                dispatched: attempt,
+                                released: releasedForSteer,
+                                abortedBeforeSend: steerAbortedBeforeSend,
+                              })
+                              .pipe(
+                                Effect.ensuring(
+                                  Effect.sync(() => {
+                                    attemptSettled = true;
+                                  }).pipe(
+                                    Effect.andThen(Deferred.isDone(attempt)),
+                                    Effect.flatMap((done) =>
+                                      done ? Deferred.succeed(dispatched, undefined) : Effect.void,
+                                    ),
+                                    Effect.andThen(Fiber.interrupt(forward)),
+                                  ),
+                                ),
+                              );
+                          });
+                          return sendPromptWhenIdle(
+                            context,
+                            () =>
+                              runPromptAttempt({
+                                prompt: steerPrompt,
+                                ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
+                              }).pipe(
+                                // The turn ended before it took the steer, so it starts the next
+                                // prompt, unless Stop or a later steer came first.
+                                Effect.catchIf(
+                                  (error) =>
+                                    steerMeta !== undefined &&
+                                    error._tag === "AcpRequestError" &&
+                                    error.code === -32600 &&
+                                    !context.interrupted &&
+                                    !context.finalized &&
+                                    !superseded(),
+                                  () => runPromptAttempt({ prompt: steerPrompt }),
+                                ),
+                                Effect.tapError((error) => {
+                                  const isBusyError = isAgentBusyPromptError(error);
+                                  const isRetryableBusy =
+                                    isBusyError &&
+                                    !context.interrupted &&
+                                    !context.finalized &&
+                                    !superseded();
+                                  if (!isRetryableBusy) {
+                                    if (trackedSteer !== undefined) {
+                                      trackedSteer.wireRejected = true;
+                                      trackedSteer.wireSettledCleanly = false;
+                                      trackedSteer.attemptDispatched = null;
+                                      trackedSteer.unconfirmedOnInterrupt = true;
+                                    }
+                                    return Effect.void;
+                                  }
+                                  return steerReject.markBusyRetryPending().pipe(
+                                    Effect.andThen(
+                                      trackedSteer === undefined || !trackedSteer.deferred
+                                        ? Effect.void
+                                        : runRuntimeCallbackAtGeneration(
+                                            generation,
+                                            Effect.gen(function* () {
+                                              trackedSteer.attemptDispatched = null;
+                                              // Output from an earlier reply may have released this steer
+                                              // while its rejected RPC was in flight: revert it to pending
+                                              // so a retry or failed settlement still accounts for it.
+                                              if (
+                                                context.finalized ||
+                                                trackedSteer.lastEmittedStatus !== "completed"
+                                              )
+                                                return;
+                                              if (
+                                                !superseded() &&
+                                                !context.pendingPromptSteers.includes(trackedSteer)
+                                              ) {
+                                                context.pendingPromptSteers.push(trackedSteer);
+                                              }
+                                              yield* emitPendingSteer(context, trackedSteer);
+                                            }),
+                                          ),
+                                    ),
+                                  );
+                                }),
+                              ),
+                            superseded,
+                            options.testHooks?.onBusyPromptRetrySleep,
+                          );
+                        },
+                        {
+                          generation,
+                          checkPromptOutcome: effectiveOutcomeCheck,
+                          promptParts: null,
+                          appContext: steerAppContext,
+                          compactSession: undefined,
+                          ownWireSettled: steerOwnWireSettled,
+                          promptDispatchTrack: {
+                            dispatched,
+                            abortedBeforeSend: steerAbortedBeforeSend,
+                          },
+                          ...(trackedSteer !== undefined
+                            ? {
+                                steerTrack: {
+                                  trackedSteer,
+                                },
+                              }
+                            : {}),
+                        },
+                      ).pipe(Effect.forkIn(sessionScope));
+                      if (isUserSteer) {
+                        context.outcomeRetryPendingSequence = null;
+                        const supersededRetryFiber = context.outcomeRetryFiber;
+                        context.outcomeRetryFiber = undefined;
+                        if (supersededRetryFiber !== undefined) {
+                          yield* Fiber.interrupt(supersededRetryFiber).pipe(
+                            Effect.forkDetach,
+                            Effect.asVoid,
+                          );
+                        }
+                      }
+                      yield* Deferred.succeed(released, undefined);
+                      return { _tag: "done" as const, value: "steered" as const };
+                    }),
+                  ),
+                );
+                if (Option.isNone(acquiredCommitAttempt)) {
+                  // A callback grabbed runtimeCallbackPermit before we entered runtimeTransitionPermit;
+                  // release runtimeTransitionPermit and wait outside it so Stop is never blocked.
+                  yield* options.testHooks?.onSteerTransitionPermitContention?.() ?? Effect.void;
+                  if (context.finalized || context.interrupted) return "ended" as const;
+                  continue;
+                }
+                commitAttempt = acquiredCommitAttempt.value;
+                break;
+              }
               if (Option.isNone(commitAttempt)) return "ended" as const;
               if (commitAttempt.value._tag === "done") return commitAttempt.value.value;
             }
@@ -24475,6 +24523,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.pendingUserSteersDrained = yield* Deferred.make<void>();
                   }
                   context.pendingUserSteers += 1;
+                  yield* options.testHooks?.onUserSteerRegistered?.() ?? Effect.void;
                 }),
                 () => prepareAndCommitSteer,
                 () =>
@@ -24490,7 +24539,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }),
               )
             : yield* prepareAndCommitSteer;
-          if (committed === "superseded") return;
+          if (committed === "superseded") return "superseded" as const;
           if (committed !== "steered") {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
@@ -24541,6 +24590,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               detail: `Provider turn ${turnInput.providerTurnId} ended before it could be steered.`,
             });
           }
+          return "steered" as const;
         });
 
         yield* Effect.addFinalizer(() =>
@@ -24839,7 +24889,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             : {}),
           steerTurn: Effect.fn("AcpAdapterV2.steerTurn")(
             function* (turnInput) {
-              if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
+              if (steersWithPrompt) {
+                yield* steerWithPrompt(turnInput);
+                return;
+              }
               const steering = flavor.steering;
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (

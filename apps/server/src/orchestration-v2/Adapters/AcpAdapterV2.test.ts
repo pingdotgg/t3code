@@ -9744,11 +9744,14 @@ describe("AcpAdapterV2", () => {
     "competing user steer",
     "competing user steer aborting during stop yield",
     "cancelled competing user steer resumes retry",
+    "cancelled competing user steer after retry superseded",
     "deferred",
   ] as const)("Stop during %s outcome retry settles immediately and allows the next turn", (mode) =>
     Effect.gen(function* () {
       const isCompetingSteerAbortsDuringStopMode =
         mode === "competing user steer aborting during stop yield";
+      const isCompetingSteerAfterSupersededMode =
+        mode === "cancelled competing user steer after retry superseded";
       const isCompetingSteerMode =
         mode === "competing user steer" ||
         mode === "cancelled competing user steer resumes retry" ||
@@ -9768,6 +9771,11 @@ describe("AcpAdapterV2", () => {
       const retryRelease = yield* Deferred.make<void>();
       const retryWatchEntered = yield* Deferred.make<void>();
       const retryWatchRelease = yield* Deferred.make<void>();
+      const userSteerRegistered = yield* Deferred.make<void>();
+      const steerWatchEntered = yield* Deferred.make<void>();
+      const retryWaitingForUserSteer = yield* Deferred.make<void>();
+      const retrySupersededEntered = yield* Deferred.make<void>();
+      const retrySupersededRelease = yield* Deferred.make<void>();
       const cancelEntered = yield* Deferred.make<void>();
       const deferredArmed = yield* Deferred.make<void>();
       const promptTexts: Array<string> = [];
@@ -9800,10 +9808,20 @@ describe("AcpAdapterV2", () => {
             : {}),
           watchPromptOutcome: () => {
             const watchIndex = ++watchCalls;
-            if ((mode === "retry baseline read" || isCompetingSteerMode) && watchIndex === 2) {
+            if (
+              (mode === "retry baseline read" ||
+                isCompetingSteerMode ||
+                isCompetingSteerAfterSupersededMode) &&
+              watchIndex === 2
+            ) {
               return Deferred.succeed(retryWatchEntered, undefined).pipe(
                 Effect.andThen(Deferred.await(retryWatchRelease)),
                 Effect.as(() => Effect.succeed("completed" as const)),
+              );
+            }
+            if (isCompetingSteerAfterSupersededMode && watchIndex === 3) {
+              return Deferred.succeed(steerWatchEntered, undefined).pipe(
+                Effect.andThen(Effect.never),
               );
             }
             let calls = 0;
@@ -9818,7 +9836,11 @@ describe("AcpAdapterV2", () => {
                 threadDisposition: "reusable" as const,
                 resumeWith: "continue",
               };
-              if (mode === "immediate pending retry" || mode === "retry baseline read") {
+              if (
+                mode === "immediate pending retry" ||
+                mode === "retry baseline read" ||
+                isCompetingSteerAfterSupersededMode
+              ) {
                 return Effect.succeed(failure);
               }
               return Deferred.succeed(outcomeCheckEntered, undefined).pipe(
@@ -9865,6 +9887,24 @@ describe("AcpAdapterV2", () => {
                 beforeOutcomeRetry: () =>
                   Deferred.succeed(retryPrepared, undefined).pipe(
                     Effect.andThen(Deferred.await(retryRelease)),
+                  ),
+              }
+            : {}),
+          ...(isCompetingSteerMode
+            ? {
+                onUserSteerRegistered: () =>
+                  Deferred.succeed(userSteerRegistered, undefined).pipe(Effect.asVoid),
+                onOutcomeRetryWaitingForUserSteer: () =>
+                  Deferred.succeed(retryWaitingForUserSteer, undefined).pipe(Effect.asVoid),
+              }
+            : {}),
+          ...(isCompetingSteerAfterSupersededMode
+            ? {
+                onUserSteerRegistered: () =>
+                  Deferred.succeed(userSteerRegistered, undefined).pipe(Effect.asVoid),
+                afterOutcomeRetrySuperseded: () =>
+                  Deferred.succeed(retrySupersededEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(retrySupersededRelease)),
                   ),
               }
             : {}),
@@ -9926,6 +9966,46 @@ describe("AcpAdapterV2", () => {
           requestRuntimeRestart: true,
         });
         yield* Deferred.succeed(retryWatchRelease, undefined);
+      } else if (isCompetingSteerAfterSupersededMode) {
+        // Automatic 404 retry enters watchPromptOutcome first (watchIndex === 2).
+        yield* Deferred.await(retryWatchEntered);
+        // Competing user steer starts while the retry is preparing and stalls in watchIndex === 3.
+        const steerFiber = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId: turn1Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-competing-user-steer-superseded"),
+              text: "Competing user steer after retry prep",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(userSteerRegistered);
+        yield* Deferred.await(steerWatchEntered);
+        // Release the retry's watch so retry sees pendingUserSteers > 0, returns "superseded",
+        // and pauses before checking whether to loop.
+        yield* Deferred.succeed(retryWatchRelease, undefined);
+        yield* Deferred.await(retrySupersededEntered);
+        // Interrupt the user steer before commit so pendingUserSteers drops back to 0.
+        yield* Fiber.interrupt(steerFiber);
+        yield* Deferred.succeed(retrySupersededRelease, undefined);
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "completed");
+            break;
+          }
+        }
+        assert.isTrue(
+          promptTexts.includes("continue"),
+          "automatic 404 retry must resume when a competing user steer withdraws after retry returned superseded",
+        );
+        return;
       } else if (isCompetingSteerMode) {
         // User steer starts preparing while Prompt 1's 404 outcome read runs.
         yield* Deferred.await(outcomeCheckEntered);
@@ -9944,10 +10024,11 @@ describe("AcpAdapterV2", () => {
             },
           })
           .pipe(Effect.forkScoped);
-        // Let steerFiber enter acquireUseRelease (incrementing pendingUserSteers) before releasing
-        // Prompt 1's 404 check, so automatic retry yields and steerFiber enters watchPromptOutcome.
-        yield* Effect.yieldNow;
+        // Confirm steerFiber registered pendingUserSteers before releasing Prompt 1's 404 check,
+        // then confirm retryFiber is waiting on it before awaiting steerFiber's watcher gate.
+        yield* Deferred.await(userSteerRegistered);
         yield* Deferred.succeed(outcomeCheckRelease, undefined);
+        yield* Deferred.await(retryWaitingForUserSteer);
         yield* Deferred.await(retryWatchEntered);
         if (mode === "competing user steer" || isCompetingSteerAbortsDuringStopMode) {
           if (isCompetingSteerAbortsDuringStopMode) {
@@ -23428,6 +23509,7 @@ describe("AcpAdapterV2", () => {
     "caller interrupt mid-finalize never strands session",
     "stalled executedModel never strands session on caller interrupt",
     "stalled steer baseline watcher times out and never blocks Stop",
+    "steer admission yields transition permit on callback contention",
     "continuous usage_update checks bound steer admission and never block Stop",
     "stalled prior steer outcome check reserves budget for replacement watcher",
     "timed-out steer watcher retains failure-only prior watcher fallback",
@@ -23440,6 +23522,8 @@ describe("AcpAdapterV2", () => {
         mode === "stalled executedModel never strands session on caller interrupt";
       const isStalledSteerWatcherMode =
         mode === "stalled steer baseline watcher times out and never blocks Stop";
+      const isSteerCallbackContentionMode =
+        mode === "steer admission yields transition permit on callback contention";
       const isContinuousSteerUsageStormMode =
         mode === "continuous usage_update checks bound steer admission and never block Stop";
       const isStalledPriorSteerCheckMode =
@@ -23464,6 +23548,13 @@ describe("AcpAdapterV2", () => {
       const watchEntered = yield* Deferred.make<void>();
       const retryPromptDispatched = yield* Deferred.make<void>();
       const steerPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const beforeCommitEntered = yield* Deferred.make<void>();
+      const beforeCommitRelease = yield* Deferred.make<void>();
+      const callback2Entered = yield* Deferred.make<void>();
+      const callback2Release = yield* Deferred.make<void>();
+      const steerContentionHit = yield* Deferred.make<void>();
+      const cancelEntered = yield* Deferred.make<void>();
+      let beforeCommitCalls = 0;
       let promptCalls = 0;
       const promptTexts: Array<string> = [];
       let check1Calls = 0;
@@ -23538,6 +23629,7 @@ describe("AcpAdapterV2", () => {
             : {}),
           steersWithPrompt: () =>
             isStalledSteerWatcherMode ||
+            isSteerCallbackContentionMode ||
             isContinuousSteerUsageStormMode ||
             isStalledPriorSteerCheckMode ||
             isTimedOutSteerWatcherFallbackMode ||
@@ -23579,24 +23671,29 @@ describe("AcpAdapterV2", () => {
                   ),
                 );
               }
+              if (isSteerCallbackContentionMode) {
+                return Deferred.succeed(watchEntered, undefined).pipe(
+                  Effect.as(() => Effect.succeed("completed" as const)),
+                );
+              }
               if (isContinuousSteerUsageStormMode) {
                 steerWatchCalls += 1;
                 return Effect.gen(function* () {
-                  // Fire a fresh usage_update check during every steer baseline read.
+                  // Await both updates in order so each preparation attempt deterministically
+                  // registers a fresh pending usage check before returning.
                   yield* sessionUpdateHandler!({
                     sessionId: "mock-session-1",
                     update: {
                       sessionUpdate: "agent_message_chunk",
                       content: { type: "text", text: `storm-${steerWatchCalls}` },
                     },
-                  }).pipe(Effect.forkDetach);
+                  });
                   yield* sessionUpdateHandler!({
                     sessionId: "mock-session-1",
                     update: { sessionUpdate: "usage_update", size: 100, used: steerWatchCalls },
-                  }).pipe(Effect.forkDetach);
-                  yield* Effect.yieldNow;
+                  });
                   return () => Effect.succeed("completed" as const);
-                });
+                }).pipe(Effect.orDie);
               }
               return Deferred.succeed(watchEntered, undefined).pipe(Effect.andThen(Effect.never));
             }
@@ -23659,6 +23756,7 @@ describe("AcpAdapterV2", () => {
                 inSoftInterruptFinalize &&
                 !isStalledExecutedModelMode &&
                 !isStalledSteerWatcherMode &&
+                !isSteerCallbackContentionMode &&
                 !isTimedOutSteerWatcherFallbackMode &&
                 !isTimedOutSteerWatchdogMode
               ) {
@@ -23719,6 +23817,33 @@ describe("AcpAdapterV2", () => {
         testHooks: {
           afterPromptSettledWithBackgroundWork: () =>
             Deferred.succeed(promptSettledWithBg, undefined).pipe(Effect.asVoid),
+          ...(isSteerCallbackContentionMode
+            ? {
+                beforeSteerCommitAttempt: () => {
+                  beforeCommitCalls += 1;
+                  if (beforeCommitCalls !== 1) return Effect.void;
+                  return Deferred.succeed(beforeCommitEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(beforeCommitRelease)),
+                  );
+                },
+                onSessionUpdateInPermit: (notification) => {
+                  if (
+                    notification.update.sessionUpdate === "agent_message_chunk" &&
+                    notification.update.content.type === "text" &&
+                    notification.update.content.text === "hold-2"
+                  ) {
+                    return Deferred.succeed(callback2Entered, undefined).pipe(
+                      Effect.andThen(Deferred.await(callback2Release)),
+                    );
+                  }
+                  return Effect.void;
+                },
+                onSteerTransitionPermitContention: () =>
+                  Deferred.succeed(steerContentionHit, undefined).pipe(Effect.asVoid),
+                onInterruptBeforeAmbiguousDrain: () =>
+                  Deferred.succeed(cancelEntered, undefined).pipe(Effect.asVoid),
+              }
+            : {}),
         },
       });
       const threadId = ThreadId.make(`thread-acp-soft-interrupt-budget-${mode}`);
@@ -23803,9 +23928,55 @@ describe("AcpAdapterV2", () => {
         yield* Fiber.join(stopFiber);
         yield* TestClock.adjust("5 seconds");
         assert.isTrue(Exit.isFailure(yield* Fiber.await(steerFiber)));
+      } else if (isSteerCallbackContentionMode) {
+        // Pause steer right after its pre-commit callback-permit drain, let callback 2 grab
+        // runtimeCallbackPermit, then resume steer. Steer must observe callback contention inside
+        // runtimeTransitionPermit, release runtimeTransitionPermit, and wait outside it so Stop
+        // can still run closeSession while callback 2 holds runtimeCallbackPermit.
+        const steerFiber = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:1`),
+            providerThread,
+            providerTurnId: turn1Id,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg-steer-callback-contention"),
+              text: "Steer under callback contention",
+              attachments: [],
+            },
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(beforeCommitEntered);
+        const cb2Fiber = yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "hold-2" },
+          },
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(callback2Entered);
+        yield* Deferred.succeed(beforeCommitRelease, undefined);
+        yield* Deferred.await(steerContentionHit);
+        inSoftInterruptFinalize = false;
+        const stopFiber = yield* runtime
+          .interruptTurn({
+            providerThread,
+            providerTurnId: turn1Id,
+            requestRuntimeRestart: true,
+          })
+          .pipe(Effect.forkScoped);
+        // Stop must acquire runtimeTransitionPermit and enter interrupt handling while callback 2
+        // still holds runtimeCallbackPermit.
+        yield* Deferred.await(cancelEntered);
+        yield* Deferred.succeed(callback2Release, undefined);
+        yield* Fiber.join(cb2Fiber);
+        yield* Fiber.join(stopFiber);
+        assert.isTrue(Exit.isFailure(yield* Fiber.await(steerFiber)));
       } else if (isContinuousSteerUsageStormMode) {
-        // Continuous usage_update checks during steer preparation must be bounded to <= 3
-        // preparation attempts and never starve the steer or a subsequent Stop.
+        // Continuous usage_update checks during steer preparation must be bounded to 3
+        // preparation attempts and dispatch the steer exactly once without starving Stop.
         const steerFiber = yield* runtime
           .steerTurn({
             threadId,
@@ -23823,10 +23994,15 @@ describe("AcpAdapterV2", () => {
           .pipe(Effect.forkScoped);
         yield* TestClock.adjust("500 millis");
         yield* Fiber.join(steerFiber);
-        assert.isAtMost(
+        assert.equal(
           steerWatchCalls,
           3,
-          "continuous usage_update checks must bound steer preparation attempts",
+          "continuous usage_update checks must trigger preparation retries up to the 3-attempt bound",
+        );
+        assert.equal(
+          promptCalls,
+          2,
+          "steer under continuous usage_update storm must dispatch exactly once",
         );
         inSoftInterruptFinalize = false;
         yield* runtime.interruptTurn({
