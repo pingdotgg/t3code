@@ -488,6 +488,10 @@
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"
     },
+    "./state/thread-selection": {
+      "types": "./src/state/threadSelection.ts",
+      "default": "./src/state/threadSelection.ts"
+    },
     "./state/thread-status": {
       "types": "./src/state/threadStatus.ts",
       "default": "./src/state/threadStatus.ts"

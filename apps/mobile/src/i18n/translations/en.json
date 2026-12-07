@@ -2823,6 +2823,56 @@
   "5cd5f0f321150acb": "alerts",
   "c72e241accfe5c70": "live activity",
   "804a644038174687": "agent activity",
+  "5a95965ece48bf99": "Extension request failed",
+  "179b9ff0fd5f1c79": "Extension",
+  "7d5e182467672d61": "Extensions",
+  "d987f147108fdd5a": "Arguments (JSON)",
+  "a1bf6d612ebc74ab": "Run command",
+  "1847c38adc59192d": "Invalid JSON arguments",
+  "a3cbe3cd519f1a33": "Manage extensions",
+  "1d487dc5b3bc2704": ["Enable ", ["name"]],
+  "cc423ba542c74378": "Reload",
+  "fc6450d15b0361ee": "Update package",
+  "07b773573e17e28a": "Uninstall",
+  "263a68303cccdf1c": ["Actions for ", ["name"]],
+  "7c85b9f04e516296": "Running on this server",
+  "434454a0d31e8eab": "Failed to start",
+  "ef504ed071f69a44": "Starting...",
+  "e42fd25c651cf773": "Disabled",
+  "faac92bd5115cd41": "Extension settings",
+  "af709684fc31d2d9": "Advanced commands",
+  "b00de0e72dfe51c3": "Command arguments (JSON)",
+  "c8cf2d32fdf3d134": "Enter valid JSON arguments.",
+  "aebf46c093f4706d": "Installation details",
+  "25add8362a1493d5": "npm package",
+  "9857a22f5583a042": "Run commands directly with JSON arguments. Commands are also in the command palette.",
+  "2eff41a100df9f77": "Folder on this server",
+  "1716089ddd25117b": "Package name",
+  "37720a6fc81a0684": "Extension source",
+  "d7e98d37d3fc17cd": "Hide folders",
+  "ab762bbbae546aa6": "Browse server folders",
+  "99e00c68ff416064": "Installing...",
+  "1a0d358aa1047145": "Install extension",
+  "8778307e53bba781": "Install an extension",
+  "62cc6bbf5121f4a4": "Use a package name or pin a version with @version.",
+  "aab8164a50a2d2d7": "Extensions have full access to this server. Only install code you trust.",
+  "1223e9c8d6981b01": "Loading extension...",
+  "a84ea112e4b23401": "This extension page is unavailable on its environment.",
+  "4642f9bbdb4a361f": "This extension is not running. Reload it in Extensions.",
+  "a6f79490fc85ded7": "Loading panel...",
+  "d0d4e88b7f0ef8ca": ["Update T3 Code on ", ["label"], " to use extensions."],
+  "af049acd7fa3da17": [["installed"], " installed, ", ["running"], " running"],
+  "3a4294152588d407": "Add extension",
+  "07db16bf2e72c45a": "Add tools, commands, and custom views to T3 Code. Extensions run on the selected server and are available on your connected devices.",
+  "cb16ca21bf492930": "Connect to an environment to manage its extensions.",
+  "05a2b7536da6067d": "Loading extensions...",
+  "fdcedd16ec6c2412": "Your extensions will appear here",
+  "6ba5daf48607f044": "Install a folder from this server or an npm package to get started.",
+  "e5aaf4e4e9de0f38": "Installed extensions",
+  "b3bf34a73f0abc7a": "extensions",
+  "a4dd217a098e5fe2": "plugins",
+  "73f23834eb7c0dbb": "tools",
+  "6f998fc781b29854": "commands",
   "236a3358c0e50ed0": "General",
   "b7508c3a0ad5f520": "language",
   "5fe640082d58acf3": "locale",
@@ -13491,54 +13541,192 @@
   "2a2fa55f8a6965af": "Goal objective",
   "a49ef781dc54ea85": "Copy goal",
   "8a4854e7c82b6069": "Shows the goal objective and usage",
-  "5a95965ece48bf99": "Extension request failed",
-  "179b9ff0fd5f1c79": "Extension",
-  "7d5e182467672d61": "Extensions",
-  "d987f147108fdd5a": "Arguments (JSON)",
-  "a1bf6d612ebc74ab": "Run command",
-  "1847c38adc59192d": "Invalid JSON arguments",
-  "a3cbe3cd519f1a33": "Manage extensions",
-  "1d487dc5b3bc2704": ["Enable ", ["name"]],
-  "cc423ba542c74378": "Reload",
-  "fc6450d15b0361ee": "Update package",
-  "07b773573e17e28a": "Uninstall",
-  "263a68303cccdf1c": ["Actions for ", ["name"]],
-  "7c85b9f04e516296": "Running on this server",
-  "434454a0d31e8eab": "Failed to start",
-  "ef504ed071f69a44": "Starting...",
-  "e42fd25c651cf773": "Disabled",
-  "faac92bd5115cd41": "Extension settings",
-  "af709684fc31d2d9": "Advanced commands",
-  "b00de0e72dfe51c3": "Command arguments (JSON)",
-  "c8cf2d32fdf3d134": "Enter valid JSON arguments.",
-  "aebf46c093f4706d": "Installation details",
-  "25add8362a1493d5": "npm package",
-  "9857a22f5583a042": "Run commands directly with JSON arguments. Commands are also in the command palette.",
-  "2eff41a100df9f77": "Folder on this server",
-  "1716089ddd25117b": "Package name",
-  "37720a6fc81a0684": "Extension source",
-  "d7e98d37d3fc17cd": "Hide folders",
-  "ab762bbbae546aa6": "Browse server folders",
-  "99e00c68ff416064": "Installing...",
-  "1a0d358aa1047145": "Install extension",
-  "8778307e53bba781": "Install an extension",
-  "62cc6bbf5121f4a4": "Use a package name or pin a version with @version.",
-  "aab8164a50a2d2d7": "Extensions have full access to this server. Only install code you trust.",
-  "1223e9c8d6981b01": "Loading extension...",
-  "a84ea112e4b23401": "This extension page is unavailable on its environment.",
-  "4642f9bbdb4a361f": "This extension is not running. Reload it in Extensions.",
-  "a6f79490fc85ded7": "Loading panel...",
-  "d0d4e88b7f0ef8ca": ["Update T3 Code on ", ["label"], " to use extensions."],
-  "af049acd7fa3da17": [["installed"], " installed, ", ["running"], " running"],
-  "3a4294152588d407": "Add extension",
-  "07db16bf2e72c45a": "Add tools, commands, and custom views to T3 Code. Extensions run on the selected server and are available on your connected devices.",
-  "cb16ca21bf492930": "Connect to an environment to manage its extensions.",
-  "05a2b7536da6067d": "Loading extensions...",
-  "fdcedd16ec6c2412": "Your extensions will appear here",
-  "6ba5daf48607f044": "Install a folder from this server or an npm package to get started.",
-  "e5aaf4e4e9de0f38": "Installed extensions",
-  "b3bf34a73f0abc7a": "extensions",
-  "a4dd217a098e5fe2": "plugins",
-  "73f23834eb7c0dbb": "tools",
-  "6f998fc781b29854": "commands"
+  "48be2e3b88eaa9d1": "Select",
+  "eef86042b35e9374": "Select threads",
+  "e881e0167d419c25": [["title"], " (selected)"],
+  "d94129ffe0e9924e": [["title"], " (not selected)"],
+  "4155b76a259950e4": ["Settle (", ["count"], ")"],
+  "6b3182e820b112bf": ["Un-settle (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archive (", ["count"], ")"],
+  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "28fac855eaafbc19": ["Wake (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Pin (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Unpin (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Regenerate titles (", ["count"], ")"],
+  "d16419640330f989": "Regenerate titles",
+  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " selected"],
+        "other": [["count"], " selected"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Cancel selection",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not settle ", ["count"], " thread"],
+        "other": ["Could not settle ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not un-settle ", ["count"], " thread"],
+        "other": ["Could not un-settle ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not snooze ", ["count"], " thread"],
+        "other": ["Could not snooze ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not wake ", ["count"], " thread"],
+        "other": ["Could not wake ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not pin ", ["count"], " thread"],
+        "other": ["Could not pin ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not unpin ", ["count"], " thread"],
+        "other": ["Could not unpin ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not regenerate ", ["count"], " title"],
+        "other": ["Could not regenerate ", ["count"], " titles"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "The thread could not be marked unread.",
+  "4c0c891c91aca1dd": "Could not mark thread unread",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not mark ", ["count"], " thread unread"],
+        "other": ["Could not mark ", ["count"], " threads unread"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not archive ", ["count"], " thread"],
+        "other": ["Could not archive ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Delete ", ["count"], " thread?"],
+        "other": ["Delete ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "This ",
+          ["count"],
+          " thread will be permanently deleted, including its terminal history."
+        ],
+        "other": [
+          "These ",
+          ["count"],
+          " threads will be permanently deleted, including their terminal history."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not delete ", ["count"], " thread"],
+        "other": ["Could not delete ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Settled ", ["count"], " thread"],
+        "other": ["Settled ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Snoozed ", ["count"], " thread"],
+        "other": ["Snoozed ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpinned ", ["count"], " thread"],
+        "other": ["Unpinned ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Deselects this thread.",
+  "7e2ae05570ad9a39": "Selects this thread."
 }

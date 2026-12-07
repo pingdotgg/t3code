@@ -2839,6 +2839,56 @@
   "5cd5f0f321150acb": "benachrichtigungen",
   "c72e241accfe5c70": "live-aktivität",
   "804a644038174687": "agentenaktivität",
+  "5a95965ece48bf99": "Erweiterungsanfrage fehlgeschlagen",
+  "179b9ff0fd5f1c79": "Erweiterung",
+  "7d5e182467672d61": "Erweiterungen",
+  "d987f147108fdd5a": "Argumente (JSON)",
+  "a1bf6d612ebc74ab": "Befehl ausführen",
+  "1847c38adc59192d": "Ungültige JSON-Argumente",
+  "a3cbe3cd519f1a33": "Erweiterungen verwalten",
+  "1d487dc5b3bc2704": [["name"], " aktivieren"],
+  "cc423ba542c74378": "Neu laden",
+  "fc6450d15b0361ee": "Paket aktualisieren",
+  "07b773573e17e28a": "Deinstallieren",
+  "263a68303cccdf1c": ["Aktionen für ", ["name"]],
+  "7c85b9f04e516296": "Läuft auf diesem Server",
+  "434454a0d31e8eab": "Start fehlgeschlagen",
+  "ef504ed071f69a44": "Wird gestartet...",
+  "e42fd25c651cf773": "Deaktiviert",
+  "faac92bd5115cd41": "Erweiterungseinstellungen",
+  "af709684fc31d2d9": "Erweiterte Befehle",
+  "b00de0e72dfe51c3": "Befehlsargumente (JSON)",
+  "c8cf2d32fdf3d134": "Gib gültige JSON-Argumente ein.",
+  "aebf46c093f4706d": "Installationsdetails",
+  "25add8362a1493d5": "npm-Paket",
+  "9857a22f5583a042": "Führe Befehle direkt mit JSON-Argumenten aus. Du findest sie auch in der Befehlspalette.",
+  "2eff41a100df9f77": "Ordner auf diesem Server",
+  "1716089ddd25117b": "Paketname",
+  "37720a6fc81a0684": "Quelle der Erweiterung",
+  "d7e98d37d3fc17cd": "Ordner ausblenden",
+  "ab762bbbae546aa6": "Serverordner durchsuchen",
+  "99e00c68ff416064": "Wird installiert...",
+  "1a0d358aa1047145": "Erweiterung installieren",
+  "8778307e53bba781": "Eine Erweiterung installieren",
+  "62cc6bbf5121f4a4": "Gib einen Paketnamen an oder lege die Version mit @version fest.",
+  "aab8164a50a2d2d7": "Erweiterungen haben vollen Zugriff auf diesen Server. Installiere nur Code, dem du vertraust.",
+  "1223e9c8d6981b01": "Erweiterung wird geladen...",
+  "a84ea112e4b23401": "Diese Erweiterungsseite ist in ihrer Umgebung nicht verfügbar.",
+  "4642f9bbdb4a361f": "Diese Erweiterung läuft nicht. Lade sie unter „Erweiterungen“ neu.",
+  "a6f79490fc85ded7": "Ansicht wird geladen...",
+  "d0d4e88b7f0ef8ca": ["Aktualisiere T3 Code auf ", ["label"], ", um Erweiterungen zu nutzen."],
+  "af049acd7fa3da17": [["installed"], " installiert, ", ["running"], " aktiv"],
+  "3a4294152588d407": "Erweiterung hinzufügen",
+  "07db16bf2e72c45a": "Ergänze T3 Code um Werkzeuge, Befehle und eigene Ansichten. Erweiterungen laufen auf dem ausgewählten Server und sind auf deinen verbundenen Geräten verfügbar.",
+  "cb16ca21bf492930": "Verbinde dich mit einer Umgebung, um ihre Erweiterungen zu verwalten.",
+  "05a2b7536da6067d": "Erweiterungen werden geladen...",
+  "fdcedd16ec6c2412": "Hier erscheinen deine Erweiterungen",
+  "6ba5daf48607f044": "Installiere zum Einstieg einen Ordner von diesem Server oder ein npm-Paket.",
+  "e5aaf4e4e9de0f38": "Installierte Erweiterungen",
+  "b3bf34a73f0abc7a": "Erweiterungen",
+  "a4dd217a098e5fe2": "Plugins",
+  "73f23834eb7c0dbb": "Werkzeuge",
+  "6f998fc781b29854": "Befehle",
   "236a3358c0e50ed0": "Allgemein",
   "b7508c3a0ad5f520": "sprache",
   "5fe640082d58acf3": "gebietsschema",
@@ -13744,54 +13794,192 @@
   "2a2fa55f8a6965af": "Zielvorgabe",
   "a49ef781dc54ea85": "Ziel kopieren",
   "8a4854e7c82b6069": "Zeigt die Zielvorgabe und die Nutzung an",
-  "5a95965ece48bf99": "Erweiterungsanfrage fehlgeschlagen",
-  "179b9ff0fd5f1c79": "Erweiterung",
-  "7d5e182467672d61": "Erweiterungen",
-  "d987f147108fdd5a": "Argumente (JSON)",
-  "a1bf6d612ebc74ab": "Befehl ausführen",
-  "1847c38adc59192d": "Ungültige JSON-Argumente",
-  "a3cbe3cd519f1a33": "Erweiterungen verwalten",
-  "1d487dc5b3bc2704": [["name"], " aktivieren"],
-  "cc423ba542c74378": "Neu laden",
-  "fc6450d15b0361ee": "Paket aktualisieren",
-  "07b773573e17e28a": "Deinstallieren",
-  "263a68303cccdf1c": ["Aktionen für ", ["name"]],
-  "7c85b9f04e516296": "Läuft auf diesem Server",
-  "434454a0d31e8eab": "Start fehlgeschlagen",
-  "ef504ed071f69a44": "Wird gestartet...",
-  "e42fd25c651cf773": "Deaktiviert",
-  "faac92bd5115cd41": "Erweiterungseinstellungen",
-  "af709684fc31d2d9": "Erweiterte Befehle",
-  "b00de0e72dfe51c3": "Befehlsargumente (JSON)",
-  "c8cf2d32fdf3d134": "Gib gültige JSON-Argumente ein.",
-  "aebf46c093f4706d": "Installationsdetails",
-  "25add8362a1493d5": "npm-Paket",
-  "9857a22f5583a042": "Führe Befehle direkt mit JSON-Argumenten aus. Du findest sie auch in der Befehlspalette.",
-  "2eff41a100df9f77": "Ordner auf diesem Server",
-  "1716089ddd25117b": "Paketname",
-  "37720a6fc81a0684": "Quelle der Erweiterung",
-  "d7e98d37d3fc17cd": "Ordner ausblenden",
-  "ab762bbbae546aa6": "Serverordner durchsuchen",
-  "99e00c68ff416064": "Wird installiert...",
-  "1a0d358aa1047145": "Erweiterung installieren",
-  "8778307e53bba781": "Eine Erweiterung installieren",
-  "62cc6bbf5121f4a4": "Gib einen Paketnamen an oder lege die Version mit @version fest.",
-  "aab8164a50a2d2d7": "Erweiterungen haben vollen Zugriff auf diesen Server. Installiere nur Code, dem du vertraust.",
-  "1223e9c8d6981b01": "Erweiterung wird geladen...",
-  "a84ea112e4b23401": "Diese Erweiterungsseite ist in ihrer Umgebung nicht verfügbar.",
-  "4642f9bbdb4a361f": "Diese Erweiterung läuft nicht. Lade sie unter „Erweiterungen“ neu.",
-  "a6f79490fc85ded7": "Ansicht wird geladen...",
-  "d0d4e88b7f0ef8ca": ["Aktualisiere T3 Code auf ", ["label"], ", um Erweiterungen zu nutzen."],
-  "af049acd7fa3da17": [["installed"], " installiert, ", ["running"], " aktiv"],
-  "3a4294152588d407": "Erweiterung hinzufügen",
-  "07db16bf2e72c45a": "Ergänze T3 Code um Werkzeuge, Befehle und eigene Ansichten. Erweiterungen laufen auf dem ausgewählten Server und sind auf deinen verbundenen Geräten verfügbar.",
-  "cb16ca21bf492930": "Verbinde dich mit einer Umgebung, um ihre Erweiterungen zu verwalten.",
-  "05a2b7536da6067d": "Erweiterungen werden geladen...",
-  "fdcedd16ec6c2412": "Hier erscheinen deine Erweiterungen",
-  "6ba5daf48607f044": "Installiere zum Einstieg einen Ordner von diesem Server oder ein npm-Paket.",
-  "e5aaf4e4e9de0f38": "Installierte Erweiterungen",
-  "b3bf34a73f0abc7a": "Erweiterungen",
-  "a4dd217a098e5fe2": "Plugins",
-  "73f23834eb7c0dbb": "Werkzeuge",
-  "6f998fc781b29854": "Befehle"
+  "48be2e3b88eaa9d1": "Auswählen",
+  "eef86042b35e9374": "Threads auswählen",
+  "e881e0167d419c25": [["title"], " (ausgewählt)"],
+  "d94129ffe0e9924e": [["title"], " (nicht ausgewählt)"],
+  "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
+  "6b3182e820b112bf": ["Erledigt aufheben (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archivieren (", ["count"], ")"],
+  "09c559484f1464e3": ["Zurückstellen (", ["count"], ")"],
+  "28fac855eaafbc19": ["Aufwecken (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Anheften (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Loslösen (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Titel neu erzeugen (", ["count"], ")"],
+  "d16419640330f989": "Titel neu erzeugen",
+  "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ausgewählt"],
+        "other": [["count"], " ausgewählt"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Auswahl abbrechen",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht erledigt werden"],
+        "other": [["count"], " Threads konnten nicht erledigt werden"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Erledigt-Status von ", ["count"], " Thread konnte nicht aufgehoben werden"],
+        "other": ["Erledigt-Status von ", ["count"], " Threads konnte nicht aufgehoben werden"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht zurückgestellt werden"],
+        "other": [["count"], " Threads konnten nicht zurückgestellt werden"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht aufgeweckt werden"],
+        "other": [["count"], " Threads konnten nicht aufgeweckt werden"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht angeheftet werden"],
+        "other": [["count"], " Threads konnten nicht angeheftet werden"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht losgelöst werden"],
+        "other": [["count"], " Threads konnten nicht losgelöst werden"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Titel konnte nicht neu erzeugt werden"],
+        "other": [["count"], " Titel konnten nicht neu erzeugt werden"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Der Thread konnte nicht als ungelesen markiert werden.",
+  "4c0c891c91aca1dd": "Thread konnte nicht als ungelesen markiert werden",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht als ungelesen markiert werden"],
+        "other": [["count"], " Threads konnten nicht als ungelesen markiert werden"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht archiviert werden"],
+        "other": [["count"], " Threads konnten nicht archiviert werden"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread löschen?"],
+        "other": [["count"], " Threads löschen?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Dieser ",
+          ["count"],
+          " Thread wird dauerhaft gelöscht, einschließlich des Terminalverlaufs."
+        ],
+        "other": [
+          "Diese ",
+          ["count"],
+          " Threads werden dauerhaft gelöscht, einschließlich ihres Terminalverlaufs."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht gelöscht werden"],
+        "other": [["count"], " Threads konnten nicht gelöscht werden"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread erledigt"],
+        "other": [["count"], " Threads erledigt"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread zurückgestellt"],
+        "other": [["count"], " Threads zurückgestellt"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread losgelöst"],
+        "other": [["count"], " Threads losgelöst"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Hebt die Auswahl dieses Threads auf.",
+  "7e2ae05570ad9a39": "Wählt diesen Thread aus."
 }

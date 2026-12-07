@@ -2960,6 +2960,60 @@
   "5cd5f0f321150acb": "alerty",
   "c72e241accfe5c70": "live activity",
   "804a644038174687": "aktywność agenta",
+  "5a95965ece48bf99": "Żądanie do rozszerzenia nie powiodło się",
+  "179b9ff0fd5f1c79": "Rozszerzenie",
+  "7d5e182467672d61": "Rozszerzenia",
+  "d987f147108fdd5a": "Argumenty (JSON)",
+  "a1bf6d612ebc74ab": "Uruchom polecenie",
+  "1847c38adc59192d": "Nieprawidłowe argumenty w formacie JSON",
+  "a3cbe3cd519f1a33": "Zarządzaj rozszerzeniami",
+  "1d487dc5b3bc2704": ["Włącz ", ["name"]],
+  "cc423ba542c74378": "Przeładuj",
+  "fc6450d15b0361ee": "Zaktualizuj pakiet",
+  "07b773573e17e28a": "Odinstaluj",
+  "263a68303cccdf1c": ["Akcje dla ", ["name"]],
+  "7c85b9f04e516296": "Działa na tym serwerze",
+  "434454a0d31e8eab": "Nie udało się uruchomić",
+  "ef504ed071f69a44": "Uruchamianie...",
+  "e42fd25c651cf773": "Wyłączone",
+  "faac92bd5115cd41": "Ustawienia rozszerzenia",
+  "af709684fc31d2d9": "Polecenia zaawansowane",
+  "b00de0e72dfe51c3": "Argumenty polecenia (JSON)",
+  "c8cf2d32fdf3d134": "Wprowadź poprawne argumenty w formacie JSON.",
+  "aebf46c093f4706d": "Szczegóły instalacji",
+  "25add8362a1493d5": "Pakiet npm",
+  "9857a22f5583a042": "Uruchamiaj polecenia bezpośrednio z argumentami w formacie JSON. Znajdziesz je też w palecie poleceń.",
+  "2eff41a100df9f77": "Folder na tym serwerze",
+  "1716089ddd25117b": "Nazwa pakietu",
+  "37720a6fc81a0684": "Źródło rozszerzenia",
+  "d7e98d37d3fc17cd": "Ukryj foldery",
+  "ab762bbbae546aa6": "Przeglądaj foldery serwera",
+  "99e00c68ff416064": "Instalowanie...",
+  "1a0d358aa1047145": "Zainstaluj rozszerzenie",
+  "8778307e53bba781": "Zainstaluj rozszerzenie",
+  "62cc6bbf5121f4a4": "Podaj nazwę pakietu lub przypnij wersję za pomocą @version.",
+  "aab8164a50a2d2d7": "Rozszerzenia mają pełny dostęp do tego serwera. Instaluj tylko kod, któremu ufasz.",
+  "1223e9c8d6981b01": "Wczytywanie rozszerzenia...",
+  "a84ea112e4b23401": "Ta strona rozszerzenia jest niedostępna w jego środowisku.",
+  "4642f9bbdb4a361f": "To rozszerzenie nie działa. Przeładuj je w sekcji Rozszerzenia.",
+  "a6f79490fc85ded7": "Wczytywanie panelu...",
+  "d0d4e88b7f0ef8ca": [
+    "Zaktualizuj T3 Code w środowisku ",
+    ["label"],
+    ", aby korzystać z rozszerzeń."
+  ],
+  "af049acd7fa3da17": ["Zainstalowane: ", ["installed"], ", uruchomione: ", ["running"]],
+  "3a4294152588d407": "Dodaj rozszerzenie",
+  "07db16bf2e72c45a": "Dodaj do T3 Code narzędzia, polecenia i własne widoki. Rozszerzenia działają na wybranym serwerze i są dostępne na połączonych urządzeniach.",
+  "cb16ca21bf492930": "Połącz się ze środowiskiem, aby zarządzać jego rozszerzeniami.",
+  "05a2b7536da6067d": "Wczytywanie rozszerzeń...",
+  "fdcedd16ec6c2412": "Tutaj pojawią się Twoje rozszerzenia",
+  "6ba5daf48607f044": "Aby zacząć, zainstaluj rozszerzenie z folderu na tym serwerze lub z pakietu npm.",
+  "e5aaf4e4e9de0f38": "Zainstalowane rozszerzenia",
+  "b3bf34a73f0abc7a": "rozszerzenia",
+  "a4dd217a098e5fe2": "wtyczki",
+  "73f23834eb7c0dbb": "narzędzia",
+  "6f998fc781b29854": "polecenia",
   "236a3358c0e50ed0": "Ogólne",
   "b7508c3a0ad5f520": "język",
   "5fe640082d58acf3": "lokalizacja",
@@ -14761,58 +14815,224 @@
   "2a2fa55f8a6965af": "Cel",
   "a49ef781dc54ea85": "Kopiuj cel",
   "8a4854e7c82b6069": "Pokazuje cel i zużycie",
-  "5a95965ece48bf99": "Żądanie do rozszerzenia nie powiodło się",
-  "179b9ff0fd5f1c79": "Rozszerzenie",
-  "7d5e182467672d61": "Rozszerzenia",
-  "d987f147108fdd5a": "Argumenty (JSON)",
-  "a1bf6d612ebc74ab": "Uruchom polecenie",
-  "1847c38adc59192d": "Nieprawidłowe argumenty w formacie JSON",
-  "a3cbe3cd519f1a33": "Zarządzaj rozszerzeniami",
-  "1d487dc5b3bc2704": ["Włącz ", ["name"]],
-  "cc423ba542c74378": "Przeładuj",
-  "fc6450d15b0361ee": "Zaktualizuj pakiet",
-  "07b773573e17e28a": "Odinstaluj",
-  "263a68303cccdf1c": ["Akcje dla ", ["name"]],
-  "7c85b9f04e516296": "Działa na tym serwerze",
-  "434454a0d31e8eab": "Nie udało się uruchomić",
-  "ef504ed071f69a44": "Uruchamianie...",
-  "e42fd25c651cf773": "Wyłączone",
-  "faac92bd5115cd41": "Ustawienia rozszerzenia",
-  "af709684fc31d2d9": "Polecenia zaawansowane",
-  "b00de0e72dfe51c3": "Argumenty polecenia (JSON)",
-  "c8cf2d32fdf3d134": "Wprowadź poprawne argumenty w formacie JSON.",
-  "aebf46c093f4706d": "Szczegóły instalacji",
-  "25add8362a1493d5": "Pakiet npm",
-  "9857a22f5583a042": "Uruchamiaj polecenia bezpośrednio z argumentami w formacie JSON. Znajdziesz je też w palecie poleceń.",
-  "2eff41a100df9f77": "Folder na tym serwerze",
-  "1716089ddd25117b": "Nazwa pakietu",
-  "37720a6fc81a0684": "Źródło rozszerzenia",
-  "d7e98d37d3fc17cd": "Ukryj foldery",
-  "ab762bbbae546aa6": "Przeglądaj foldery serwera",
-  "99e00c68ff416064": "Instalowanie...",
-  "1a0d358aa1047145": "Zainstaluj rozszerzenie",
-  "8778307e53bba781": "Zainstaluj rozszerzenie",
-  "62cc6bbf5121f4a4": "Podaj nazwę pakietu lub przypnij wersję za pomocą @version.",
-  "aab8164a50a2d2d7": "Rozszerzenia mają pełny dostęp do tego serwera. Instaluj tylko kod, któremu ufasz.",
-  "1223e9c8d6981b01": "Wczytywanie rozszerzenia...",
-  "a84ea112e4b23401": "Ta strona rozszerzenia jest niedostępna w jego środowisku.",
-  "4642f9bbdb4a361f": "To rozszerzenie nie działa. Przeładuj je w sekcji Rozszerzenia.",
-  "a6f79490fc85ded7": "Wczytywanie panelu...",
-  "d0d4e88b7f0ef8ca": [
-    "Zaktualizuj T3 Code w środowisku ",
-    ["label"],
-    ", aby korzystać z rozszerzeń."
+  "48be2e3b88eaa9d1": "Zaznacz",
+  "eef86042b35e9374": "Zaznacz wątki",
+  "e881e0167d419c25": [["title"], " (zaznaczony)"],
+  "d94129ffe0e9924e": [["title"], " (niezaznaczony)"],
+  "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
+  "6b3182e820b112bf": ["Cofnij dokończenie (", ["count"], ")"],
+  "9880288bddc83b5a": ["Zarchiwizuj (", ["count"], ")"],
+  "09c559484f1464e3": ["Uśpij (", ["count"], ")"],
+  "28fac855eaafbc19": ["Obudź (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Przypnij (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Odepnij (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Wygeneruj tytuły ponownie (", ["count"], ")"],
+  "d16419640330f989": "Wygeneruj tytuły ponownie",
+  "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaznaczono ", ["count"]],
+        "few": ["Zaznaczono ", ["count"]],
+        "many": ["Zaznaczono ", ["count"]],
+        "other": ["Zaznaczono ", ["count"]]
+      }
+    ]
   ],
-  "af049acd7fa3da17": ["Zainstalowane: ", ["installed"], ", uruchomione: ", ["running"]],
-  "3a4294152588d407": "Dodaj rozszerzenie",
-  "07db16bf2e72c45a": "Dodaj do T3 Code narzędzia, polecenia i własne widoki. Rozszerzenia działają na wybranym serwerze i są dostępne na połączonych urządzeniach.",
-  "cb16ca21bf492930": "Połącz się ze środowiskiem, aby zarządzać jego rozszerzeniami.",
-  "05a2b7536da6067d": "Wczytywanie rozszerzeń...",
-  "fdcedd16ec6c2412": "Tutaj pojawią się Twoje rozszerzenia",
-  "6ba5daf48607f044": "Aby zacząć, zainstaluj rozszerzenie z folderu na tym serwerze lub z pakietu npm.",
-  "e5aaf4e4e9de0f38": "Zainstalowane rozszerzenia",
-  "b3bf34a73f0abc7a": "rozszerzenia",
-  "a4dd217a098e5fe2": "wtyczki",
-  "73f23834eb7c0dbb": "narzędzia",
-  "6f998fc781b29854": "polecenia"
+  "80573729671bc914": "Anuluj zaznaczenie",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się dokończyć ", ["count"], " wątku"],
+        "few": ["Nie udało się dokończyć ", ["count"], " wątków"],
+        "many": ["Nie udało się dokończyć ", ["count"], " wątków"],
+        "other": ["Nie udało się dokończyć ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się cofnąć dokończenia ", ["count"], " wątku"],
+        "few": ["Nie udało się cofnąć dokończenia ", ["count"], " wątków"],
+        "many": ["Nie udało się cofnąć dokończenia ", ["count"], " wątków"],
+        "other": ["Nie udało się cofnąć dokończenia ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się uśpić ", ["count"], " wątku"],
+        "few": ["Nie udało się uśpić ", ["count"], " wątków"],
+        "many": ["Nie udało się uśpić ", ["count"], " wątków"],
+        "other": ["Nie udało się uśpić ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się obudzić ", ["count"], " wątku"],
+        "few": ["Nie udało się obudzić ", ["count"], " wątków"],
+        "many": ["Nie udało się obudzić ", ["count"], " wątków"],
+        "other": ["Nie udało się obudzić ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się przypiąć ", ["count"], " wątku"],
+        "few": ["Nie udało się przypiąć ", ["count"], " wątków"],
+        "many": ["Nie udało się przypiąć ", ["count"], " wątków"],
+        "other": ["Nie udało się przypiąć ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się odpiąć ", ["count"], " wątku"],
+        "few": ["Nie udało się odpiąć ", ["count"], " wątków"],
+        "many": ["Nie udało się odpiąć ", ["count"], " wątków"],
+        "other": ["Nie udało się odpiąć ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się wygenerować ponownie ", ["count"], " tytułu"],
+        "few": ["Nie udało się wygenerować ponownie ", ["count"], " tytułów"],
+        "many": ["Nie udało się wygenerować ponownie ", ["count"], " tytułów"],
+        "other": ["Nie udało się wygenerować ponownie ", ["count"], " tytułów"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Nie udało się oznaczyć wątku jako nieprzeczytanego.",
+  "4c0c891c91aca1dd": "Nie udało się oznaczyć wątku jako nieprzeczytanego",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się oznaczyć ", ["count"], " wątku jako nieprzeczytanego"],
+        "few": ["Nie udało się oznaczyć ", ["count"], " wątków jako nieprzeczytanych"],
+        "many": ["Nie udało się oznaczyć ", ["count"], " wątków jako nieprzeczytanych"],
+        "other": ["Nie udało się oznaczyć ", ["count"], " wątków jako nieprzeczytanych"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się zarchiwizować ", ["count"], " wątku"],
+        "few": ["Nie udało się zarchiwizować ", ["count"], " wątków"],
+        "many": ["Nie udało się zarchiwizować ", ["count"], " wątków"],
+        "other": ["Nie udało się zarchiwizować ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunąć ", ["count"], " wątek?"],
+        "few": ["Usunąć ", ["count"], " wątki?"],
+        "many": ["Usunąć ", ["count"], " wątków?"],
+        "other": ["Usunąć ", ["count"], " wątków?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ten ", ["count"], " wątek zostanie trwale usunięty wraz z historią terminala."],
+        "few": ["Te ", ["count"], " wątki zostaną trwale usunięte wraz z historią terminala."],
+        "many": [
+          "Tych ",
+          ["count"],
+          " wątków zostanie trwale usuniętych wraz z historią terminala."
+        ],
+        "other": [
+          "Tych ",
+          ["count"],
+          " wątków zostanie trwale usuniętych wraz z historią terminala."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nie udało się usunąć ", ["count"], " wątku"],
+        "few": ["Nie udało się usunąć ", ["count"], " wątków"],
+        "many": ["Nie udało się usunąć ", ["count"], " wątków"],
+        "other": ["Nie udało się usunąć ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Dokończono ", ["count"], " wątek"],
+        "few": ["Dokończono ", ["count"], " wątki"],
+        "many": ["Dokończono ", ["count"], " wątków"],
+        "other": ["Dokończono ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uśpiono ", ["count"], " wątek"],
+        "few": ["Uśpiono ", ["count"], " wątki"],
+        "many": ["Uśpiono ", ["count"], " wątków"],
+        "other": ["Uśpiono ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odpięto ", ["count"], " wątek"],
+        "few": ["Odpięto ", ["count"], " wątki"],
+        "many": ["Odpięto ", ["count"], " wątków"],
+        "other": ["Odpięto ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Odznacza ten wątek.",
+  "7e2ae05570ad9a39": "Zaznacza ten wątek."
 }

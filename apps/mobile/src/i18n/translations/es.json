@@ -2869,6 +2869,56 @@
   "5cd5f0f321150acb": "alertas",
   "c72e241accfe5c70": "actividad en directo live activity",
   "804a644038174687": "actividad de agentes",
+  "5a95965ece48bf99": "Falló la solicitud de la extensión",
+  "179b9ff0fd5f1c79": "Extensión",
+  "7d5e182467672d61": "Extensiones",
+  "d987f147108fdd5a": "Argumentos (JSON)",
+  "a1bf6d612ebc74ab": "Ejecutar comando",
+  "1847c38adc59192d": "Argumentos JSON no válidos",
+  "a3cbe3cd519f1a33": "Gestionar extensiones",
+  "1d487dc5b3bc2704": ["Activar ", ["name"]],
+  "cc423ba542c74378": "Recargar",
+  "fc6450d15b0361ee": "Actualizar paquete",
+  "07b773573e17e28a": "Desinstalar",
+  "263a68303cccdf1c": ["Acciones para ", ["name"]],
+  "7c85b9f04e516296": "En ejecución en este servidor",
+  "434454a0d31e8eab": "Error al iniciar",
+  "ef504ed071f69a44": "Iniciando...",
+  "e42fd25c651cf773": "Desactivado",
+  "faac92bd5115cd41": "Configuración de la extensión",
+  "af709684fc31d2d9": "Comandos avanzados",
+  "b00de0e72dfe51c3": "Argumentos del comando (JSON)",
+  "c8cf2d32fdf3d134": "Introduce argumentos JSON válidos.",
+  "aebf46c093f4706d": "Detalles de instalación",
+  "25add8362a1493d5": "paquete npm",
+  "9857a22f5583a042": "Ejecuta comandos directamente con argumentos JSON. También están disponibles en la paleta de comandos.",
+  "2eff41a100df9f77": "Carpeta en este servidor",
+  "1716089ddd25117b": "Nombre del paquete",
+  "37720a6fc81a0684": "Origen de la extensión",
+  "d7e98d37d3fc17cd": "Ocultar carpetas",
+  "ab762bbbae546aa6": "Explorar carpetas del servidor",
+  "99e00c68ff416064": "Instalando...",
+  "1a0d358aa1047145": "Instalar extensión",
+  "8778307e53bba781": "Instalar una extensión",
+  "62cc6bbf5121f4a4": "Usa un nombre de paquete o fija una versión con @version.",
+  "aab8164a50a2d2d7": "Las extensiones tienen acceso completo a este servidor. Instala solo código de confianza.",
+  "1223e9c8d6981b01": "Cargando extensión...",
+  "a84ea112e4b23401": "Esta página de extensión no está disponible en su entorno.",
+  "4642f9bbdb4a361f": "Esta extensión no está en ejecución. Vuelve a cargarla en Extensiones.",
+  "a6f79490fc85ded7": "Cargando panel...",
+  "d0d4e88b7f0ef8ca": ["Actualiza T3 Code en ", ["label"], " para usar extensiones."],
+  "af049acd7fa3da17": [["installed"], " instaladas, ", ["running"], " en ejecución"],
+  "3a4294152588d407": "Añadir extensión",
+  "07db16bf2e72c45a": "Añade herramientas, comandos y vistas personalizadas a T3 Code. Las extensiones se ejecutan en el servidor seleccionado y están disponibles en tus dispositivos conectados.",
+  "cb16ca21bf492930": "Conéctate a un entorno para gestionar sus extensiones.",
+  "05a2b7536da6067d": "Cargando extensiones...",
+  "fdcedd16ec6c2412": "Tus extensiones aparecerán aquí",
+  "6ba5daf48607f044": "Para empezar, instala una carpeta de este servidor o un paquete npm.",
+  "e5aaf4e4e9de0f38": "Extensiones instaladas",
+  "b3bf34a73f0abc7a": "extensiones",
+  "a4dd217a098e5fe2": "complementos",
+  "73f23834eb7c0dbb": "herramientas",
+  "6f998fc781b29854": "comandos",
   "236a3358c0e50ed0": "General",
   "b7508c3a0ad5f520": "idioma",
   "5fe640082d58acf3": "configuración regional",
@@ -13706,54 +13756,192 @@
   "2a2fa55f8a6965af": "Objetivo",
   "a49ef781dc54ea85": "Copiar objetivo",
   "8a4854e7c82b6069": "Muestra el objetivo y el uso",
-  "5a95965ece48bf99": "Falló la solicitud de la extensión",
-  "179b9ff0fd5f1c79": "Extensión",
-  "7d5e182467672d61": "Extensiones",
-  "d987f147108fdd5a": "Argumentos (JSON)",
-  "a1bf6d612ebc74ab": "Ejecutar comando",
-  "1847c38adc59192d": "Argumentos JSON no válidos",
-  "a3cbe3cd519f1a33": "Gestionar extensiones",
-  "1d487dc5b3bc2704": ["Activar ", ["name"]],
-  "cc423ba542c74378": "Recargar",
-  "fc6450d15b0361ee": "Actualizar paquete",
-  "07b773573e17e28a": "Desinstalar",
-  "263a68303cccdf1c": ["Acciones para ", ["name"]],
-  "7c85b9f04e516296": "En ejecución en este servidor",
-  "434454a0d31e8eab": "Error al iniciar",
-  "ef504ed071f69a44": "Iniciando...",
-  "e42fd25c651cf773": "Desactivado",
-  "faac92bd5115cd41": "Configuración de la extensión",
-  "af709684fc31d2d9": "Comandos avanzados",
-  "b00de0e72dfe51c3": "Argumentos del comando (JSON)",
-  "c8cf2d32fdf3d134": "Introduce argumentos JSON válidos.",
-  "aebf46c093f4706d": "Detalles de instalación",
-  "25add8362a1493d5": "paquete npm",
-  "9857a22f5583a042": "Ejecuta comandos directamente con argumentos JSON. También están disponibles en la paleta de comandos.",
-  "2eff41a100df9f77": "Carpeta en este servidor",
-  "1716089ddd25117b": "Nombre del paquete",
-  "37720a6fc81a0684": "Origen de la extensión",
-  "d7e98d37d3fc17cd": "Ocultar carpetas",
-  "ab762bbbae546aa6": "Explorar carpetas del servidor",
-  "99e00c68ff416064": "Instalando...",
-  "1a0d358aa1047145": "Instalar extensión",
-  "8778307e53bba781": "Instalar una extensión",
-  "62cc6bbf5121f4a4": "Usa un nombre de paquete o fija una versión con @version.",
-  "aab8164a50a2d2d7": "Las extensiones tienen acceso completo a este servidor. Instala solo código de confianza.",
-  "1223e9c8d6981b01": "Cargando extensión...",
-  "a84ea112e4b23401": "Esta página de extensión no está disponible en su entorno.",
-  "4642f9bbdb4a361f": "Esta extensión no está en ejecución. Vuelve a cargarla en Extensiones.",
-  "a6f79490fc85ded7": "Cargando panel...",
-  "d0d4e88b7f0ef8ca": ["Actualiza T3 Code en ", ["label"], " para usar extensiones."],
-  "af049acd7fa3da17": [["installed"], " instaladas, ", ["running"], " en ejecución"],
-  "3a4294152588d407": "Añadir extensión",
-  "07db16bf2e72c45a": "Añade herramientas, comandos y vistas personalizadas a T3 Code. Las extensiones se ejecutan en el servidor seleccionado y están disponibles en tus dispositivos conectados.",
-  "cb16ca21bf492930": "Conéctate a un entorno para gestionar sus extensiones.",
-  "05a2b7536da6067d": "Cargando extensiones...",
-  "fdcedd16ec6c2412": "Tus extensiones aparecerán aquí",
-  "6ba5daf48607f044": "Para empezar, instala una carpeta de este servidor o un paquete npm.",
-  "e5aaf4e4e9de0f38": "Extensiones instaladas",
-  "b3bf34a73f0abc7a": "extensiones",
-  "a4dd217a098e5fe2": "complementos",
-  "73f23834eb7c0dbb": "herramientas",
-  "6f998fc781b29854": "comandos"
+  "48be2e3b88eaa9d1": "Seleccionar",
+  "eef86042b35e9374": "Seleccionar hilos",
+  "e881e0167d419c25": [["title"], " (seleccionado)"],
+  "d94129ffe0e9924e": [["title"], " (no seleccionado)"],
+  "4155b76a259950e4": ["Resolver (", ["count"], ")"],
+  "6b3182e820b112bf": ["Quitar de resueltos (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archivar (", ["count"], ")"],
+  "09c559484f1464e3": ["Posponer (", ["count"], ")"],
+  "28fac855eaafbc19": ["Reactivar (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fijar (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Desfijar (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
+  "d16419640330f989": "Regenerar títulos",
+  "0dd9c50df357f591": ["Marcar como no leído (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Eliminar (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " seleccionado"],
+        "other": [["count"], " seleccionados"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Cancelar selección",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo resolver ", ["count"], " hilo"],
+        "other": ["No se pudieron resolver ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo quitar ", ["count"], " hilo de resueltos"],
+        "other": ["No se pudieron quitar ", ["count"], " hilos de resueltos"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo posponer ", ["count"], " hilo"],
+        "other": ["No se pudieron posponer ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo reactivar ", ["count"], " hilo"],
+        "other": ["No se pudieron reactivar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo fijar ", ["count"], " hilo"],
+        "other": ["No se pudieron fijar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo desfijar ", ["count"], " hilo"],
+        "other": ["No se pudieron desfijar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo regenerar ", ["count"], " título"],
+        "other": ["No se pudieron regenerar ", ["count"], " títulos"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "No se pudo marcar el hilo como no leído.",
+  "4c0c891c91aca1dd": "No se pudo marcar el hilo como no leído",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo marcar ", ["count"], " hilo como no leído"],
+        "other": ["No se pudieron marcar ", ["count"], " hilos como no leídos"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo archivar ", ["count"], " hilo"],
+        "other": ["No se pudieron archivar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Eliminar ", ["count"], " hilo?"],
+        "other": ["¿Eliminar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Este ",
+          ["count"],
+          " hilo se eliminará permanentemente, incluido su historial de terminal."
+        ],
+        "other": [
+          "Estos ",
+          ["count"],
+          " hilos se eliminarán permanentemente, incluido su historial de terminal."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No se pudo eliminar ", ["count"], " hilo"],
+        "other": ["No se pudieron eliminar ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo resuelto"],
+        "other": [["count"], " hilos resueltos"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo pospuesto"],
+        "other": [["count"], " hilos pospuestos"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo desfijado"],
+        "other": [["count"], " hilos desfijados"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Deselecciona este hilo.",
+  "7e2ae05570ad9a39": "Selecciona este hilo."
 }

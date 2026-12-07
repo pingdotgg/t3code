@@ -2843,6 +2843,56 @@
   "5cd5f0f321150acb": "aviseringar",
   "c72e241accfe5c70": "liveaktivitet",
   "804a644038174687": "agentaktivitet",
+  "5a95965ece48bf99": "Begäran till tillägget misslyckades",
+  "179b9ff0fd5f1c79": "Tillägg",
+  "7d5e182467672d61": "Tillägg",
+  "d987f147108fdd5a": "Argument (JSON)",
+  "a1bf6d612ebc74ab": "Kör kommando",
+  "1847c38adc59192d": "Ogiltiga JSON-argument",
+  "a3cbe3cd519f1a33": "Hantera tillägg",
+  "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
+  "cc423ba542c74378": "Läs in igen",
+  "fc6450d15b0361ee": "Uppdatera paket",
+  "07b773573e17e28a": "Avinstallera",
+  "263a68303cccdf1c": ["Åtgärder för ", ["name"]],
+  "7c85b9f04e516296": "Körs på servern",
+  "434454a0d31e8eab": "Kunde inte starta",
+  "ef504ed071f69a44": "Startar...",
+  "e42fd25c651cf773": "Inaktiverad",
+  "faac92bd5115cd41": "Tilläggsinställningar",
+  "af709684fc31d2d9": "Avancerade kommandon",
+  "b00de0e72dfe51c3": "Kommandoargument (JSON)",
+  "c8cf2d32fdf3d134": "Ange giltiga JSON-argument.",
+  "aebf46c093f4706d": "Installationsinformation",
+  "25add8362a1493d5": "npm-paket",
+  "9857a22f5583a042": "Kör kommandon direkt med JSON-argument. De finns också i kommandopaletten.",
+  "2eff41a100df9f77": "Mapp på servern",
+  "1716089ddd25117b": "Paketnamn",
+  "37720a6fc81a0684": "Tilläggskälla",
+  "d7e98d37d3fc17cd": "Dölj mappar",
+  "ab762bbbae546aa6": "Bläddra bland servermappar",
+  "99e00c68ff416064": "Installerar...",
+  "1a0d358aa1047145": "Installera tillägget",
+  "8778307e53bba781": "Installera ett tillägg",
+  "62cc6bbf5121f4a4": "Ange ett paketnamn eller lås versionen med @version.",
+  "aab8164a50a2d2d7": "Tillägg har full åtkomst till servern. Installera bara kod som du litar på.",
+  "1223e9c8d6981b01": "Läser in tillägget...",
+  "a84ea112e4b23401": "Tilläggssidan är inte tillgänglig i sin miljö.",
+  "4642f9bbdb4a361f": "Tillägget körs inte. Läs in det igen under Tillägg.",
+  "a6f79490fc85ded7": "Läser in panelen...",
+  "d0d4e88b7f0ef8ca": ["Uppdatera T3 Code på ", ["label"], " för att använda tillägg."],
+  "af049acd7fa3da17": [["installed"], " installerade, ", ["running"], " körs"],
+  "3a4294152588d407": "Lägg till tillägg",
+  "07db16bf2e72c45a": "Lägg till verktyg, kommandon och egna vyer i T3 Code. Tilläggen körs på den valda servern och är tillgängliga på dina anslutna enheter.",
+  "cb16ca21bf492930": "Anslut till en miljö för att hantera dess tillägg.",
+  "05a2b7536da6067d": "Läser in tillägg...",
+  "fdcedd16ec6c2412": "Dina tillägg visas här",
+  "6ba5daf48607f044": "Installera från en mapp på servern eller ett npm-paket för att komma igång.",
+  "e5aaf4e4e9de0f38": "Installerade tillägg",
+  "b3bf34a73f0abc7a": "tillägg",
+  "a4dd217a098e5fe2": "insticksprogram",
+  "73f23834eb7c0dbb": "verktyg",
+  "6f998fc781b29854": "kommandon",
   "236a3358c0e50ed0": "Allmänt",
   "b7508c3a0ad5f520": "språk",
   "5fe640082d58acf3": "språkinställning",
@@ -13564,54 +13614,184 @@
   "2a2fa55f8a6965af": "Målbeskrivning",
   "a49ef781dc54ea85": "Kopiera mål",
   "8a4854e7c82b6069": "Visar målbeskrivning och användning",
-  "5a95965ece48bf99": "Begäran till tillägget misslyckades",
-  "179b9ff0fd5f1c79": "Tillägg",
-  "7d5e182467672d61": "Tillägg",
-  "d987f147108fdd5a": "Argument (JSON)",
-  "a1bf6d612ebc74ab": "Kör kommando",
-  "1847c38adc59192d": "Ogiltiga JSON-argument",
-  "a3cbe3cd519f1a33": "Hantera tillägg",
-  "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
-  "cc423ba542c74378": "Läs in igen",
-  "fc6450d15b0361ee": "Uppdatera paket",
-  "07b773573e17e28a": "Avinstallera",
-  "263a68303cccdf1c": ["Åtgärder för ", ["name"]],
-  "7c85b9f04e516296": "Körs på servern",
-  "434454a0d31e8eab": "Kunde inte starta",
-  "ef504ed071f69a44": "Startar...",
-  "e42fd25c651cf773": "Inaktiverad",
-  "faac92bd5115cd41": "Tilläggsinställningar",
-  "af709684fc31d2d9": "Avancerade kommandon",
-  "b00de0e72dfe51c3": "Kommandoargument (JSON)",
-  "c8cf2d32fdf3d134": "Ange giltiga JSON-argument.",
-  "aebf46c093f4706d": "Installationsinformation",
-  "25add8362a1493d5": "npm-paket",
-  "9857a22f5583a042": "Kör kommandon direkt med JSON-argument. De finns också i kommandopaletten.",
-  "2eff41a100df9f77": "Mapp på servern",
-  "1716089ddd25117b": "Paketnamn",
-  "37720a6fc81a0684": "Tilläggskälla",
-  "d7e98d37d3fc17cd": "Dölj mappar",
-  "ab762bbbae546aa6": "Bläddra bland servermappar",
-  "99e00c68ff416064": "Installerar...",
-  "1a0d358aa1047145": "Installera tillägget",
-  "8778307e53bba781": "Installera ett tillägg",
-  "62cc6bbf5121f4a4": "Ange ett paketnamn eller lås versionen med @version.",
-  "aab8164a50a2d2d7": "Tillägg har full åtkomst till servern. Installera bara kod som du litar på.",
-  "1223e9c8d6981b01": "Läser in tillägget...",
-  "a84ea112e4b23401": "Tilläggssidan är inte tillgänglig i sin miljö.",
-  "4642f9bbdb4a361f": "Tillägget körs inte. Läs in det igen under Tillägg.",
-  "a6f79490fc85ded7": "Läser in panelen...",
-  "d0d4e88b7f0ef8ca": ["Uppdatera T3 Code på ", ["label"], " för att använda tillägg."],
-  "af049acd7fa3da17": [["installed"], " installerade, ", ["running"], " körs"],
-  "3a4294152588d407": "Lägg till tillägg",
-  "07db16bf2e72c45a": "Lägg till verktyg, kommandon och egna vyer i T3 Code. Tilläggen körs på den valda servern och är tillgängliga på dina anslutna enheter.",
-  "cb16ca21bf492930": "Anslut till en miljö för att hantera dess tillägg.",
-  "05a2b7536da6067d": "Läser in tillägg...",
-  "fdcedd16ec6c2412": "Dina tillägg visas här",
-  "6ba5daf48607f044": "Installera från en mapp på servern eller ett npm-paket för att komma igång.",
-  "e5aaf4e4e9de0f38": "Installerade tillägg",
-  "b3bf34a73f0abc7a": "tillägg",
-  "a4dd217a098e5fe2": "insticksprogram",
-  "73f23834eb7c0dbb": "verktyg",
-  "6f998fc781b29854": "kommandon"
+  "48be2e3b88eaa9d1": "Markera",
+  "eef86042b35e9374": "Markera trådar",
+  "e881e0167d419c25": [["title"], " (markerad)"],
+  "d94129ffe0e9924e": [["title"], " (inte markerad)"],
+  "4155b76a259950e4": ["Markera som klar (", ["count"], ")"],
+  "6b3182e820b112bf": ["Markera som ej klar (", ["count"], ")"],
+  "9880288bddc83b5a": ["Arkivera (", ["count"], ")"],
+  "09c559484f1464e3": ["Snooza (", ["count"], ")"],
+  "28fac855eaafbc19": ["Väck (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fäst (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Lossa (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Generera om titlar (", ["count"], ")"],
+  "d16419640330f989": "Generera om titlar",
+  "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " markerad"],
+        "other": [["count"], " markerade"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Avbryt markering",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte markera ", ["count"], " tråd som klar"],
+        "other": ["Kunde inte markera ", ["count"], " trådar som klara"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte markera ", ["count"], " tråd som ej klar"],
+        "other": ["Kunde inte markera ", ["count"], " trådar som ej klara"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte snooza ", ["count"], " tråd"],
+        "other": ["Kunde inte snooza ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte väcka ", ["count"], " tråd"],
+        "other": ["Kunde inte väcka ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte fästa ", ["count"], " tråd"],
+        "other": ["Kunde inte fästa ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte lossa ", ["count"], " tråd"],
+        "other": ["Kunde inte lossa ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte generera om ", ["count"], " titel"],
+        "other": ["Kunde inte generera om ", ["count"], " titlar"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Tråden kunde inte markeras som oläst.",
+  "4c0c891c91aca1dd": "Kunde inte markera tråden som oläst",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte markera ", ["count"], " tråd som oläst"],
+        "other": ["Kunde inte markera ", ["count"], " trådar som olästa"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte arkivera ", ["count"], " tråd"],
+        "other": ["Kunde inte arkivera ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ta bort ", ["count"], " tråd?"],
+        "other": ["Ta bort ", ["count"], " trådar?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Denna ", ["count"], " tråd tas bort permanent, inklusive terminalhistoriken."],
+        "other": ["Dessa ", ["count"], " trådar tas bort permanent, inklusive terminalhistoriken."]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte ta bort ", ["count"], " tråd"],
+        "other": ["Kunde inte ta bort ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Markerade ", ["count"], " tråd som klar"],
+        "other": ["Markerade ", ["count"], " trådar som klara"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Snoozade ", ["count"], " tråd"],
+        "other": ["Snoozade ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lossade ", ["count"], " tråd"],
+        "other": ["Lossade ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Avmarkerar denna tråd.",
+  "7e2ae05570ad9a39": "Markerar denna tråd."
 }
