@@ -13276,11 +13276,6 @@
   "58616fde92206082": "Por hora",
   "1aba15d288267a0f": "Diário",
   "ccf4f8cd85bccec5": "Acumulado",
-  "d1237235d811dd36": "Tokens por provedor",
-  "ae6f96577c1dd20c": "Assinatura por provedor",
-  "57b99107e2b36cce": "Custo da API por provedor",
-  "5f9ec6ba58ea8715": "Nenhum pagamento registrado para o período.",
-  "803e7d08114bfd12": "Assinatura por modelo",
   "66032ecf727d69fb": "Sem uso atribuível",
   "808c9b0a602e6e89": "Últimas 24 horas",
   "dffc5fdf9ef947ab": "Últimos 7 dias",
@@ -13294,7 +13289,6 @@
   "ce252445ae0cc578": "Uso atualizado",
   "a271445be61b4592": "Filtrar ambientes do uso",
   "0473a22515dc4e3b": "Cálculo de uso",
-  "8ce91d45d2526780": "Relatório de uso",
   "f1c45cccbcfd7a51": "Custo por hora",
   "68fe54fc4a6d82fb": "Tokens processados por hora",
   "49d64133cd934a93": "Custo por dia",
@@ -13976,5 +13970,34 @@
   "b3e9819921187846": "Não foi possível abrir a câmera.",
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
   "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
-  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]]
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "91c6a1eb8637ddb5": [["share"], " da assinatura · ", ["paid"], " pagos"],
+  "2162669e0751fc8c": [
+    ["share"],
+    " da assinatura · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "7a6778d019bdc8f5": [
+    "Não informado · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "ea6d169ae2757566": [["rate"], " por 1M de tokens"]
 }

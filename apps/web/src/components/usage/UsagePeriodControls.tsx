@@ -26,7 +26,6 @@ export function UsagePeriodControls(props: {
   readonly window: UsageSummaryInput;
   readonly windowLabel: string;
   readonly firstDay?: string | undefined;
-  readonly report: boolean;
   readonly shortcutTitle: (option: (typeof WINDOW_OPTIONS)[number]) => string;
   readonly selectPreset: (period: Exclude<UsagePeriodSelection, "custom">) => void;
   readonly selectRange: (window: UsageSummaryInput) => void;
@@ -77,7 +76,7 @@ export function UsagePeriodControls(props: {
       {open && (
         <UsageDateRangeDialog
           window={props.window}
-          firstDay={props.report ? props.firstDay : undefined}
+          firstDay={props.firstDay}
           close={() => setOpen(false)}
           apply={(window) => {
             props.selectRange(window);

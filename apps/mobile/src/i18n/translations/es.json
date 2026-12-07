@@ -13288,11 +13288,6 @@
   "58616fde92206082": "Por hora",
   "1aba15d288267a0f": "Diario",
   "ccf4f8cd85bccec5": "Acumulado",
-  "d1237235d811dd36": "Tokens por proveedor",
-  "ae6f96577c1dd20c": "Suscripción por proveedor",
-  "57b99107e2b36cce": "Costo API por proveedor",
-  "5f9ec6ba58ea8715": "No hay pagos cargados para este período.",
-  "803e7d08114bfd12": "Suscripción por modelo",
   "66032ecf727d69fb": "Sin uso atribuible",
   "808c9b0a602e6e89": "Últimas 24 horas",
   "dffc5fdf9ef947ab": "Últimos 7 días",
@@ -13306,7 +13301,6 @@
   "ce252445ae0cc578": "Uso actualizado",
   "a271445be61b4592": "Filtrar entornos de uso",
   "0473a22515dc4e3b": "Cálculo de uso",
-  "8ce91d45d2526780": "Reporte de uso",
   "f1c45cccbcfd7a51": "Coste por hora",
   "68fe54fc4a6d82fb": "Tokens procesados por hora",
   "49d64133cd934a93": "Coste por día",
@@ -13988,5 +13982,34 @@
   "b3e9819921187846": "No se pudo abrir la cámara.",
   "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
   "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
-  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]]
+  "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
+  "91c6a1eb8637ddb5": [["share"], " de la suscripción · ", ["paid"], " pagados"],
+  "2162669e0751fc8c": [
+    ["share"],
+    " de la suscripción · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "7a6778d019bdc8f5": [
+    "Sin cargar · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "ea6d169ae2757566": [["rate"], " por 1 M de tokens"]
 }

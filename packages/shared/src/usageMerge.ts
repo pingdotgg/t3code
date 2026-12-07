@@ -26,16 +26,30 @@ export interface ProviderTotals {
   readonly tokenShare: number;
 }
 
-export function usagePieSlices<T extends { value: number }>(rows: readonly T[], total: number) {
-  let offset = 0;
-  return rows
-    .filter((row) => row.value > 0)
-    .map((row) => {
-      const start = offset,
-        fraction = row.value / total;
-      offset += fraction;
-      return { row, start, fraction };
-    });
+/** Percent of the provider colour each model gets, by its rank within the provider. */
+const MODEL_SHARE_SHADES = [100, 70, 50, 36] as const;
+
+/** Groups models by provider for one share bar: largest provider first, largest model first. */
+export function usageModelShares<
+  R extends { readonly provider: UsageProviderKind; readonly value: number },
+>(rows: readonly R[]) {
+  const groups = new Map<UsageProviderKind, R[]>();
+  for (const row of rows) {
+    if (row.value > 0) groups.set(row.provider, [...(groups.get(row.provider) ?? []), row]);
+  }
+  // Hermes lacks toSorted.
+  return [...groups]
+    .map(([provider, models]) => ({
+      provider,
+      value: models.reduce((sum, model) => sum + model.value, 0),
+      models: [...models]
+        .sort((left, right) => right.value - left.value)
+        .map((model, index) => ({
+          ...model,
+          shade: MODEL_SHARE_SHADES[Math.min(index, MODEL_SHARE_SHADES.length - 1)]!,
+        })),
+    }))
+    .sort((left, right) => right.value - left.value);
 }
 
 export interface ModelTotals {

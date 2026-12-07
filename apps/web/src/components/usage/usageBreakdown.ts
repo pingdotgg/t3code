@@ -106,3 +106,8 @@ export function speedCostSegments(cost: SpeedCost): readonly ShareSegment[] {
     { label: msg("Ultrafast"), value: cost.ultrafast, color: ink(100) },
   ];
 }
+
+/** Smaller models of a provider take lighter tones of its colour. */
+export function modelShareColor(color: string, shade: number) {
+  return shade >= 100 ? color : `color-mix(in oklab, ${color} ${shade}%, var(--background))`;
+}

@@ -14340,11 +14340,6 @@
   "58616fde92206082": "Hourly",
   "1aba15d288267a0f": "Daily",
   "ccf4f8cd85bccec5": "Cumulative",
-  "d1237235d811dd36": "Tokens by provider",
-  "ae6f96577c1dd20c": "Subscription by provider",
-  "57b99107e2b36cce": "API cost by provider",
-  "5f9ec6ba58ea8715": "No payments entered for this period.",
-  "803e7d08114bfd12": "Subscription by model",
   "66032ecf727d69fb": "No attributable usage",
   "808c9b0a602e6e89": "Ostatnie 24 godziny",
   "dffc5fdf9ef947ab": "Ostatnie 7 dni",
@@ -14358,7 +14353,6 @@
   "ce252445ae0cc578": "Użycie aktualne",
   "a271445be61b4592": "Filtruj środowiska użycia",
   "0473a22515dc4e3b": "Obliczanie użycia",
-  "8ce91d45d2526780": "Usage report",
   "f1c45cccbcfd7a51": "Koszt godzinny",
   "68fe54fc4a6d82fb": "Przetworzone tokeny godzinne",
   "49d64133cd934a93": "Koszt dzienny",
@@ -15075,5 +15069,38 @@
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
   "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
-  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]]
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
+  "91c6a1eb8637ddb5": [["share"], " subskrypcji · zapłacono ", ["paid"]],
+  "2162669e0751fc8c": [
+    ["share"],
+    " subskrypcji · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "few": "tokeny",
+        "many": "tokenów",
+        "one": "token",
+        "other": "tokena"
+      }
+    ]
+  ],
+  "7a6778d019bdc8f5": [
+    "Nie wprowadzono · ",
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "few": "tokeny",
+        "many": "tokenów",
+        "one": "token",
+        "other": "tokena"
+      }
+    ]
+  ],
+  "ea6d169ae2757566": [["rate"], " za 1M tokenów"]
 }
