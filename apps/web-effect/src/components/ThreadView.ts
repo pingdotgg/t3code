@@ -1597,6 +1597,8 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
       return ThreadViewMessage.RequestedOpenPath({ path: event.path, line: null, reveal: true });
     case "RequestedRunInTerminal":
       return ThreadViewMessage.PressedRunScript({ command: event.command });
+    case "RequestedUseArtifactTemplate":
+      return ThreadViewMessage.PressedUseArtifactTemplate({ template: event.template });
     case "RequestedFileDrag":
       return ThreadViewMessage.StartedFileDrag({ path: event.path });
     case "RequestedOpenAttachment":
@@ -2525,6 +2527,8 @@ const ThreadViewBase = Html.component({
         );
       },
       RequestedComposerInsert: ($, { text }) => askComposer($, ComposerAsk.Insert({ text })),
+      PressedUseArtifactTemplate: ($, { template }) =>
+        askComposer($, ComposerAsk.UseArtifactTemplate({ template })),
       RequestedComposerReply: ($, { citation, itemId, subagents }) =>
         askComposer($, ComposerAsk.ReplyTo({ citation, itemId, subagents })),
       EnteredFileDrop: ($) => ($.model.fileDragActive ? $ : $.evolve({ fileDragActive: true })),

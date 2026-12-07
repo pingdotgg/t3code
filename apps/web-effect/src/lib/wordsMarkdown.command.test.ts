@@ -49,3 +49,27 @@ it("keeps math as source in a sent message, as apps/web", () => {
   assert.isFalse(wordsRenderOptions(false, true).math);
   assert.isTrue(wordsRenderOptions(false, false).math);
 });
+
+it("passes Words the options apps/web's wordsHast does", () => {
+  const shared = {
+    autolinkBoundaries: true,
+    cjk: true,
+    windowsPaths: true,
+    codeMeta: true,
+    directives: ["codex-file-citation", "codex-followup", "artifact-template"],
+  };
+  assert.deepStrictEqual(wordsRenderOptions(false, false), {
+    math: true,
+    texDelimiters: true,
+    ...shared,
+  });
+  assert.deepStrictEqual(wordsRenderOptions(true, true), {
+    math: false,
+    texDelimiters: false,
+    ...shared,
+    sourcePositions: true,
+    escapeHtml: true,
+    singleTilde: false,
+    leadingWhitespace: true,
+  });
+});

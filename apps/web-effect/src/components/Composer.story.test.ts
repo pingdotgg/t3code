@@ -145,6 +145,35 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
   }),
 );
 
+it.effect("a template's Use template adds its prompt once at the draft's end, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const template = {
+      artifactKind: "presentation" as const,
+      displayName: "Q4 deck",
+      skillDirectory: "/skills/deck",
+      skillName: "artifact-template-deck",
+    };
+    s.send(ComposerMessage.UpdatedDraft({ value: "Hi" }));
+    s.send(ComposerMessage.ReceivedArtifactTemplateRequest({ seq: 4, template }));
+    // The prompt takes focus, as apps/web's scheduleComposerFocus.
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const prompt = "Hi Create a presentation using the $artifact-template-deck template about…";
+    assert.strictEqual(s.current.model.draft, prompt);
+    s.emitted(ComposerEvents.HandledRequest({ seq: 4 }));
+    s.send(ComposerMessage.ReceivedArtifactTemplateRequest({ seq: 5, template }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.strictEqual(s.current.model.draft, prompt);
+    s.emitted(ComposerEvents.HandledRequest({ seq: 5 }));
+  }),
+);
+
 it.effect("a rewound file's chip shows its upload, not an unavailable context", () =>
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)

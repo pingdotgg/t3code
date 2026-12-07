@@ -33,6 +33,7 @@ import { HeldSendFailure } from "./heldSends.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
+import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 import {
   CitedContextRecord,
   ComposerCatalog,
@@ -92,6 +93,11 @@ export const ComposerAsk = UiSchema.TaggedEnum({
   CancelReplacement: {},
   /** Hand focus back to the prompt. */
   Focus: {},
+  /**
+   * apps/web insertArtifactTemplate: the template's prompt at the draft's end, unless the draft
+   * already ends with it, and focus in the prompt.
+   */
+  UseArtifactTemplate: { template: ArtifactTemplate },
   /** Files dropped on the chat around the composer, attached as a drop on it would be. */
   Attach: { files: Schema.Array(Schema.instanceOf(File)) },
   /** apps/web's pasteTextAtEnd: a paste made with focus outside the prompt, added at its end. */
@@ -714,6 +720,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** A drawing saved over the draft image `key` in the lightbox, as a new image file. */
   SavedImageDrawing: { key: Schema.String, file: Schema.instanceOf(File) },
   ReceivedFocusRequest: { seq: Schema.Number },
+  ReceivedArtifactTemplateRequest: { seq: Schema.Number, template: ArtifactTemplate },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
   ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },
   ReceivedSendQueuedRequest: { seq: Schema.Number, text: Schema.String },

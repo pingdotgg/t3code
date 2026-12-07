@@ -39,6 +39,7 @@ import {
   type ProviderRuntimeModeLimit,
 } from "@t3tools/contracts";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
+import { appendCodexArtifactTemplateUsePrompt } from "@t3tools/shared/codexArtifactTemplates";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -1498,6 +1499,8 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
       }),
     CheckRoom: ({ count }) => ComposerMessage.ReceivedRoomCheck({ seq, count }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
+    UseArtifactTemplate: ({ template }) =>
+      ComposerMessage.ReceivedArtifactTemplateRequest({ seq, template }),
     Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
     PasteAtEnd: ({ text, asText }) => ComposerMessage.ReceivedPasteRequest({ seq, text, asText }),
     SendQueued: ({ text }) => ComposerMessage.ReceivedSendQueuedRequest({ seq, text }),
@@ -6707,6 +6710,11 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ReceivedFocusRequest: ($, { seq }) =>
       $.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq })),
+    ReceivedArtifactTemplateRequest: ($, { seq, template }) => {
+      const next = appendCodexArtifactTemplateUsePrompt($.model.draft, template);
+      const step = next === $.model.draft ? $ : writeDraft($, next, next.length);
+      return step.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq }));
+    },
     ReceivedAttachRequest: ($, { seq, files }) =>
       $.combine(
         ($) => $.emit(ComposerEvents.HandledRequest({ seq })),

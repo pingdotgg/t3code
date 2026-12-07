@@ -26,6 +26,7 @@ import { LinkResolution } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { RelatedThreadOpen } from "../../services/ThreadApi.ts";
 import { SideThreadIntent } from "./sideThreadOpen.ts";
+import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
@@ -67,6 +68,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** The timeline's stream failed and the reader asked for it again. */
   PressedRetryStream: {},
   PressedRunScript: { command: Schema.String },
+  /** apps/web insertArtifactTemplate: a template card's "Use template". */
+  PressedUseArtifactTemplate: { template: ArtifactTemplate },
   ToggledDetailsCard: {},
   /** `fits`: the canvas is wide enough for the inline card; `tall`: enough height is left for it. */
   ChangedCanvasFit: { fits: Schema.Boolean, tall: Schema.Boolean },

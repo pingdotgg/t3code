@@ -122,6 +122,8 @@ import {
   reviewCommentSectionText,
 } from "../panel/reviewCommentContext.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
+import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
+import { renderCodexDirectivesForCopy } from "@t3tools/shared/codexMarkdownDirectives";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { isThreadActiveStatus } from "../../model.ts";
 import {
@@ -358,6 +360,7 @@ export const timelineRowEventFields = {
   },
   RequestedRevealFile: { path: Schema.String },
   RequestedRunInTerminal: { command: Schema.String },
+  RequestedUseArtifactTemplate: { template: ArtifactTemplate },
   RequestedFileDrag: { path: Schema.String },
   /** A pull request or issue link: it opens in the right panel, or in the browser. */
   RequestedOpenChangeRequest: { url: Schema.String },
@@ -1588,7 +1591,15 @@ function renderAssistantMessage(
       meta &&
         h.div.class(hoverActions, "mt-1.5 gap-2").children(
           row.status !== "completed" && statusBadge(h, row.status),
-          !empty && copyButton(h, model, row.id, row.text, m(msg("Copy message"))),
+          !empty &&
+            copyButton(
+              h,
+              model,
+              row.id,
+              // apps/web: a citation copies as its link, a follow-up as its label, a template as its name.
+              renderCodexDirectivesForCopy(row.text),
+              m(msg("Copy message")),
+            ),
           row.canFork &&
             !props.readOnly &&
             row.runId !== null &&
@@ -4113,6 +4124,8 @@ export const TimelineRow = Html.component({
             return $.emit(TimelineRowEvents.RequestedRevealFile(event));
           case "RequestedRunInTerminal":
             return $.emit(TimelineRowEvents.RequestedRunInTerminal(event));
+          case "RequestedUseArtifactTemplate":
+            return $.emit(TimelineRowEvents.RequestedUseArtifactTemplate(event));
           case "RequestedFileDrag":
             return $.emit(TimelineRowEvents.RequestedFileDrag(event));
           case "RequestedOpenChangeRequest":

@@ -78,6 +78,14 @@ import {
   utf16Offsets,
 } from "./markdown/wordsSource.ts";
 import { replaceWithCitationCard } from "./markdown/citations.ts";
+import {
+  ArtifactTemplate,
+  artifactTemplateOf,
+  CODEX_DIRECTIVE_CANDIDATE,
+  CODEX_DIRECTIVES,
+  codexDirectivesHtml,
+  drawArtifactTemplates,
+} from "./markdown/codexDirectives.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import {
   fileMenuItems,
@@ -227,11 +235,21 @@ export function renderWordsHtml(
   return html;
 }
 
-/** Words' options for `renderWordsHtml`; a sent message keeps its math as typed, as apps/web's. */
+/**
+ * Words' options for `renderWordsHtml`, as apps/web wordsHast's: a sent message keeps its math as
+ * typed, and `\(…\)` and `\[…\]` read as math wherever `$` does.
+ */
 export function wordsRenderOptions(sourcePositions: boolean, userMessage: boolean, math = true) {
+  const mathEnabled = math && !userMessage;
   return {
-    math: math && !userMessage,
-    incomplete: true,
+    math: mathEnabled,
+    texDelimiters: mathEnabled,
+    autolinkBoundaries: true,
+    // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
+    cjk: true,
+    windowsPaths: true,
+    codeMeta: true,
+    directives: CODEX_DIRECTIVES,
     ...(sourcePositions ? { sourcePositions: true } : {}),
     ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
   };
@@ -254,20 +272,19 @@ function renderUncachedWordsHtml(
   try {
     const formulas = math && !userMessage && MATH_CANDIDATE.test(markdown);
     const openInsights = insights && !userMessage && markdown.includes("★ Insight");
+    const directives = CODEX_DIRECTIVE_CANDIDATE.test(markdown);
     const options = wordsRenderOptions(
-      sourcePositions || formulas || openInsights,
+      sourcePositions || formulas || openInsights || directives,
       userMessage,
       math,
     );
     const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
     const insight = openInsights ? insightSource(markdown, render) : null;
     let rawHtml = markBlockquoteAlerts(insight?.html ?? render(markdown), insight?.marker ?? null);
-    if (formulas || openInsights) {
-      rawHtml = mathSourceOffsets(
-        rawHtml,
-        insight?.toOriginal ?? utf16Offsets(markdown),
-        sourcePositions,
-      );
+    const offsetOf = insight?.toOriginal ?? utf16Offsets(markdown);
+    if (directives) rawHtml = codexDirectivesHtml(rawHtml, markdown, offsetOf);
+    if (formulas || openInsights || directives) {
+      rawHtml = mathSourceOffsets(rawHtml, offsetOf, sourcePositions);
     }
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
@@ -1304,6 +1321,8 @@ interface RenderHandlers {
   readonly onImages: ((requests: ReadonlyArray<ImageRequest>) => void) | null;
   /** The owner opens files: a host audio chip's name opens it in Files. */
   readonly openFiles: boolean;
+  /** The owner takes an artifact template's prompt: its card offers "Use template". */
+  readonly useTemplates: boolean;
 }
 
 /**
@@ -1329,6 +1348,7 @@ function renderMarkdown(
     );
     drawMath(template.content);
     drawAlerts(template.content, resolve);
+    drawArtifactTemplates(template.content, resolve, handlers.useTemplates);
     // Ahead of images: a context reference written as an image is a chip, not a picture.
     if (input.userMessage === true || input.lineBreaks === true) {
       breakSoftLines(template.content);
@@ -1474,6 +1494,7 @@ export const MountWordsMarkdown = Mount.make(
           images: null,
           onImages: null,
           openFiles: false,
+          useTemplates: false,
         },
       );
       return () => highlight;
@@ -1514,6 +1535,7 @@ type DrawEvent =
       readonly y: number;
     }
   | { readonly _tag: "run"; readonly command: string }
+  | { readonly _tag: "template"; readonly template: ArtifactTemplate }
   | { readonly _tag: "drag"; readonly path: string }
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
   | { readonly _tag: "openAudio"; readonly path: string }
@@ -1592,6 +1614,7 @@ const DrawChatMarkdown = Mount.makeStream(
           images: input.images,
           onImages,
           openFiles: input.actions,
+          useTemplates: input.actions,
         },
       );
       return () => highlight.pipe(Effect.andThen(showCopied));
@@ -1636,6 +1659,11 @@ const DrawChatMarkdown = Mount.makeStream(
           return element === null ? undefined : chipTargets.get(element);
         };
         node.addEventListener("click", (event) => {
+          const template = actions ? artifactTemplateOf(event.target) : null;
+          if (template !== null) {
+            offer({ _tag: "template", template });
+            return;
+          }
           // apps/web ChatMarkdown: a plain click on a pull request or issue link opens it beside
           // the thread; modified clicks keep the browser's meaning.
           const link =
@@ -1743,6 +1771,8 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
   },
   RequestedRevealFile: { path: Schema.String },
   RequestedRunInTerminal: { command: Schema.String },
+  /** apps/web onUseArtifactTemplate: the template's prompt goes into the composer. */
+  RequestedUseArtifactTemplate: { template: ArtifactTemplate },
   /** Desktop only: a file chip's drag, which the owner turns into a drag of the file. */
   RequestedFileDrag: { path: Schema.String },
   /** A plain click on a pull request or issue link, which the owner may open beside the thread. */
@@ -1773,6 +1803,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PickedFileAction: { value: Schema.String },
   FailedDownloadFile: { message: Schema.String },
   PressedRunCommand: { command: Schema.String },
+  PressedUseArtifactTemplate: { template: ArtifactTemplate },
   PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
   PressedAudioFile: { path: Schema.String },
@@ -2186,6 +2217,10 @@ export const ChatMarkdown = Html.component({
         $.props.actions === true
           ? $.emit(ChatMarkdownEvents.RequestedRunInTerminal({ command }))
           : $,
+      PressedUseArtifactTemplate: ($, { template }) =>
+        $.props.actions === true
+          ? $.emit(ChatMarkdownEvents.RequestedUseArtifactTemplate({ template }))
+          : $,
       PressedChangeRequestLink: ($, { url }) =>
         $.emit(ChatMarkdownEvents.RequestedOpenChangeRequest({ url })),
       StartedFileChipDrag: ($, { path }) =>
@@ -2252,6 +2287,10 @@ export const ChatMarkdown = Html.component({
                   });
                 case "run":
                   return ChatMarkdownMessage.PressedRunCommand({ command: event.command });
+                case "template":
+                  return ChatMarkdownMessage.PressedUseArtifactTemplate({
+                    template: event.template,
+                  });
                 case "drag":
                   return ChatMarkdownMessage.StartedFileChipDrag({ path: event.path });
                 case "images":
