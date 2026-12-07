@@ -16,10 +16,8 @@ import {
   ConnectionTransientError,
   Connectivity,
   CredentialStore,
-  makePullRequestRoutingPermissions,
   mapRemoteEnvironmentError,
   PullRequestRoutingPermissions,
-  StoredPullRequestRoutingPermission,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
   ProfileStore,
@@ -38,7 +36,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 
@@ -50,17 +47,10 @@ import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publ
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
 import * as EnvironmentCacheStore from "./cacheStore.ts";
-import { makeCatalog, platformCatalogBackend, storageError } from "./catalog.ts";
+import { makeCatalog, platformCatalogBackend } from "./catalog.ts";
 import { currentClientMetadata } from "./clientMetadata.ts";
 import * as DesktopConnection from "./desktop.ts";
-
-// Its own key, as the catalog's: which machines may read each other's pull requests.
-const PULL_REQUEST_ROUTING_KEY = "t3code:web-effect:pull-request-routing";
-const PullRequestRoutingJson = Schema.fromJsonString(
-  Schema.Array(StoredPullRequestRoutingPermission),
-);
-const decodePullRequestRouting = Schema.decodeUnknownEffect(PullRequestRoutingJson);
-const encodePullRequestRouting = Schema.encodeEffect(PullRequestRoutingJson);
+import { makeBrowserPullRequestRoutingPermissions } from "./pullRequestRouting.ts";
 
 const persistenceError =
   (operation: Persistence.ConnectionPersistenceError["operation"]) => (cause: unknown) =>
@@ -182,27 +172,7 @@ const layerStorage = Layer.effectContext(
         })),
     });
     const cache = yield* EnvironmentCacheStore.make;
-    const pullRequestRouting = yield* makePullRequestRoutingPermissions({
-      read: Effect.try({
-        try: () => window.localStorage.getItem(PULL_REQUEST_ROUTING_KEY),
-        catch: storageError,
-      }).pipe(
-        Effect.flatMap((raw) =>
-          raw === null ? Effect.succeed([]) : decodePullRequestRouting(raw),
-        ),
-        Effect.orElseSucceed((): ReadonlyArray<StoredPullRequestRoutingPermission> => []),
-      ),
-      write: (permissions) =>
-        encodePullRequestRouting(permissions).pipe(
-          Effect.mapError(storageError),
-          Effect.flatMap((raw) =>
-            Effect.try({
-              try: () => window.localStorage.setItem(PULL_REQUEST_ROUTING_KEY, raw),
-              catch: storageError,
-            }),
-          ),
-        ),
-    });
+    const pullRequestRouting = makeBrowserPullRequestRoutingPermissions();
     return Context.make(Persistence.ConnectionTargetStore, targets).pipe(
       Context.add(PullRequestRoutingPermissions, pullRequestRouting),
       Context.add(Persistence.ConnectionRegistrationStore, registrations),
