@@ -137,14 +137,19 @@ const NON_ASCII = /[\u0080-\uffff]/;
 
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
 function shortTokenSpellings(token: string): ReadonlyArray<string> {
-  const forms = (char: string) => {
-    // Lowercasing word-final Σ yields ς, while messageMatcher folds σ and ς together.
-    if (char === "σ" || char === "ς") return ["σ", "ς", "Σ"];
+  const chars = Array.from(token);
+  const forms = (char: string, index: number) => {
+    // messageMatcher folds ς into σ. ς only ends a word, and a short word must start
+    // one, so only a last letter after the first can be ς; elsewhere it matches mid-word.
+    if (char === "σ" || char === "ς") {
+      return index > 0 && index === chars.length - 1 ? ["σ", "ς", "Σ"] : ["σ", "Σ"];
+    }
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
     return [char, char.toUpperCase(), plain, plain.toUpperCase()];
   };
-  const spellings = Array.from(token).reduce<ReadonlyArray<string>>(
-    (prefixes, char) => prefixes.flatMap((prefix) => forms(char).map((form) => prefix + form)),
+  const spellings = chars.reduce<ReadonlyArray<string>>(
+    (prefixes, char, index) =>
+      prefixes.flatMap((prefix) => forms(char, index).map((form) => prefix + form)),
     [""],
   );
   // Lowercasing "İ" splits it into "i\u0307", so include NFC forms to match precomposed "İ".
