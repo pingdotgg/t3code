@@ -845,6 +845,9 @@ export function IssuesPage() {
         {presence.present &&
         renderedSurface &&
         panelEnvironmentId !== null &&
+        capableEnvironments.some(
+          (environment) => environment.environmentId === panelEnvironmentId,
+        ) &&
         rightPanelRef !== null ? (
           <RightPanelTabs
             ref={rightPanelTabsRef}

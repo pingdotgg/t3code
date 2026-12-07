@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
   listTargets: [] as ReadonlyArray<{ environmentId: string }>,
+  remoteEnabled: false,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -60,7 +61,7 @@ vi.mock(import("~/state/environments"), async (original) => ({
       {
         environmentId: "env-2",
         label: "Switched off",
-        entry: { enabled: false },
+        entry: { enabled: state.remoteEnabled },
         serverConfig: { environment: { capabilities: { issues: true } } },
       },
     ],
@@ -132,6 +133,7 @@ function setup() {
   state.loadPage.mockReset();
   state.detailReads = [];
   state.search = null;
+  state.remoteEnabled = false;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -186,13 +188,20 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
 describe("IssuesPage targets", () => {
   it("does not read an environment switched off in Settings", async () => {
     using setupState = setup();
-    state.search = { who: "all", status: "open" };
-    await using _screen = await render(
+    state.search = { ...selectedIssue, selectedEnvironmentId: "env-2" };
+    const ui = () => (
       <RegistryContext value={setupState.registry}>
         <IssuesPage />
-      </RegistryContext>,
+      </RegistryContext>
     );
+    await using screen = await render(ui());
     expect(state.listTargets.map((target) => target.environmentId)).toEqual(["env-1"]);
+    expect(state.detailReads.filter((target) => target.includes('"env-2"'))).toEqual([]);
+    state.remoteEnabled = true;
+    await screen.rerender(ui());
+    await vi.waitFor(() => {
+      expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(true);
+    });
   });
 });
 
