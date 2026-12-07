@@ -1585,7 +1585,7 @@ function entryIcon(
   model: IconModel,
   options: { readonly muted: boolean; readonly own: boolean } = { muted: true, own: true },
 ) {
-  if (options.own && entry.destructive === true) return glyphIcon(h, entry);
+  if (options.own && entry.destructive === true) return LucideIcon(h, CircleAlert, { size: 16 });
   return toolIconView(
     h,
     entryToolIcon(entry),
@@ -1602,6 +1602,7 @@ function glyphIcon(h: H, entry: WorkEntry) {
     return LucideIcon(h, MessageCircle, { size: 16 });
   }
   if (entry.itemType === "todo_list") return ThreadIcons.listTodo(h, 16);
+  if (entry.surface !== undefined) return browserAppIcon(h);
   switch (entry.action) {
     case "command":
       return Icons.terminal(h, 16);
@@ -1674,14 +1675,34 @@ const WORK_ROW =
   "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 const WORK_ROW_TIGHT = WORK_ROW.replace("py-0.5", "py-0");
 const WORK_LINE = "flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed";
-const workIcon = (h: H, icon: ReturnType<typeof entryIcon>, failed = false) =>
+const workIcon = (
+  h: H,
+  icon: ReturnType<typeof entryIcon>,
+  failed: boolean | "destructive" = false,
+) =>
   h.span
     .class(
       "flex size-6 shrink-0 items-center justify-center",
-      // apps/web failedToolIconClassName.
-      failed ? "text-tool-error-icon/40" : "text-icon-muted",
+      // apps/web's iconWrapperClass: a destructive row in red, else failedToolIconClassName.
+      failed === "destructive"
+        ? "text-destructive"
+        : failed
+          ? "text-tool-error-icon/40"
+          : "text-icon-muted",
     )
     .children(icon);
+
+// apps/web BrowserAppIcon, the glyph of a tool that drives a browser or the computer.
+const BROWSER_APP_ICON: LucideIconNode = [
+  [
+    "path",
+    { d: "M8.5 19H7.2C4.4 19 3 17.5 3 14.6V7.4C3 4.5 4.5 3 7.4 3h8.2C18.5 3 20 4.5 20 7.4v2.4" },
+  ],
+  ["circle", { cx: "7.4", cy: "7.2", r: "0.75", fill: "currentColor", stroke: "none" }],
+  ["path", { d: "M11.2 7.2h4.3" }],
+  ["path", { d: "m12.4 11.4 7.5 2.6-3.4 1.6-1.5 3.6z", fill: "currentColor", stroke: "none" }],
+];
+const browserAppIcon = (h: H) => LucideIcon(h, BROWSER_APP_ICON, { size: 16, strokeWidth: 1.9 });
 
 /** apps/web TimelineRowTimestamp: shows while its row is hovered or focused, unless `always`. */
 function rowTimestamp(
@@ -1892,7 +1913,11 @@ function renderEntry(
   const read = threadReadOf(entry, props, model, false);
   const name = read === null ? workEntryLabel(entry, m, props.cwd) : threadReadText(m, read);
   const label = h.span
-    .class("min-w-0 flex-1 truncate text-left text-secondary-label")
+    .class(
+      "min-w-0 flex-1 truncate text-left",
+      // apps/web's headingClass for a destructive row.
+      entry.destructive === true ? "font-medium text-destructive" : "text-secondary-label",
+    )
     .attr("title", name)
     .children(
       // A row that opens on press cannot hold another control, so its title stays text.
@@ -1913,7 +1938,11 @@ function renderEntry(
     h.span.class("min-w-0 truncate text-foreground").children(entry.answer);
   const content = [
     entry.failed
-      ? workIcon(h, entryIcon(h, entry, props, model), true)
+      ? workIcon(
+          h,
+          entryIcon(h, entry, props, model),
+          entry.destructive === true ? "destructive" : true,
+        )
           .attr("role", "img")
           .attr("aria-label", m(msg("Tool call failed")))
       : workIcon(h, entryIcon(h, entry, props, model)),
@@ -2155,7 +2184,15 @@ function renderWorkGroupBody(
           h.span.class(WORK_LINE).children(
             workIcon(
               h,
-              toolIconView(h, headerIcon, props, model, () => groupIcon(h, row.kind), true),
+              toolIconView(
+                h,
+                headerIcon,
+                props,
+                model,
+                // apps/web: the group's surface, else its summary kind, names the glyph.
+                () => (row.surface === undefined ? groupIcon(h, row.kind) : browserAppIcon(h)),
+                true,
+              ),
             ),
             h.span
               .class("min-w-0 flex-1 truncate text-secondary-label")

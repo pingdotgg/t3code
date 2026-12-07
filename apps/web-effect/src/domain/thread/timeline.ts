@@ -101,6 +101,7 @@ import {
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
   ToolActivityIcon,
+  ToolActivitySurface,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTING_LABELS,
@@ -207,8 +208,10 @@ export const WorkEntry = Schema.Struct({
   toolIcon: Schema.optional(ToolActivityIcon),
   /** The MCP server its tool came from, when the provider sent no icon: T3's icon for it shows. */
   mcpServer: Schema.optional(Schema.String),
-  /** apps/web's showDestructiveRowStyle: its own row shows no tool icon then. */
+  /** apps/web's showDestructiveRowStyle: its own row shows the alert glyph, in red. */
   destructive: Schema.optional(Schema.Boolean),
+  /** The surface the tool drove, whose glyph the row shows. */
+  surface: Schema.optional(ToolActivitySurface),
 });
 export type WorkEntry = typeof WorkEntry.Type;
 
@@ -414,6 +417,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     kind: Schema.String,
     /** The icon of the group's main tool source, else of its latest entry that has one. */
     toolIcon: Schema.optional(ToolActivityIcon),
+    /** The surface of the group's main tool source, else of its latest entry that has one. */
+    surface: Schema.optional(ToolActivitySurface),
     /** The MCP server of the group's main tool source, when no entry brought an icon. */
     mcpServer: Schema.optional(Schema.String),
     entries: Schema.Array(WorkEntry),
@@ -1481,6 +1486,7 @@ function workEntryFor(
       presentation.toolSource?.key,
     ),
     ...(drawsDestructive(presentation) ? { destructive: true } : {}),
+    ...(presentation.toolSurface === undefined ? {} : { surface: presentation.toolSurface }),
   };
   switch (item.type) {
     case "reasoning":
@@ -1636,7 +1642,10 @@ function workGroupRow(
   const presentations = pending.map((p) => p.presentation);
   const { summary, hasFailure } = summarizeToolGroup(presentations);
   // apps/web's work-toggle row: the group's first tool source names its icon.
-  const primarySource = presentations.find((p) => p.toolSource !== undefined)?.toolSource;
+  const primarySourceEntry = presentations.find((p) => p.toolSource !== undefined);
+  const primarySource = primarySourceEntry?.toolSource;
+  const surface =
+    primarySourceEntry?.toolSurface ?? presentations.findLast((p) => p.toolSurface)?.toolSurface;
   const groupIcon =
     (primarySource === undefined
       ? undefined
@@ -1651,6 +1660,7 @@ function workGroupRow(
     live: liveness !== "none",
     kind: toolGroupSummaryKind(presentations),
     ...toolIconFields(groupIcon, primarySource?.key),
+    ...(surface === undefined ? {} : { surface }),
     entries,
     ...(liveness === "idle" ? { idle: true } : {}),
     ...(viewedImages.length > 0 ? { viewedImages } : {}),

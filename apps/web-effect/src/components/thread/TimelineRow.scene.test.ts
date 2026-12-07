@@ -644,6 +644,61 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("a browser tool shows the browser glyph, and a severe failure the red alert", () =>
+    Effect.gen(function* () {
+      const browserGlyph = Locator.attr("d", /^M8\.5 19H7\.2/);
+      const browser = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "tool-1",
+          type: "dynamic_tool",
+          toolName: "navigate",
+          input: {},
+          output: "ok",
+          toolSurface: "browser",
+        }),
+      });
+      browser.expect(browserGlyph).toHaveCount(1);
+
+      const failure = workRow({
+        id: "tool-2",
+        type: "dynamic_tool",
+        toolName: "navigate",
+        input: {},
+        output: "ok",
+      });
+      const severe = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: {
+          ...failure,
+          entries: failure.entries.map((entry) => ({
+            ...entry,
+            failed: true,
+            destructive: true,
+          })),
+        },
+      });
+      severe
+        // lucide's CircleAlert in place of the tool's glyph.
+        .expect(Locator.and(Locator.tag("circle"), Locator.attr("r", "10")))
+        .toHaveCount(1)
+        .expect(Locator.className("text-destructive"))
+        .toHaveCount(2)
+        .expect(
+          Locator.and(Locator.className("font-medium"), Locator.className("text-destructive")),
+        )
+        .toHaveCount(1)
+        // No faint X: the alert glyph takes the failure's colour.
+        .expect(
+          Locator.and(
+            Locator.className("text-tool-error-icon/40"),
+            Locator.not(Locator.className("size-6")),
+          ),
+        )
+        .toHaveCount(0);
+    }),
+  );
+
   it.effect("an icon the provider sent comes before T3's, in the theme's variant", () =>
     Effect.gen(function* () {
       const row = workRow({
