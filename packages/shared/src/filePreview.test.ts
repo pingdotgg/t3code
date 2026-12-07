@@ -163,6 +163,10 @@ describe("attachment preview classification", () => {
     }
     expect(["배정번호,건조 1존 OP\n", null]).toContain(text);
   });
+  it("keeps a short GBK value that also decodes as EUC-KR as Chinese", () => {
+    const gbk = new Uint8Array([0xb1, 0xe0, 0xba, 0xc5, 0x2c, 0xc3, 0xfb, 0xb3, 0xc6]);
+    expect(decodeFilePreviewText(gbk).text).toBe("编号,名称");
+  });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",

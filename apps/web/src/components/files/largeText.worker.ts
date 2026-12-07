@@ -1,6 +1,6 @@
 import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { legacyTextEncoding } from "@t3tools/shared/filePreview";
+import { FILE_TEXT_PREVIEW_MAX_BYTES, legacyTextEncoding } from "@t3tools/shared/filePreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -18,10 +18,11 @@ let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
-// Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030
-// character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
-let encoding: "utf-8" | "gb18030" = "utf-8";
-const utf8Pages = new Set<number>();
+// Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030 or
+// EUC-KR character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
+type Encoding = "utf-8" | "euc-kr" | "gb18030";
+let encoding: Encoding = "utf-8";
+const sentPages = new Map<number, Encoding>();
 const MAX_RECORD_BYTES = 1024 * 1024;
 function reply(value: TextPreviewResult) {
   self.postMessage(value, { transfer: [] });
@@ -84,7 +85,7 @@ async function page(index: number) {
         .split(/\r\n|\n|\r/)
         .map((line) => [line]);
   reply({ type: "page", index, rows });
-  if (encoding === "utf-8") utf8Pages.add(index);
+  sentPages.set(index, as);
 }
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
@@ -118,19 +119,19 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   let rowColumns = 1;
   let first = false;
   const utf8 = new TextDecoder("utf-8", { fatal: true });
+  const switchEncoding = async (next: Encoding) => {
+    encoding = next;
+    for (const [index, as] of sentPages) if (as !== next) await page(index);
+  };
   const checkUtf8 = async (value?: Uint8Array) => {
     if (encoding !== "utf-8") return;
     try {
       utf8.decode(value, { stream: value !== undefined });
       return;
     } catch {
-      const bytes = await new Blob(chunks.map((chunk) => chunk.blob)).arrayBuffer();
-      const legacy = legacyTextEncoding(new Uint8Array(bytes), true);
-      if (!legacy) throw new PreviewError({ code: "text-not-utf8" });
-      encoding = legacy;
+      // GB18030 until the whole file is indexed, when there is enough text to tell Korean apart.
+      await switchEncoding("gb18030");
     }
-    // Pages already sent during indexing were decoded as UTF-8.
-    for (const index of utf8Pages) await page(index);
   };
   let bom = 0;
   try {
@@ -229,6 +230,14 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       }
     }
     await checkUtf8();
+    if (encoding !== "utf-8") {
+      const sample = new Blob(chunks.map((chunk) => chunk.blob)).slice(
+        0,
+        FILE_TEXT_PREVIEW_MAX_BYTES,
+      );
+      const bytes = new Uint8Array(await sample.arrayBuffer());
+      await switchEncoding(legacyTextEncoding(bytes, size > bytes.length));
+    }
     if (total !== undefined && size !== total)
       throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {

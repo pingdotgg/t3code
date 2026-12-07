@@ -198,14 +198,30 @@ export function officePreviewKind(file: {
   return null;
 }
 
+// The 100 most common Korean and Chinese characters from ICU's charset detector (csrmbcs.cpp,
+// © Unicode, Inc., Unicode License), minus the punctuation both encodings share.
+const COMMON_KOREAN = new Set(
+  "가개거것게경고공과관구국권그기나내는니다대데도동되들라러력로를리마만말면무문미민법보부분비사상생서성소수스습시신아안야어없었에여오요용우원위유으은을음의이인일있자장적전정제조주중지진치터트하한할해헌화",
+);
+const COMMON_CHINESE = new Set(
+  "报备本不成出大到的点动对多发法方分份复高个公股关国过和户恢会机技价件教就据看科可来理了论们能年盘器区全人日如上生时实是市手术数天网为文我五系下现新信行性学要也业一以用有育月在这中",
+);
+
+function countCommon(text: string, common: ReadonlySet<string>) {
+  let count = 0;
+  for (const char of text) if (common.has(char)) count++;
+  return count;
+}
+
 // GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8, but it accepts almost any
-// pair of high bytes, so EUC-KR/CP949 Korean also "decodes" as Chinese. Bytes that read as Hangul
-// without Han under EUC-KR are ambiguous and get no fallback; GBK Chinese nearly always hits Han or a
-// pair EUC-KR rejects. Hermes lacks both labels, so mobile installs a TextDecoder polyfill.
-export function legacyTextEncoding(bytes: Uint8Array, truncated = false): "gb18030" | null {
+// pair of high bytes, so EUC-KR/CP949 Korean also decodes "cleanly" as Chinese. Pick EUC-KR only when
+// its reading has more common Korean than the GB18030 reading has common Chinese. Hermes lacks both
+// labels, so mobile installs a TextDecoder polyfill.
+export function legacyTextEncoding(bytes: Uint8Array, truncated = false): "euc-kr" | "gb18030" {
   try {
     const korean = new TextDecoder("euc-kr", { fatal: true }).decode(bytes, { stream: truncated });
-    if (/[가-힣]/.test(korean) && !/\p{Script=Han}/u.test(korean)) return null;
+    const chinese = new TextDecoder("gb18030").decode(bytes, { stream: truncated });
+    if (countCommon(korean, COMMON_KOREAN) > countCommon(chinese, COMMON_CHINESE)) return "euc-kr";
   } catch {}
   return "gb18030";
 }
@@ -217,9 +233,8 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
   try {
     return decode("utf-8");
   } catch {}
-  const legacy = legacyTextEncoding(bounded, truncated);
   try {
-    return legacy && decode(legacy);
+    return decode(legacyTextEncoding(bounded, truncated));
   } catch {
     return null;
   }
