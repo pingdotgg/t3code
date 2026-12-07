@@ -320,6 +320,24 @@ it.effect("makes nothing on a decline or once the task started, and caps proposa
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("does not undo a person's later edit when someone agrees to an older proposal", () => {
+  const { layer, build } = makeWorld();
+  return Effect.gen(function* () {
+    const { offers, changes, board, target, propose, answer } = yield* proposing(build);
+    const retitle = yield* propose("c1", { kind: "update", fields: { title: "补导入测试" } });
+    // Meanwhile 小王, who asked for it, renames it himself.
+    yield* offers.changeTask({ groupId: GROUP, memberId: XIAOWANG, isOwner: false }, target.id, {
+      kind: "update",
+      fields: { title: "补导出和导入测试" },
+    });
+    yield* answer(OWNER, retitle.proposalId!, "approve");
+    assert.strictEqual((yield* board.getTask(GROUP, target.id)).title, "补导出和导入测试");
+    const settled = (yield* changes.list(GROUP)).find((entry) => entry.id === retitle.proposalId);
+    assert.strictEqual(settled?.status, "stale");
+    assert.include(settled?.staleReason ?? "", 'It now reads: title "补导出和导入测试"');
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("takes proposals only from a job that is running", () => {
   const { layer, build } = makeWorld();
   return Effect.gen(function* () {

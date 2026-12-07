@@ -192,6 +192,25 @@ export const makeTaskChanges = Effect.fn("LanGroupTaskChanges.make")(function* (
     return { proposalId: id } satisfies LanGroupCommandResult;
   });
 
+  /**
+   * What the fields a proposal touches say now, when someone changed them since it was made (a
+   * deletion touches them all); null when they are as the proposal saw them.
+   */
+  const changedSince = Effect.fn("LanGroupTaskChanges.changedSince")(function* (
+    groupId: LanGroupId,
+    proposal: LanGroupTaskChangeProposal,
+  ) {
+    const task = yield* board.getTask(groupId, proposal.taskId);
+    const keys = (["title", "details", "acceptanceCriteria", "assignee"] as const).filter(
+      (key) => proposal.change.kind === "delete" || proposal.change.fields[key] !== undefined,
+    );
+    const moved = keys.filter(
+      (key) => JSON.stringify(task[key]) !== JSON.stringify(proposal.before[key]),
+    );
+    if (moved.length === 0) return null;
+    return moved.map((key) => `${key} ${JSON.stringify(task[key])}`).join(", ");
+  });
+
   const answer = Effect.fn("LanGroupTaskChanges.answer")(function* (
     caller: LanGroupBoardCaller,
     command: Extract<LanGroupTaskChangeCommand, { readonly type: "task-change.answer" }>,
@@ -211,6 +230,7 @@ export const makeTaskChanges = Effect.fn("LanGroupTaskChanges.make")(function* (
       );
     }
     const settledAt = { resolvedBy: memberId, updatedAt: yield* now };
+    const moved = command.decision === "approve" ? yield* changedSince(groupId, proposal) : null;
     let settled: LanGroupTaskChangeProposal;
     if (command.decision === "decline") {
       const reason = command.reason?.trim() ?? "";
@@ -219,6 +239,14 @@ export const makeTaskChanges = Effect.fn("LanGroupTaskChanges.make")(function* (
         ...settledAt,
         status: "declined",
         declineReason: reason === "" ? null : reason,
+      };
+    } else if (moved !== null) {
+      // Someone changed what it touches meanwhile: agreeing to the card must not undo that.
+      settled = {
+        ...proposal,
+        ...settledAt,
+        status: "stale",
+        staleReason: `The task was changed after the AI proposed this, so it was not made. It now reads: ${moved}.`,
       };
     } else {
       // Made as the person who agreed, by the rules as they are now.

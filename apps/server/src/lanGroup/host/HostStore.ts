@@ -310,8 +310,8 @@ export class LanGroupHostStore extends Context.Service<
       memberId: LanGroupMemberId,
     ) => Effect.Effect<{ readonly unread: number; readonly mentions: number }, LanGroupError>;
     /**
-     * Stores an upload. A chat file counts against the group's room for chat files and stays the
-     * uploader's alone until `bindAttachments`; one left unsent for a day is deleted.
+     * Stores an upload, within the group's room for files. A chat file stays the uploader's alone
+     * until `bindAttachments`; one left unsent for a day is deleted.
      */
     readonly putAttachment: (
       groupId: LanGroupId,
@@ -1036,18 +1036,15 @@ const make = Effect.gen(function* () {
         const attachmentId = LanGroupAttachmentId.make(yield* newId);
         if (input.purpose === "message") {
           yield* dropExpiredStaged.pipe(storeFailure("clear old files"));
-          const used = yield* sql<{ total: number | null }>`
-            SELECT SUM(bytes) AS total FROM lan_group_attachments
-            WHERE group_id = ${groupId} AND purpose = 'message'
-          `.pipe(storeFailure("read the group's files"));
-          if (
-            (used[0]?.total ?? 0) + input.data.byteLength >
-            LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES
-          ) {
-            return yield* invalid(
-              `This group has no room for more files: all its files together may take up ${LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES / MIB} MiB.`,
-            );
-          }
+        }
+        // Chat files and AI screenshots share the group's room on the host's disk.
+        const used = yield* sql<{ total: number | null }>`
+          SELECT SUM(bytes) AS total FROM lan_group_attachments WHERE group_id = ${groupId}
+        `.pipe(storeFailure("read the group's files"));
+        if ((used[0]?.total ?? 0) + input.data.byteLength > LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES) {
+          return yield* invalid(
+            `This group has no room for more files: all its files together may take up ${LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES / MIB} MiB.`,
+          );
         }
         yield* sql`
           INSERT INTO lan_group_attachments ${sql.insert({

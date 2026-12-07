@@ -1463,6 +1463,16 @@ it.live("chat uploads keep to the size limits, and files left unsent go after a 
         Effect.flip,
       );
       expect(full.message).toContain("256 MiB");
+      // An AI's screenshot shares the same room.
+      const shot = yield* host.store
+        .putAttachment(groupId, owner, {
+          name: "screen.png",
+          mimeType: "image/png",
+          data: new Uint8Array(200),
+          purpose: "screenshot",
+        })
+        .pipe(Effect.flip);
+      expect(shot.message).toContain("256 MiB");
       // A day-old unsent file can no longer be sent.
       const late = yield* send(host, groupId, {
         type: "message.send",
