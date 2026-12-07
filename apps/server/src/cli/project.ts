@@ -660,6 +660,7 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
     Flag.withDescription(
       "Every conversation of any age (tool, hook and test runs left out), in batches until none is left; without a project, for every project and every folder with sessions, which becomes a project.",
     ),
+    Flag.withDefault(false),
   ),
   top: Flag.Int("top").pipe(
     Flag.withSchema(PositiveInt),
@@ -672,6 +673,7 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
     Flag.withDescription(
       "Print how many sessions each project, and with --all each folder that becomes one, would import, importing nothing; a checkout of a project's repository imports into that project.",
     ),
+    Flag.withDefault(false),
   ),
 }).pipe(
   Command.withDescription(

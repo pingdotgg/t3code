@@ -134,6 +134,26 @@ const withTempDirectory = <A, E, R>(
   );
 
 describe("t3 server command safety", () => {
+  it.effect("import-sessions takes --all and --dry-run as optional switches", () =>
+    withTempDirectory("t3-cli-import-flags-", (root) =>
+      Effect.gen(function* () {
+        const baseDir = NodePath.join(root, "home");
+        for (const flags of [[], ["--all"], ["--all", "--top", "1"]]) {
+          const outcome = yield* runCli([
+            "project",
+            "import-sessions",
+            ...flags,
+            "--base-dir",
+            baseDir,
+          ]).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.exit);
+          // No server runs here, so the command may fail later, but never on its flags,
+          // which the CLI answers with its help.
+          expect(String(outcome)).not.toContain("ShowHelp");
+        }
+      }),
+    ),
+  );
+
   it.effect("rejects unknown command words without creating a home or project", () =>
     withTempDirectory("t3-cli-unknown-", (root) =>
       Effect.gen(function* () {
