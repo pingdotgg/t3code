@@ -13299,5 +13299,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "Redefinir detalhes do rastreamento do chat"
+  "d89c0f8c9cc60ea7": "Redefinir detalhes do rastreamento do chat",
+  "5881e37841f176fc": "Qualquer pessoa com o link pode acompanhar esta conversa ao vivo por 24 horas. O link é somente para visualização.",
+  "47a980b28739953d": "Este host criou um link de uso único que permite ao convidado sugerir mensagens.",
+  "170024092befb7c0": "Peça um novo link ao proprietário.",
+  "79e3d439788c4c37": "Acompanhar conversa"
 }

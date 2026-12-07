@@ -13306,5 +13306,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "Återställ spårningsdetaljer för chatten"
+  "d89c0f8c9cc60ea7": "Återställ spårningsdetaljer för chatten",
+  "5881e37841f176fc": "Alla med länken kan följa den här tråden live i 24 timmar. Länken är skrivskyddad.",
+  "47a980b28739953d": "Den här värden skapade en engångslänk som låter gästen föreslå meddelanden.",
+  "170024092befb7c0": "Be ägaren om en ny länk.",
+  "79e3d439788c4c37": "Följ tråden"
 }

@@ -59,7 +59,10 @@ const errorResponse = (error: GuestShareAccessError) =>
     { reason: error.reason, message: error.message },
     {
       status:
-        error.reason === "invalid" || error.reason === "inactive" || error.reason === "unavailable"
+        error.reason === "invalid" ||
+        error.reason === "inactive" ||
+        error.reason === "unavailable" ||
+        error.reason === "view_only"
           ? 403
           : error.reason === "empty" ||
               error.reason === "too_many_files" ||
@@ -188,7 +191,7 @@ const submitRoute = HttpRouter.add(
     // and store up to 10 MB.
     const shareId = requestedShareId(request);
     const session = sessionFor(request, shareId);
-    yield* guestShares.check(session);
+    yield* guestShares.check(session, "write");
     const submission = yield* readSubmission;
     if (submission === null || submission.fields.shareId !== shareId) return yield* badRequest;
     yield* guestShares.submit(session, submission.fields, submission.uploads);

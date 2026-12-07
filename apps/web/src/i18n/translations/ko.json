@@ -13232,5 +13232,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "채팅 추적 세부 정보 재설정"
+  "d89c0f8c9cc60ea7": "채팅 추적 세부 정보 재설정",
+  "5881e37841f176fc": "링크가 있는 사람은 누구나 이 스레드를 24시간 동안 실시간으로 볼 수 있습니다. 링크는 읽기 전용입니다.",
+  "47a980b28739953d": "이 호스트는 게스트가 메시지를 제안할 수 있는 일회용 링크를 만들었습니다.",
+  "170024092befb7c0": "소유자에게 새 링크를 요청하세요.",
+  "79e3d439788c4c37": "스레드 보기"
 }

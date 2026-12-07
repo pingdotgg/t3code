@@ -5858,5 +5858,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {풀 리퀘스트 검색을 시도했습니다} other {풀 리퀘스트 검색을 {count}번 시도했습니다}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {풀 리퀘스트 검색 중} completed {풀 리퀘스트를 검색했습니다} failed {풀 리퀘스트를 검색하지 못했습니다} declined {풀 리퀘스트 검색이 거부되었습니다} stopped {풀 리퀘스트 검색을 중지했습니다} other {풀 리퀘스트 검색 중}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "링크가 있는 사람은 누구나 이 스레드를 24시간 동안 실시간으로 볼 수 있습니다. 링크는 읽기 전용입니다.",
+  "3dc18daa860638cf": "링크가 있는 사람은 누구나 이 스레드를 24시간 동안 실시간으로 볼 수 있습니다. 링크는 읽기 전용입니다.",
+  "47a980b28739953d": "이 호스트는 게스트가 메시지를 제안할 수 있는 일회용 링크를 만들었습니다."
 }

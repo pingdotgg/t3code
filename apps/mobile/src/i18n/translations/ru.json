@@ -5906,5 +5906,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Была попытка поиска пул-реквестов} other {Попыток поиска пул-реквестов: {count}}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Поиск пул-реквестов} completed {Выполнен поиск пул-реквестов} failed {Не удалось выполнить поиск пул-реквестов} declined {Поиск пул-реквестов отклонён} stopped {Поиск пул-реквестов остановлен} other {Поиск пул-реквестов}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "Любой, у кого есть ссылка, может следить за этой веткой в реальном времени в течение 24 часов. Ссылка доступна только для просмотра.",
+  "3dc18daa860638cf": "Любой, у кого есть ссылка, может следить за этой веткой в реальном времени в течение 24 часов. Ссылка доступна только для просмотра.",
+  "47a980b28739953d": "Этот хост создал одноразовую ссылку, по которой гость может предлагать сообщения."
 }

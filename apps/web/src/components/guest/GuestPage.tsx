@@ -4,6 +4,7 @@ import {
   GUEST_NAME_MAX_LENGTH,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
+  GUEST_VIEW_PARAM,
   GuestMessageId,
   type GuestRedeemRequest,
   type GuestShareView,
@@ -65,9 +66,10 @@ import {
 import { guestTurnItemSource } from "./guestTurnItemSource";
 
 interface GuestEntry {
-  /** Unspent invite from the URL hash, if this load came from a link. */
+  /** Invite from the URL hash, if this load came from a link. */
   readonly credential: string | null;
   readonly shareId: string | null;
+  readonly viewOnly: boolean;
 }
 
 let capturedEntry: GuestEntry | null = null;
@@ -97,8 +99,7 @@ function writeAwaitingRowIds(ids: ReadonlySet<GuestMessageId>) {
 
 /**
  * The invite credential travels in the URL hash so it never reaches a server log. It is read
- * once and removed from history, so it lives only in memory. Opening the page never redeems it:
- * only submitting a name does, so a reload before that leaves the link usable.
+ * once and removed from history, so it lives only in memory. The join form redeems it.
  */
 function takeGuestEntry(): GuestEntry {
   if (capturedEntry === null) {
@@ -107,10 +108,9 @@ function takeGuestEntry(): GuestEntry {
     try {
       credential = decodeURIComponent(window.location.hash.slice(1)).trim();
     } catch {}
-    const shareId =
-      credential !== ""
-        ? inviteShareId(credential)
-        : new URLSearchParams(window.location.search).get(GUEST_SHARE_PARAM);
+    const params = new URLSearchParams(window.location.search);
+    const viewOnly = params.get(GUEST_VIEW_PARAM) === "1";
+    const shareId = credential !== "" ? inviteShareId(credential) : params.get(GUEST_SHARE_PARAM);
     // The share stays in the URL, so a reload or bookmark finds this browser's session for it.
     window.history.replaceState(
       window.history.state,
@@ -119,7 +119,7 @@ function takeGuestEntry(): GuestEntry {
         ? window.location.pathname
         : `${window.location.pathname}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
     );
-    capturedEntry = { credential: credential === "" ? null : credential, shareId };
+    capturedEntry = { credential: credential === "" ? null : credential, shareId, viewOnly };
   }
   return capturedEntry;
 }
@@ -192,7 +192,7 @@ type GuestAccess = "checking" | "session" | "name" | "none";
 
 export function GuestPage() {
   const gt = useGT();
-  const [{ credential, shareId }] = useState(takeGuestEntry);
+  const [{ credential, shareId, viewOnly }] = useState(takeGuestEntry);
   // A browser that already joined this share goes straight back in, even from the spent link.
   // Sessions are per share, so one for another link never stands in for this one.
   const [access, setAccess] = useState<GuestAccess>(shareId === null ? "none" : "checking");
@@ -231,11 +231,11 @@ export function GuestPage() {
       {access === "checking" ? (
         <Notice title={gt("Connecting...")} />
       ) : access === "name" && credential !== null ? (
-        <NameForm
+        <JoinForm
           credential={credential}
+          viewOnly={viewOnly}
           onJoined={() => {
-            // The invite is spent; a remount must open the session, not the name form again.
-            capturedEntry = { credential: null, shareId };
+            capturedEntry = { credential: null, shareId, viewOnly };
             setAccess("session");
           }}
         />
@@ -244,7 +244,7 @@ export function GuestPage() {
       ) : (
         <Notice
           title={gt("This link has ended or is not valid")}
-          detail={gt("Ask the owner for a new link. Each link works in one browser.")}
+          detail={gt("Ask the owner for a new link.")}
         />
       )}
     </div>
@@ -334,7 +334,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   return (
     <Notice
       title={gt("This link has ended or is not valid")}
-      detail={gt("Ask the owner for a new link. Each link works in one browser.")}
+      detail={gt("Ask the owner for a new link.")}
     />
   );
 }
@@ -348,11 +348,13 @@ function Notice({ title, detail }: { readonly title: string; readonly detail?: s
   );
 }
 
-function NameForm({
+function JoinForm({
   credential,
+  viewOnly,
   onJoined,
 }: {
   readonly credential: string;
+  readonly viewOnly: boolean;
   readonly onJoined: () => void;
 }) {
   const gt = useGT();
@@ -362,9 +364,12 @@ function NameForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
-    if (trimmed === "" || submitting) return;
+    if ((!viewOnly && trimmed === "") || submitting) return;
     setSubmitting(true);
-    const failure = await postGuest("redeem", { credential, name: trimmed });
+    const failure = await postGuest(
+      "redeem",
+      viewOnly ? { credential } : { credential, name: trimmed },
+    );
     setSubmitting(false);
     if (failure === null) onJoined();
     else setError(failure);
@@ -374,35 +379,39 @@ function NameForm({
       <h1 className="text-base font-medium">
         <T>Join a shared thread</T>
       </h1>
-      <label className="flex flex-col gap-1.5 text-sm" htmlFor="guest-name">
-        {gt("Your name")}
-        <Input
-          id="guest-name"
-          autoFocus
-          autoComplete="name"
-          maxLength={GUEST_NAME_MAX_LENGTH}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </label>
+      {viewOnly ? null : (
+        <label className="flex flex-col gap-1.5 text-sm" htmlFor="guest-name">
+          {gt("Your name")}
+          <Input
+            id="guest-name"
+            autoFocus
+            autoComplete="name"
+            maxLength={GUEST_NAME_MAX_LENGTH}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+      )}
       {error !== null ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       ) : null}
-      <Button type="submit" disabled={submitting || name.trim() === ""}>
-        <T context="verb, join a shared thread">Join</T>
+      <Button type="submit" disabled={submitting || (!viewOnly && name.trim() === "")}>
+        {viewOnly ? gt("Watch thread") : <T context="verb, join a shared thread">Join</T>}
       </Button>
-      <p className="text-xs text-muted-foreground">
-        <T>The owner sees your name and approves each message before the agent gets it.</T>
-      </p>
+      {viewOnly ? null : (
+        <p className="text-xs text-muted-foreground">
+          <T>The owner sees your name and approves each message before the agent gets it.</T>
+        </p>
+      )}
     </form>
   );
 }
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, expiresAt, messages, model, viewOnly },
   projection,
   awaitingRowIds,
   historyControls,
@@ -455,11 +464,13 @@ function GuestThread({
             );
           }}
         >
-          {({ scrollToEnd }) => (
-            <div className={cn(LANE, "shrink-0 pb-4")}>
-              <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
-            </div>
-          )}
+          {({ scrollToEnd }) =>
+            viewOnly ? null : (
+              <div className={cn(LANE, "shrink-0 pb-4")}>
+                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+              </div>
+            )
+          }
         </ReadOnlyThreadTimeline>
       </HostImageUrlContext>
     </>

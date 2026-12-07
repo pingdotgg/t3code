@@ -13298,5 +13298,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "Сбросить детализацию трассировки чата"
+  "d89c0f8c9cc60ea7": "Сбросить детализацию трассировки чата",
+  "5881e37841f176fc": "Любой, у кого есть ссылка, может следить за этой веткой в реальном времени в течение 24 часов. Ссылка доступна только для просмотра.",
+  "47a980b28739953d": "Этот хост создал одноразовую ссылку, по которой гость может предлагать сообщения.",
+  "170024092befb7c0": "Попросите владельца прислать новую ссылку.",
+  "79e3d439788c4c37": "Смотреть ветку"
 }

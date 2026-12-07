@@ -88,7 +88,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({ environmentId, input: { threadId, viewOnly: true } });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
@@ -151,7 +151,11 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               </Text>
             </View>
             <Text className="px-1 text-xs text-foreground-muted">
-              <T>Send it to one person. It works once and expires in 24 hours.</T>
+              {createdLink.share.viewOnly
+                ? gt(
+                    "Anyone with the link can watch this thread live for 24 hours. The link is view-only.",
+                  )
+                : gt("This host created a single-use link that lets the guest propose messages.")}
             </Text>
           </View>
           <View className="flex-row gap-3">
@@ -186,8 +190,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
               <T>
-                The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
+                Anyone with the link can watch this thread live for 24 hours. The link is view-only.
               </T>
             </Text>
           </View>
@@ -206,11 +209,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
                     })
                   : gt("A guest link is active. A new link ends the current one.")}
               </Text>
-            ) : (
-              <Text className="text-sm text-foreground">
-                <T>The link works once and expires in 24 hours.</T>
-              </Text>
-            )}
+            ) : null}
             {hasPendingMessages ? (
               <Text className="text-sm text-foreground-muted">{m(PENDING_MESSAGES_NOTICE)}</Text>
             ) : null}

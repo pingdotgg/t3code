@@ -5874,5 +5874,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
   "d0736cbb08e4e627": "GitHub Issues",
-  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected."
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "5881e37841f176fc": "Cualquiera que tenga el enlace puede seguir este hilo en directo durante 24 horas. El enlace es de solo lectura.",
+  "3dc18daa860638cf": "Cualquiera que tenga el enlace puede seguir este hilo en directo durante 24 horas. El enlace es de solo lectura.",
+  "47a980b28739953d": "Este host creó un enlace de un solo uso que permite al invitado proponer mensajes."
 }

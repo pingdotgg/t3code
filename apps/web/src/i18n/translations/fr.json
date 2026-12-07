@@ -13299,5 +13299,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "Réinitialiser les détails de la trace du chat"
+  "d89c0f8c9cc60ea7": "Réinitialiser les détails de la trace du chat",
+  "5881e37841f176fc": "Toute personne disposant du lien peut suivre ce fil en direct pendant 24 heures. Le lien est en lecture seule.",
+  "47a980b28739953d": "Cet hôte a créé un lien à usage unique qui permet à l’invité de proposer des messages.",
+  "170024092befb7c0": "Demandez un nouveau lien au propriétaire.",
+  "79e3d439788c4c37": "Regarder le fil"
 }

@@ -13313,5 +13313,9 @@
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
   "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
   "d0736cbb08e4e627": "GitHub Issues",
-  "d89c0f8c9cc60ea7": "重置聊天跟踪详情"
+  "d89c0f8c9cc60ea7": "重置聊天跟踪详情",
+  "5881e37841f176fc": "拥有链接的人都可以在 24 小时内实时查看此会话。该链接仅供查看。",
+  "47a980b28739953d": "此主机创建了一个一次性链接，访客可以通过它提议发送消息。",
+  "170024092befb7c0": "请向所有者索取新链接。",
+  "79e3d439788c4c37": "查看会话"
 }
