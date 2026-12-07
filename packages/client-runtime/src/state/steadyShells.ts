@@ -524,10 +524,15 @@ export function createSteadyShellAtoms<E>(input: {
   );
 
   // Reads the live snapshots too, so it is current when a handler reads it once.
+  const environmentHoldingAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(stateAtom).shells.get(environmentId)?.shown !== get(input.snapshotAtom(environmentId)),
+    ).pipe(Atom.withLabel(`steady-shells-holding:${environmentId}`)),
+  );
   const holdingAtom = Atom.make((get) => {
-    const { shells } = get(stateAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (shells.get(environmentId)?.shown !== get(input.snapshotAtom(environmentId))) return true;
+      if (get(environmentHoldingAtom(environmentId))) return true;
     }
     return false;
   }).pipe(Atom.withLabel("steady-shells-holding"));
@@ -537,6 +542,8 @@ export function createSteadyShellAtoms<E>(input: {
     snapshotAtom,
     /** True while a list shows rows older than the server data the client holds. */
     holdingAtom,
+    /** `holdingAtom` for one environment. */
+    environmentHoldingAtom,
     /** Add one to show every environment's latest rows now, for an action that plans from them. */
     latestRequestsAtom,
   };

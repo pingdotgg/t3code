@@ -12,7 +12,7 @@ import {
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
@@ -36,6 +36,7 @@ import {
   showLatestThreadRows,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
+  steadyShellsHoldingEnvironmentAtom,
   threadEnvironment,
 } from "../../state/threads.ts";
 import { alert, chooseOption, confirm, impactHaptic, pickDate, prompt } from "../../ui/uikit.ts";
@@ -756,9 +757,12 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
   if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
   // Held rows could carry a pin or an order key that the server has replaced, so a move
-  // first shows the latest rows. A replay still holds rows until it is live; then it waits.
+  // first shows the latest rows. A replay still holds rows until it is live: a move waits
+  // for its own environment's, and leaves another replaying environment's rows as they are.
   if (appAtomRegistry.get(steadyShellsHoldingAtom)) showLatestThreadRows();
-  if (appAtomRegistry.get(steadyShellsHoldingAtom)) return false;
+  const holding = (environmentId: EnvironmentId) =>
+    appAtomRegistry.get(steadyShellsHoldingEnvironmentAtom(environmentId));
+  if (holding(thread.environmentId)) return false;
   const section =
     typeof direction === "object" && direction.section !== undefined
       ? direction.section
@@ -813,7 +817,9 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     allThreads: shells,
     ordered,
     section,
-    reorderableEnvironmentIds: new Set([...loaded].filter((id) => connected.has(id))),
+    reorderableEnvironmentIds: new Set(
+      [...loaded].filter((id) => connected.has(id) && !holding(id)),
+    ),
   })(threadKey(thread), direction);
   if (assignments === null) return false;
   const lifecycle = threadDropLifecycle(thread, section, nowIso);
