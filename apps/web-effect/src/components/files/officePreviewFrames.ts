@@ -52,21 +52,25 @@ const DOCUMENT_TAGS = [
   "rp",
 ];
 
+export const DOCUMENT_ATTRIBUTES = [
+  "src",
+  "alt",
+  "colspan",
+  "rowspan",
+  "start",
+  "value",
+  "data-odf-whitespace",
+  "data-odf-normal-weight",
+  "data-odf-normal-style",
+  "data-rtf-whitespace",
+];
+
 function sanitizeDocumentHtml(source: string): string {
   const fragment = DOMPurify.sanitize(source, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: DOCUMENT_TAGS,
     ADD_ATTR: (attribute, tag) => attribute === "type" && tag === "ol",
-    ALLOWED_ATTR: [
-      "src",
-      "alt",
-      "colspan",
-      "rowspan",
-      "start",
-      "value",
-      "data-odf-whitespace",
-      "data-rtf-whitespace",
-    ],
+    ALLOWED_ATTR: [...DOCUMENT_ATTRIBUTES],
   });
   for (const image of fragment.querySelectorAll("img")) {
     if (
@@ -89,10 +93,17 @@ const documentColors = () => {
   );
 };
 
-const documentSource = (html: string, theme: "dark" | "light", zoom: number) => {
-  const colors = documentColors();
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{color-scheme:${theme}}html{background:${colors[0]};color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:20px auto;padding:32px;width:calc(100% - 40px);max-width:${860 * zoom}px;min-height:calc(100vh - 40px);display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace],p[data-rtf-whitespace]{white-space:pre-wrap}*{scrollbar-width:thin}@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}</style></head><body>${sanitizeDocumentHtml(html)}</body></html>`;
-};
+/** apps/web's DocumentPages stylesheet; a notebook `output` sits flush and sizes to its content. */
+export const documentStyle = (
+  colors: ReadonlyArray<string>,
+  theme: "dark" | "light",
+  zoom: number,
+  output: boolean,
+) =>
+  `:root{color-scheme:${theme}}html{background:${colors[0]};color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:${output ? "0" : "20px auto"};padding:${output ? "16px" : "32px"};width:${output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace],p[data-rtf-whitespace]{white-space:pre-wrap}[data-odf-normal-weight]{font-weight:400}[data-odf-normal-style]{font-style:normal}*{scrollbar-width:thin}${output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}`;
+
+const documentSource = (html: string, theme: "dark" | "light", zoom: number, output = false) =>
+  `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>${documentStyle(documentColors(), theme, zoom, output)}</style></head><body>${sanitizeDocumentHtml(html)}</body></html>`;
 
 /** apps/web's DocumentPages frame: a sanitized page in a fully sandboxed iframe. */
 export const MountDocumentFrame = Mount.make(
@@ -123,11 +134,6 @@ export const MountDocumentFrame = Mount.make(
     ),
 );
 
-const outputSource = (html: string, theme: "dark" | "light") => {
-  const colors = documentColors();
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{color-scheme:${theme}}html{background:${colors[0]};color:${colors[1]};font:15px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:0;padding:16px;width:100%;max-width:860px;display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre{white-space:pre-wrap}*{scrollbar-width:thin}</style></head><body>${sanitizeDocumentHtml(html)}</body></html>`;
-};
-
 /**
  * apps/web's DocumentPages `output` frame: a notebook cell's saved HTML output. Same-origin access
  * lets the app measure it to its content's height; scripts stay blocked.
@@ -147,7 +153,7 @@ export const MountNotebookOutputFrame = Mount.make(
         node.setAttribute("sandbox", "allow-same-origin");
         node.title = initial.title;
         node.addEventListener("load", measure);
-        node.srcdoc = outputSource(initial.html, initial.theme);
+        node.srcdoc = documentSource(initial.html, initial.theme, 1, true);
         return () => node.removeEventListener("load", measure);
       }),
       (stop) => Effect.sync(stop),
