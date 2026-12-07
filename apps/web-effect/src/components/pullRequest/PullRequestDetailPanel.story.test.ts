@@ -1,10 +1,13 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
+import { Component } from "effect/ui";
+import * as Effect from "effect/Effect";
 
 import { askOf, PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
 import { explainPullRequestHandoff } from "./pullRequestHandoff.ts";
 import { ReadPullRequestReviewDraft } from "./pullRequestReviewDrafts.ts";
+import { RememberTimelineGroups, timelineKey } from "./pullRequestTimelineMemory.ts";
 import {
   PullRequestDetailPanelEvents,
   PullRequestDetailPanelMessage,
@@ -89,3 +92,36 @@ it("an ask goes into the composer beside the panel, else into a new draft, as ap
   assert.deepStrictEqual(askOf(props, detail, handoff, false), draft(false));
   assert.deepStrictEqual(askOf(props, detail, handoff, true), draft(true));
 });
+
+it.effect(
+  "the Timeline's open conversations stay open after a thread switch, as apps/web (#50688)",
+  () =>
+    Effect.gen(function* () {
+      const switched = { ...reference, number: 50688 };
+      const open = () =>
+        Story.start(PullRequestDetailPanel, {
+          reference: switched,
+          theme: "dark",
+          initialTab: "timeline",
+        })
+          .keepPending(ReadPullRequestReviewDraft)
+          .keepPending("detail")
+          .keepPending("stack")
+          .keepPending("linked")
+          .keepPending("guides")
+          .keepPending("config")
+          .keepPending("cached")
+          .keepPending("activity");
+      const first = open().send(
+        PullRequestDetailPanelMessage.ToggledTimelineGroup({ key: "comments:1" }),
+      );
+      // The memory outlives the panel, so the saved state is kept as the app keeps it.
+      const remember = RememberTimelineGroups.make({
+        key: timelineKey(switched),
+        open: ["comments:1"],
+      });
+      first.resolve(remember, Component.noop);
+      yield* remember.effect;
+      assert.deepStrictEqual(open().model.openTimelineGroups, ["comments:1"]);
+    }),
+);

@@ -3,12 +3,15 @@ import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import * as Effect from "effect/Effect";
+import { Component } from "effect/ui";
 
 import {
   LoadPullRequestDiff,
   PullRequestCodeTab,
   PullRequestCodeTabEvents,
   PullRequestCodeTabMessage,
+  RememberCodePlace,
+  codePlaceKey,
   newestCommitsFirst,
 } from "./PullRequestCodeTab.ts";
 import { PullRequestDetailPanelMessage } from "./pullRequestDetailSchema.ts";
@@ -120,3 +123,64 @@ it("lists GitHub commits newest first even when they share a timestamp", () => {
     ["third", "second", "first"],
   );
 });
+
+it.effect(
+  "the Code tab comes back with its folds, folders and top file after a thread switch, as apps/web (#50688)",
+  () =>
+    Effect.gen(function* () {
+      const props = {
+        reference: {
+          environmentId: EnvironmentId.make("memory"),
+          projectId: ProjectId.make("proj-1"),
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 50688,
+        },
+        theme: "dark",
+        headSha: null,
+        commits: [],
+        reviewThreads: [],
+        pendingComments: [],
+        canInlineComment: false,
+        canRangeComment: false,
+        canMarkViewed: false,
+      } as const;
+      const first = Story.start(PullRequestCodeTab, props).resolve(
+        LoadPullRequestDiff,
+        PullRequestCodeTabMessage.SucceededLoadDiff({
+          commit: null,
+          patch: PATCH,
+          truncated: false,
+          nextCursor: null,
+          append: false,
+        }),
+      );
+      // The memory outlives the panel, so each place the tab saves is kept as the app keeps it.
+      const key = codePlaceKey(props.reference, null);
+      const keep = (place: {
+        readonly folds: Readonly<Record<string, "folded" | "expanded">>;
+        readonly foldedFolders: ReadonlyArray<string>;
+        readonly topPath: string | null;
+      }) => {
+        const command = RememberCodePlace.make({ key, place: { foldAll: null, ...place } });
+        first.expectExact(command).resolve(command, Component.noop);
+        return command.effect;
+      };
+      first.send(PullRequestCodeTabMessage.ToggledFile({ path: "src/a.ts" }));
+      const fold = first.current.model.folds["src/a.ts"];
+      assert.isDefined(fold);
+      const folds = { "src/a.ts": fold };
+      yield* keep({ folds, foldedFolders: [], topPath: null });
+      first.send(PullRequestCodeTabMessage.ToggledFolder({ path: "src" }));
+      yield* keep({ folds, foldedFolders: ["src"], topPath: null });
+      first.send(PullRequestCodeTabMessage.ScrolledFiles({ first: 0, scrolling: false }));
+      yield* keep({ folds, foldedFolders: ["src"], topPath: "src/a.ts" });
+
+      const again = Story.start(PullRequestCodeTab, props).keepPending(LoadPullRequestDiff).current
+        .model;
+      assert.deepStrictEqual(
+        { folds: again.folds, foldedFolders: again.foldedFolders, restoreTop: again.restoreTop },
+        { folds, foldedFolders: ["src"], restoreTop: "src/a.ts" },
+      );
+    }),
+);

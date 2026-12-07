@@ -82,6 +82,7 @@ import {
   findReviewPosition,
   hideWhitespaceChanges,
   PullRequestFile,
+  pullRequestRefKey,
   PullRequestRefArgs,
   splitPullRequestPatch,
   toPullRequestRef,
@@ -193,6 +194,8 @@ export const PullRequestCodeTabModel = Schema.Struct({
   activePath: Schema.NullOr(Schema.String),
   /** Counts file picks, so picking the same file again scrolls back to it. */
   scrollRequest: Schema.Number,
+  /** The file a remounted tab scrolls back to, until the list reaches it or the user scrolls. */
+  restoreTop: Schema.NullOr(Schema.String),
   draft: Schema.NullOr(LineDraft),
   posting: Schema.Boolean,
   commentError: Schema.NullOr(Schema.String),
@@ -227,6 +230,7 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
   ResizedFileTree: { width: Schema.Number },
   ToggledFolder: { path: Schema.String },
   ToggledAllFolders: { folded: Schema.Boolean },
+  ScrolledFiles: { first: Schema.Number, scrolling: Schema.Boolean },
   SelectedFile: { path: Schema.String },
   ToggledFile: { path: Schema.String },
   ToggledViewed: { path: Schema.String },
@@ -451,6 +455,59 @@ const isFolded = (model: View, path: string) =>
     model.foldAll ??
     (model.settings.filesCollapsed ? "folded" : "expanded")) === "folded";
 
+const CodePlace = Schema.Struct({
+  foldAll: Schema.NullOr(Fold),
+  folds: Schema.Record(Schema.String, Fold),
+  foldedFolders: Schema.Array(Schema.String),
+  topPath: Schema.NullOr(Schema.String),
+});
+type CodePlace = typeof CodePlace.Type;
+
+// For the page's life only, as apps/web's: switching threads unmounts the panel, and the Code tab
+// comes back with its folds, folders and scroll as they were left.
+const codePlaces = new Map<string, CodePlace>();
+
+export const codePlaceKey = (reference: PullRequestRefArgs, commit: string | null) =>
+  JSON.stringify([pullRequestRefKey(reference), commit]);
+
+const savedPlace = (reference: PullRequestRefArgs, commit: string | null) => {
+  const place = codePlaces.get(codePlaceKey(reference, commit));
+  return {
+    foldAll: place?.foldAll ?? null,
+    folds: place?.folds ?? {},
+    foldedFolders: place?.foldedFolders ?? [],
+    restoreTop: place?.topPath ?? null,
+  };
+};
+
+export const RememberCodePlace = Command.make(
+  "RememberPullRequestCodePlace",
+  { args: { key: Schema.String, place: CodePlace } },
+  ({ key, place }) =>
+    Effect.sync(() => {
+      codePlaces.set(key, place);
+      return Component.noop;
+    }),
+);
+
+/** Saves the tab's place once `next` applies; the top file is kept until a scroll reports one. */
+const rememberPlace = (
+  props: { readonly reference: PullRequestRefArgs },
+  model: PullRequestCodeTabModel,
+  next: Partial<Omit<CodePlace, "topPath">> & { readonly topPath?: string | null },
+) => {
+  const key = codePlaceKey(props.reference, model.commit);
+  return RememberCodePlace.make({
+    key,
+    place: {
+      foldAll: next.foldAll === undefined ? model.foldAll : next.foldAll,
+      folds: next.folds ?? model.folds,
+      foldedFolders: next.foldedFolders ?? model.foldedFolders,
+      topPath: next.topPath === undefined ? (codePlaces.get(key)?.topPath ?? null) : next.topPath,
+    },
+  });
+};
+
 /** apps/web's isLineInFileDiff, read from the patch's hunk headers. */
 export function lineInPatch(patch: string, side: "left" | "right", line: number): boolean {
   for (const match of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu)) {
@@ -515,13 +572,11 @@ export const PullRequestCodeTab = Html.component({
         settings: DEFAULT_SETTINGS,
         wrapOverride: null,
         ignoreWhitespace: null,
-        foldAll: null,
-        folds: {},
+        ...savedPlace($.props.reference, commit),
         hideTestFiles: hideTestFilesStore.readOr(false),
         orphansOpen: false,
         fileTreeOpen: fileTreeOpenStore.readOr(false),
         fileTreeWidth: fileTreeWidthStore.readOr(null),
-        foldedFolders: [],
         viewed: [],
         activePath: null,
         scrollRequest: 0,
@@ -565,6 +620,7 @@ export const PullRequestCodeTab = Html.component({
           nextCursor: null,
           draft: null,
           activePath: null,
+          ...savedPlace($.props.reference, commit),
         }).run(loadDiff($.props, commit));
       },
       PressedShowMoreCommits: ($) =>
@@ -606,7 +662,11 @@ export const PullRequestCodeTab = Html.component({
         }),
       ToggledAllFiles: ($) => {
         const allFolded = shownFiles($.model).every((file) => isFolded($.model, file.path));
-        return $.evolve({ foldAll: allFolded ? "expanded" : "folded", folds: {} });
+        const next = {
+          foldAll: allFolded ? ("expanded" as const) : ("folded" as const),
+          folds: {},
+        };
+        return $.evolve(next).run(rememberPlace($.props, $.model, next));
       },
       ToggledOrphans: ($) => $.evolve({ orphansOpen: (open) => !open }),
       ToggledHideTests: ($) => {
@@ -619,36 +679,61 @@ export const PullRequestCodeTab = Html.component({
       },
       ResizedFileTree: ($, { width }) =>
         $.evolve({ fileTreeWidth: width }).run(fileTreeWidthStore.save(width)),
-      ToggledAllFolders: ($, { folded }) =>
-        $.evolve({
-          foldedFolders: folded
-            ? buildTreeRows(shownFiles($.model), new Set()).flatMap((row) =>
-                row.kind === "folder" ? [row.path] : [],
-              )
-            : [],
-        }),
-      ToggledFolder: ($, { path }) =>
-        $.evolve({
-          foldedFolders: (folded) =>
-            folded.includes(path) ? folded.filter((p) => p !== path) : [...folded, path],
-        }),
-      SelectedFile: ($, { path }) =>
-        $.evolve({
+      ToggledAllFolders: ($, { folded }) => {
+        const foldedFolders = folded
+          ? buildTreeRows(shownFiles($.model), new Set()).flatMap((row) =>
+              row.kind === "folder" ? [row.path] : [],
+            )
+          : [];
+        return $.evolve({ foldedFolders }).run(rememberPlace($.props, $.model, { foldedFolders }));
+      },
+      ToggledFolder: ($, { path }) => {
+        const foldedFolders = $.model.foldedFolders.includes(path)
+          ? $.model.foldedFolders.filter((p) => p !== path)
+          : [...$.model.foldedFolders, path];
+        return $.evolve({ foldedFolders }).run(rememberPlace($.props, $.model, { foldedFolders }));
+      },
+      ScrolledFiles: ($, { first, scrolling }) => {
+        const files = shownFiles($.model);
+        const top = files[first]?.path;
+        if (scrolling || top === undefined) return $;
+        const { restoreTop } = $.model;
+        // Until the restored file reaches the top, the list's own reports are not the user's.
+        if (restoreTop !== null && top !== restoreTop && files.some((f) => f.path === restoreTop)) {
+          return $;
+        }
+        const step = restoreTop === null ? $ : $.evolve({ restoreTop: null });
+        return codePlaces.get(codePlaceKey($.props.reference, $.model.commit))?.topPath === top
+          ? step
+          : step.run(rememberPlace($.props, $.model, { topPath: top }));
+      },
+      SelectedFile: ($, { path }) => {
+        const folds = { ...$.model.folds, [path]: "expanded" as const };
+        return $.evolve({
           activePath: path,
           scrollRequest: (count) => count + 1,
-          folds: (folds) => ({ ...folds, [path]: "expanded" }),
-        }),
-      ToggledFile: ($, { path }) =>
-        $.evolve({
-          folds: (folds) => ({ ...folds, [path]: isFolded($.model, path) ? "expanded" : "folded" }),
-        }),
+          restoreTop: null,
+          folds,
+        }).run(rememberPlace($.props, $.model, { folds }));
+      },
+      ToggledFile: ($, { path }) => {
+        const folds = {
+          ...$.model.folds,
+          [path]: isFolded($.model, path) ? ("expanded" as const) : ("folded" as const),
+        };
+        return $.evolve({ folds }).run(rememberPlace($.props, $.model, { folds }));
+      },
       ToggledViewed: ($, { path }) => {
         const viewed = !$.model.viewed.includes(path);
+        // apps/web folds a file as it is marked viewed.
+        const folds = viewed ? { ...$.model.folds, [path]: "folded" as const } : $.model.folds;
         return $.evolve({
           viewed: (list) => (viewed ? [...list, path] : list.filter((p) => p !== path)),
-          // apps/web folds a file as it is marked viewed.
-          folds: (folds) => (viewed ? { ...folds, [path]: "folded" } : folds),
-        }).run(SetFileViewed.make({ reference: $.props.reference, path, viewed }));
+          folds,
+        }).run(
+          SetFileViewed.make({ reference: $.props.reference, path, viewed }),
+          rememberPlace($.props, $.model, { folds }),
+        );
       },
       SucceededMarkViewed: ($) => $,
       ForwardedToPanel: ($, { message }) =>
@@ -1793,8 +1878,18 @@ export const PullRequestCodeTab = Html.component({
                         id: model.scrollRequest,
                       },
                     }
-                  : {}),
+                  : model.restoreTop !== null
+                    ? {
+                        scrollTo: {
+                          target: VirtualList.ScrollTarget.Key({ key: model.restoreTop }),
+                          align: "start" as const,
+                          id: 0,
+                        },
+                      }
+                    : {}),
               },
+              onEmit: ({ first, scrolling }) =>
+                PullRequestCodeTabMessage.ScrolledFiles({ first, scrolling }),
               view: (virtualList) =>
                 VirtualList.Viewport(h, virtualList)
                   .attr("data-diff-scroll", "")

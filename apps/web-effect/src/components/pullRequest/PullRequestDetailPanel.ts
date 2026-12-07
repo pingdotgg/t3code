@@ -39,6 +39,12 @@ import { Button, Empty, LucideIcon, SegmentedControl, Toast } from "../../ui/ind
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
 import { Composer, SummaryTab } from "./PullRequestConversation.ts";
 import { TimelineTab } from "./PullRequestTimelineTab.ts";
+import {
+  KeepTabScroll,
+  RememberTimelineGroups,
+  savedTimelineGroups,
+  timelineKey,
+} from "./pullRequestTimelineMemory.ts";
 import { commentFilterStore } from "./conversationItems.ts";
 import {
   allowedMergeMethods,
@@ -347,7 +353,7 @@ export const PullRequestDetailPanel = Html.component({
         // apps/web shows the newest comments and activity first.
         commentOrder: "newest",
         timelineOrder: "newest",
-        openTimelineGroups: [],
+        openTimelineGroups: savedTimelineGroups($.props.reference),
         codeCommit: null,
         picker: null,
         pickerQuery: "",
@@ -696,11 +702,14 @@ export const PullRequestDetailPanel = Html.component({
                 reference: tab === null ? null : $.props.reference,
               }),
             ),
-      ToggledTimelineGroup: ($, { key }) =>
-        $.evolve({
-          openTimelineGroups: (open) =>
-            open.includes(key) ? open.filter((entry) => entry !== key) : [...open, key],
-        }),
+      ToggledTimelineGroup: ($, { key }) => {
+        const open = $.model.openTimelineGroups.includes(key)
+          ? $.model.openTimelineGroups.filter((entry) => entry !== key)
+          : [...$.model.openTimelineGroups, key];
+        return $.evolve({ openTimelineGroups: open }).run(
+          RememberTimelineGroups.make({ key: timelineKey($.props.reference), open }),
+        );
+      },
       PressedOpenCommit: ($, { oid }) => {
         const step = $.evolve({ tab: "code", codeCommit: oid, activityWanted: true });
         return $.model.tab === "code" ? step : step.emit(Events.ChangedTab({ tab: "code" }));
@@ -1403,7 +1412,10 @@ export const PullRequestDetailPanel = Html.component({
               },
             })
           : h.div
+              // Each tab has its own scroller, as apps/web's, which comes back where it was left.
+              .key(`scroller:${tab}`)
               .class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none")
+              .onMount(KeepTabScroll({ key: `${tab}:${timelineKey(h.props.reference)}` }))
               .children(
                 h.div
                   .class(

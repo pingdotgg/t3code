@@ -12,6 +12,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { GetCachedPullRequestDetail } from "./pullRequestDetailCache.ts";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
 import { ReadPullRequestReviewDraft } from "./pullRequestReviewDrafts.ts";
+import { KeepTabScroll, timelineKey } from "./pullRequestTimelineMemory.ts";
 import { GetPullRequestDetail } from "./pullRequestWrites.ts";
 
 const reference = {
@@ -62,7 +63,10 @@ layer(
         .keepPending("config")
         .keepPending("activity")
         .loaded("cached", cached);
-      scene.resolve(ReadPullRequestReviewDraft, { comments: [], body: null, summary: null });
+      scene
+        .resolve(ReadPullRequestReviewDraft, { comments: [], body: null, summary: null })
+        // Each tab's scroller comes back where it was left, as apps/web's.
+        .expectMount(KeepTabScroll({ key: `summary:${timelineKey(reference)}` }));
       assert.isAbove(
         HtmlLocator.queryAllByRole(scene.current.root, "heading", {
           name: read.title,
