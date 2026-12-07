@@ -53,6 +53,7 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { reviewCommentContextRecord } from "~/lib/composerContextRecords";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -1278,6 +1279,32 @@ describe("MessagesTimeline agent messages", () => {
     expect(range.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       body.getBoundingClientRect().bottom,
     );
+  });
+});
+
+describe("MessagesTimeline review comment chips", () => {
+  it.each([
+    { rangeLabel: "+2", chip: "app.ts L2" },
+    { rangeLabel: "3", chip: "app.ts L3" },
+    { rangeLabel: "9 to 13", chip: "app.ts L9 to L13" },
+  ])("labels a Diff panel comment on $rangeLabel as $chip", async ({ rangeLabel, chip }) => {
+    const record = reviewCommentContextRecord({
+      id: "comment-1",
+      sectionId: "turn:2",
+      sectionTitle: "Turn 2",
+      filePath: "src/app.ts",
+      startIndex: 2,
+      endIndex: 2,
+      rangeLabel,
+      text: "Check this.",
+      diff: "@@ -1,4 +1,4 @@\n one",
+    });
+    await using screen = await renderTimeline([
+      message(`Look at this\n\n${formatComposerContextReference(record)}`, {
+        context: { version: 1, records: [record] },
+      }),
+    ]);
+    expect(screen.button(`Review comment, ${chip}. Show details`)).toBeTruthy();
   });
 });
 
