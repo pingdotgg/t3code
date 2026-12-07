@@ -324,8 +324,11 @@ export function readAloudSpeech(
         const space = SPACE.test(character);
         if (space && line.text.endsWith(" ")) continue;
         // Words put in for an emoji or address are padded with spaces; none goes before a comma.
+        // A space the reply itself has there stays, as in `a ? b`, so each word is one it shows.
         const next = index + 1 < lineEnd ? run.text.charAt(index + 1) : " ";
-        if (PAUSE.test(character) && SPACE.test(next) && line.text.endsWith(" ")) {
+        const padding =
+          line.text.endsWith(" ") && !SPACE.test(markdown.charAt(line.sources.at(-1) ?? ADDED));
+        if (PAUSE.test(character) && SPACE.test(next) && padding) {
           line.text = line.text.slice(0, -1);
           line.sources.pop();
         }
