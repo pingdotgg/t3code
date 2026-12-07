@@ -786,60 +786,63 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               event.stopPropagation();
             }}
           >
-            {threads.map((sample) => (
-              <SidebarThreadRow
-                key={`${sample.thread.id}:${previewVariant}`}
-                preview
-                thread={sample.thread}
-                variant={previewVariant}
-                layout={layout}
-                variantAction="settle"
-                settlementSupported
-                snoozeSupported
-                pinningSupported
-                multiplePullRequestsSupported={multiplePullRequestsSupported}
-                isPinned={sample.pinned}
-                dropVerb={null}
-                dragOverPinned={false}
-                sweepAction={null}
-                snoozeWakeLabelText={null}
-                wokeAt={sample.wokeAt}
-                isActive={sample.thread.id === selectedId}
-                isRouteThread={false}
-                readOpensPullRequestsInRightPanel={() => false}
-                jumpLabel={null}
-                environmentLabel={
-                  showsEnvironments && sample.remote
-                    ? gt({ context: "sample computer name" })`Studio Mac`
-                    : localLabel
-                }
-                environmentMachine={
-                  showsEnvironments && sample.remote
-                    ? "laptop"
-                    : (machines.get(environmentId) ?? "server")
-                }
-                project={sample.project}
-                projectDisplayName={sample.project.title}
-                providerEntryByInstanceId={entries}
-                timestampFormat={timestampFormat}
-                onThreadClick={noop}
-                onThreadActivate={noop}
-                onStartRename={noop}
-                onRenameTitleChange={noop}
-                onCommitRename={noop}
-                onCancelRename={noop}
-                isRenaming={false}
-                renamingTitle=""
-                onContextMenu={noop}
-                onSettle={noop}
-                onActionSweepStart={noop}
-                onUnsettle={noop}
-                onSnooze={noop}
-                onUnsnooze={noop}
-                onUnpin={noop}
-                onAcknowledgeWoke={noop}
-              />
-            ))}
+            {threads.map((sample) => {
+              const sampleVariant = sample.pinned ? "card" : previewVariant;
+              return (
+                <SidebarThreadRow
+                  key={`${sample.thread.id}:${sampleVariant}`}
+                  preview
+                  thread={sample.thread}
+                  variant={sampleVariant}
+                  layout={layout}
+                  variantAction="settle"
+                  settlementSupported
+                  snoozeSupported
+                  pinningSupported
+                  multiplePullRequestsSupported={multiplePullRequestsSupported}
+                  isPinned={sample.pinned}
+                  dropVerb={null}
+                  dragOverPinned={false}
+                  sweepAction={null}
+                  snoozeWakeLabelText={null}
+                  wokeAt={sample.wokeAt}
+                  isActive={sample.thread.id === selectedId}
+                  isRouteThread={false}
+                  readOpensPullRequestsInRightPanel={() => false}
+                  jumpLabel={null}
+                  environmentLabel={
+                    showsEnvironments && sample.remote
+                      ? gt({ context: "sample computer name" })`Studio Mac`
+                      : localLabel
+                  }
+                  environmentMachine={
+                    showsEnvironments && sample.remote
+                      ? "laptop"
+                      : (machines.get(environmentId) ?? "server")
+                  }
+                  project={sample.project}
+                  projectDisplayName={sample.project.title}
+                  providerEntryByInstanceId={entries}
+                  timestampFormat={timestampFormat}
+                  onThreadClick={noop}
+                  onThreadActivate={noop}
+                  onStartRename={noop}
+                  onRenameTitleChange={noop}
+                  onCommitRename={noop}
+                  onCancelRename={noop}
+                  isRenaming={false}
+                  renamingTitle=""
+                  onContextMenu={noop}
+                  onSettle={noop}
+                  onActionSweepStart={noop}
+                  onUnsettle={noop}
+                  onSnooze={noop}
+                  onUnsnooze={noop}
+                  onUnpin={noop}
+                  onAcknowledgeWoke={noop}
+                />
+              );
+            })}
           </ul>
           <PreviewWidthHandle
             width={width}
