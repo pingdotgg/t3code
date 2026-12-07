@@ -150,6 +150,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`work log`,
     msg({ context: "settings search keyword" })`zen`,
     msg({ context: "settings search keyword" })`final answers only`,
+    msg({ context: "settings search keyword" })`haptics`,
+    msg({ context: "settings search keyword" })`streaming haptics`,
+    msg({ context: "settings search keyword" })`vibration`,
+    msg({ context: "settings search keyword" })`vibrate`,
   ],
   SettingsProviderAccounts: [
     msg({ context: "settings search keyword" })`provider accounts`,
@@ -188,6 +192,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`drafts`,
   ],
   SettingsAdvanced: [
+    msg({ context: "settings search keyword" })`beta`,
+    msg({ context: "settings search keyword" })`boring sidebar`,
+    msg({ context: "settings search keyword" })`group by project`,
+    msg({ context: "settings search keyword" })`project folders`,
     msg({ context: "settings search keyword" })`linked environments`,
     msg({ context: "settings search keyword" })`link machine`,
     msg({ context: "settings search keyword" })`fast worktree checkout`,

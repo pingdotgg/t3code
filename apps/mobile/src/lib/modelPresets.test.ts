@@ -12,6 +12,7 @@ const selection = { instanceId: ProviderInstanceId.make("codex"), model: "model"
 const option: ModelOption = {
   key: "codex:model",
   label: "Model",
+  slug: "model",
   subtitle: "",
   providerKey: "codex",
   providerLabel: "Codex",

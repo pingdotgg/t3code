@@ -17,6 +17,7 @@ function model(instance: string, slug: string): ModelOption {
   return {
     key: `${instance}:${slug}`,
     label: slug,
+    slug,
     subtitle: "",
     providerKey: instance,
     providerLabel: instance,

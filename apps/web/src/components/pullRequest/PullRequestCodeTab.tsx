@@ -161,6 +161,7 @@ import {
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TooltipPath } from "../ui/tooltip";
 
 interface ReviewAnnotationGroup {
   readonly threads: ReadonlyArray<PullRequestReviewThread>;
@@ -435,6 +436,15 @@ function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
       return removed;
     });
   });
+}
+
+function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
+  // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
+  if (provider === "github") return commits.toReversed();
+  // GitLab preserves UTC offsets, so compare instants.
+  return commits.toSorted(
+    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
+  );
 }
 
 function PullRequestCodeTab({
@@ -1114,10 +1124,7 @@ function PullRequestCodeTab({
     );
   };
 
-  const orderedCommits = // GitLab preserves UTC offsets, so compare instants.
-    detail.commits.toSorted(
-      (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-    );
+  const orderedCommits = newestCommitsFirst(detail);
 
   const beginComment = (
     range: SelectedLineRange | null,
@@ -2040,7 +2047,7 @@ function PullRequestCodeTab({
                   <div key={path}>
                     <SharedTooltipTrigger
                       render={<p className="truncate px-3 text-xs text-muted-foreground">{path}</p>}
-                      label={path}
+                      label={<TooltipPath>{path}</TooltipPath>}
                     />
                     <div className="mt-1 space-y-2">
                       {threads.map((thread) => (

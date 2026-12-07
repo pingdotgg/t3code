@@ -68,6 +68,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
@@ -86,6 +87,7 @@ import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../.
 import {
   formatItemFullDetail,
   type ThreadFeedActivity,
+  type WorkRowCopyRequest,
   workEntryRowLabel,
 } from "../../lib/threadActivity";
 import {
@@ -131,6 +133,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
+import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
@@ -499,14 +502,30 @@ interface ThreadWorkLogProps {
   readonly iconSubtleColor: ColorValue;
   readonly edgeFadeColor: string;
   readonly themeAppearance: "light" | "dark";
-  readonly onCopyRow: (rowId: string, value: string) => void;
-  readonly onToggleRow: (rowId: string, anchorKey: string) => void;
+  readonly onCopyRow: (request: WorkRowCopyRequest) => void;
+  /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
+  readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
   readonly renderImage: MarkdownImageRenderer;
   readonly renderReasoning: (text: string, sourceId?: MessageId, streaming?: boolean) => ReactNode;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
+  const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
+    reportFailure: false,
+  });
+  const handleCopyRow = (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => {
+    props.onCopyRow({
+      ...request,
+      fetchTurnItem: async (input, signal) => {
+        const result = await fetchTurnItem(
+          { environmentId: props.environmentId, input },
+          { signal },
+        );
+        return result._tag === "Success" ? result.value.item : null;
+      },
+    });
+  };
   const renderRow = (row: ThreadFeedActivity) => (
     <ThreadWorkLogRow
       key={row.id}
@@ -516,7 +535,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
       iconSubtleColor={props.iconSubtleColor}
-      onCopyRow={props.onCopyRow}
+      onCopyRow={handleCopyRow}
       onToggleRow={props.onToggleRow}
       renderImage={props.renderImage}
       renderReasoning={props.renderReasoning}
@@ -568,11 +587,13 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
             reasoningGroup
               ? (row) => (
                   <View className="ml-1 border-l border-border py-1 pl-3">
-                    {props.renderReasoning(
-                      row.workEntry.detail ?? "",
-                      undefined,
-                      row.lifecycleStatus === "inProgress",
-                    )}
+                    <ThreadReasoningGroupEntry
+                      row={row}
+                      environmentId={props.environmentId}
+                      renderReasoning={(text) =>
+                        props.renderReasoning(text, undefined, row.lifecycleStatus === "inProgress")
+                      }
+                    />
                   </View>
                 )
               : renderRow
@@ -580,16 +601,57 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         />
       ) : props.activities[0]?.groupedToolDetail && reasoningGroup ? (
         <View className="ml-1 border-l border-border py-1 pl-3">
-          {props.renderReasoning(
-            props.activities[0].workEntry.detail ?? "",
-            undefined,
-            props.activities[0].lifecycleStatus === "inProgress",
-          )}
+          <ThreadReasoningGroupEntry
+            row={props.activities[0]}
+            environmentId={props.environmentId}
+            renderReasoning={(text) =>
+              props.renderReasoning(
+                text,
+                undefined,
+                props.activities[0]?.lifecycleStatus === "inProgress",
+              )
+            }
+          />
         </View>
       ) : (
         <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
       )}
     </WorkLogBlock>
+  );
+}
+
+function ThreadReasoningGroupEntry(props: {
+  readonly row: ThreadFeedActivity;
+  readonly environmentId: EnvironmentId;
+  readonly renderReasoning: (text: string) => ReactNode;
+}) {
+  const gt = useGT();
+  const fetchedDetail = useTurnItemDetail(
+    props.row.fetchesDetail
+      ? { environmentId: props.environmentId, row: props.row.projectedItem }
+      : null,
+  );
+  const fetchedItem = fetchedDetail.data?.item;
+  const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
+  const text =
+    fetchedReasoning !== null ? fetchedReasoning.text : (props.row.workEntry.detail ?? "");
+  const status =
+    !props.row.fetchesDetail || fetchedReasoning !== null
+      ? null
+      : fetchedDetail.error
+        ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+        : fetchedDetail.data
+          ? gt`Output is no longer available.`
+          : gt`Loading output…`;
+  return (
+    <View>
+      {text ? props.renderReasoning(text) : null}
+      {status ? (
+        <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+          {status}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -919,17 +981,20 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     | "copiedRowId"
     | "edgeFadeColor"
     | "expandedRows"
+    | "onCopyRow"
     | "rowSizing"
     | "scrollPositions"
   > & {
     readonly row: ThreadFeedActivity;
     readonly copied: boolean;
     readonly expanded: boolean;
+    readonly onCopyRow: (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => void;
   },
 ) {
   const { row, expanded } = props;
   const gt = useGT();
   const messages = useMessages();
+  const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
   const openLinkedThread = useOpenLinkedThread();
   const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
   const readRef = readTarget?.ref ?? null;
@@ -1014,7 +1079,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             : gt`${{ summary: row.summary }}: ${{ message: failureItem.failure.message }}`
         }
         accessibilityHint={gt`Long press to copy.`}
-        onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
+        onLongPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
       >
         <View className="flex-1 py-1">
           <View className="flex-row items-center gap-1.5">
@@ -1043,7 +1108,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 accessibilityRole="button"
                 accessibilityLabel={gt`Copy error`}
                 hitSlop={10}
-                onPress={() => props.onCopyRow(row.id, row.getCopyText())}
+                onPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
                 className="size-7 items-center justify-center rounded-md active:bg-subtle"
               >
                 <SymbolView
@@ -1121,6 +1186,20 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   const fetchedItem = fetchedDetail.data?.item ?? null;
+  const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
+  const reasoningText = reasoning
+    ? fetchedReasoning !== null
+      ? fetchedReasoning.text
+      : reasoning.text
+    : null;
+  const reasoningStatus =
+    !expanded || reasoning === null || !row.fetchesDetail || fetchedReasoning !== null
+      ? null
+      : fetchedDetail.error
+        ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+        : fetchedDetail.data
+          ? gt`Output is no longer available.`
+          : gt`Loading output…`;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
   const call =
@@ -1149,15 +1228,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : null;
   const outputImages = expanded ? turnItemOutputImages(shownItem) : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
-  const output = expanded && !streamsOutput ? turnItemOutputText(shownItem) : null;
+  const output =
+    expanded && !streamsOutput && reasoning === null ? turnItemOutputText(shownItem) : null;
   const outputText =
     output ??
-    (!expanded || streamsOutput || outputImages.length > 0 || viewedImagePath
+    (!expanded || streamsOutput || reasoning !== null || outputImages.length > 0 || viewedImagePath
       ? null
       : fetchedItem
         ? fetchedItem.type === "notification"
           ? fetchedItem.summary
-          : gt`No output.`
+          : fullDetail
+            ? null
+            : gt`No output.`
         : fetchedDetail.error
           ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
           : row.fetchesDetail
@@ -1189,18 +1271,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const iconIsDestructive =
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
-  const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
+  const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
   const icon = reasoning ? "ellipsis" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
   const streamedText = streamsOutput ? (streamedCommandOutput.data?.output.text ?? "") : null;
-  const copyableText = () => {
-    const detailed = formatItemFullDetail(row.projectedItem, shownItem);
-    const fetchedOutput = streamsOutput ? streamedText : turnItemOutputText(shownItem);
-    const parts = [detailed, fetchedOutput].filter(
-      (part): part is string => typeof part === "string" && part.trim().length > 0,
-    );
-    if (parts.length > 0) return parts.join("\n\n");
-    return row.getCopyText();
-  };
   const copyDisabled = streamsOutput && (streamedText?.trim().length ?? 0) === 0;
 
   return (
@@ -1275,7 +1348,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             props.onToggleRow(row.id, props.anchorKey);
           }
         }}
-        onLongPress={() => props.onCopyRow(row.id, copyableText())}
+        onLongPress={() => props.onCopyRow({ row, fetchedItem, isRead })}
       >
         <WorkLogIconSlot>
           {toolIcon ? (
@@ -1417,8 +1490,21 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             className="max-h-60"
             contentContainerStyle={{ paddingRight: 8 }}
           >
-            {reasoning ? (
-              props.renderReasoning(reasoning.text, undefined, row.lifecycleStatus === "inProgress")
+            {reasoningText !== null ? (
+              <>
+                {reasoningText
+                  ? props.renderReasoning(
+                      reasoningText,
+                      undefined,
+                      row.lifecycleStatus === "inProgress",
+                    )
+                  : null}
+                {reasoningStatus ? (
+                  <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+                    {reasoningStatus}
+                  </Text>
+                ) : null}
+              </>
             ) : call ? (
               [
                 call.command ? (
@@ -1520,7 +1606,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               accessibilityState={{ disabled: copyDisabled }}
               disabled={copyDisabled}
               hitSlop={8}
-              onPress={() => props.onCopyRow(row.id, copyableText())}
+              onPress={() => props.onCopyRow({ row, fetchedItem, isRead })}
               className={cn(
                 "flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-subtle",
                 copyDisabled && "opacity-40",

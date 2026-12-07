@@ -163,8 +163,6 @@ export function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
     detailsSheet,
     mNow(msg("Worktree setup")),
     "",
-    [],
-    () => {},
     () => {},
     () => {
       if (appAtomRegistry.get(detailsAtom)?.session === session) {

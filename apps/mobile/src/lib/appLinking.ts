@@ -18,6 +18,34 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
 }
 
 /**
+ * Reads the initial app URL and, on Android, clears the native launch intent once a
+ * handled link is consumed so an in-process JS reload cannot reopen it.
+ */
+export async function consumeInitialAppURL(input: {
+  readonly getInitialURL: () => Promise<string | null>;
+  readonly clearInitialURL?: () => void;
+  readonly consumeNativeLaunchIntent: () => Promise<boolean> | boolean;
+  readonly cloudConfigured: boolean;
+  readonly isAndroid: boolean;
+}): Promise<string | null> {
+  const url = await input.getInitialURL();
+  if (!url) return null;
+  if (input.isAndroid && shouldHandleAppLink(url, input.cloudConfigured)) {
+    try {
+      input.clearInitialURL?.();
+    } catch (error) {
+      console.warn("[app-linking] failed to clear initial URL", error);
+    }
+    try {
+      await input.consumeNativeLaunchIntent();
+    } catch (error) {
+      console.warn("[app-linking] failed to consume native launch intent", error);
+    }
+  }
+  return url;
+}
+
+/**
  * Screens that only exist with T3 Connect configured. A build without it has
  * no entry points to them, so a link must not open one empty. Anchored to the
  * app-relative path (after `exp://host/--/` in Expo Go) so a file route whose

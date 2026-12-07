@@ -29,6 +29,7 @@ interface SearchField {
   readonly text: string;
   /** 1 where a word starts in `text`. */
   readonly wordStarts: Uint8Array;
+  readonly accented: boolean;
 }
 
 export interface SearchRange {
@@ -174,7 +175,7 @@ function foldSearchField(source: string): SearchField {
     }
     index += character.length;
   }
-  return { text: foldInPlace(source), wordStarts };
+  return { text: foldInPlace(source), wordStarts, accented: COMBINING_ACCENT.test(source) };
 }
 
 function prepareSearchField(source: string): SearchField {
@@ -299,10 +300,12 @@ function matchToken(
   let best: TokenMatch | null = null;
   let ownBoundary: boolean | undefined;
   for (
-    let index = field.text.indexOf(token);
+    let index = field.text.indexOf(field.accented ? token[0]! : token);
     index !== -1;
-    index = field.text.indexOf(token, index + 1)
+    index = field.text.indexOf(field.accented ? token[0]! : token, index + 1)
   ) {
+    const end = field.accented ? wordEndAt(field.text, token, index) : index + token.length;
+    if (end === -1) continue;
     // A token that opens with punctuation (".ts") brings its own boundary, as in messages.
     if (
       field.wordStarts[index] ||
@@ -310,20 +313,20 @@ function matchToken(
     ) {
       // Whole when the match ends where a word ends: "t3c" is a prefix of
       // "t3code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
-      const end = index + token.length;
       const whole =
         end >= field.text.length ||
         field.wordStarts[end] === 1 ||
         !ALPHANUMERIC.test(field.text[end]!);
-      let runEnd = end;
-      while (runEnd < field.text.length && ALPHANUMERIC.test(field.text[runEnd]!)) runEnd++;
+      let runEnd = index + token.length;
+      for (let at = end; at < field.text.length && ALPHANUMERIC.test(field.text[at]!); runEnd++)
+        at = field.accented ? skipAccents(field.text, at + 1) : at + 1;
       const score = whole ? WHOLE_WORD : 0.7 + (0.2 * token.length) / (runEnd - index);
       if (best === null || score > best.score) {
-        best = { score, start: index, end: index + token.length };
+        best = { score, start: index, end };
       }
       if (score === WHOLE_WORD) return best;
     } else if (midWord && token.length >= 4 && best === null) {
-      best = { score: MID_WORD, start: index, end: index + token.length };
+      best = { score: MID_WORD, start: index, end };
     }
   }
   // Joined words are exact, so they count without the typo pass: a strong
@@ -508,7 +511,7 @@ function wordEndAt(text: string, word: string, at: number): number {
     if (!COMBINING_ACCENT.test(text[end]!)) afterLetter = ALPHANUMERIC.test(text[end]!);
     end++;
   }
-  return end;
+  return afterLetter ? skipAccents(text, end) : end;
 }
 
 // Where `words` sit side by side in `field` as whole words, whatever whitespace is between them.
@@ -631,7 +634,13 @@ function matchSearchFields(
     else notWhole ||= token.length < PICK_PREFIX_MIN_LENGTH || best < WHOLE_WORD;
   }
   let quality = total / counted;
-  if (primary) {
+  if (primary?.accented) {
+    const exact = wordEndAt(primary.text, normalizedQuery, 0) === primary.text.length;
+    let start = !exact && tokens.length > 1 ? primary.text.indexOf(normalizedQuery[0]!) : -1;
+    while (start !== -1 && wordEndAt(primary.text, normalizedQuery, start) === -1)
+      start = primary.text.indexOf(normalizedQuery[0]!, start + 1);
+    quality += exact ? WHOLE_NAME - WHOLE_WORD : start !== -1 ? 0.25 : 0;
+  } else if (primary) {
     if (primary.text === normalizedQuery) quality += WHOLE_NAME - WHOLE_WORD;
     else if (tokens.length > 1 && primary.text.includes(normalizedQuery)) quality += 0.25;
   }
@@ -739,6 +748,10 @@ const MESSAGE_PHRASE_BONUS = 0.25;
 const MESSAGE_NEAR_BONUS = 0.1;
 // About what a result row shows.
 const MESSAGE_NEAR_SPAN = 60;
+
+export function isMessagePhraseMatch(quality: number | undefined): boolean {
+  return (quality ?? 0) >= 1 + MESSAGE_PHRASE_BONUS;
+}
 
 const NON_ASCII = /[\u0080-\uffff]/;
 // A message token shorter than this must start a word: "fts" is not in "drafts".
@@ -1190,22 +1203,36 @@ export interface ThreadSearchSubject {
   /** Latest user activity, in epoch ms. */
   readonly activityAt: number | null;
   readonly opens?: ThreadOpenStats | null;
+  /** True for agent/system-created threads the user never opened or wrote in. */
+  readonly untouchedAutomated?: boolean;
+  /** Active and pinned threads break ties ahead of settled ones. */
+  readonly settled?: boolean;
+  readonly pinned?: boolean;
 }
 
 // Use reorders matches of about the same quality but never turns a mid-word
 // hit on a busy thread into a better result than a whole word on a quiet one.
 const USE_BOOST_LIMIT = 2.5;
+const UNTOUCHED_AUTOMATED_BOOST = 0.65;
+const PINNED_BOOST = 0.15;
+const SETTLED_PENALTY = 0.15;
 
 /**
  * How much use lifts a thread: 1 for a stale, never-opened thread, about 2 for
- * one active today, and up to 2.5 for threads opened often.
+ * one active today, and up to 2.5 for threads opened often. Untouched agent or
+ * scheduled threads stay below human-engaged threads.
  */
 function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
+  if (thread.untouchedAutomated === true) {
+    return UNTOUCHED_AUTOMATED_BOOST;
+  }
   const recency = thread.activityAt === null ? 0 : decay(now - thread.activityAt);
   const opens = thread.opens
     ? thread.opens.score * decay(now - (thread.opens.scoredAt ?? thread.opens.openedAt))
     : 0;
-  return Math.min(USE_BOOST_LIMIT, 1 + recency + 0.5 * Math.log2(1 + opens));
+  const lifecycle =
+    (thread.pinned === true ? PINNED_BOOST : 0) - (thread.settled === true ? SETTLED_PENALTY : 0);
+  return Math.min(USE_BOOST_LIMIT, 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle);
 }
 
 const REFERENCE_PREFIX_MIN = 8;
@@ -1487,9 +1514,12 @@ function messageMatchWeight(hits: number): number {
   return 1 + Math.log2(1 + hits);
 }
 
-/** `withoutTitleMatches` reserves message rows for threads the palette has not already listed. */
+const USER_MESSAGE_SOURCE_BOOST = 1.35;
+
+/** `withoutTitleMatches` reserves message rows for threads with a better match in their messages. */
 export function rankMessageMatches<
   T extends {
+    readonly source?: "user" | "assistant";
     readonly quality?: number;
     readonly hits?: number;
     readonly messageCreatedAt?: string | null;
@@ -1505,28 +1535,29 @@ export function rankMessageMatches<
     .flatMap((match) => {
       const subject = subjectOf(match);
       if (!subject) return [];
-      if (
-        options?.withoutTitleMatches &&
-        scoreThreadSearch(normalizedQuery, subject, now, { picks: false }) !== null
-      ) {
-        return [];
-      }
       // Older servers send no quality; their matches count as words.
       const quality = match.quality ?? 1;
+      const matchTier = isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
+      if (options?.withoutTitleMatches) {
+        const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks: false });
+        if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
+          return [];
+      }
+      const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
       return [
         {
           match,
           quality,
+          matchTier,
           pickedAt:
             options?.picks === false ? 0 : (activePick(subject, normalizedQuery, now)?.at ?? 0),
-          score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now),
+          score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now) * sourceBoost,
         },
       ];
     })
     .sort(
       (left, right) =>
-        // Word matches first; among them a pick, then the closer match.
-        Number(right.quality >= MESSAGE_PREFIX) - Number(left.quality >= MESSAGE_PREFIX) ||
+        right.matchTier - left.matchTier ||
         right.pickedAt - left.pickedAt ||
         right.quality - left.quality ||
         right.score - left.score ||
@@ -1541,9 +1572,13 @@ export const PALETTE_MESSAGE_LIMIT = 10;
 /** Next to matching threads, other groups show only their best few rows. */
 export const PALETTE_SECONDARY_LIMIT = 3;
 
+export function isWholeNameMatch(quality: number): boolean {
+  return quality >= WHOLE_NAME;
+}
+
 // Whole words and prefixes share a class so "Compact" does not lift settings over "Compaction".
 function matchClass(quality: number): number {
-  return quality >= WHOLE_NAME ? 3 : quality >= 0.7 ? 2 : quality >= 0.4 ? 1 : 0;
+  return isWholeNameMatch(quality) ? 3 : quality >= 0.7 ? 2 : quality >= 0.4 ? 1 : 0;
 }
 
 export interface RankedSearchItem<T, M> {
@@ -1678,4 +1713,28 @@ export function scoreSearchTerms(
       ranges: match.primaryRanges,
     }
   );
+}
+
+/**
+ * Searchable suffix of a workspace path: strips home-directory prefixes like
+ * `/Users/name`, `/home/name`, `/var/home/name`, `/mnt/c/Users/name`, `/root`,
+ * or `C:\Users\name` so OS usernames do not match every project.
+ */
+export function projectSearchPathTerm(workspaceRoot: string): string {
+  const normalized = workspaceRoot.replaceAll("\\", "/").replace(/\/+$/, "");
+  const withoutDrive = normalized.replace(/^[A-Za-z]:/, "");
+  const segments = withoutDrive.split("/").filter((segment) => segment.length > 0);
+  if (segments.length === 0) return "";
+  const lower = segments.map((segment) => segment.toLowerCase());
+  let start = 0;
+  if (lower[0] === "users" || lower[0] === "home") {
+    start = Math.min(2, segments.length);
+  } else if (lower[0] === "root") {
+    start = 1;
+  } else if (lower[0] === "var" && lower[1] === "home") {
+    start = Math.min(3, segments.length);
+  } else if (lower[0] === "mnt" && (lower[1]?.length ?? 0) === 1 && lower[2] === "users") {
+    start = Math.min(4, segments.length);
+  }
+  return segments.slice(start).join("/");
 }

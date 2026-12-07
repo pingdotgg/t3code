@@ -44,8 +44,11 @@ iOS simulator build serves every iPhone and iPad simulator. Physical iPhones sti
 
 `--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
 or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
---metro http://<this-machine>:8081`. It uses only the cached build (x86_64 by default; `--abi`
-for ARM) and fails with the next step when no machine has built this fingerprint yet.
+--metro http://<this-machine>:8081`. Android defaults to x86_64. Use `--abi arm64-v8a` for ARM.
+With a `ci-reader` login, the session host can download the client directly from the shared cache.
+If that login is missing or the download fails, the helper resolves the client as for a local
+install and sends it to the device. The writer token stays on the caller's machine.
+Use `--prepare` to resolve the client before starting a device lease.
 
 For a read-only decision, run `node ../../scripts/mobile-native-client.ts check <ios|android>
 [device]`: exit 0 means compatible, 2 means an install is needed, and 1 means an operational error.

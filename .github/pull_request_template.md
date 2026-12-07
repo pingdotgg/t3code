@@ -24,8 +24,10 @@ T3 Code PRs, follow the contribution eligibility rules in CONTRIBUTING.md. -->
 ## Verification
 
 <!-- Describe the focused tests or manual checks you ran and the observed results
-for the changed behavior. State anything you could not check. "Tests pass" alone
-is insufficient; broad repo-wide checks are not required.
+for the changed behavior. Ephemeral repro output or before/after captures satisfy
+verification when a narrow fix does not warrant a permanent CI test ("Tests kept: none"
+is fine). State anything you could not check. "Tests pass" alone is insufficient;
+broad repo-wide checks are not required.
 
 Attach before/after screenshots and a short recording for motion or timing when
 available for Halo. For upstream T3 Code, include the UI evidence required by
