@@ -68,6 +68,7 @@ export interface WordsHastOptions {
 
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
+const RAW_HEADING = /<h[12][\s/>]/i;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
 const TAG =
@@ -325,6 +326,24 @@ const positionKey = (node: Element) =>
   `${node.tagName.toLowerCase()}:${node.position!.start.offset}-${node.position!.end.offset}`;
 
 /**
+ * Words marks neither an underlined heading nor a raw HTML one, so a raw one shows as a heading
+ * that escaping the source's HTML takes away or changes.
+ */
+function hasRawHeading(source: string, options: RenderOptions): boolean {
+  if (options.escapeHtml || options.skipHtml || !RAW_HEADING.test(source)) return false;
+  const headings = (node: Root | Element): string[] =>
+    node.children.flatMap((child) =>
+      child.type !== "element"
+        ? []
+        : child.tagName === "h1" || child.tagName === "h2"
+          ? [child.tagName]
+          : headings(child),
+    );
+  const raw = headings(parse(source, options)).join();
+  return raw !== headings(parse(source, { ...options, escapeHtml: true })).join();
+}
+
+/**
  * Words' HTML for `markdown` as hast. A position marks what Words generated, so raw HTML that
  * writes its own `data-sourcepos` keeps none: Words' elements are those it also writes with raw
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
@@ -486,6 +505,8 @@ interface Walk {
   readonly mathKey: string;
   /** What insightSource opened each insight block with, when it opened any. */
   readonly insightMarker: RegExp | null;
+  /** Soft breaks apply to headings: breaks are on and every heading is Markdown, not raw HTML. */
+  readonly breakHeadings: boolean;
 }
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
@@ -817,6 +838,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
       // lines as written, as remark-breaks never touched raw HTML.
       breakLines(child, walk.options.breaks);
+    } else if ((tagName === "h1" || tagName === "h2") && walk.breakHeadings) {
+      // An underlined heading can span lines; a raw HTML one keeps its lines as written.
+      breakLines(child, true);
     } else if (tagName === "blockquote") {
       // remarkGithubAlerts
       const paragraph = child.children.find((item) => item.type === "element");
@@ -1385,6 +1409,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     math: new Map(),
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
+    breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
   };
   transform(tree, walk, false, false);
   preserveImageSourceMeta(tree as never);

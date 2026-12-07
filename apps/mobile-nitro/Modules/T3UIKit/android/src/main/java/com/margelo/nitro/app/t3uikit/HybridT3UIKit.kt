@@ -972,6 +972,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  // Android opens images in the ImagePreview screen instead; JS never calls these there.
+  override fun presentImageViewer(
+    items: Array<ImageViewerItem>,
+    selectedIndex: Double,
+    labels: ImageViewerLabels,
+    onDismiss: Callback<() -> Unit>,
+  ) {
+    onDismiss.callAndForget()
+  }
+
+  override fun updateImageViewer(index: Double, url: String) {}
+
   override fun impactHaptic() {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
@@ -992,12 +1004,57 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     AndroidHitchMonitor.clear()
   }
 
+  override fun preloadSymbols(symbols: Array<SymbolPreload>) {}
+
   override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
     Promise.async {
       val png = withContext(Dispatchers.Default) {
         SvgRasterizer.rasterizeToPng(svg, pixelSize.toInt())
       }
       ArrayBuffer.copy(ByteBuffer.wrap(png))
+    }
+
+  override fun videoPoster(url: String, maxEdge: Double): Promise<ArrayBuffer> =
+    Promise.async {
+      val jpeg = withContext(Dispatchers.IO) {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+          if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
+          else retriever.setDataSource(url, HashMap())
+          val edge = maxEdge.toInt()
+          // A scaled decode keeps a 4K frame from costing tens of MB per poster.
+          val frame =
+            (if (android.os.Build.VERSION.SDK_INT >= 27) {
+              retriever.getScaledFrameAtTime(
+                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+            } else {
+              retriever.getFrameAtTime(0)
+            }) ?: error("The video has no frame to show.")
+          val scale = minOf(1.0, maxEdge / maxOf(frame.width, frame.height))
+          val poster =
+            if (scale < 1.0) {
+              android.graphics.Bitmap.createScaledBitmap(
+                frame,
+                maxOf(1, (frame.width * scale).toInt()),
+                maxOf(1, (frame.height * scale).toInt()),
+                true,
+              )
+            } else {
+              frame
+            }
+          try {
+            java.io.ByteArrayOutputStream().also {
+              poster.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it)
+            }.toByteArray()
+          } finally {
+            if (poster !== frame) poster.recycle()
+            frame.recycle()
+          }
+        } finally {
+          retriever.release()
+        }
+      }
+      ArrayBuffer.copy(ByteBuffer.wrap(jpeg))
     }
 
   override fun setFocusedTextSelection(start: Double, end: Double) {
