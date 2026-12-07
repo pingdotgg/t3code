@@ -60,7 +60,7 @@ export function createReadAloudHighlight(controller: ReadAloudController) {
   let away: ReadAloudAway = null;
   let tinted: HTMLElement[] = [];
   const awayListeners = new Set<() => void>();
-  let reveal: ((id: string) => boolean) | null = null;
+  const revealers = createRevealers();
 
   const setAway = (next: ReadAloudAway) => {
     if (next === away) return;
@@ -324,18 +324,13 @@ export function createReadAloudHighlight(controller: ReadAloudController) {
       };
     },
     /** The timeline lends this a way to scroll a reply back in after virtualization dropped it. */
-    setRevealer: (next: (id: string) => boolean) => {
-      reveal = next;
-      return () => {
-        if (reveal === next) reveal = null;
-      };
-    },
+    setRevealer: revealers.add,
     /** Brings the word being read back into view and lets the thread follow it again. */
     returnToReading: () => {
       if (!readingId) return;
       userScrolledAt = null;
       if (readingRange?.startContainer.isConnected) follow(readingRange, true);
-      else reveal?.(readingId);
+      else revealers.reveal(readingId);
     },
     /**
      * Registers the element that renders message `id`'s markdown. Rows mount and unmount as the
@@ -403,6 +398,26 @@ export function createReadAloudHighlight(controller: ReadAloudController) {
       const block = target.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
       const from = block ? sourceAt(id, markdown, block, 0) : null;
       return from === null ? null : controller.jump(id, from);
+    },
+  };
+}
+
+/**
+ * The ways back to a reply virtualization dropped: one per mounted timeline, each revealing only
+ * replies in its own thread, so a side chat's timeline never takes the main one's place.
+ */
+export function createRevealers() {
+  const revealers = new Set<(id: string) => boolean>();
+  return {
+    add: (next: (id: string) => boolean) => {
+      revealers.add(next);
+      return () => {
+        revealers.delete(next);
+      };
+    },
+    reveal: (id: string) => {
+      for (const reveal of revealers) if (reveal(id)) return true;
+      return false;
     },
   };
 }
