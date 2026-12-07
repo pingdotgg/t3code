@@ -312,8 +312,8 @@ patchedDependencies:
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
   # The MCP Events extension (SEP-3415) on effect/ai, and on effect/ui/kit's toasts: `instant` add/close,
-  # a free `data` field, swipe state in the parts, and timers that resume with what they had left.
-  # Until Effect ships them.
+  # a free `data` field, swipe state in the parts, timers that resume with what they had left, and
+  # `pauseWhenHidden: false` to pause on window blur only, as Base UI. Until Effect ships them.
   effect@4.2.0: patches/effect@4.2.0.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.

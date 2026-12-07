@@ -1898,7 +1898,7 @@ index 0000000000000000000000000000000000000000..4e2871ae8167a42350e8afce77f9bcd3
 +  make
 +};
 diff --git a/dist/ui/kit/Toast.d.ts b/dist/ui/kit/Toast.d.ts
-index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a0253acb26c4 100644
+index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..f607c47022fddae912bba1a9ee28a5ae126dbbd1 100644
 --- a/dist/ui/kit/Toast.d.ts
 +++ b/dist/ui/kit/Toast.d.ts
 @@ -19,6 +19,9 @@ import * as View from "../View.ts";
@@ -1919,7 +1919,25 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
  }>;
  /**
   * The content of a toast, as a sender posts it in `RequestedAdd`.
-@@ -134,8 +138,11 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type;
+@@ -76,6 +80,9 @@ export interface ToastItem extends ToastData {
+  * - `swipeDistance`: dismissal distance in px, 40 by default.
+  * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
+  *   Dismisses below `swipeDistance` after at least 10px of movement.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -88,6 +95,7 @@ export declare const ToastProviderProps: Schema.Struct<{
+     readonly swipeDirections: Schema.optional<Schema.$Array<Schema.Literals<readonly ["up", "down", "left", "right"]>>>;
+     readonly swipeDistance: Schema.optional<Schema.Number>;
+     readonly swipeVelocity: Schema.optional<Schema.Number>;
++    readonly pauseWhenHidden: Schema.optional<Schema.Boolean>;
+ }>;
+ /**
+  * The props of a `ToastProvider`.
+@@ -134,8 +142,11 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type;
   * inside the closure.
   *
   * The parts also return `toasts`, newest first, closing toasts included,
@@ -1933,7 +1951,14 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
   * A message an action button sends goes to the component whose closure
   * draws it, and the toast's `id` says which toast it was.
   *
-@@ -170,6 +177,7 @@ export declare const ToastProvider: Component.Headless<{
+@@ -164,12 +175,14 @@ export declare const ToastProvider: Component.Headless<{
+     readonly swipeDirections?: readonly ("down" | "left" | "right" | "up")[] | undefined;
+     readonly swipeDistance?: number | undefined;
+     readonly swipeVelocity?: number | undefined;
++    readonly pauseWhenHidden?: boolean | undefined;
+ }, {
+     readonly _tag: "Dismissed";
+     readonly id: string;
  }, {
      toasts: readonly ToastItem[];
      expanded: boolean;
@@ -1941,7 +1966,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
      viewport: View.Part<"div", [], never>;
      root: (<B extends View.PartTarget<"div"> & {
          readonly key: (key: string) => View.PartTarget<"div">;
-@@ -206,10 +214,13 @@ export declare const ToastProvider: Component.Headless<{
+@@ -206,10 +219,13 @@ export declare const ToastProvider: Component.Headless<{
          readonly type?: string | undefined;
          readonly timeout?: number | undefined;
          readonly priority?: "high" | "low" | undefined;
@@ -1955,7 +1980,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
  } | {
      readonly _tag: "RequestedUpdate";
      readonly id: string;
-@@ -218,6 +229,7 @@ export declare const ToastProvider: Component.Headless<{
+@@ -218,6 +234,7 @@ export declare const ToastProvider: Component.Headless<{
      readonly type?: string | undefined;
      readonly timeout?: number | undefined;
      readonly priority?: "high" | "low" | undefined;
@@ -1963,7 +1988,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
  }, Component.Shared<"ToastProvider">, {}, never, never, {
      readonly toasts: readonly {
          readonly id: string;
-@@ -226,8 +238,11 @@ export declare const ToastProvider: Component.Headless<{
+@@ -226,8 +243,11 @@ export declare const ToastProvider: Component.Headless<{
          readonly type?: string | undefined;
          readonly timeout?: number | undefined;
          readonly priority?: "high" | "low" | undefined;
@@ -1975,7 +2000,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
      }[];
      readonly hovering: boolean;
      readonly focused: boolean;
-@@ -269,6 +284,9 @@ export declare const ToastProvider: Component.Headless<{
+@@ -269,6 +289,9 @@ export declare const ToastProvider: Component.Headless<{
      readonly _tag: "MeasuredToast";
      readonly id: string;
      readonly height: number;
@@ -1985,7 +2010,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
  } | {
      readonly _tag: "PressedEscape";
      readonly id: string;
-@@ -281,10 +299,13 @@ export declare const ToastProvider: Component.Headless<{
+@@ -281,10 +304,13 @@ export declare const ToastProvider: Component.Headless<{
          readonly type?: string | undefined;
          readonly timeout?: number | undefined;
          readonly priority?: "high" | "low" | undefined;
@@ -1999,7 +2024,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
  } | {
      readonly _tag: "RequestedUpdate";
      readonly id: string;
-@@ -293,9 +314,14 @@ export declare const ToastProvider: Component.Headless<{
+@@ -293,9 +319,14 @@ export declare const ToastProvider: Component.Headless<{
      readonly type?: string | undefined;
      readonly timeout?: number | undefined;
      readonly priority?: "high" | "low" | undefined;
@@ -2015,7 +2040,7 @@ index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..7d7c15feb81ac157080e7f6c4a83a025
      readonly _tag: "TappedViewport";
  } | {
 diff --git a/dist/ui/kit/Toast.js b/dist/ui/kit/Toast.js
-index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da99937678f 100644
+index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..a61858063479aca786f06a58ce9d9dd8332ac519 100644
 --- a/dist/ui/kit/Toast.js
 +++ b/dist/ui/kit/Toast.js
 @@ -18,6 +18,13 @@
@@ -2042,7 +2067,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
   *
   * While dragging, the root has `data-swiping`, inline `transition: none`,
   * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
-@@ -113,9 +121,11 @@
+@@ -113,9 +121,13 @@
   *
   * A toast closes after its `timeout`, or the provider's, 5000 ms by
   * default. `0` and `type: "loading"` turn it off. Every timer pauses
@@ -2051,13 +2076,15 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
 - * added while paused waits for the resume.
 + * while the stack is expanded, a toast is being swiped, the window doesn't
 + * have focus or the page is hidden, and resumes with the time it had left.
++ * With `pauseWhenHidden: false` a hidden page alone doesn't pause them, as
++ * Base UI's toasts, which pause on window blur only.
 + * A toast added while paused waits for the resume with its full timeout.
 + * Adding a toast again, or an update that sets `timeout`, starts its timer
 + * over.
   *
   * **Layering**
   *
-@@ -206,6 +216,7 @@
+@@ -206,6 +218,7 @@
   * @stability unstable
   * @since 4.2.0
   */
@@ -2065,7 +2092,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
  import * as Effect from "../../Effect.js";
  import * as Queue from "../../Queue.js";
  import * as Schema from "../../Schema.js";
-@@ -242,6 +253,9 @@ import { frameOf, whenFinished } from "./internal/transition.js";
+@@ -242,6 +255,9 @@ import { frameOf, whenFinished } from "./internal/transition.js";
   * - `priority`: `"high"` announces the toast at once, in an assertive
   *   live region, and makes the root an `alertdialog`. `"low"`, the
   *   default, waits for the screen reader to be idle.
@@ -2075,7 +2102,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
   *
   * @stability unstable
   * @category schemas
-@@ -253,7 +267,8 @@ export const ToastData = /*#__PURE__*/Schema.Struct({
+@@ -253,7 +269,8 @@ export const ToastData = /*#__PURE__*/Schema.Struct({
    description: /*#__PURE__*/Schema.optional(Schema.String),
    type: /*#__PURE__*/Schema.optional(Schema.String),
    timeout: /*#__PURE__*/Schema.optional(Schema.Number),
@@ -2085,7 +2112,27 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
  });
  /**
   * The props of a `ToastProvider`.
-@@ -303,12 +318,14 @@ export const ToastProviderEvents = /*#__PURE__*/UiSchema.TaggedEnum({
+@@ -272,6 +289,9 @@ export const ToastData = /*#__PURE__*/Schema.Struct({
+  * - `swipeDistance`: dismissal distance in px, 40 by default.
+  * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
+  *   Dismisses below `swipeDistance` after at least 10px of movement.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -283,7 +303,8 @@ export const ToastProviderProps = /*#__PURE__*/Schema.Struct({
+   topLayer: /*#__PURE__*/Schema.optional(Schema.Boolean),
+   swipeDirections: /*#__PURE__*/Schema.optional(/*#__PURE__*/Schema.Array(SwipeDirection)),
+   swipeDistance: /*#__PURE__*/Schema.optional(Schema.Number),
+-  swipeVelocity: /*#__PURE__*/Schema.optional(Schema.Number)
++  swipeVelocity: /*#__PURE__*/Schema.optional(Schema.Number),
++  pauseWhenHidden: /*#__PURE__*/Schema.optional(Schema.Boolean)
+ });
+ /**
+  * `Dismissed` reports that the user closed the toast `id`, with its close
+@@ -303,12 +324,14 @@ export const ToastProviderEvents = /*#__PURE__*/UiSchema.TaggedEnum({
  // the viewport's and the toasts' mounts, and the timers.
  const ToastProviderMessage = /*#__PURE__*/UiSchema.TaggedEnum({
    RequestedAdd: {
@@ -2102,7 +2149,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
    },
    ClickedClose: {
      id: Schema.String
-@@ -342,16 +359,26 @@ const ToastProviderMessage = /*#__PURE__*/UiSchema.TaggedEnum({
+@@ -342,16 +365,26 @@ const ToastProviderMessage = /*#__PURE__*/UiSchema.TaggedEnum({
      id: Schema.String,
      dismissed: Schema.Boolean
    },
@@ -2132,7 +2179,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
  });
  // Toasts are newest first. `focused` tracks keyboard focus in the viewport;
  // `tapped` holds tap expansion; `swiping` contains IDs of toasts being dragged.
-@@ -365,19 +392,28 @@ const ToastProviderModel = /*#__PURE__*/Schema.Struct({
+@@ -365,19 +398,28 @@ const ToastProviderModel = /*#__PURE__*/Schema.Struct({
    swiping: /*#__PURE__*/Schema.Array(Schema.String)
  });
  // One run per toast: a new run for a toast replaces its running one, and a
@@ -2163,7 +2210,19 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
  })));
  // A toast's natural height, again whenever its width or content changes.
  const measure = (node, report) => {
-@@ -675,9 +711,14 @@ const pausedBy = model => expandedBy(model) || !model.windowFocused || !model.vi
+@@ -666,18 +708,24 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+     }
+   })).pipe(Effect.forkScoped);
+ })));
+-// The timers pause while the window is blurred or the page is hidden.
++// The timers pause while the window is blurred or, unless the provider's
++// `pauseWhenHidden` is false, the page is hidden.
+ const attention = [/*#__PURE__*/HtmlSubscription.onWindow("focus", /*#__PURE__*/ToastProviderMessage.FocusedWindow()), /*#__PURE__*/HtmlSubscription.onWindow("blur", /*#__PURE__*/ToastProviderMessage.BlurredWindow()), /*#__PURE__*/HtmlSubscription.onVisibility(visible => ToastProviderMessage.ChangedVisibility({
+   visible
+ }))];
+ const expandedBy = model => model.hovering || model.focused || model.tapped;
+-const pausedBy = model => expandedBy(model) || !model.windowFocused || !model.visible || model.swiping.length > 0;
++const pausedBy = (model, props) => expandedBy(model) || !model.windowFocused || !model.visible && props.pauseWhenHidden !== false || model.swiping.length > 0;
  const timeoutOf = (toast, props) => toast.timeout ?? props.timeout ?? 5000;
  // A toast that should be counting down, paused or not.
  const timed = (entry, props) => entry.transition !== "ending" && entry.type !== "loading" && timeoutOf(entry, props) > 0;
@@ -2180,7 +2239,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
  });
  const stop = id => Command.interrupt(WaitBeforeDismissal, {
    id
-@@ -710,10 +751,12 @@ const changedLimit = /*#__PURE__*/Subscription.make("changedLimit", /*#__PURE__*
+@@ -710,31 +758,38 @@ const changedLimit = /*#__PURE__*/Subscription.make("changedLimit", /*#__PURE__*
  // The toast `id` while it shows. A closing one only waits for its exit.
  const shown = (model, id) => model.toasts.find(toast => toast.id === id && toast.transition !== "ending");
  const replace = (model, entry) => model.toasts.map(toast => toast.id === entry.id ? entry : toast);
@@ -2188,7 +2247,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
 -const timer = ($, entry) => timed(entry, $.props) ? pausedBy($.model) ? [] : [wait(entry, $.props)] : [stop(entry.id)];
 +// Start a toast's timer with what it has left, unless the timers are
 +// paused, or stop it.
-+const timer = ($, entry) => timed(entry, $.props) ? pausedBy($.model) ? [] : [wait(entry)] : [stop(entry.id)];
++const timer = ($, entry) => timed(entry, $.props) ? pausedBy($.model, $.props) ? [] : [wait(entry)] : [stop(entry.id)];
  // Clear tap expansion when fewer than two non-closing toasts fit within limit,
 -// then pause or restart timers when the combined pause state changes.
 +// then pause or resume timers when the combined pause state changes. A pause
@@ -2196,15 +2255,18 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
  const settle = ($, model) => {
    const next = model.tapped && !stacked($.props, model.toasts) ? UiStruct.evolve(model, {
      tapped: false
-@@ -721,20 +764,25 @@ const settle = ($, model) => {
+   }) : model;
    const step = $.set(next);
-   const paused = pausedBy($.model);
-   if (!paused && pausedBy(next)) {
+-  const paused = pausedBy($.model);
+-  if (!paused && pausedBy(next)) {
 -    return step.run(Command.interrupt(WaitBeforeDismissal));
++  const paused = pausedBy($.model, $.props);
++  if (!paused && pausedBy(next, $.props)) {
 +    return step.run(Command.interrupt(WaitBeforeDismissal), StampPause.make());
    }
-   if (paused && !pausedBy(next)) {
+-  if (paused && !pausedBy(next)) {
 -    return step.run(...next.toasts.filter(toast => timed(toast, $.props)).map(toast => wait(toast, $.props)));
++  if (paused && !pausedBy(next, $.props)) {
 +    return step.run(...next.toasts.filter(toast => timed(toast, $.props)).map(toast => wait(toast)));
    }
    return step;
@@ -2228,7 +2290,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
      transition: "ending",
      height: 0
    }));
-@@ -773,8 +821,11 @@ const withToast = part => View.wrapPart(part, ({
+@@ -773,8 +828,11 @@ const withToast = part => View.wrapPart(part, ({
   * inside the closure.
   *
   * The parts also return `toasts`, newest first, closing toasts included,
@@ -2242,7 +2304,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
   * A message an action button sends goes to the component whose closure
   * draws it, and the toast's `id` says which toast it was.
   *
-@@ -820,24 +871,27 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+@@ -820,24 +878,27 @@ export const ToastProvider = /*#__PURE__*/Html.component({
    }),
    update: {
      // A toast that shows is replaced in place. One that is closing is added
@@ -2279,7 +2341,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
      RequestedUpdate: ($, {
        _tag,
        id,
-@@ -845,21 +899,44 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+@@ -845,22 +906,45 @@ export const ToastProvider = /*#__PURE__*/Html.component({
      }) => {
        const entry = shown($.model, id);
        if (entry === undefined) return $.model;
@@ -2304,6 +2366,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
 +    }) => close($, id, false, instant),
      ClickedClose: dismiss,
      PressedEscape: dismiss,
+-    CompletedWaitBeforeDismissal: ($, message) => pausedBy($.model) ? $.model : dismiss($, message),
 +    StartedWaitBeforeDismissal: ($, {
 +      id,
 +      at
@@ -2325,10 +2388,11 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
 +        since: null
 +      }))
 +    }),
-     CompletedWaitBeforeDismissal: ($, message) => pausedBy($.model) ? $.model : dismiss($, message),
++    CompletedWaitBeforeDismissal: ($, message) => pausedBy($.model, $.props) ? $.model : dismiss($, message),
      EnteredViewport: $ => settle($, UiStruct.evolve($.model, {
        hovering: true
-@@ -931,6 +1008,8 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+     })),
+@@ -931,6 +1015,8 @@ export const ToastProvider = /*#__PURE__*/Html.component({
      const stack = stackOf(model.toasts, p.props.limit ?? 3);
      const toasts = model.toasts.map(({
        height: _,
@@ -2337,7 +2401,7 @@ index 60d7267530f2f69d286b5f2412c35ca9d6a385ae..2dfea483dd35500414a0c799ec939da9
        transition,
        ...data
      }) => ({
-@@ -1041,6 +1120,7 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+@@ -1041,6 +1127,7 @@ export const ToastProvider = /*#__PURE__*/Html.component({
      return {
        toasts,
        expanded,
@@ -4625,7 +4689,7 @@ index 0000000000000000000000000000000000000000..5b53d083faeb83730bff57940aafce72
 +  } satisfies Webhooks
 +})
 diff --git a/src/ui/kit/Toast.ts b/src/ui/kit/Toast.ts
-index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857cc2d15c0 100644
+index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175c97ebe5a 100644
 --- a/src/ui/kit/Toast.ts
 +++ b/src/ui/kit/Toast.ts
 @@ -18,6 +18,13 @@
@@ -4652,7 +4716,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
   *
   * While dragging, the root has `data-swiping`, inline `transition: none`,
   * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
-@@ -113,9 +121,11 @@
+@@ -113,9 +121,13 @@
   *
   * A toast closes after its `timeout`, or the provider's, 5000 ms by
   * default. `0` and `type: "loading"` turn it off. Every timer pauses
@@ -4661,13 +4725,15 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
 - * added while paused waits for the resume.
 + * while the stack is expanded, a toast is being swiped, the window doesn't
 + * have focus or the page is hidden, and resumes with the time it had left.
++ * With `pauseWhenHidden: false` a hidden page alone doesn't pause them, as
++ * Base UI's toasts, which pause on window blur only.
 + * A toast added while paused waits for the resume with its full timeout.
 + * Adding a toast again, or an update that sets `timeout`, starts its timer
 + * over.
   *
   * **Layering**
   *
-@@ -206,6 +216,7 @@
+@@ -206,6 +218,7 @@
   * @stability unstable
   * @since 4.2.0
   */
@@ -4675,7 +4741,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
  import * as Effect from "../../Effect.ts"
  import * as Queue from "../../Queue.ts"
  import * as Schema from "../../Schema.ts"
-@@ -244,6 +255,9 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
+@@ -244,6 +257,9 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
   * - `priority`: `"high"` announces the toast at once, in an assertive
   *   live region, and makes the root an `alertdialog`. `"low"`, the
   *   default, waits for the screen reader to be idle.
@@ -4685,7 +4751,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
   *
   * @stability unstable
   * @category schemas
-@@ -255,7 +269,8 @@ export const ToastData = Schema.Struct({
+@@ -255,7 +271,8 @@ export const ToastData = Schema.Struct({
    description: Schema.optional(Schema.String),
    type: Schema.optional(Schema.String),
    timeout: Schema.optional(Schema.Number),
@@ -4695,7 +4761,27 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
  })
  
  /**
-@@ -352,10 +367,10 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type
+@@ -304,6 +321,9 @@ export interface ToastItem extends ToastData {
+  * - `swipeDistance`: dismissal distance in px, 40 by default.
+  * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
+  *   Dismisses below `swipeDistance` after at least 10px of movement.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -315,7 +335,8 @@ export const ToastProviderProps = Schema.Struct({
+   topLayer: Schema.optional(Schema.Boolean),
+   swipeDirections: Schema.optional(Schema.Array(SwipeDirection)),
+   swipeDistance: Schema.optional(Schema.Number),
+-  swipeVelocity: Schema.optional(Schema.Number)
++  swipeVelocity: Schema.optional(Schema.Number),
++  pauseWhenHidden: Schema.optional(Schema.Boolean)
+ })
+ 
+ /**
+@@ -352,10 +373,10 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type
  // The first three are what senders post. The rest are facts from the parts,
  // the viewport's and the toasts' mounts, and the timers.
  const ToastProviderMessage = UiSchema.TaggedEnum({
@@ -4708,7 +4794,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
    ClickedClose: { id: Schema.String },
    PressedEscape: { id: Schema.String },
    EnteredViewport: {},
-@@ -372,17 +387,22 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
+@@ -372,17 +393,22 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
    FinishedExit: { id: Schema.String },
    StartedSwipe: { id: Schema.String },
    EndedSwipe: { id: Schema.String, dismissed: Schema.Boolean },
@@ -4734,7 +4820,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
  })
  
  type Entry = typeof Entry.Type
-@@ -402,21 +422,37 @@ const ToastProviderModel = Schema.Struct({
+@@ -402,21 +428,37 @@ const ToastProviderModel = Schema.Struct({
  type ToastProviderModel = typeof ToastProviderModel.Type
  
  // One run per toast: a new run for a toast replaces its running one, and a
@@ -4776,7 +4862,29 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
  // What a toast's mount reports, as the message it becomes without its `id`.
  type Tracked =
    | { readonly _tag: "MeasuredToast"; readonly height: number }
-@@ -784,8 +820,11 @@ const timed = (entry: Entry, props: ToastProviderProps): boolean =>
+@@ -764,7 +806,8 @@ const TrackViewport = Mount.makeStream(
+     )
+ )
+ 
+-// The timers pause while the window is blurred or the page is hidden.
++// The timers pause while the window is blurred or, unless the provider's
++// `pauseWhenHidden` is false, the page is hidden.
+ const attention = [
+   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
+   HtmlSubscription.onWindow("blur", ToastProviderMessage.BlurredWindow()),
+@@ -773,8 +816,9 @@ const attention = [
+ 
+ const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped
+ 
+-const pausedBy = (model: ToastProviderModel): boolean =>
+-  expandedBy(model) || !model.windowFocused || !model.visible ||
++const pausedBy = (model: ToastProviderModel, props: ToastProviderProps): boolean =>
++  expandedBy(model) || !model.windowFocused ||
++  (!model.visible && props.pauseWhenHidden !== false) ||
+   model.swiping.length > 0
+ 
+ const timeoutOf = (toast: ToastData, props: ToastProviderProps): number => toast.timeout ?? props.timeout ?? 5000
+@@ -784,8 +828,11 @@ const timed = (entry: Entry, props: ToastProviderProps): boolean =>
    entry.transition !== "ending" && entry.type !== "loading" &&
    timeoutOf(entry, props) > 0
  
@@ -4790,7 +4898,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
  
  const stop = (id: string) => Command.interrupt(WaitBeforeDismissal, { id })
  
-@@ -843,24 +882,26 @@ const shown = (model: ToastProviderModel, id: string) =>
+@@ -843,24 +890,26 @@ const shown = (model: ToastProviderModel, id: string) =>
  const replace = (model: ToastProviderModel, entry: Entry) =>
    model.toasts.map((toast) => (toast.id === entry.id ? entry : toast))
  
@@ -4800,7 +4908,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
  const timer = ($: ProviderUpdate, entry: Entry) =>
    timed(entry, $.props)
 -    ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
-+    ? (pausedBy($.model) ? [] : [wait(entry)])
++    ? (pausedBy($.model, $.props) ? [] : [wait(entry)])
      : [stop(entry.id)]
  
  // Clear tap expansion when fewer than two non-closing toasts fit within limit,
@@ -4810,19 +4918,22 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
  const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
    const next = model.tapped && !stacked($.props, model.toasts) ? UiStruct.evolve(model, { tapped: false }) : model
    const step = $.set(next)
-   const paused = pausedBy($.model)
-   if (!paused && pausedBy(next)) {
+-  const paused = pausedBy($.model)
+-  if (!paused && pausedBy(next)) {
 -    return step.run(Command.interrupt(WaitBeforeDismissal))
++  const paused = pausedBy($.model, $.props)
++  if (!paused && pausedBy(next, $.props)) {
 +    return step.run(Command.interrupt(WaitBeforeDismissal), StampPause.make())
    }
-   if (paused && !pausedBy(next)) {
+-  if (paused && !pausedBy(next)) {
++  if (paused && !pausedBy(next, $.props)) {
      return step.run(
 -      ...next.toasts.filter((toast) => timed(toast, $.props)).map((toast) => wait(toast, $.props))
 +      ...next.toasts.filter((toast) => timed(toast, $.props)).map(wait)
      )
    }
    return step
-@@ -868,14 +909,21 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+@@ -868,14 +917,21 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
  
  // A toast that shows starts closing, and its swipe, if any, ends. Once none
  // shows, the pointer is taken to have left, since a viewport that empties
@@ -4851,7 +4962,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
    const showing = toasts.some((toast) => toast.transition !== "ending")
    const step = settle(
      $,
-@@ -918,8 +966,11 @@ const withToast = <Tag extends string, R>(
+@@ -918,8 +974,11 @@ const withToast = <Tag extends string, R>(
   * inside the closure.
   *
   * The parts also return `toasts`, newest first, closing toasts included,
@@ -4865,7 +4976,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
   * A message an action button sends goes to the component whose closure
   * draws it, and the toast's `id` says which toast it was.
   *
-@@ -965,34 +1016,54 @@ export const ToastProvider = Html.component({
+@@ -965,38 +1024,58 @@ export const ToastProvider = Html.component({
    }),
    update: {
      // A toast that shows is replaced in place. One that is closing is added
@@ -4933,7 +5044,12 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
      CompletedWaitBeforeDismissal: (
        $,
        message
-@@ -1047,7 +1118,7 @@ export const ToastProvider = Html.component({
+-    ) => (pausedBy($.model) ? $.model : dismiss($, message)),
++    ) => (pausedBy($.model, $.props) ? $.model : dismiss($, message)),
+     EnteredViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: true })),
+     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
+     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
+@@ -1047,7 +1126,7 @@ export const ToastProvider = Html.component({
      const expanded = expandedBy(model)
      const stack = stackOf(model.toasts, p.props.limit ?? 3)
      const toasts: ReadonlyArray<ToastItem> = model.toasts.map((
@@ -4942,7 +5058,7 @@ index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..81f4c841e4744c8a50e41492fe68d857
      ) => ({
        ...data,
        transitionStatus: transition === "shown" ? undefined : transition,
-@@ -1228,6 +1299,7 @@ export const ToastProvider = Html.component({
+@@ -1228,6 +1307,7 @@ export const ToastProvider = Html.component({
      return {
        toasts,
        expanded,

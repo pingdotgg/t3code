@@ -485,7 +485,13 @@ export const Provider = <M, C extends View.Children<M>>(
   const { action, leadingIcon, onDismissed } = options;
   const m = options.resolve ?? mFallback;
   return KitToastProvider(h, {
-    props: { timeout: options.timeout, limit: options.limit, swipeDirections: SWIPE_DIRECTIONS },
+    // Base UI pauses on window blur only, not while the page is hidden with the window focused.
+    props: {
+      timeout: options.timeout,
+      limit: options.limit,
+      swipeDirections: SWIPE_DIRECTIONS,
+      pauseWhenHidden: false,
+    },
     onEmit: (event) => onDismissed?.(event.id),
     view: (toastProvider) =>
       h.div.class("contents").children(

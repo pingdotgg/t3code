@@ -251,6 +251,18 @@ it.effect("a toast paused while the window is away resumes with the time it had 
   }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))),
 );
 
+it.effect("a hidden page with the window still focused doesn't pause a toast, as Base UI's", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SavedHarness, {});
+    yield* play.click(HtmlLocator.role("button", { name: "Save" }));
+    yield* play.expect(shownToast).toHaveText(/Saved/);
+    yield* TestClock.adjust("2 seconds");
+    yield* TestHost.setVisible(false);
+    yield* TestClock.adjust("3100 millis");
+    yield* play.expect(shownToast).toBeAbsent();
+  }).pipe(Effect.provide(TestHost.layer())),
+);
+
 const KitMessage = UiSchema.TaggedEnum({
   PressedAdd: { id: Schema.String, instant: Schema.Boolean },
   PressedClose: { id: Schema.String, instant: Schema.Boolean },
