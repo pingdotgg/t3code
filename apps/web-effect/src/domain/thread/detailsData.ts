@@ -119,6 +119,8 @@ export type LineageRow = typeof LineageRow.Type;
 export interface RemoteShell {
   readonly live: boolean;
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+  /** Titles the environment gave for threads its shell lacks, by thread id. */
+  readonly titles?: ReadonlyMap<string, string>;
 }
 
 export const ThreadRelations = Schema.Struct({
@@ -394,7 +396,11 @@ function remoteLineage(
     const runtime = projectedSubagentsToRuntime([task])[0];
     const timing = runtime === undefined ? null : timingOf(runtime);
     const status = again ? "running" : task.status;
-    const title = childOf(child)?.title ?? task.title ?? null;
+    const title =
+      childOf(child)?.title ??
+      remoteShells.get(child.environmentId)?.titles?.get(child.threadId) ??
+      task.title ??
+      null;
     const lineage: LineageRow = {
       threadId: child.threadId,
       title: title === null ? null : formatSubagentDisplayTitle(title),

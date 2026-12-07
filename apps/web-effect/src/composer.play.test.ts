@@ -1348,20 +1348,21 @@ it.effect("a thread from a linked machine dropped on the composer becomes a ment
     lastVisitedAt: null,
     deletedAt: null,
   });
+  const shellState = Stream.succeed({
+    ...EMPTY_SHELL_STATE,
+    snapshot: Option.some({
+      schemaVersion: 1,
+      snapshotSequence: 0,
+      projects: [],
+      threads: [thread],
+      archivedThreads: [],
+    }),
+  });
   const shells = Layer.succeed(
     EnvironmentShells.EnvironmentShells,
     EnvironmentShells.EnvironmentShells.of({
-      changes: () =>
-        Stream.succeed({
-          ...EMPTY_SHELL_STATE,
-          snapshot: Option.some({
-            schemaVersion: 1,
-            snapshotSequence: 0,
-            projects: [],
-            threads: [thread],
-            archivedThreads: [],
-          }),
-        }),
+      changes: () => shellState,
+      quietChanges: () => shellState,
     }),
   );
   const linked = LinkedEnvironmentsFixtures.makeMemory(

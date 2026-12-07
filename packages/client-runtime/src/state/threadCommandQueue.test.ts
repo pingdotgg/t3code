@@ -31,6 +31,7 @@ it.effect("shows an accepted update until the shell reaches its sequence, then f
         Layer.mergeAll(
           Layer.succeed(EnvironmentShells.EnvironmentShells, {
             changes: () => SubscriptionRef.changes(shell),
+            quietChanges: () => SubscriptionRef.changes(shell),
           }),
           // Unused: nothing here is sent.
           Layer.succeed(

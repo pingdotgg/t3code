@@ -875,8 +875,51 @@ const make = Effect.gen(function* () {
     for (const id of missing) titles.set(id, byId.get(id) ?? "");
   });
 
+  // A remote task's title asked of its connected environment when its shell lacks the thread;
+  // "" once asked and not found, so it is asked once.
+  const remoteTitles = new Map<string, string>();
+  const remoteTitleKey = (environment: EnvironmentId, threadId: string) =>
+    `${environment}\u0000${threadId}`;
+  const lookUpRemoteTitles = (
+    environments: Environments.Environments["Service"],
+    environment: EnvironmentId,
+    missing: ReadonlyArray<ThreadId>,
+  ) =>
+    environments.rpc(environment).client.pipe(
+      Effect.flatMap((client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getThreadTitles]({ threadIds: missing }),
+      ),
+      Effect.orElseSucceed(() => ({})),
+      Effect.map((found) => {
+        const byId = new Map<string, string>(Object.entries(found));
+        for (const id of missing) {
+          remoteTitles.set(remoteTitleKey(environment, id), byId.get(id) ?? "");
+        }
+      }),
+    );
+  const connectedTo = (environment: EnvironmentId) =>
+    Stream.unwrap(
+      Effect.map(
+        Effect.serviceOption(Environments.Environments),
+        Option.match({
+          onNone: () => Stream.succeed(Option.none<Environments.Environments["Service"]>()),
+          onSome: (environments) =>
+            environments.entries.pipe(
+              Stream.map((entries) =>
+                entries.some(
+                  (entry) => entry.environmentId === environment && entry.phase === "connected",
+                ),
+              ),
+              Stream.changes,
+              Stream.map((connected) => (connected ? Option.some(environments) : Option.none())),
+            ),
+        }),
+      ),
+    );
+
   // apps/web reads a remote task's thread from the shell of its environment this client keeps,
-  // for its title and whether a follow-up has it at work again; only those threads count.
+  // for its title and whether a follow-up has it at work again; only those threads count. The
+  // read is quiet: opening the card never starts that environment's shell sync.
   const remoteShellsOf = (
     projection: OrchestrationV2ThreadProjection,
   ): Stream.Stream<ReadonlyMap<string, RemoteShell>> => {
@@ -888,30 +931,62 @@ const make = Effect.gen(function* () {
       children.set(remoteChild.environmentId, ids);
     }
     if (children.size === 0) return Stream.succeed(new Map());
+    const titlesOf = (environment: EnvironmentId, ids: ReadonlySet<string>) =>
+      new Map(
+        [...ids].flatMap((id) => {
+          const title = remoteTitles.get(remoteTitleKey(environment, id));
+          return title ? [[id, title] as const] : [];
+        }),
+      );
     return Stream.zipLatestAll(
       ...[...children].map(([environment, ids]) =>
-        shells.changes(environment).pipe(
-          Stream.map((state) => ({
-            environment,
-            live: state.status === "live",
-            threads: Option.match(state.snapshot, {
-              onNone: () => [],
-              onSome: (snapshot) => snapshot.threads.filter((thread) => ids.has(thread.id)),
-            }),
-          })),
-          Stream.changesWith(
-            (a, b) =>
-              a.live === b.live &&
-              a.threads.length === b.threads.length &&
-              a.threads.every((thread, index) => thread === b.threads[index]),
+        Stream.zipLatest(
+          shells.quietChanges(environment).pipe(
+            Stream.map((state) => ({
+              live: state.status === "live",
+              threads: Option.match(state.snapshot, {
+                onNone: () => [],
+                onSome: (snapshot) => snapshot.threads.filter((thread) => ids.has(thread.id)),
+              }),
+            })),
+            Stream.changesWith(
+              (a, b) =>
+                a.live === b.live &&
+                a.threads.length === b.threads.length &&
+                a.threads.every((thread, index) => thread === b.threads[index]),
+            ),
           ),
+          connectedTo(environment),
+        ).pipe(
+          // apps/web asks the connected environment for a title its shell doesn't have.
+          Stream.switchMap(([shell, connected]) => {
+            const entry = () => ({ environment, ...shell, titles: titlesOf(environment, ids) });
+            const missing = [...ids].flatMap((id) =>
+              shell.threads.some((thread) => thread.id === id) ||
+              remoteTitles.has(remoteTitleKey(environment, id))
+                ? []
+                : [ThreadId.make(id)],
+            );
+            const now = Stream.sync(entry);
+            return Option.isNone(connected) || missing.length === 0
+              ? now
+              : Stream.concat(
+                  now,
+                  Stream.fromEffect(lookUpRemoteTitles(connected.value, environment, missing)).pipe(
+                    Stream.map(entry),
+                  ),
+                );
+          }),
         ),
       ),
     ).pipe(
       Stream.map(
         (entries) =>
           new Map(
-            entries.map(({ environment, live, threads }) => [environment, { live, threads }]),
+            entries.map(({ environment, live, threads, titles }) => [
+              environment,
+              { live, threads, titles },
+            ]),
           ),
       ),
     );

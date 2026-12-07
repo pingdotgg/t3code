@@ -155,20 +155,22 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   // The environment's shell as the tests set it through the atoms above.
+  const shellChanges = (environmentId: EnvironmentId) =>
+    AtomRegistry.toStream(
+      registry,
+      Atom.make((get) => ({
+        ...EnvironmentShells.EMPTY_SHELL_STATE,
+        snapshot: Option.fromNullishOr(get(snapshotAtom(environmentId))),
+        status: get(statusAtom(environmentId)),
+        ...Option.match(Option.fromUndefinedOr(get(history(environmentId))), {
+          onNone: () => ({}),
+          onSome: (commandHistory) => ({ commandHistory }),
+        }),
+      })),
+    );
   const shells = EnvironmentShells.EnvironmentShells.of({
-    changes: (environmentId) =>
-      AtomRegistry.toStream(
-        registry,
-        Atom.make((get) => ({
-          ...EnvironmentShells.EMPTY_SHELL_STATE,
-          snapshot: Option.fromNullishOr(get(snapshotAtom(environmentId))),
-          status: get(statusAtom(environmentId)),
-          ...Option.match(Option.fromUndefinedOr(get(history(environmentId))), {
-            onNone: () => ({}),
-            onSome: (commandHistory) => ({ commandHistory }),
-          }),
-        })),
-      ),
+    changes: shellChanges,
+    quietChanges: shellChanges,
   });
   const runtime = Atom.runtime(
     ThreadCommandQueue.layer.pipe(

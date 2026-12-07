@@ -251,6 +251,7 @@ effectIt.effect("tracks a thread as a service only while it is viewed", () =>
           Layer.mergeAll(
             Layer.succeed(EnvironmentShells.EnvironmentShells, {
               changes: () => Stream.succeed(shell).pipe(Stream.concat(Stream.never)),
+              quietChanges: () => Stream.succeed(shell).pipe(Stream.concat(Stream.never)),
             }),
             Layer.succeed(EnvironmentSessions.EnvironmentSessions, {
               sessionGeneration: () => Stream.succeed(1).pipe(Stream.concat(Stream.never)),

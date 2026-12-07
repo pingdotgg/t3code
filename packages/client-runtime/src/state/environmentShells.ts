@@ -1322,6 +1322,11 @@ export class EnvironmentShells extends Context.Service<
   {
     /** The environment's shell state, then each change, for as long as the stream runs. */
     readonly changes: (environmentId: EnvironmentId) => Stream.Stream<EnvironmentShellState>;
+    /**
+     * The environment's shell state while another reader keeps it synced, and the empty state
+     * otherwise. It never starts the sync or keeps it running, as apps/web's quiet shell reads.
+     */
+    readonly quietChanges: (environmentId: EnvironmentId) => Stream.Stream<EnvironmentShellState>;
   }
 >()("@t3tools/client-runtime/state/environmentShells") {}
 
@@ -1329,9 +1334,23 @@ export class EnvironmentShells extends Context.Service<
 const IDLE_TIME_TO_LIVE = "30 seconds";
 
 const make = Effect.gen(function* () {
+  const synced = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, SubscriptionRef.SubscriptionRef<EnvironmentShellState>>
+  >(new Map());
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
+      yield* SubscriptionRef.update(synced, (current) =>
+        new Map(current).set(environmentId, state),
+      );
+      yield* Effect.addFinalizer(() =>
+        SubscriptionRef.update(synced, (current) => {
+          if (current.get(environmentId) !== state) return current;
+          const next = new Map(current);
+          next.delete(environmentId);
+          return next;
+        }),
+      );
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
@@ -1346,6 +1365,14 @@ const make = Effect.gen(function* () {
   return EnvironmentShells.of({
     changes: (environmentId) =>
       Stream.unwrap(Effect.map(RcMap.get(states, environmentId), SubscriptionRef.changes)),
+    quietChanges: (environmentId) =>
+      SubscriptionRef.changes(synced).pipe(
+        Stream.map((current) => current.get(environmentId)),
+        Stream.changes,
+        Stream.switchMap((state) =>
+          state === undefined ? Stream.succeed(EMPTY_SHELL_STATE) : SubscriptionRef.changes(state),
+        ),
+      ),
   });
 });
 

@@ -304,6 +304,21 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
       [["active", "running", null]],
     );
     assert.strictEqual(reopened.runningCount, 1);
+    // Its environment's shell lacks the thread: the title that environment gave is shown.
+    const lookedUp = deriveThreadRelations(
+      parent,
+      [],
+      new Map([
+        [
+          "build-box",
+          { live: true, threads: [], titles: new Map([["remote-thread", "Fix the flaky suite"]]) },
+        ],
+      ]),
+    );
+    assert.deepStrictEqual(
+      lookedUp.lineage.map((row) => row.title),
+      ["Fix the flaky suite"],
+    );
 
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
