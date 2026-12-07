@@ -2673,6 +2673,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   environment: [],
                   source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "remote" },
                 },
+                // Removed from Codex's config after the import.
+                {
+                  id: "gone",
+                  enabled: true,
+                  transport: { type: "stdio", command: "node", args: [] },
+                  environment: [],
+                  source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "gone" },
+                },
                 // Turned off in T3 Code, so Codex keeps its own copy.
                 {
                   id: "envprobe",

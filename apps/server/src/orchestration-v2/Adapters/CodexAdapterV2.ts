@@ -1581,6 +1581,19 @@ function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
     .map(([name]) => name);
 }
 
+/** The user's servers this thread's overrides touch, from a `config/read` config. */
+function codexUserMcpServers(
+  mcpServers: unknown,
+  replaced: ReadonlyArray<string>,
+): CodexUserMcpServers {
+  const configured = mcpServers !== null && typeof mcpServers === "object" ? mcpServers : {};
+  return {
+    stdio: codexStdioMcpServerNames(configured),
+    // Turning off a server Codex no longer has would add an entry with no transport.
+    replaced: replaced.filter((name) => Object.hasOwn(configured, name)),
+  };
+}
+
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -2174,7 +2187,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // A failed open is discarded, so the next turn spawns the updated binary.
         if (adapterOptions.compatibility !== undefined) yield* ensureInitialized;
         // Read per thread: a workspace's project config can add its own servers.
-        const readStdioMcpServers = (cwd: string | null | undefined) =>
+        const readConfiguredMcpServers = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
             Effect.andThen(
               client.request("config/read", {
@@ -2182,15 +2195,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
+            Effect.map((response): unknown => response.config.mcp_servers),
             Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(
-                Effect.as<ReadonlyArray<string>>([]),
-              ),
+              Effect.logDebug("Codex config read failed.").pipe(Effect.as<unknown>(undefined)),
             ),
           );
         const readUserMcpServers = (cwd: string | null | undefined) =>
-          Effect.all({ stdio: readStdioMcpServers(cwd), replaced: readReplacedMcpServers });
+          Effect.all([readConfiguredMcpServers(cwd), readReplacedMcpServers]).pipe(
+            Effect.map(([configured, replaced]) => codexUserMcpServers(configured, replaced)),
+          );
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
