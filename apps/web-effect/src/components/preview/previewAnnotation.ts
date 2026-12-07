@@ -3,6 +3,8 @@ import {
   COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS,
   COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX,
+  COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
   type PickedElementPayload,
@@ -103,10 +105,14 @@ const targetSummary = (annotation: PreviewAnnotationPayload) => {
 export const previewAnnotationContextRecord = (
   annotation: PreviewAnnotationPayload,
 ): PreviewAnnotationContextRecord => {
-  const targets = annotation.elements.flatMap((target) => {
-    const element = normalizeElement(target.element);
-    return element ? [{ id: target.id, element }] : [];
-  });
+  // The screenshot still shows every target; the record keeps as many as it can hold.
+  const targets = annotation.elements
+    .flatMap((target) => {
+      const element = normalizeElement(target.element);
+      return element ? [{ id: target.id, element }] : [];
+    })
+    .slice(0, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX);
+  const styleChanges = annotation.styleChanges.slice(0, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX);
   return {
     version: 1,
     contextId: toKindScopedComposerContextId("preview-annotation", annotation.id),
@@ -120,7 +126,7 @@ export const previewAnnotationContextRecord = (
       COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
     ),
     targetSummary: targetSummary(annotation),
-    styleChanges: annotation.styleChanges.map((change) =>
+    styleChanges: styleChanges.map((change) =>
       truncateString(
         `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
         COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
@@ -132,7 +138,7 @@ export const previewAnnotationContextRecord = (
           elementIds: targets.map((target) => target.id),
         }
       : {}),
-    styleChangeDetails: annotation.styleChanges.map((change) => ({
+    styleChangeDetails: styleChanges.map((change) => ({
       ...change,
       selector: clampOptionalShortString(change.selector),
       previousValue: truncateString(
