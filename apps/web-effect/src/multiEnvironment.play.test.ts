@@ -225,3 +225,49 @@ it.effect("pinning an environment in a picker leaves the picked one as it was", 
     yield* play.expect(runOn).toHaveAttribute("aria-expanded", "true");
   }).pipe(Effect.provide(twoMachines)),
 );
+
+// The registry adds saved environments before the primary, so apps/web's Usage lists the build
+// box first once both are pinned.
+const twoPinnedMachines = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    { ...LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT, pinned: true, catalogOrder: 1 },
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+      pinned: true,
+      catalogOrder: 0,
+    },
+  ],
+  seeds: {
+    "remote-env": {
+      shell: shellOn(
+        EnvironmentId.make("remote-env"),
+        "proj-box",
+        "t3code-box",
+        "Build box thread",
+      ),
+    },
+  },
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("Usage lists pinned environments in the registry's order, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.Usage());
+    yield* play.click(HtmlLocator.role("button", { name: /All environments/ }));
+    const rows = HtmlLocator.role("menuitemcheckbox", { name: /^(Local|Build box)/ });
+    yield* play.expect(rows).toExist();
+    const firstRow = Locator.make("the first environment row", (root) =>
+      Locator.all(root, rows).slice(0, 1),
+    );
+    yield* play.expect(firstRow).toHaveText(/Build box/);
+  }).pipe(Effect.provide(twoPinnedMachines)),
+);

@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
@@ -293,6 +294,20 @@ export function AppView(
       label: env.label,
       ...(env.pinned === true ? { pinned: true } : {}),
     }));
+  // apps/web's Usage lists environments in the registry's catalog order, pinned ones first.
+  const usageEnvironments = orderPinnedEnvironmentsFirst(
+    model.environments
+      .filter((env) => env.primary || env.phase === "connected")
+      .toSorted(
+        (a, b) =>
+          (a.catalogOrder ?? Number.MAX_SAFE_INTEGER) - (b.catalogOrder ?? Number.MAX_SAFE_INTEGER),
+      ),
+    (env) => env.pinned === true,
+  ).map((env) => ({
+    environmentId: env.environmentId,
+    label: env.label,
+    ...(env.pinned === true ? { pinned: true } : {}),
+  }));
   // The new-thread picker tells two same-named environments apart by their address.
   const draftEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
@@ -489,6 +504,7 @@ export function AppView(
     homeId: primaryId ?? connectedEnvironments[0]?.environmentId ?? null,
     settingsEnvironmentId,
     connectedEnvironments,
+    usageEnvironments,
     draftEnvironments,
     listFind,
     keybindings: model.keybindings,
@@ -894,6 +910,8 @@ interface PageContext {
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }>;
+  /** The Usage page's environments, in apps/web's order. */
+  readonly usageEnvironments: PageContext["connectedEnvironments"];
   readonly draftEnvironments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -1161,7 +1179,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             props: {
               primaryEnvironmentId: homeId,
               selectedEnvironmentIds: model.usageEnvironmentIds,
-              environments: page.connectedEnvironments,
+              environments: page.usageEnvironments,
             },
             onEmit: (event) =>
               event._tag === "RequestedClose"

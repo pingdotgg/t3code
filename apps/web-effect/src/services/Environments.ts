@@ -175,6 +175,8 @@ export const EnvironmentEntry = Schema.Struct({
   traceId: Schema.optional(Schema.NullOr(Schema.String)),
   /** Whether a saved endpoint exists that pull request sharing can be granted for. */
   pullRequestRoutable: Schema.optional(Schema.Boolean),
+  /** Its place in the registry's catalog, the order apps/web's Usage lists environments in. */
+  catalogOrder: Schema.optional(Schema.Number),
 });
 export type EnvironmentEntry = typeof EnvironmentEntry.Type;
 
@@ -617,7 +619,12 @@ const make = Effect.gen(function* () {
               Stream.zipLatest(
                 Stream.zipLatest(
                   catalog.pipe(
-                    Stream.map((map) => Option.fromUndefinedOr(map.get(id))),
+                    Stream.map((map) =>
+                      Option.map(Option.fromUndefinedOr(map.get(id)), (entry) => ({
+                        entry,
+                        catalogOrder: [...map.keys()].indexOf(id),
+                      })),
+                    ),
                     values,
                   ),
                   // Removed between the id list and this read: the next id list drops it.
@@ -627,7 +634,10 @@ const make = Effect.gen(function* () {
                 ),
                 activeTargets(id),
               ).pipe(
-                Stream.map(([[entry, state], active]) => presentEntry(id, entry, state, active)),
+                Stream.map(([[{ entry, catalogOrder }, state], active]) => ({
+                  ...presentEntry(id, entry, state, active),
+                  catalogOrder,
+                })),
               ),
             ),
             { concurrency: "unbounded" },
