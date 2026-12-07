@@ -46,7 +46,7 @@ import {
   forkBotSessionTargets,
 } from "./Sidebar.forkBots.logic";
 import type { SidebarListItem, SidebarListMarker } from "./Sidebar.logic";
-import { ScheduledRelativeLabel } from "./settings/ScheduledTasksSettings";
+import { ScheduledRelativeLabel } from "./settings/ScheduledRelativeLabel";
 import type { ForkBotRowView } from "./sidebar/forkBotRow";
 import { RelativeTimeLabel } from "./sidebar/SidebarThreadRow";
 import { SortableSidebarMarker } from "./sidebar/SidebarListMarkers";
