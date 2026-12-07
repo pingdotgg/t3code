@@ -4,6 +4,7 @@ import {
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
+import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -201,6 +202,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
   const arch = yield* HostProcess.Architecture;
+  // Matches the Codex driver's PATH, so a CLI installed from Welcome counts as local.
+  const localSearchEnvironment = yield* withVendorCliInstallPath(environment).pipe(
+    Effect.provideService(HostProcess.Platform, platform),
+  );
   const asset =
     options.releaseAsset === undefined
       ? resolveCodexReleaseAsset(platform, arch)
@@ -482,7 +487,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   });
   const resolveLocal = Effect.fn("CodexInstallation.resolveLocal")(
     function* () {
-      const executablePath = yield* resolveCommandPath("codex", { env: environment }).pipe(
+      const executablePath = yield* resolveCommandPath("codex", {
+        env: localSearchEnvironment,
+      }).pipe(
         Effect.provideService(HostProcess.Platform, platform),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
