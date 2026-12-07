@@ -332,14 +332,25 @@ export function createIssueEnvironmentAtoms<R, E>(
       environmentId,
       input: input.labels === undefined ? input : { ...input, labels: [...input.labels].sort() },
     });
+  const linkedThreadsQuery = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:issues:linked-threads",
+    tag: WS_METHODS.issuesLinkedThreads,
+    staleTimeMs: 0,
+    refreshTrigger: ({ environmentId }) => linkedThreadSignals(environmentId),
+  });
+  /** The threads an issue is linked to, reread when the server signals a link changed. */
+  const linkedThreads: typeof linkedThreadsQuery = ({ environmentId, input }, mountScope) => {
+    const { tracker, host, scope, key } = input;
+    const normalizedKey = {
+      tracker,
+      host: host.trim().toLowerCase(),
+      scope: scope.trim().toLowerCase(),
+      key: key.trim(),
+    };
+    return linkedThreadsQuery({ environmentId, input: normalizedKey }, mountScope);
+  };
   return {
-    /** The threads an issue is linked to, reread when the server signals a link changed. */
-    linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:issues:linked-threads",
-      tag: WS_METHODS.issuesLinkedThreads,
-      staleTimeMs: 0,
-      refreshTrigger: ({ environmentId }) => linkedThreadSignals(environmentId),
-    }),
+    linkedThreads,
     list,
     refreshList(
       registry: AtomRegistry.AtomRegistry,
