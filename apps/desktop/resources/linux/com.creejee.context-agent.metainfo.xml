@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.creejee.context-agent</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Context Agent</name>
+  <summary>Desktop app for the context-agent engine</summary>
+  <developer id="com.creejee">
+    <name>CreeJee</name>
+  </developer>
+  <description>
+    <p>
+      Context Agent is a desktop app for the context-agent engine. It is an
+      unofficial fork based on the T3 Code source code.
+    </p>
+  </description>
+  <launchable type="desktop-id">context-agent-desktop.desktop</launchable>
+  <icon type="stock">context-agent-desktop</icon>
+  <provides>
+    <binary>context-agent-desktop</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://github.com/CreeJee/context-generactive-t3code</url>
+  <url type="bugtracker">https://github.com/CreeJee/context-generactive-t3code/issues</url>
+  <url type="vcs-browser">https://github.com/CreeJee/context-generactive-t3code</url>
+</component>
