@@ -833,6 +833,16 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     pendingId: Schema.optional(Schema.String),
     dedupKey: Schema.optional(Schema.String),
   },
+  /** The draft moved to another machine while it held uploads on the one it left. */
+  MovedUploadsMachine: { environmentId: EnvironmentId },
+  /** Those uploads, with the files the page's queue still holds for them. */
+  ReadMovedUploads: {
+    environmentId: EnvironmentId,
+    attachmentIds: Schema.Array(Schema.String),
+    held: Schema.Array(
+      Schema.Struct({ attachmentId: Schema.String, file: Schema.instanceOf(File) }),
+    ),
+  },
   FailedUploadFile: {
     message: Schema.String,
     snapShotId: Schema.optional(Schema.String),

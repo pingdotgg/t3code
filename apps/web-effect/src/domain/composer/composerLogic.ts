@@ -691,6 +691,19 @@ export const pullRequestLink = (pullRequest: PullRequestMention) =>
 
 type AttachmentRef = Pick<UploadedAttachment, "type" | "id" | "name" | "mimeType" | "sizeBytes">;
 
+/**
+ * apps/web's clearStaleFileUploadMetadata: the uploads another machine holds, which a draft moved
+ * off that machine can't send. One without a machine is older than the stamp and stays.
+ */
+export const uploadsOnOtherMachine = <A extends Pick<UploadedAttachment, "environmentId">>(
+  attachments: ReadonlyArray<A>,
+  environmentId: EnvironmentId,
+) =>
+  attachments.filter(
+    (attachment) =>
+      attachment.environmentId !== undefined && attachment.environmentId !== environmentId,
+  );
+
 export const attachmentContextId = (attachment: AttachmentRef) =>
   toKindScopedComposerContextId(attachment.type, attachment.id);
 

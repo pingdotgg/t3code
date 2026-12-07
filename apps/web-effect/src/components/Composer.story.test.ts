@@ -161,6 +161,70 @@ it.effect("a rewound file's chip shows its upload, not an unavailable context", 
   }),
 );
 
+it.effect("moving a draft to another machine drops its uploads on the old one, as apps/web", () =>
+  Effect.gen(function* () {
+    const other = EnvironmentId.make("environment-other");
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const upload = (id: string, name: string) => ({
+      type: "file" as const,
+      id: ChatAttachmentId.make(id),
+      name,
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      environmentId: memoryEnvironmentId,
+    });
+    const local = upload("upload-local", "local.txt");
+    const lost = upload("upload-lost", "lost.txt");
+    s.send(ComposerMessage.SucceededUploadFile({ attachment: local, previewUrl: null }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.SucceededUploadFile({ attachment: lost, previewUrl: null }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.strictEqual(s.current.model.attachments.length, 2);
+
+    s.props({ ...props, environmentId: other });
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("catalog").keepPending("notices");
+    const key = s.current.subscriptions().find((entry) => entry.includes("moved-uploads"));
+    assert.isDefined(key);
+    s.subscription(key!, ComposerMessage.MovedUploadsMachine({ environmentId: other }));
+    const read = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerReadMovedUploads",
+    );
+    assert.isDefined(read);
+    // The page still has the local file's bytes; the other one's are gone.
+    const bytes = new File(["data"], "local.txt", { type: "text/plain" });
+    s.resolve(
+      read!.command,
+      ComposerMessage.ReadMovedUploads({
+        environmentId: other,
+        attachmentIds: [local.id, lost.id],
+        held: [{ attachmentId: local.id, file: bytes }],
+      }),
+    );
+
+    assert.deepStrictEqual(s.current.model.attachments, []);
+    assert.strictEqual(s.current.model.pending[0]?.file, bytes);
+    assert.deepStrictEqual(s.current.model.pending[0]?.replaces, [attachmentContextId(local)]);
+    const upload1 = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerUploadFile",
+    )?.command.args as { readonly environmentId: EnvironmentId } | undefined;
+    assert.strictEqual(upload1?.environmentId, other);
+    assert.deepInclude(
+      promptEditorRecords(s.current.model, undefined).find(
+        (record) => record.contextId === attachmentContextId(lost),
+      ),
+      { title: "lost.txt", reattach: true },
+    );
+    assert.isFalse(s.current.subscriptions().some((entry) => entry.includes("moved-uploads")));
+  }),
+);
+
 it.effect("a draft saved while a file was uploading reloads with that file to attach again", () =>
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)

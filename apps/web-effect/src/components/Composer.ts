@@ -191,6 +191,7 @@ import {
   attachmentContextRecords,
   attachmentReference,
   insertAttachmentReferences,
+  uploadsOnOtherMachine,
   insertContextReference,
   atomicReferenceDeletion,
   citationAt,
@@ -445,6 +446,7 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
                 name: landed.name,
                 mimeType: landed.mimeType,
                 sizeBytes: landed.sizeBytes,
+                environmentId,
               })),
               Effect.flatMap((attachment) =>
                 attachment.type !== "image"
@@ -539,6 +541,45 @@ class RestoreHeldUploads extends Command.Service<RestoreHeldUploads>()(
             ),
           ),
         ).pipe(Effect.map((files) => ComposerMessage.RestoredHeldUploads({ files: files.flat() })));
+    }),
+  );
+}
+
+/** The files the page's queue still holds for uploads on the machine a draft left. */
+class ReadMovedUploads extends Command.Service<ReadMovedUploads>()("t3/ComposerReadMovedUploads", {
+  args: { environmentId: EnvironmentId, attachmentIds: Schema.Array(Schema.String) },
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const uploads = yield* AttachmentUploads.AttachmentUploads;
+      return ({ environmentId, attachmentIds }) =>
+        Effect.forEach(attachmentIds, (attachmentId) =>
+          uploads.jobOf(attachmentId).pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => [],
+                onSome: (job) => [
+                  {
+                    attachmentId,
+                    file:
+                      job.file instanceof File
+                        ? job.file
+                        : new File([job.file], job.name, { type: job.mimeType }),
+                  },
+                ],
+              }),
+            ),
+          ),
+        ).pipe(
+          Effect.map((held) =>
+            ComposerMessage.ReadMovedUploads({
+              environmentId,
+              attachmentIds: [...attachmentIds],
+              held: held.flat(),
+            }),
+          ),
+        );
     }),
   );
 }
@@ -6955,6 +6996,95 @@ export const ComposerNoDeps = ComposerDef.make({
         uploadError: `${m(msg("Snapshot failed"))}: ${message || m(msg("Try the capture again."))}`,
       });
     },
+    MovedUploadsMachine: ($, { environmentId }) => {
+      if (environmentId !== $.props.environmentId) return $.model;
+      const moved = uploadsOnOtherMachine($.model.attachments, environmentId);
+      return moved.length === 0
+        ? $.model
+        : $.run(
+            ReadMovedUploads.make({
+              environmentId,
+              attachmentIds: moved.map((attachment) => attachment.id),
+            }),
+          );
+    },
+    // apps/web's clearStaleFileUploadMetadata: a file whose bytes the page still has uploads to
+    // the new machine; one it lost waits to be attached again.
+    ReadMovedUploads: ($, { environmentId, attachmentIds, held }) => {
+      const requested = new Set(attachmentIds);
+      if (environmentId !== $.props.environmentId) return $.model;
+      const moved = uploadsOnOtherMachine($.model.attachments, environmentId).filter((attachment) =>
+        requested.has(attachment.id),
+      );
+      if (moved.length === 0) return $.model;
+      const files = new Map(held.map((entry) => [entry.attachmentId, entry.file]));
+      const restaged = moved.flatMap((attachment) => {
+        const file = files.get(attachment.id);
+        return file === undefined ? [] : [{ attachment, file }];
+      });
+      const lost = moved.filter((attachment) => !files.has(attachment.id));
+      const gone = new Set(moved.map((attachment) => attachment.id));
+      const linked = new Set(
+        collectComposerContextReferences($.model.draft).map((reference) => reference.contextId),
+      );
+      // A lost file is attached again through its chip, so one without a chip gets one.
+      const unlinked = lost.filter((attachment) => !linked.has(attachmentContextId(attachment)));
+      const text =
+        unlinked.length === 0
+          ? null
+          : insertAttachmentReferences($.model.draft, $.model.draft.length, unlinked);
+      const without = <A>(map: Readonly<Record<string, A>>) =>
+        Object.fromEntries(Object.entries(map).filter(([key]) => !gone.has(key)));
+      const urls = moved.flatMap((attachment) =>
+        [$.model.previews[attachment.id], $.model.fullImages[attachment.id]].filter(
+          (url) => url !== undefined,
+        ),
+      );
+      return $.combine(
+        ($) =>
+          (text === null ? $ : writeDraft($, text.text, $.model.cursor, { persist: false }))
+            .evolve({
+              attachments: (current) => current.filter((attachment) => !gone.has(attachment.id)),
+              previews: without,
+              fullImages: without,
+              imageKeys: without,
+              reattach: (current) => [
+                ...current,
+                ...lost.map((attachment) => ({
+                  id: attachment.id,
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  sizeBytes: attachment.sizeBytes,
+                  replaces: [attachmentContextId(attachment)],
+                })),
+              ],
+            })
+            .run(
+              ...moved.map((attachment) =>
+                ReleaseUpload.make({
+                  id: attachment.id,
+                  environmentId: attachment.environmentId ?? environmentId,
+                  uploaded: true,
+                }),
+              ),
+              ...urls.map((url) => RevokePreview.make({ url })),
+            ),
+        ($) => {
+          if (restaged.length === 0) return $.model;
+          const { fields, uploads } = intake(
+            $,
+            messagesFor($.reads.i18n.locale),
+            restaged.map((entry) => entry.file),
+            { replaces: restaged.map((entry) => [attachmentContextId(entry.attachment)]) },
+          );
+          return $.evolve(fields).run(...uploads);
+        },
+        ($) => {
+          const persist = persistAttachments($, $.model.attachments);
+          return persist === null ? $.model : $.run(persist);
+        },
+      );
+    },
     RemovedAttachment: ($, { id }) => {
       const removed = $.model.attachments.find((a) => a.id === id);
       const attachments = $.model.attachments.filter((a) => a.id !== id);
@@ -8012,6 +8142,11 @@ export const ComposerNoDeps = ComposerDef.make({
               ),
             ),
         ),
+      // apps/web's retargeted draft: uploads on the machine it left can't go with it.
+      uploadsOnOtherMachine(model.attachments, props.environmentId).length > 0 &&
+        Subscription.make("moved-uploads", props.environmentId, (environmentId) =>
+          Stream.make(ComposerMessage.MovedUploadsMachine({ environmentId })),
+        ),
       awaitingReconnectGrace(model) !== null &&
         Subscription.make("reconnect-grace", awaitingReconnectGrace(model), (environmentId) =>
           environmentId === null
@@ -8754,6 +8889,7 @@ export const Composer = ComposerNoDeps.pipe(
       UploadFile.layer,
       ReleaseUpload.layer,
       RestoreHeldUploads.layer,
+      ReadMovedUploads.layer,
       ReadDraftImage.layer,
       LoadComposerState.layer,
       PersistDraft.layer,

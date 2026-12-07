@@ -210,6 +210,8 @@ export const UploadedAttachment = Schema.Struct({
   sizeBytes: Schema.Number,
   /** A desktop capture's window and contents on an image; a long paste's marker on a file. */
   source: Schema.optional(Schema.Union([SnapShotSource, PastedTextAttachmentSource])),
+  /** apps/web's uploadEnvironmentId: the machine holding the upload; absent in older drafts. */
+  environmentId: Schema.optional(EnvironmentId),
 });
 export type UploadedAttachment = typeof UploadedAttachment.Type;
 
