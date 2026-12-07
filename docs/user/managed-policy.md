@@ -196,7 +196,7 @@ An optional top-level `braintrust` block configures non-secret Braintrust settin
 }
 ```
 
-See [Braintrust](braintrust.md) for environment variables and `t3 braintrust` commands.
+See [Braintrust](braintrust.md) for environment variables and turning on tracing.
 
 ## What a policy does not cover
 

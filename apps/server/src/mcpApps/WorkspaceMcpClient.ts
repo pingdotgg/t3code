@@ -29,7 +29,7 @@ export class WorkspaceMcpRequestError extends Schema.TaggedError<WorkspaceMcpReq
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** The endpoint `url` names, or null when it is empty or not an http(s) URL. */
-export function parseWorkspaceMcpUrl(rawUrl: string): Omit<McpEndpointConfig, "token"> | null {
+function parseWorkspaceMcpUrl(rawUrl: string): Omit<McpEndpointConfig, "token"> | null {
   if (!URL.canParse(rawUrl)) return null;
   const parsed = new URL(rawUrl);
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;

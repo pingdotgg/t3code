@@ -1,14 +1,6 @@
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import {
-  HttpClient,
-  HttpClientResponse,
-  HttpServer,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 export interface McpCall {
   readonly url: string;
@@ -82,25 +74,4 @@ export const fakeExecutor = (calls: Array<McpCall>, options: FakeExecutorOptions
     return Effect.succeed(
       HttpClientResponse.fromWeb(request, answer(calls, options, call, rpc.params ?? {})),
     );
-  });
-
-/** The same fake Executor on a local port, for code that brings its own `HttpClient`. */
-export const serveFakeExecutor = (calls: Array<McpCall>, options: FakeExecutorOptions = {}) =>
-  Effect.gen(function* () {
-    const server = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
-    yield* HttpServer.serveEffect(
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const rpc = parseRpc(yield* request.text.pipe(Effect.orDie));
-        const call = {
-          url: request.url,
-          method: rpc.method,
-          authorization: request.headers.authorization,
-        };
-        return HttpServerResponse.fromWeb(answer(calls, options, call, rpc.params ?? {}));
-      }),
-    ).pipe(Effect.provideContext(server));
-    const { address } = yield* HttpServer.HttpServer.pipe(Effect.provideContext(server));
-    if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
-    return `http://127.0.0.1:${address.port}`;
   });

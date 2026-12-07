@@ -4,13 +4,7 @@ Turns on Braintrust's `bt trace` plugins for Claude Code and Codex. `bt` writes 
 
 ## One-time host setup
 
-Install the Braintrust CLI (`npm i -g @braintrust/bt`), export `BRAINTRUST_API_KEY` and `BRAINTRUST_PROJECT`, then run either:
-
-```bash
-t3 braintrust trace-enable
-```
-
-or, on a host without the `t3` CLI:
+Install the Braintrust CLI (`npm i -g @braintrust/bt`), export `BRAINTRUST_API_KEY` and `BRAINTRUST_PROJECT`, then run:
 
 ```bash
 node ./agent-packages/braintrust-trace/scripts/setup-bt-trace.mjs --project plana-development

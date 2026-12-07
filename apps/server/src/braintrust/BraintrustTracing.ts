@@ -18,7 +18,7 @@ import {
   resolveBraintrustConfig,
 } from "./BraintrustConfig.ts";
 
-export const BT_INSTALL_HINT =
+const BT_INSTALL_HINT =
   "Install the Braintrust CLI (`npm i -g @braintrust/bt`, or see https://docs.braintrust.dev/reference/cli/quickstart) and retry.";
 
 export class BraintrustTracingProjectRequiredError extends Schema.TaggedError<BraintrustTracingProjectRequiredError>()(

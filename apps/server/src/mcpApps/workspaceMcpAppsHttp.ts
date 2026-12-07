@@ -242,7 +242,7 @@ export function hardenWorkspaceMcpHtml(html: string, metaUi: unknown): string | 
 }
 
 /** The app's UI document at `uri`, hardened as T3 puts it in the frame. */
-export const readWorkspaceMcpAppHtml = Effect.fn("WorkspaceMcpApps.readAppHtml")(function* (
+const readWorkspaceMcpAppHtml = Effect.fn("WorkspaceMcpApps.readAppHtml")(function* (
   request: WorkspaceMcpClient.WorkspaceMcpClient["request"],
   cfg: McpEndpointConfig,
   uri: string,

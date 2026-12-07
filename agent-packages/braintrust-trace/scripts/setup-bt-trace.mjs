@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Thin wrapper around `bt trace` for hosts without the `t3` CLI. `bt` owns braintrust.json.
+// Thin wrapper around `bt trace` for Claude Code and Codex. `bt` owns braintrust.json.
 import * as NodeChildProcess from "node:child_process";
 
 const AGENTS = ["claude", "codex"];

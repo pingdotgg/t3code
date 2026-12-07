@@ -27,24 +27,8 @@ Non-secret defaults can also live in `policy.json` under `braintrust` (see [Mana
 
 1. Install the Braintrust CLI so `bt` is on the `PATH` of the T3 Code server: `npm i -g @braintrust/bt` (other installers are in the [Braintrust CLI quickstart](https://docs.braintrust.dev/reference/cli/quickstart)). The tracing plugins call `bt` during every agent session.
 2. Export `BRAINTRUST_API_KEY` and `BRAINTRUST_PROJECT`.
-3. Run:
+3. Run `bt trace enable claude --project "$BRAINTRUST_PROJECT"` and the same for `codex`, or run `node agent-packages/braintrust-trace/scripts/setup-bt-trace.mjs`, which does both.
 
-```sh
-t3 braintrust trace-enable
-```
-
-This runs `bt trace enable` for Claude Code and Codex. New agent sessions are traced; sessions that were already running are not.
-
-Check prompt slugs and tracing:
-
-```sh
-t3 braintrust status --check-prompts
-```
-
-Turn tracing off:
-
-```sh
-t3 braintrust trace-disable
-```
+New agent sessions are traced; sessions that were already running are not. `bt trace doctor <agent>` checks tracing, and `bt trace disable <agent>` turns it off.
 
 Antigravity receives Braintrust system prompts, but T3 Code does not turn on its tracing yet.
