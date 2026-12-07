@@ -29,6 +29,7 @@ final class VTTerminalViewport: UIView {
   // Indexed by bold | italic << 1. Glyph and color caches keep CoreText layout out of the
   // per-cell path; only cells the primary font cannot draw go through NSString.
   private var styledFonts: [UIFont] = []
+  private var symbolFont: UIFont?
   private var glyphCache: [[UInt32: CGGlyph]] = []
   private var colorCache: [UInt32: CGColor] = [:]
   private var runGlyphs: [CGGlyph] = []
@@ -229,6 +230,11 @@ final class VTTerminalViewport: UIView {
     cellSize = CGSize(
       width: ceil(("M" as NSString).size(withAttributes: [.font: font]).width * scale) / scale,
       height: ceil(font.lineHeight * scale) / scale)
+    // No system font covers Nerd Font icons in the Private Use Area; the bundled Meslo does. Its
+    // advance is scaled to the cell so Powerline separators meet the next cell without a seam.
+    symbolFont = UIFont(name: "MesloLGS-NF-Regular", size: font.pointSize).map {
+      $0.withSize(font.pointSize * cellSize.width / ("M" as NSString).size(withAttributes: [.font: $0]).width)
+    }
     let cols = max(1, min(400, Int(bounds.width / cellSize.width)))
     let rows = max(1, min(200, Int(bounds.height / cellSize.height)))
     let visibleGrid = CGSize(
@@ -302,6 +308,7 @@ final class VTTerminalViewport: UIView {
   private struct Glyph {
     var text: String
     var rect: CGRect
+    var origin: CGPoint
     var attributes: [NSAttributedString.Key: Any]
   }
 
@@ -386,7 +393,7 @@ final class VTTerminalViewport: UIView {
     for glyph in fallbackGlyphs where !glyph.text.isEmpty {
       context.saveGState()
       context.clip(to: glyph.rect)
-      (glyph.text as NSString).draw(at: glyph.rect.origin, withAttributes: glyph.attributes)
+      (glyph.text as NSString).draw(at: glyph.origin, withAttributes: glyph.attributes)
       context.restoreGState()
     }
     drawCursor(cursor.visual_style, rect: cursorRect, color: cursorColor, in: context)
@@ -471,9 +478,24 @@ final class VTTerminalViewport: UIView {
   ) -> Glyph {
     var rect = CGRect(origin: origin, size: cellSize)
     if cellWidth(cells) == GHOSTTY_CELL_WIDE_WIDE { rect.size.width *= 2 }
-    return Glyph(
-      text: readGrapheme(cells), rect: rect,
-      attributes: glyphAttributes(style.flags, fontIndex: index, foreground: style.foreground))
+    let text = readGrapheme(cells)
+    var attributes = glyphAttributes(style.flags, fontIndex: index, foreground: style.foreground)
+    if let symbolFont, let scalar = text.unicodeScalars.first, scalar.properties.generalCategory == .privateUse,
+      !Self.covers(styledFonts[index], scalar), Self.covers(symbolFont, scalar) {
+      attributes[.font] = symbolFont
+      // Like a primary-font glyph, an icon may overhang its neighbors; only the row clips it.
+      return Glyph(
+        text: text, rect: rect.insetBy(dx: -rect.width, dy: 0),
+        origin: CGPoint(x: origin.x, y: origin.y + (cellSize.height - symbolFont.lineHeight) / 2),
+        attributes: attributes)
+    }
+    return Glyph(text: text, rect: rect, origin: origin, attributes: attributes)
+  }
+
+  private static func covers(_ font: UIFont, _ scalar: Unicode.Scalar) -> Bool {
+    var units = Array(String(scalar).utf16)
+    var glyphs = [CGGlyph](repeating: 0, count: units.count)
+    return CTFontGetGlyphsForCharacters(font as CTFont, &units, &glyphs, units.count)
   }
 
   private func drawDecorations(
