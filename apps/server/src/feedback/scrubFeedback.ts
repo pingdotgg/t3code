@@ -14,9 +14,10 @@ const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*
 const pathStart = (outside: string) =>
   String.raw`(?:/[^${outside}/]*/|~[\\/]|file://|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`;
 // A path inside quotes, spaces included, up to the quote that opened it.
+// The closing quote is not consumed: after an unclosed path, it opens the next one.
 const QUOTED_PATH = new RegExp(
   ['"', "'", "\\x60"]
-    .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`)}[^${quote}\n]*${quote}`)
+    .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`)}[^${quote}\n]*(?=${quote})`)
     .join("|"),
   "gu",
 );
@@ -112,7 +113,7 @@ export function scrubFeedbackText(
   ].map((value) => new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(value)}(?![A-Za-z0-9_])`, "gu"));
   // Secrets and known values on the original text, before either can break the other's match.
   scrubbed = redactAll(scrubbed, [CREDENTIAL_URL, TOKEN_PREFIX, JWT, EMAIL, ...known])
-    .replaceAll(QUOTED_PATH, (quoted) => `${quoted[0]}${REDACTED}${quoted[0]}`)
+    .replaceAll(QUOTED_PATH, (quoted) => `${quoted[0]}${REDACTED}`)
     .replaceAll(PATH, REDACTED)
     .replaceAll(LONG_RUN, (run) =>
       run.length >= 32 && (run.includes(REDACTED) || looksRandom(run)) ? REDACTED : run,
