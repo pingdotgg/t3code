@@ -23,6 +23,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  readAntigravityAccountEmail,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -575,5 +576,58 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         auth: { type: "oauth-personal" },
       });
     }),
+  );
+
+  it.effect(
+    "reads the consumer Google email from the OAuth token file and ignores other cases",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBeUndefined();
+
+        yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+        yield* fs.writeFileString(tokenPath, "not-json");
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBeUndefined();
+
+        yield* fs.writeFileString(
+          tokenPath,
+          encodeUnknownJson({
+            auth_method: "consumer",
+            id_token_email: "  alice@example.com  ",
+            token: "secret-oauth-token",
+          }),
+        );
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBe("alice@example.com");
+
+        yield* fs.writeFileString(
+          tokenPath,
+          encodeUnknownJson({
+            auth_method: "oauth-personal",
+            id_token_email: "bob@example.com",
+            token: "secret-oauth-token",
+          }),
+        );
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBe("bob@example.com");
+
+        yield* fs.writeFileString(
+          tokenPath,
+          encodeUnknownJson({
+            auth_method: "oauth-business",
+            id_token_email: "corp@example.com",
+            token: "secret-oauth-token",
+          }),
+        );
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBeUndefined();
+
+        yield* fs.writeFileString(
+          tokenPath,
+          encodeUnknownJson({ auth_method: "consumer", token: "secret-oauth-token" }),
+        );
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBeUndefined();
+      }),
   );
 });

@@ -137,6 +137,7 @@ type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
 const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
@@ -157,6 +158,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
@@ -445,6 +447,57 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         "Connect with Gemini API key to use Antigravity and load models.",
       );
       expect(refreshed.supportsTextGeneration).toBe(false);
+    }),
+  );
+
+  it.effect("re-reads Google account email on sign-in and clears it on sign-out", () =>
+    Effect.gen(function* () {
+      let email: string | undefined = "alice@example.com";
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => email),
+      });
+      yield* harness.initialize;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "unknown",
+        email: "alice@example.com",
+      });
+
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "authenticated",
+        type: "oauth-personal",
+        label: "Google account",
+        email: "alice@example.com",
+      });
+
+      email = "bob@example.com";
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* harness.provider.onSignedIn;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "authenticated",
+        type: "oauth-personal",
+        label: "Google account",
+        email: "bob@example.com",
+      });
+
+      email = undefined;
+      yield* harness.provider.onSignedIn;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "authenticated",
+        type: "oauth-personal",
+        label: "Google account",
+      });
+
+      email = "charlie@example.com";
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBe("charlie@example.com");
+
+      yield* harness.provider.onSignedOut;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "unauthenticated",
+      });
+      const refreshedAfterSignOut = yield* harness.provider.snapshot.refresh;
+      expect(refreshedAfterSignOut.auth).toEqual({ status: "unauthenticated" });
     }),
   );
 

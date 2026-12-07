@@ -1413,4 +1413,52 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.assertClosed;
     }),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "reports id_token_email from the profile token file without exposing the token",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const tokenPath = h.path.join(
+          h.profileDirectory,
+          "antigravity-acp",
+          "antigravity-oauth-token",
+        );
+        const secretToken = "ya29.super-secret-antigravity-token";
+        yield* h.fs.makeDirectory(h.path.dirname(tokenPath), { recursive: true });
+        yield* h.fs.writeFileString(
+          tokenPath,
+          JSON.stringify({
+            auth_method: "consumer",
+            id_token_email: "alice@example.com",
+            token: secretToken,
+          }),
+        );
+
+        yield* h.refresh();
+        const withEmail = yield* h.instance.snapshot.getSnapshot;
+        expect(withEmail.auth).toEqual({
+          status: "authenticated",
+          type: "oauth-personal",
+          label: "Google account",
+          email: "alice@example.com",
+        });
+        expect(JSON.stringify(withEmail)).not.toContain(secretToken);
+
+        // Removing id_token_email falls back to the generic label without leaking the token.
+        yield* h.fs.writeFileString(
+          tokenPath,
+          JSON.stringify({ auth_method: "consumer", token: secretToken }),
+        );
+        yield* h.refresh();
+        const withoutEmail = yield* h.instance.snapshot.getSnapshot;
+        expect(withoutEmail.auth).toEqual({
+          status: "authenticated",
+          type: "oauth-personal",
+          label: "Google account",
+        });
+        expect(JSON.stringify(withoutEmail)).not.toContain(secretToken);
+        yield* h.assertClosed;
+      }),
+  );
 });

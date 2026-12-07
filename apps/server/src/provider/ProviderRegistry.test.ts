@@ -1865,6 +1865,14 @@ it.layer(
           ProviderRegistry.mergeProviderSnapshot(merged, restartProbe),
           merged,
         );
+        const withEmail = ProviderRegistry.mergeProviderSnapshot(signedIn, {
+          ...restartProbe,
+          auth: { status: "unknown", type: "oauth-personal", email: "alice@example.com" },
+        });
+        assert.deepStrictEqual(withEmail.auth, {
+          ...signedIn.auth,
+          email: "alice@example.com",
+        });
       });
     });
 

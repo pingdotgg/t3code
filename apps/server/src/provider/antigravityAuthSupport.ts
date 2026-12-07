@@ -49,6 +49,13 @@ const ProfileSettingsFile = Schema.Struct({
   ),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
+const AntigravityOAuthTokenMetadata = Schema.Struct({
+  auth_method: Schema.optional(Schema.NullOr(Schema.String)),
+  id_token_email: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeAntigravityOAuthTokenMetadata = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AntigravityOAuthTokenMetadata),
+);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 
@@ -120,6 +127,25 @@ export function antigravityAuthLabel(authMethod: AntigravityAuthMethod): string 
       return "Agent Platform";
   }
 }
+
+/** Reads only the consumer Google email from a profile's OAuth token file; never logs or exposes the token. */
+export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmail")(function* (
+  profileDirectory: string,
+): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const raw = yield* fs
+    .readFileString(tokenPath)
+    .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+  if (raw === undefined) return undefined;
+  const decoded = decodeAntigravityOAuthTokenMetadata(raw);
+  if (Option.isNone(decoded)) return undefined;
+  const method = decoded.value.auth_method?.trim();
+  if (method && method !== "consumer" && method !== "oauth-personal") return undefined;
+  const email = decoded.value.id_token_email?.trim();
+  return email || undefined;
+});
 
 export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string | null {
   switch (auth.authMethod) {
