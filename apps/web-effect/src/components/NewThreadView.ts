@@ -3250,40 +3250,38 @@ export const NewThreadViewNoDeps = Html.component({
         ? m(msg`Unpin ${{ name: row.label }}`)
         : m(msg`Pin ${{ name: row.label }}`);
       const keys = shortcut("thread.pin");
-      return (
-        Button(h, {
-          variant: "ghost-muted",
-          size: "icon-xs",
-          onPress: NewThreadMessage.PressedPinProject({
-            project: projectRefOf(row.target),
-            members: row.members.map(projectRefOf),
-            pinned: !row.pinned,
-          }),
-        })
-          .attr("tabindex", "-1")
-          // apps/web's pin buttons take no focus from a press, which would leave the menu.
-          .on("mousedown", () => undefined, { preventDefault: "always" })
-          .attr("aria-hidden", "true")
-          .attr("title", keys === null ? action : m(msg`${{ action }} (${{ shortcut: keys }})`))
-          .class(
-            "group/pin shrink-0",
-            row.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
-          )
-          .children(
-            row.pinned
-              ? [
-                  h.span
-                    .key("pin")
-                    .class("inline-flex group-hover/pin:hidden")
-                    .children(LucideIcon(h, Pin, { size: 14 })),
-                  h.span
-                    .key("unpin")
-                    .class("hidden group-hover/pin:inline-flex")
-                    .children(LucideIcon(h, PinOff, { size: 14 })),
-                ]
-              : LucideIcon(h, Pin, { size: 14 }),
-          )
-      );
+      return Button(h, {
+        // apps/web's pin buttons take no focus from a press, which would leave the menu.
+        element: h.button.on("mousedown", () => undefined, { preventDefault: "always" }),
+        variant: "ghost-muted",
+        size: "icon-xs",
+        onPress: NewThreadMessage.PressedPinProject({
+          project: projectRefOf(row.target),
+          members: row.members.map(projectRefOf),
+          pinned: !row.pinned,
+        }),
+      })
+        .attr("tabindex", "-1")
+        .attr("aria-hidden", "true")
+        .attr("title", keys === null ? action : m(msg`${{ action }} (${{ shortcut: keys }})`))
+        .class(
+          "group/pin shrink-0",
+          row.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+        )
+        .children(
+          row.pinned
+            ? [
+                h.span
+                  .key("pin")
+                  .class("inline-flex group-hover/pin:hidden")
+                  .children(LucideIcon(h, Pin, { size: 14 })),
+                h.span
+                  .key("unpin")
+                  .class("hidden group-hover/pin:inline-flex")
+                  .children(LucideIcon(h, PinOff, { size: 14 })),
+              ]
+            : LucideIcon(h, Pin, { size: 14 }),
+        );
     };
 
     const environmentPinButton = (env: EnvironmentOption) => {
@@ -3291,39 +3289,37 @@ export const NewThreadViewNoDeps = Html.component({
         ? m(msg`Unpin ${{ name: env.label }}`)
         : m(msg`Pin ${{ name: env.label }}`);
       const keys = shortcut("thread.pin");
-      return (
-        Button(h, {
-          variant: "ghost-muted",
-          size: "icon-xs",
-          onPress: NewThreadMessage.PressedPinEnvironment({
-            environmentId: env.environmentId,
-            pinned: !env.pinned,
-          }),
-        })
-          .attr("tabindex", "-1")
-          // apps/web's pin buttons take no focus from a press, which would leave the menu.
-          .on("mousedown", () => undefined, { preventDefault: "always" })
-          .attr("aria-label", action)
-          .attr("title", keys === null ? action : m(msg`${{ action }} (${{ shortcut: keys }})`))
-          .class(
-            "group/pin shrink-0",
-            env.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
-          )
-          .children(
-            env.pinned
-              ? [
-                  h.span
-                    .key("pin")
-                    .class("inline-flex group-hover/pin:hidden")
-                    .children(LucideIcon(h, Pin, { size: 14 })),
-                  h.span
-                    .key("unpin")
-                    .class("hidden group-hover/pin:inline-flex")
-                    .children(LucideIcon(h, PinOff, { size: 14 })),
-                ]
-              : LucideIcon(h, Pin, { size: 14 }),
-          )
-      );
+      return Button(h, {
+        // apps/web's pin buttons take no focus from a press, which would leave the menu.
+        element: h.button.on("mousedown", () => undefined, { preventDefault: "always" }),
+        variant: "ghost-muted",
+        size: "icon-xs",
+        onPress: NewThreadMessage.PressedPinEnvironment({
+          environmentId: env.environmentId,
+          pinned: !env.pinned,
+        }),
+      })
+        .attr("tabindex", "-1")
+        .attr("aria-label", action)
+        .attr("title", keys === null ? action : m(msg`${{ action }} (${{ shortcut: keys }})`))
+        .class(
+          "group/pin shrink-0",
+          env.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+        )
+        .children(
+          env.pinned
+            ? [
+                h.span
+                  .key("pin")
+                  .class("inline-flex group-hover/pin:hidden")
+                  .children(LucideIcon(h, Pin, { size: 14 })),
+                h.span
+                  .key("unpin")
+                  .class("hidden group-hover/pin:inline-flex")
+                  .children(LucideIcon(h, PinOff, { size: 14 })),
+              ]
+            : LucideIcon(h, Pin, { size: 14 }),
+        );
     };
 
     const projectTriggerLabel = scratchDraft
