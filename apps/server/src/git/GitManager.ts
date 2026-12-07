@@ -3870,7 +3870,11 @@ export const make = Effect.gen(function* () {
           .execute({
             operation: "GitManager.branchPullRequest.remoteTrackingRefs",
             cwd: cacheCwd,
-            args: ["for-each-ref", "--format=%(refname)", "refs/remotes"],
+            args: [
+              "for-each-ref",
+              "--format=%(refname)",
+              ...remoteNames.map((candidate) => `refs/remotes/${candidate}/${branch}`),
+            ],
           })
           .pipe(
             Effect.map((trackingRefs) => {
