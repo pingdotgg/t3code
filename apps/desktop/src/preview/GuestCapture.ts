@@ -1,6 +1,9 @@
 // @effect-diagnostics globalTimers:off - Electron CDP callbacks run outside the Effect runtime.
 // Electron captures cannot be cancelled when the caller times out or its paint probe fails.
-const pendingNativeCaptures = new WeakMap<Electron.WebContents, Promise<Electron.NativeImage>>();
+const pendingNativeCaptures = new WeakMap<
+  Electron.WebContents,
+  { promise: Promise<Electron.NativeImage>; nudge: boolean }
+>();
 
 const activeScreenshots = new WeakSet<Electron.WebContents>();
 
@@ -13,9 +16,10 @@ const captureNativeCopy = (webContents: Electron.WebContents, stayHidden: boolea
       "A native capture is still in progress on this guest. Try again after it settles.",
     );
   const capture = webContents.capturePage(undefined, { stayHidden });
-  pendingNativeCaptures.set(webContents, capture);
+  const pending = { promise: capture, nudge: !stayHidden };
+  pendingNativeCaptures.set(webContents, pending);
   const settled = () => {
-    if (pendingNativeCaptures.get(webContents) === capture)
+    if (pendingNativeCaptures.get(webContents) === pending)
       pendingNativeCaptures.delete(webContents);
   };
   void capture.then(settled, settled);
@@ -30,29 +34,36 @@ export const captureNativePage = (webContents: Electron.WebContents, stayHidden 
   return captureNativeCopy(webContents, stayHidden);
 };
 
+const waitForNudge = async (webContents: Electron.WebContents) => {
+  const pending = pendingNativeCaptures.get(webContents);
+  if (!pending) return;
+  if (!pending.nudge)
+    throw new Error(
+      "A native capture is still in progress on this guest. Try again after it settles.",
+    );
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      pending.promise.catch(() => undefined),
+      new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("The native paint nudge timed out.")), 2500);
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+  }
+};
+
 /** Native capture remains available when an occluded guest's CDP capture stops. */
 export const captureGuestPage = async (
   webContents: Electron.WebContents,
   debuggee: Electron.Debugger,
   params: Record<string, unknown>,
 ): Promise<unknown> => {
-  if (hasPendingGuestCapture(webContents))
+  if (activeScreenshots.has(webContents))
     throw new Error(
       "A native capture is still in progress on this guest. Try again after it settles.",
     );
-  activeScreenshots.add(webContents);
-  try {
-    return await captureGuestSequence(webContents, debuggee, params);
-  } finally {
-    activeScreenshots.delete(webContents);
-  }
-};
-
-const captureGuestSequence = async (
-  webContents: Electron.WebContents,
-  debuggee: Electron.Debugger,
-  params: Record<string, unknown>,
-): Promise<unknown> => {
   const format = params["format"] ?? "png";
   if (
     Object.keys(params).some(
@@ -66,8 +77,24 @@ const captureGuestSequence = async (
     params["fromSurface"] === false ||
     (format !== "png" && format !== "jpeg")
   ) {
+    await waitForNudge(webContents);
     return debuggee.sendCommand("Page.captureScreenshot", params);
   }
+  activeScreenshots.add(webContents);
+  try {
+    await waitForNudge(webContents);
+    return await captureGuestSequence(webContents, debuggee, params, format);
+  } finally {
+    activeScreenshots.delete(webContents);
+  }
+};
+
+const captureGuestSequence = async (
+  webContents: Electron.WebContents,
+  debuggee: Electron.Debugger,
+  params: Record<string, unknown>,
+  format: "png" | "jpeg",
+): Promise<unknown> => {
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     const paint = async () => {

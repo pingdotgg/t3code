@@ -345,7 +345,15 @@ describe("DesktopBrowserHost", () => {
       host.setCaptureDrawn(key, true);
       const captured = Promise.withResolvers<Electron.NativeImage>();
       let copies = 0;
-      const debuggee = makeDebuggee();
+      let evaluations = 0;
+      const debuggee = makeDebuggee({
+        answer: (method) => {
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate" && ++evaluations > 1)
+            return { result: { value: true } };
+        },
+      });
       debuggee.tab.webContents.capturePage = () => {
         copies += 1;
         return captured.promise;
@@ -371,14 +379,14 @@ describe("DesktopBrowserHost", () => {
         );
         yield* settle;
         expect(copies).toBe(1);
-        expect(yield* Queue.take(replies)).toBe(2);
         yield* TestClock.adjust("5 seconds");
         expect(copies).toBe(1);
       } finally {
         captured.resolve({ toPNG: () => Buffer.from("native png") } as Electron.NativeImage);
         debuggee.release();
       }
-      expect(yield* Queue.take(replies)).toBe(1);
+      const answered = [yield* Queue.take(replies), yield* Queue.take(replies)];
+      expect(answered.toSorted()).toEqual([1, 2]);
     }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
   );
 
