@@ -463,6 +463,41 @@ it.effect("settings environment pickers show each environment's own icon, as app
   }).pipe(Effect.provide(cloudBuildBox)),
 );
 
+// The same box while offline: apps/web shows the icon from the config it cached last time.
+const offlineCloudBuildBox = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "offline",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  serverConfigs: {
+    "remote-env": ServerConfigFixtures.serverConfig({
+      environment: { environmentId: "remote-env", label: "Build box" },
+      settings: { environmentIcon: "cloud" },
+    }),
+  },
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("Environments shows an offline environment's cached icon, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const cloud = Locator.attr("d", "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z");
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "connections" } }));
+    yield* play.expect(Locator.text("Build box")).toExist();
+    yield* play.expect(cloud).toExist();
+  }).pipe(Effect.provide(offlineCloudBuildBox)),
+);
+
 // Two servers on one host, both called Build box: only their full addresses tell them apart.
 const twinBoxes = LayersFixtures.makeTest({
   url: "/",

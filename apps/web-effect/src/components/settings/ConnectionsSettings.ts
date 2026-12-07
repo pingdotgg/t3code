@@ -1819,8 +1819,9 @@ export const ConnectionsSettings = Html.component({
               : null,
           ]
         : []),
+      // Offline ones too: apps/web shows a saved machine's icon from the config it cached.
       ...model.environments
-        .filter((env) => !env.primary && env.phase === "connected")
+        .filter((env) => !env.primary)
         .map((env) =>
           Subscription.make(`machine:${env.environmentId}`, env.environmentId, (environmentId) =>
             savedMachine(environmentId).pipe(
