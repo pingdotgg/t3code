@@ -16992,6 +16992,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 recordedCandidate ??
                 unresolvedMainOwnershipFailure;
               if (candidate === undefined) {
+                if (
+                  shouldTrackFinalizeOutcome &&
+                  recordLiveOwnUserInput &&
+                  observedOwnUserInputIndex !== undefined &&
+                  (yield* remainingFinalizeBudget) !== undefined
+                ) {
+                  const prevLiveOutcome = liveOutcome;
+                  const prevLiveOwnIdx = liveObservedOwnUserInputIndex;
+                  const prevLiveExclusionIdx = liveObservedErrorExclusionIndex;
+                  yield* recheckLiveOutcome();
+                  if (liveOutcome === "inconclusive") {
+                    liveOutcome = prevLiveOutcome;
+                    liveObservedOwnUserInputIndex = prevLiveOwnIdx;
+                    liveObservedErrorExclusionIndex = prevLiveExclusionIdx;
+                  }
+                  return true;
+                }
                 return false;
               }
               yield* recheckLiveOutcome();

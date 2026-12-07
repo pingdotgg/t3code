@@ -739,6 +739,22 @@ const compactAlignedSequenceChain = (
     (summary.resolvedBounds !== undefined &&
       summary.resolvedBounds.index === undefined &&
       summary.resolvedBounds.errorExclusionIndex === undefined);
+  const suffixMinCandidateIdx: Array<number | undefined> = Array.from(
+    { length: compactPrefixLength },
+    () => undefined,
+  );
+  let runningMinCandidateIdx: number | undefined = undefined;
+  for (let i = compactPrefixLength - 1; i >= 0; i -= 1) {
+    const summary = summaries[i]!;
+    const ownCandidateIdx = summary.resolvedRowIndex ?? summary.resolvedBounds?.errorExclusionIndex;
+    if (
+      ownCandidateIdx !== undefined &&
+      (runningMinCandidateIdx === undefined || ownCandidateIdx < runningMinCandidateIdx)
+    ) {
+      runningMinCandidateIdx = ownCandidateIdx;
+    }
+    suffixMinCandidateIdx[i] = runningMinCandidateIdx;
+  }
   for (let i = 0; i < compactPrefixLength; i += 1) {
     const entry = chain.entries[i]!;
     const summary = summaries[i]!;
@@ -759,17 +775,25 @@ const compactAlignedSequenceChain = (
               _tag: "found",
               index: nextSummary.resolvedBounds.index,
             };
-          } else if (nextSummary.resolvedBounds.errorExclusionIndex !== undefined) {
-            entry.resolvedAbsentSuccessor = {
-              _tag: "ambiguous",
-              earliestCandidateIndex: nextSummary.resolvedBounds.errorExclusionIndex,
-            };
+          } else {
+            const earliestCandidateIndex =
+              suffixMinCandidateIdx[k] ?? nextSummary.resolvedBounds.errorExclusionIndex;
+            if (earliestCandidateIndex !== undefined) {
+              entry.resolvedAbsentSuccessor = {
+                _tag: "ambiguous",
+                earliestCandidateIndex,
+              };
+            }
           }
         }
         break;
       }
     } else if (summary.resolvedBounds !== undefined) {
-      entry.resolvedBounds = summary.resolvedBounds;
+      entry.resolvedBounds = {
+        ...summary.resolvedBounds,
+        upperBoundCandidateIndex:
+          suffixMinCandidateIdx[i] ?? summary.resolvedBounds.errorExclusionIndex,
+      };
     }
   }
   chain.anchorStartIndex = compactAnchorRowIndex;
@@ -1114,8 +1138,9 @@ const resolvePromptSequenceUserInputIndex = (
     baseline.startIndex,
     chain.frozenAtReanchor === true,
   );
-  if (!baseAligned.matched) return undefined;
+  if (!baseAligned.matched && sequence.extraCompletionPromptCount === 0) return undefined;
   if (
+    baseAligned.matched &&
     sequence.extraCompletionPromptCount === 0 &&
     chain.frozenAtReanchor !== true &&
     rows.length < rowLimit &&
@@ -1131,9 +1156,11 @@ const resolvePromptSequenceUserInputIndex = (
       baseAligned.bwd,
     );
   }
-  const baseIndex = filterUpper(baseAligned.minIndex);
-  const baseCompletionIndex = filterUpper(baseAligned.maxIndex);
-  const baseErrorExclusionIndex = filterUpper(baseAligned.errorExclusionIndex);
+  const baseIndex = baseAligned.matched ? filterUpper(baseAligned.minIndex) : undefined;
+  const baseCompletionIndex = baseAligned.matched ? filterUpper(baseAligned.maxIndex) : undefined;
+  const baseErrorExclusionIndex = baseAligned.matched
+    ? filterUpper(baseAligned.errorExclusionIndex)
+    : undefined;
   if (sequence.extraCompletionPromptCount === 0) {
     return {
       index: baseIndex,
@@ -1306,30 +1333,38 @@ const resolveSingleUpperBound = (
         minByteLength,
       );
       const entry = entryForLocal ?? chain.entries[localIndex];
-      const aligned = alignPromptSequenceTarget(
-        chain.entries,
-        prepared,
-        rows,
-        localIndex,
-        minTargetRowIndex,
-        chain.frozenAtReanchor === true,
-      );
-      if (!aligned.matched) return { _tag: "ambiguous", earliestCandidateIndex: undefined };
-      let resolution: SingleUpperBoundResolution;
-      if (aligned.minIndex !== undefined) {
-        resolution = { _tag: "found", index: aligned.minIndex };
-      } else {
+      const evaluateAlignedUpperBound = (
+        evalSeq: ReadonlyArray<PromptSequenceEntry>,
+        evalAligned: Extract<
+          ReturnType<typeof alignPromptSequenceTarget>,
+          { readonly matched: true }
+        >,
+        evalTargetIndex: number,
+      ): {
+        readonly resolution: SingleUpperBoundResolution;
+        readonly matchedSuccessorOffset: number | undefined;
+      } => {
+        if (evalAligned.minIndex !== undefined) {
+          return {
+            resolution: { _tag: "found", index: evalAligned.minIndex },
+            matchedSuccessorOffset: undefined,
+          };
+        }
         let earliestLaterRowIdx: number | undefined = undefined;
         let firstNonAbsentLater:
-          | { readonly minJ: number; readonly canBeUnmatched: boolean }
+          | {
+              readonly minJ: number;
+              readonly canBeUnmatched: boolean;
+              readonly successorOffset: number;
+            }
           | undefined = undefined;
-        for (let k = localIndex + 1; k < aligned.canMatch.length; k += 1) {
+        for (let k = evalTargetIndex + 1; k < evalAligned.canMatch.length; k += 1) {
           let minJ = -1;
-          for (let j = 0; j < aligned.effectiveM; j += 1) {
+          for (let j = 0; j < evalAligned.effectiveM; j += 1) {
             if (
-              aligned.fwd[k]![j] === 1 &&
-              aligned.canMatch[k]![j] === 1 &&
-              aligned.bwd[k + 1]![j + 1] === 1
+              evalAligned.fwd[k]![j] === 1 &&
+              evalAligned.canMatch[k]![j] === 1 &&
+              evalAligned.bwd[k + 1]![j + 1] === 1
             ) {
               minJ = j;
               break;
@@ -1343,19 +1378,27 @@ const resolveSingleUpperBound = (
           }
           if (firstNonAbsentLater === undefined) {
             if (minJ === -1) {
-              if (aligned.fwd[k]![aligned.effectiveM] === 0) continue;
-              firstNonAbsentLater = { minJ: -1, canBeUnmatched: true };
+              if (evalAligned.fwd[k]![evalAligned.effectiveM] === 0) continue;
+              firstNonAbsentLater = {
+                minJ: -1,
+                canBeUnmatched: true,
+                successorOffset: k - evalTargetIndex,
+              };
             } else {
-              let kCanBeUnmatched = aligned.fwd[k]![aligned.effectiveM] === 1;
-              if (!kCanBeUnmatched && canSkipSequenceEntry(chain.entries[k]!)) {
-                for (let j = 0; j < aligned.effectiveM; j += 1) {
-                  if (aligned.fwd[k]![j] === 1 && aligned.bwd[k + 1]![j] === 1) {
+              let kCanBeUnmatched = evalAligned.fwd[k]![evalAligned.effectiveM] === 1;
+              if (!kCanBeUnmatched && canSkipSequenceEntry(evalSeq[k]!)) {
+                for (let j = 0; j < evalAligned.effectiveM; j += 1) {
+                  if (evalAligned.fwd[k]![j] === 1 && evalAligned.bwd[k + 1]![j] === 1) {
                     kCanBeUnmatched = true;
                     break;
                   }
                 }
               }
-              firstNonAbsentLater = { minJ, canBeUnmatched: kCanBeUnmatched };
+              firstNonAbsentLater = {
+                minJ,
+                canBeUnmatched: kCanBeUnmatched,
+                successorOffset: k - evalTargetIndex,
+              };
             }
           }
         }
@@ -1363,52 +1406,151 @@ const resolveSingleUpperBound = (
           entry !== undefined &&
           entry.settled &&
           canSkipSequenceEntry(entry) &&
-          aligned.errorExclusionIndex === undefined &&
-          aligned.fwd[localIndex]![aligned.effectiveM] === 0
+          evalAligned.errorExclusionIndex === undefined &&
+          evalAligned.fwd[evalTargetIndex]![evalAligned.effectiveM] === 0
         ) {
           if (firstNonAbsentLater === undefined) {
-            resolution = { _tag: "absent", nextInsertedIndex: undefined };
-          } else if (firstNonAbsentLater.minJ === -1) {
-            resolution = { _tag: "unresolved" };
-          } else if (!firstNonAbsentLater.canBeUnmatched) {
-            resolution = {
-              _tag: "absent",
-              nextInsertedIndex: rows[firstNonAbsentLater.minJ]!.idx,
-            };
-          } else {
-            resolution = {
-              _tag: "ambiguous",
-              earliestCandidateIndex: earliestLaterRowIdx ?? rows[firstNonAbsentLater.minJ]!.idx,
+            return {
+              resolution: { _tag: "absent", nextInsertedIndex: undefined },
+              matchedSuccessorOffset: undefined,
             };
           }
-        } else if (aligned.errorExclusionIndex !== undefined || earliestLaterRowIdx !== undefined) {
+          if (firstNonAbsentLater.minJ === -1) {
+            return { resolution: { _tag: "unresolved" }, matchedSuccessorOffset: undefined };
+          }
+          if (!firstNonAbsentLater.canBeUnmatched) {
+            return {
+              resolution: {
+                _tag: "absent",
+                nextInsertedIndex: rows[firstNonAbsentLater.minJ]!.idx,
+              },
+              matchedSuccessorOffset: firstNonAbsentLater.successorOffset,
+            };
+          }
+          return {
+            resolution: {
+              _tag: "ambiguous",
+              earliestCandidateIndex: earliestLaterRowIdx ?? rows[firstNonAbsentLater.minJ]!.idx,
+            },
+            matchedSuccessorOffset: firstNonAbsentLater.successorOffset,
+          };
+        }
+        if (evalAligned.errorExclusionIndex !== undefined || earliestLaterRowIdx !== undefined) {
           const clampIdx =
-            aligned.errorExclusionIndex !== undefined && earliestLaterRowIdx !== undefined
-              ? Math.min(aligned.errorExclusionIndex, earliestLaterRowIdx)
-              : (aligned.errorExclusionIndex ?? earliestLaterRowIdx);
-          resolution = { _tag: "ambiguous", earliestCandidateIndex: clampIdx };
-        } else if (aligned.fwd[localIndex]![aligned.effectiveM] === 0) {
-          resolution = { _tag: "ambiguous", earliestCandidateIndex: undefined };
-        } else {
-          resolution = { _tag: "unresolved" };
+            evalAligned.errorExclusionIndex !== undefined && earliestLaterRowIdx !== undefined
+              ? Math.min(evalAligned.errorExclusionIndex, earliestLaterRowIdx)
+              : (evalAligned.errorExclusionIndex ?? earliestLaterRowIdx);
+          return {
+            resolution: { _tag: "ambiguous", earliestCandidateIndex: clampIdx },
+            matchedSuccessorOffset: undefined,
+          };
+        }
+        if (evalAligned.fwd[evalTargetIndex]![evalAligned.effectiveM] === 0) {
+          return {
+            resolution: { _tag: "ambiguous", earliestCandidateIndex: undefined },
+            matchedSuccessorOffset: undefined,
+          };
+        }
+        return { resolution: { _tag: "unresolved" }, matchedSuccessorOffset: undefined };
+      };
+      const aligned = alignPromptSequenceTarget(
+        chain.entries,
+        prepared,
+        rows,
+        localIndex,
+        minTargetRowIndex,
+        chain.frozenAtReanchor === true,
+      );
+      if (sequence.extraCompletionPromptCount === 0) {
+        if (!aligned.matched) return { _tag: "ambiguous", earliestCandidateIndex: undefined };
+        const { resolution } = evaluateAlignedUpperBound(chain.entries, aligned, localIndex);
+        if (
+          chain.frozenAtReanchor !== true &&
+          rows.length < rowLimit &&
+          aligned.effectiveM === rows.length
+        ) {
+          compactAlignedSequenceChain(
+            chain,
+            rows,
+            aligned.effectiveM,
+            aligned.canMatch,
+            aligned.fwd,
+            aligned.bwd,
+          );
+        }
+        return resolution;
+      }
+      const leadingWildcards = Array.from(
+        { length: sequence.extraCompletionPromptCount },
+        () => WILDCARD_SEQUENCE_ENTRY,
+      );
+      const compSeq: Array<PromptSequenceEntry> = [...leadingWildcards, ...chain.entries];
+      const compPrepared: Array<PreparedSequenceEntry> = [
+        ...leadingWildcards.map((wildcardEntry) => ({
+          entry: wildcardEntry,
+          confirmedAbsent: false,
+          isWildcard: true,
+          needles: [] as const,
+        })),
+        ...prepared,
+      ];
+      const compTargetIndex = localIndex + sequence.extraCompletionPromptCount;
+      const compAligned = alignPromptSequenceTarget(
+        compSeq,
+        compPrepared,
+        rows,
+        compTargetIndex,
+        minTargetRowIndex,
+        chain.frozenAtReanchor === true,
+      );
+      const baseEval = aligned.matched
+        ? evaluateAlignedUpperBound(chain.entries, aligned, localIndex)
+        : undefined;
+      const compEval = compAligned.matched
+        ? evaluateAlignedUpperBound(compSeq, compAligned, compTargetIndex)
+        : undefined;
+      const deltaFromTarget = Math.max(0, localIndex - (sequence.targetIndex - chain.baseIndex));
+      const subsequentCount = Math.max(0, baseline.subsequentDispatchedCount - deltaFromTarget);
+      let compHasProof = false;
+      if (compEval !== undefined) {
+        if (compEval.resolution._tag === "found") {
+          compHasProof =
+            subsequentCount === 0 ||
+            selectAfter(compEval.resolution.index, subsequentCount - 1) !== undefined;
+        } else if (
+          compEval.resolution._tag === "absent" &&
+          compEval.resolution.nextInsertedIndex !== undefined &&
+          compEval.matchedSuccessorOffset !== undefined
+        ) {
+          const remainingSubsequent = Math.max(
+            0,
+            subsequentCount - compEval.matchedSuccessorOffset,
+          );
+          compHasProof =
+            remainingSubsequent === 0 ||
+            selectAfter(compEval.resolution.nextInsertedIndex, remainingSubsequent - 1) !==
+              undefined;
         }
       }
-      if (
-        sequence.extraCompletionPromptCount === 0 &&
-        chain.frozenAtReanchor !== true &&
-        rows.length < rowLimit &&
-        aligned.effectiveM === rows.length
-      ) {
-        compactAlignedSequenceChain(
-          chain,
-          rows,
-          aligned.effectiveM,
-          aligned.canMatch,
-          aligned.fwd,
-          aligned.bwd,
-        );
+      if (compHasProof && compEval !== undefined) {
+        return compEval.resolution;
       }
-      return resolution;
+      if (baseEval !== undefined) {
+        return baseEval.resolution;
+      }
+      if (compEval !== undefined) {
+        if (compEval.resolution._tag === "found") {
+          return { _tag: "ambiguous", earliestCandidateIndex: compEval.resolution.index };
+        }
+        if (compEval.resolution._tag === "absent") {
+          return {
+            _tag: "ambiguous",
+            earliestCandidateIndex: compEval.resolution.nextInsertedIndex,
+          };
+        }
+        return compEval.resolution;
+      }
+      return { _tag: "ambiguous", earliestCandidateIndex: undefined };
     };
     if (targetEntry?.confirmedAbsent === true) {
       if (targetEntry.resolvedAbsentSuccessor !== undefined) {
@@ -1431,10 +1573,13 @@ const resolveSingleUpperBound = (
             if (nextEntry.resolvedBounds.index !== undefined) {
               return { _tag: "absent", nextInsertedIndex: nextEntry.resolvedBounds.index };
             }
-            if (nextEntry.resolvedBounds.errorExclusionIndex !== undefined) {
+            const nextCandidateIdx =
+              nextEntry.resolvedBounds.upperBoundCandidateIndex ??
+              nextEntry.resolvedBounds.errorExclusionIndex;
+            if (nextCandidateIdx !== undefined) {
               return {
                 _tag: "ambiguous",
-                earliestCandidateIndex: nextEntry.resolvedBounds.errorExclusionIndex,
+                earliestCandidateIndex: nextCandidateIdx,
               };
             }
             return { _tag: "unresolved" };
@@ -1468,10 +1613,13 @@ const resolveSingleUpperBound = (
       if (targetEntry.resolvedBounds.index !== undefined) {
         return { _tag: "found", index: targetEntry.resolvedBounds.index };
       }
-      if (targetEntry.resolvedBounds.errorExclusionIndex !== undefined) {
+      const targetCandidateIdx =
+        targetEntry.resolvedBounds.upperBoundCandidateIndex ??
+        targetEntry.resolvedBounds.errorExclusionIndex;
+      if (targetCandidateIdx !== undefined) {
         return {
           _tag: "ambiguous",
-          earliestCandidateIndex: targetEntry.resolvedBounds.errorExclusionIndex,
+          earliestCandidateIndex: targetCandidateIdx,
         };
       }
       return { _tag: "unresolved" };
@@ -1941,6 +2089,7 @@ interface PromptSequenceEntry {
         readonly index: number | undefined;
         readonly completionIndex: number | undefined;
         readonly errorExclusionIndex: number | undefined;
+        readonly upperBoundCandidateIndex?: number | undefined;
       }
     | undefined;
   resolvedAbsentSuccessor?:

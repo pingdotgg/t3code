@@ -2701,6 +2701,214 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "strict upper-bound check must stay conservative while B is still unsettled",
       );
+
+      // Compaction must preserve the earliest possible upper-bound candidate separately from an
+      // ambiguous entry's own errorExclusionIndex so repeated wake reads never widen past a 503.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const widenCompactBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const widenCompactChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "widen-start", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "widen-x", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "widen-y", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "widen-x", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "widen-y", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "widen-anchor", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "widen-tail", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const widenStartCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        widenCompactBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: widenCompactBase,
+          promptSequence: { chain: widenCompactChain, targetIndex: 0 },
+        },
+      );
+      const widenY1Check = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        widenCompactBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: widenCompactBase,
+          promptSequence: { chain: widenCompactChain, targetIndex: 2 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("widen-start")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("widen-x")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+        [USER_INPUT, 3, Buffer.from("widen-y")],
+        [USER_INPUT, 3, Buffer.from("widen-anchor")],
+        [USER_INPUT, 3, Buffer.from("widen-tail")],
+      ]);
+      assert.equal(
+        yield* widenStartCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => widenY1Check,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "first non-strict read must clamp at widen-x before the 503",
+      );
+      assert.equal(
+        widenCompactChain.baseIndex,
+        6,
+        "first read must compact start..anchor so y1 freezes its bounds",
+      );
+      assert.equal(
+        yield* widenStartCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => widenY1Check,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "second read after compaction must keep clamping at widen-x instead of widening to widen-y and returning the 503",
+      );
+      const y1OwnExclusionIdx = yield* widenY1Check.errorExclusionIndex!();
+      assert.isDefined(
+        y1OwnExclusionIdx,
+        "compacted y1 must still preserve its own errorExclusionIndex separately from upperBoundCandidateIndex",
+      );
+
+      // Reanchored upper bounds with extraCompletionPromptCount > 0 must align with the shifted
+      // leading wildcard once subsequent-input proof exists, and refuse shifting without proof.
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const reanchorWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const reanchorChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "reanchor-b", settled: false, maybeRejected: false, confirmedAbsent: false },
+          { needle: "reanchor-c", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const reanchorBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        reanchorWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: reanchorWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: reanchorChain, targetIndex: 0 },
+        },
+      );
+      reanchorBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("reanchor-b")],
+        [USER_INPUT, 3, Buffer.from("reanchor-c")],
+      ]);
+      assert.isDefined(
+        yield* reanchorBCheck.ownUserInputIndex!(),
+        "reanchored B must resolve its own USER_INPUT with subsequent proof",
+      );
+      const reanchorStrictWake = yield* reanchorWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => reanchorBCheck,
+          requireUserInputUpperBound: true,
+        },
+      );
+      assert.isTrue(
+        reanchorStrictWake !== undefined &&
+          reanchorStrictWake !== "completed" &&
+          reanchorStrictWake !== "inconclusive" &&
+          reanchorStrictWake.failure.code === "502 Bad Gateway",
+        "strict wake check bounded by reanchored B must catch delayed A's 502 instead of failing alignment",
+      );
+      const reanchorNonStrictWake = yield* reanchorWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => reanchorBCheck,
+        },
+      );
+      assert.isTrue(
+        reanchorNonStrictWake !== undefined &&
+          reanchorNonStrictWake !== "completed" &&
+          reanchorNonStrictWake !== "inconclusive" &&
+          reanchorNonStrictWake.failure.code === "502 Bad Gateway",
+        "non-strict wake check bounded by reanchored B must also catch delayed A's 502",
+      );
+      reanchorChain.entries[0]!.maybeRejected = true;
+      reanchorChain.entries[0]!.settled = true;
+      const reanchorPostRejectWake = yield* reanchorWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => reanchorBCheck,
+          requireUserInputUpperBound: true,
+        },
+      );
+      assert.isTrue(
+        reanchorPostRejectWake !== undefined &&
+          reanchorPostRejectWake !== "completed" &&
+          reanchorPostRejectWake !== "inconclusive" &&
+          reanchorPostRejectWake.failure.code === "502 Bad Gateway",
+        "reanchored B must keep catching delayed A's 502 even after B settles as maybeRejected",
+      );
+
+      // Without subsequent-input proof, a reanchored duplicate upper bound must NOT accept the
+      // shifted boundary and leak B's 503 into the prior wake.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const unprovedReanchorBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const unprovedReanchorChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: false, maybeRejected: false, confirmedAbsent: false },
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const unprovedReanchorBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        unprovedReanchorBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: unprovedReanchorBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: unprovedReanchorChain, targetIndex: 0 },
+        },
+      );
+      unprovedReanchorBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+        [USER_INPUT, 3, Buffer.from("continue")],
+      ]);
+      assert.isUndefined(
+        yield* unprovedReanchorBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => unprovedReanchorBCheck,
+          },
+        ),
+        "reanchored upper bound without subsequent-input proof must stay at the unshifted boundary and ignore B's 503",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
