@@ -336,6 +336,13 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
+      const version =
+        snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+      const disableDaybreak =
+        !execLaunchArgs.includes("--strict-config") ||
+        (version != null &&
+          parseSemver(version) !== null &&
+          compareSemverVersions(version, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const spawnCommand = yield* resolveSpawnCommand(
@@ -364,8 +371,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "features.codex_hooks=false",
           "--config",
           "features.hooks=false",
-          "--config",
-          "daybreak=false",
+          ...(disableDaybreak ? ["--config", "daybreak=false"] : []),
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",
           schemaPath,

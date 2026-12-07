@@ -412,12 +412,20 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("disables inherited Daybreak for background text generation", () =>
+  it.effect.each([
+    { cliVersion: null, strict: false, expected: true },
+    { cliVersion: "0.160.0", strict: true, expected: false },
+    { cliVersion: "0.161.0", strict: true, expected: true },
+    { cliVersion: null, strict: true, expected: false },
+    { cliVersion: "invalid", strict: true, expected: false },
+  ])("disables inherited Daybreak when supported ($cliVersion, strict=$strict)", (row) =>
     withFakeCodexEnv(
       {
         output: JSON.stringify({ title: "Background title" }),
-        launchArgs: "--config daybreak=true",
-        requireDaybreakOff: true,
+        cliVersion: row.cliVersion,
+        launchArgs: `${row.strict ? "--strict-config " : ""}${row.expected ? "--config daybreak=true" : ""}`,
+        requireDaybreakOff: row.expected,
+        ...(row.expected ? {} : { forbidArg: "--config daybreak=false" }),
       },
       (textGeneration) =>
         Effect.gen(function* () {
