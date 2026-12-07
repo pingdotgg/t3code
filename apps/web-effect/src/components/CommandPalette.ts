@@ -211,6 +211,8 @@ import {
 import { SidebarProject, SidebarThread, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { projectGroupMembers } from "../lib/projectGroups.ts";
 import { scopeProjectKey } from "./settings/CoreScopeSentence.ts";
+import type { SettingsAvailability } from "./settings/CoreSettingsSearch.ts";
+import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
 import {
   makeOperationRunner,
@@ -1214,6 +1216,26 @@ const configIn = (configs: PaletteResults["configs"], environmentId: Environment
 };
 
 /** What the environments' configs allow, as apps/web reads each from its server config. */
+/** apps/web's useAvailableSettingsSearchItems: a setting shows when any connected server offers it. */
+function settingsAvailabilityOf(configs: PaletteResults["configs"]): SettingsAvailability {
+  const loaded = configs.flatMap((entry) =>
+    AsyncResult.isSuccess(entry.result) ? [entry.result.value] : [],
+  );
+  return {
+    hasEnvironment: loaded.length > 0,
+    cloud: hasCloudPublicConfig(),
+    agentFeedback: loaded.some((config) => config.environment.capabilities.agentFeedback === true),
+    fastWorktreeCheckout: loaded.some(
+      (config) => config.environment.capabilities.fastWorktreeCheckout === true,
+    ),
+    textGenerators: loaded.some(
+      (config) => config.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
+    ),
+    secretProviders: loaded.some((config) => config.featureFlags?.secretProviders === true),
+    mcpGateway: loaded.some((config) => config.settings.mcpGatewayEnabled === true),
+  };
+}
+
 function capabilitiesOf(
   props: CommandPaletteProps,
   configs: PaletteResults["configs"],
@@ -1527,6 +1549,7 @@ function buildGroups(
       heldEnvironmentOrder: model.heldEnvironmentOrder,
       environmentCount: model.environmentCount,
       capabilities: capabilitiesOf(props, results.configs),
+      settingsAvailability: settingsAvailabilityOf(results.configs),
       promptLinks: promptLinksFor(props, results),
       now: model.now,
       ...featuresOnScreen(props, model),

@@ -490,6 +490,30 @@ describe("add project sources", () => {
   });
 });
 
+describe("the palette's settings rows", () => {
+  it("list Tools and Secrets only when a server offers them, as apps/web", () => {
+    const search = (overrides: Partial<PaletteInput>) =>
+      ["tools", "secrets", "mcp servers"].flatMap((query) => ids(input({ query, ...overrides })));
+    const none = search({});
+    for (const id of ["settings:tools", "settings:secrets", "setting:mcp-servers"]) {
+      assert.notInclude(none, id);
+    }
+    const offered = search({
+      settingsAvailability: {
+        hasEnvironment: true,
+        agentFeedback: false,
+        fastWorktreeCheckout: false,
+        textGenerators: false,
+        secretProviders: true,
+        mcpGateway: true,
+      },
+    });
+    for (const id of ["settings:tools", "settings:secrets", "setting:mcp-servers"]) {
+      assert.include(offered, id);
+    }
+  });
+});
+
 describe("the palette's project rows", () => {
   const keyed = (id: string, title: string, root: string, pinned = false): SidebarProject => ({
     ...project(id, title, root),

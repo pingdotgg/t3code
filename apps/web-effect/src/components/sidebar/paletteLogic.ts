@@ -68,6 +68,7 @@ import {
   availableSettingsSearchItems,
   NO_ENVIRONMENT_AVAILABILITY,
   SETTINGS_SECTION_LABELS,
+  type SettingsAvailability,
 } from "../settings/CoreSettingsSearch.ts";
 import { REGISTERED_SETTINGS_SECTION_LABELS } from "../settings/sections.ts";
 import {
@@ -468,6 +469,8 @@ export interface PaletteInput {
   /** How many machines are saved, connected or not; with two or more, search matches their names. */
   readonly environmentCount?: number | undefined;
   readonly capabilities?: PaletteCapabilities | undefined;
+  /** What the connected servers offer, as apps/web's useAvailableSettingsSearchItems: any one. */
+  readonly settingsAvailability?: SettingsAvailability | undefined;
   /** Links to the open thread's saved draft, when it has one that fits in a link. */
   readonly promptLinks?: PromptLinks | null | undefined;
   readonly now: string;
@@ -530,33 +533,56 @@ const perResolver = <A>(build: (m: M) => A) => {
   };
 };
 
-const settingsItems = perResolver((m): ReadonlyArray<PaletteItem> => [
-  ...settingsSectionItems(m),
-  ...settingSearchItems(m),
-]);
-
-function settingsSectionItems(m: M): ReadonlyArray<PaletteItem> {
-  return SettingsSectionId.literals.map((section) => {
-    // Registered sections' labels are their area's; resolving plain English returns it as-is.
-    const label = m(
-      SETTINGS_LABELS[section] ?? REGISTERED_SETTINGS_SECTION_LABELS[section] ?? section,
-    );
-    return {
-      id: `settings:${section}`,
-      label,
-      description: m(msg`Settings · ${{ section: label }}`),
-      keywords: ["settings", section],
-      action: { _tag: "OpenSettingsSection", section },
-    };
-  });
+/** Rows by language and availability, so a keystroke reuses them. */
+const settingsItemsByAvailability = perResolver(
+  (): Map<string, ReadonlyArray<PaletteItem>> => new Map(),
+);
+function settingsItems(m: M, availability: SettingsAvailability): ReadonlyArray<PaletteItem> {
+  const cache = settingsItemsByAvailability(m);
+  const key = JSON.stringify(availability);
+  let items = cache.get(key);
+  if (items === undefined) {
+    items = [...settingsSectionItems(m, availability), ...settingSearchItems(m, availability)];
+    cache.set(key, items);
+  }
+  return items;
 }
 
-/** The server-specific settings flags are unknown here; rows that need them stay out. */
+/** Sections a server must offer, hidden like the settings nav hides them. */
+const sectionAvailable = (section: string, availability: SettingsAvailability) =>
+  section === "secrets"
+    ? availability.secretProviders
+    : section === "tools"
+      ? availability.mcpGateway
+      : true;
+
+function settingsSectionItems(
+  m: M,
+  availability: SettingsAvailability,
+): ReadonlyArray<PaletteItem> {
+  return SettingsSectionId.literals
+    .filter((section) => sectionAvailable(section, availability))
+    .map((section) => {
+      // Registered sections' labels are their area's; resolving plain English returns it as-is.
+      const label = m(
+        SETTINGS_LABELS[section] ?? REGISTERED_SETTINGS_SECTION_LABELS[section] ?? section,
+      );
+      return {
+        id: `settings:${section}`,
+        label,
+        description: m(msg`Settings · ${{ section: label }}`),
+        keywords: ["settings", section],
+        action: { _tag: "OpenSettingsSection", section },
+      };
+    });
+}
+
+/** Before the servers report, only rows that need no server flag show. */
 const PALETTE_SETTINGS_AVAILABILITY = { ...NO_ENVIRONMENT_AVAILABILITY, hasEnvironment: true };
 
-/** apps/web's useCommandPaletteSettingsItems: every setting as a row, listed only while searching. */
-function settingSearchItems(m: M): ReadonlyArray<PaletteItem> {
-  return availableSettingsSearchItems(PALETTE_SETTINGS_AVAILABILITY).map((item) => {
+/** apps/web's useCommandPaletteSettingsItems: every available setting as a row, listed only while searching. */
+function settingSearchItems(m: M, availability: SettingsAvailability): ReadonlyArray<PaletteItem> {
+  return availableSettingsSearchItems(availability).map((item) => {
     const sectionLabel = SETTINGS_SECTION_LABELS[item.to] ?? item.to;
     const section = m(sectionLabel);
     return {
@@ -1760,7 +1786,7 @@ function searchGroups(
       {
         id: "settings",
         label: m(msg("Settings")),
-        items: settingsItems(m),
+        items: settingsItems(m, input.settingsAvailability ?? PALETTE_SETTINGS_AVAILABILITY),
       },
     );
   }
