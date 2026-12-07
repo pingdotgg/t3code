@@ -4066,21 +4066,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         url: "https://github.com/pingdotgg/t3code/pull/1",
       };
       yield* orchestrator.dispatch({
-        type: "thread.pull-request.link",
+        type: "thread.metadata.update",
         commandId: CommandId.make("dismissed-pr-replacement-link"),
         threadId,
-        ...key,
-        number: dismissed.number,
-        url: dismissed.url,
-        source: "manual",
+        linkedPullRequest: dismissed,
       });
       yield* orchestrator.dispatch({
-        type: "thread.pull-request.unlink",
+        type: "thread.metadata.update",
         commandId: CommandId.make("dismissed-pr-replacement-unlink"),
         threadId,
-        ...key,
-        number: dismissed.number,
+        linkedPullRequest: null,
       });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.dismissedPullRequests?.map(
+          ({ number }) => number,
+        ),
+        [dismissed.number],
+      );
       const previous = {
         projectId,
         repository: "pingdotgg/t3code",
@@ -4111,13 +4113,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         linkedPullRequest: dismissed,
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
-      assert.isNull(projection.thread.linkedPullRequest);
-      assert.deepEqual(projection.thread.pullRequests, []);
+      assert.deepEqual(projection.thread.linkedPullRequest, previous);
+      assert.deepEqual(
+        projection.thread.pullRequests?.map(({ number }) => number),
+        [previous.number],
+      );
       assert.isNull(projection.thread.branchPullRequest);
       assert.isTrue((yield* maintenance.rebuild).valid);
       const rebuilt = yield* orchestrator.getThreadProjection(threadId);
-      assert.isNull(rebuilt.thread.linkedPullRequest);
-      assert.deepEqual(rebuilt.thread.pullRequests, []);
+      assert.deepEqual(rebuilt.thread.linkedPullRequest, previous);
+      assert.deepEqual(rebuilt.thread.pullRequests, projection.thread.pullRequests);
       yield* orchestrator.dispatch({
         type: "thread.pull-request.link",
         commandId: CommandId.make("dismissed-pr-replacement-rediscover"),
@@ -4127,16 +4132,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         url: dismissed.url,
         source: "created",
         discovered: true,
-      });
-      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests, []);
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request.link",
-        commandId: CommandId.make("dismissed-pr-replacement-link-other"),
-        threadId,
-        ...key,
-        number: previous.number,
-        url: previous.url,
-        source: "manual",
       });
       assert.deepEqual(
         (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests?.map(
