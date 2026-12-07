@@ -26,7 +26,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../../i18n/I18n.ts";
-import { messagesFor } from "../../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../../i18n/messages.ts";
 import { formatUpcomingTimestamp } from "../../../lib/time.ts";
 import { AppRoute } from "../../../routes.ts";
 import { LiveClientSettings } from "../../../queries/LiveClientSettings.ts";
@@ -307,7 +307,7 @@ function contextRow(m: M, locale: string | undefined, usage: ContextWindow): Row
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-  const usedTokens = formatContextWindowTokens(usage.usedTokens);
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, localeOf(m));
   return {
     key: "context",
     label: m(msg({ context: "context window row label" })`Context`),
@@ -317,7 +317,9 @@ function contextRow(m: M, locale: string | undefined, usage: ContextWindow): Row
     muted: true,
     opensUsage: false,
     value:
-      maxTokens !== null ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}` : usedTokens,
+      maxTokens !== null
+        ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, localeOf(m))}`
+        : usedTokens,
     ariaValue: used !== null ? m(msg`${{ used }}% used`) : m(msg`${{ usedTokens }} tokens used`),
     tooltip: [
       used !== null

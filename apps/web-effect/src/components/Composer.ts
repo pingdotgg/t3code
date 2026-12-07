@@ -2441,7 +2441,7 @@ function ComposerFooter(
   });
   const compactTokens =
     props.compactBeforeSendTokens !== undefined && canSendDirectly(props)
-      ? formatContextWindowTokens(props.compactBeforeSendTokens)
+      ? formatContextWindowTokens(props.compactBeforeSendTokens, localeOf(m))
       : null;
   const compactShown = compactTokens !== null && !props.isRunning && !editingQueued;
   const dictationShortcut =
