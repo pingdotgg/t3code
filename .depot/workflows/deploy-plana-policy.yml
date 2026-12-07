@@ -33,7 +33,13 @@ concurrency:
 jobs:
   deploy_plana_policy:
     name: Deploy Plana Policy (${{ inputs.stage || 'prod' }})
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Automatic deploys follow only a green CI run of a push to main, at the commit it tested.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_sha != '') }}
     runs-on: depot-ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -48,13 +54,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
 
+      # CI runs for consecutive pushes can finish out of order; an older commit must not
+      # replace a newer deploy. The newer commit's own CI run deploys it.
+      - name: Skip if main has moved on
+        id: current
+        if: github.event_name == 'workflow_run'
+        env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -o pipefail
+          latest=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [ "$latest" != "$TESTED_SHA" ]; then
+            echo "main is at $latest, newer than the tested $TESTED_SHA; skipping this deploy."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Vite+
+        if: steps.current.outputs.skip != 'true'
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
@@ -64,6 +86,7 @@ jobs:
               - --filter=t3code-plana-policy...
 
       - name: Mint Depot OIDC token for Infisical
+        if: steps.current.outputs.skip != 'true'
         run: |
           if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
             echo "ACTIONS_ID_TOKEN_REQUEST_URL is unset"
@@ -84,4 +107,5 @@ jobs:
           echo "INFISICAL_OIDC_TOKEN=${OIDC_TOKEN}" >> "$GITHUB_ENV"
 
       - name: Deploy Plana Policy stack
+        if: steps.current.outputs.skip != 'true'
         run: vp run --filter t3code-plana-policy deploy --stage ${{ inputs.stage || 'prod' }} --yes --no-input ${{ inputs.force && '--force' || '' }}
