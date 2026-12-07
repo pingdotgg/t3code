@@ -431,6 +431,29 @@ it.live("finds indexed whole-word hits past the line preview", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds indexed whole-word regex hits past 100 partial lines in a file", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-cap-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "names.ts"),
+      `${"getUserName\n".repeat(110)}getUser\n`,
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const result = yield* searchIndex.searchContents({
+      query: "get[U]ser",
+      limit: 50,
+      caseSensitive: true,
+      wholeWord: true,
+      useRegex: true,
+    });
+
+    expect(result.matches.map((match) => match.lineNumber)).toEqual([111]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("finds plain whole-word phrase hits past the line preview", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
