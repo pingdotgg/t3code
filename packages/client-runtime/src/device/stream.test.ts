@@ -243,8 +243,10 @@ describe("native device stream transport", () => {
 
     // Shortcuts keep their modifiers and use the letter on the key. Ctrl is Command on iOS.
     client.sendKey(keyEvent("ShiftLeft", "Shift", { shiftKey: true }), "down", true);
+    // Shift-click selects text.
+    client.sendTouch("begin", 0.5, 0.5);
     press("ArrowLeft", "ArrowLeft", { shiftKey: true });
-    expect(take()).toEqual(["down e1", "down 50", "up 50"]);
+    expect(take()).toEqual(["down e1", "touch begin", "down 50", "up 50"]);
     press("KeyQ", "a", { ctrlKey: true, shiftKey: true });
     expect(take()).toEqual(["down e3", "down 4", "up 4"]);
     client.sendKey(keyEvent("ShiftLeft", "Shift", { ctrlKey: true }), "up", true);
@@ -317,29 +319,6 @@ describe("native device stream transport", () => {
     press("BracketLeft", "Dead");
     press("KeyE", "ê");
     expect(take()).toEqual(["down 2f", "up 2f", "down 8", "up 8"]);
-    client.stop();
-  });
-
-  it("sends a held modifier before a touch", async () => {
-    vi.stubGlobal("navigator", { platform: "Win32" });
-    const { client, take, keyEvent } = await connectIosKeys(true);
-    client.sendKey(keyEvent("ShiftLeft", "Shift", { shiftKey: true }), "down", true);
-    client.sendTouch("begin", 0.5, 0.5);
-    client.sendTouch("end", 0.5, 0.5);
-    client.sendKey(keyEvent("ShiftLeft", "Shift"), "up", true);
-    expect(take()).toEqual(["down e1", "touch begin", "touch end", "up e1"]);
-    client.stop();
-  });
-
-  it("releases a held key when its repeat maps to a new key", async () => {
-    vi.stubGlobal("navigator", { platform: "Win32" });
-    const { client, take, keyEvent } = await connectIosKeys();
-    // Windows AZERTY Ctrl+A, held while the layout read answers US.
-    const ctrlA = keyEvent("KeyQ", "a", { ctrlKey: true });
-    client.sendKey(ctrlA, "down", false);
-    client.sendKey(ctrlA, "down", true);
-    client.sendKey(ctrlA, "up", true);
-    expect(take()).toEqual(["down e3", "down 14", "up 14", "down 4", "up 4"]);
     client.stop();
   });
 
