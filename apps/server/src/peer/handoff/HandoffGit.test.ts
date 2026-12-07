@@ -1408,6 +1408,22 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const handoff = yield* HandoffGit.HandoffGit;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        // A developer's global core.hooksPath must not receive the hooks this test installs.
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-home-" });
+        const globalHooks = path.join(home, "global-hooks");
+        yield* fileSystem.makeDirectory(globalHooks);
+        yield* fileSystem.writeFileString(
+          path.join(home, "gitconfig"),
+          `[core]\n\thooksPath = ${globalHooks}\n`,
+        );
+        const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+        process.env.GIT_CONFIG_GLOBAL = path.join(home, "gitconfig");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+            else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
+          }),
+        );
         const { laptop, box, outDir } = yield* repos;
         yield* workOnLaptop(laptop);
         const ran = path.join(path.dirname(box), "hook-ran");
@@ -1455,6 +1471,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* applied.undo;
         assert.isFalse(yield* fileSystem.exists(ran));
         assert.equal(yield* sh(box, ["rev-parse", "fix/login"]), moved);
+        assert.deepEqual(yield* fileSystem.readDirectory(globalHooks), []);
       }),
     ),
   );
