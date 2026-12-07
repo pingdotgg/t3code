@@ -2185,13 +2185,11 @@ code {
   white-space: nowrap;
 }
 
-/* Italic ink (a chip inside <em>) overhangs the box. Browsers honor overflow-clip-margin only
-   when both axes clip; without it, keep clipping x alone so the hover underline isn't cut. */
-@supports (overflow-clip-margin: 0.25em) {
-  .chat-markdown-file-link {
-    overflow: clip;
-    overflow-clip-margin: 0.25em;
-  }
+/* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
+   room and the negative margin keeps the layout. (Safari lacks overflow-clip-margin.) */
+:is(em, i) .chat-markdown-file-link {
+  padding-inline-end: 0.15em;
+  margin-inline-end: -0.15em;
 }
 
 .chat-markdown-file-link > :is(svg, img) {
