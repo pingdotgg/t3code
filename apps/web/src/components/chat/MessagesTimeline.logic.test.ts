@@ -3532,21 +3532,18 @@ describe("failed turn transcript", () => {
         const collapsed = deriveMessagesTimelineRows({
           timelineEntries,
           latestRun,
+          expandedRunIds: new Set([runId]),
           isWorking: false,
           turnDiffSummaries: [],
           supportsConversationRollback: false,
         });
-        expect(collapsed.some((row) => row.kind === "turn-fold")).toBe(true);
+        expect(collapsed.some((row) => row.kind === "turn-fold" && !row.expanded)).toBe(true);
         expect(collapsed.some((row) => row.kind === "work-toggle")).toBe(false);
-        expect(standaloneWorkGroups(collapsed)).toEqual([
-          ...nonCompletedIds.map((id) => [id]),
-          ["failure"],
-        ]);
+        expect(standaloneWorkGroups(collapsed)).toEqual(nonCompletedIds.map((id) => [id]));
 
         const expanded = deriveMessagesTimelineRows({
           timelineEntries,
           latestRun,
-          expandedRunIds: new Set([runId]),
           isWorking: false,
           turnDiffSummaries: [],
           supportsConversationRollback: false,
@@ -3562,14 +3559,12 @@ describe("failed turn transcript", () => {
           expect(standaloneWorkGroups(expanded)).toEqual([
             ["command-before"],
             ...trailingItems.map((item) => [String(item.id)]),
-            ["failure"],
           ]);
         }
 
         const expandedTools = deriveMessagesTimelineRows({
           timelineEntries,
           latestRun,
-          expandedRunIds: new Set([runId]),
           expandedWorkGroupIds: new Set(workToggle ? [workToggle.groupId] : []),
           isWorking: false,
           turnDiffSummaries: [],
@@ -3579,7 +3574,7 @@ describe("failed turn transcript", () => {
           expandedTools.flatMap((row) =>
             row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
           ),
-        ).toEqual(["command-before", ...trailingItems.map((item) => String(item.id)), "failure"]);
+        ).toEqual(["command-before", ...trailingItems.map((item) => String(item.id))]);
       }
     },
   );

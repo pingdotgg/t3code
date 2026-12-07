@@ -2798,14 +2798,16 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     />,
   );
   await expect.element(screen.getByText("The provider stopped this turn.")).toBeVisible();
-  expect(screen.container.querySelector('[data-work-entry-id="cmd-before-error"]')).toBeNull();
-
-  await click(screen.button(/^Worked/));
   await vi.waitFor(() => {
     const row = screen.container.querySelector('[data-work-entry-id="cmd-before-error"]');
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("pwd");
   });
+
+  await click(screen.container.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('[data-work-entry-id="cmd-before-error"]')).toBeNull(),
+  );
 
   const trailingRunId = RunId.make("failed-trailing-run");
   const trailingEntries = deriveTimelineEntriesFromVisibleTurnItems({
