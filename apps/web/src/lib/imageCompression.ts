@@ -620,6 +620,8 @@ async function convertHeicImage(
     const colorSpace = metadata.displayP3 ? "display-p3" : "srgb";
     const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!surface) return { ok: false, reason: "unreadable" };
+    surface.context.fillStyle = "#ffffff";
+    surface.context.fillRect(0, 0, imageSize.width, imageSize.height);
     surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
     const [converted] = await Promise.all([
       encodeCanvas(surface.canvas, colorSpace, QUALITY_STEPS[0], "image/jpeg"),

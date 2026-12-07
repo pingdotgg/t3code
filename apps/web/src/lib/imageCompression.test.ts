@@ -216,13 +216,13 @@ describe("compressImageForStash", () => {
 });
 
 describe("HEIC attachment preparation", () => {
-  it("converts a HEIC photo with a missing MIME type into a named JPEG", async () => {
+  it("converts a HEIC photo with a missing MIME type into a named JPEG on a white matte", async () => {
     const original = makeHeicFile({
       name: "IMG_1234.HEIC",
       type: "",
       lastModified: 123,
     });
-    const { close } = stubCanvasPipeline(() => 4);
+    const { close, fillRect } = stubCanvasPipeline(() => 4);
     vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
     mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
 
@@ -234,6 +234,7 @@ describe("HEIC attachment preparation", () => {
     });
     expect(result.ok && result.file.name).toBe("IMG_1234.jpg");
     expect(result.ok && result.file.type).toBe("image/jpeg");
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 2000, 1500);
     expect(result.ok && result.file.size).toBe(4);
     expect(result.ok && result.file.lastModified).toBe(123);
     expect(result.ok && result.recompressed).toBe(true);
