@@ -22,6 +22,7 @@ import type {
   ProjectId,
   PullRequestListEntry,
   PullRequestListInput,
+  PullRequestRef,
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { SourceControlProviderKind } from "@t3tools/contracts";
@@ -68,6 +69,16 @@ export const pullRequestListStatsFamily = Atom.family((_environmentId: string) =
   Atom.make<PullRequestStatsCache>(EMPTY_PULL_REQUEST_STATS_CACHE).pipe(
     Atom.setIdleTTL(5 * 60_000),
   ),
+);
+
+export const filesViewedReadsKey = (target: {
+  readonly environmentId: EnvironmentId;
+  readonly input: PullRequestRef;
+}) => JSON.stringify([target.environmentId, target.input]);
+
+/** Completed host reads of each viewed-files query; cached answers while offline do not count. */
+export const filesViewedReadsFamily = Atom.family((_key: string) =>
+  Atom.make(0).pipe(Atom.setIdleTTL(5 * 60_000)),
 );
 
 /** Pull request reads and commands, wired to keep list pages, stats, and viewed-files synced. */
@@ -117,6 +128,10 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
         registry.refresh(pullRequests.filesViewed(target));
       }
     }),
+  filesViewed: (target, _value, registry) =>
+    Effect.sync(() =>
+      registry.update(filesViewedReadsFamily(filesViewedReadsKey(target)), (reads) => reads + 1),
+    ),
   list: (target, value, registry) =>
     Effect.sync(() => {
       const statsAtom = pullRequestListStatsFamily(target.environmentId);

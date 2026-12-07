@@ -6,7 +6,13 @@ import { AsyncResult } from "effect/reactivity";
 import { useCallback, useMemo, useState } from "react";
 
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import {
+  commandError,
+  filesViewedReadsFamily,
+  filesViewedReadsKey,
+  formatQueryError,
+  pullRequests,
+} from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   getCachedPullRequestDiffPages,
@@ -14,7 +20,7 @@ import {
   withWithheldFiles,
   type PullRequestDiffPage,
 } from "../review/pullRequestDiffPages.ts";
-import { pressedViewed, unreplacedPresses, type ViewedPress } from "./pullRequestFilesViewed.ts";
+import { pressedViewed, type ViewedPress } from "./pullRequestFilesViewed.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
 export type PullRequestParams = DetailRoutes["PullRequest"];
@@ -96,16 +102,16 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const key = JSON.stringify(target);
   const result = useAtomValue(pullRequests.filesViewed(target));
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
+  const readsAtom = filesViewedReadsFamily(filesViewedReadsKey(target));
+  const reads = useAtomValue(readsAtom);
   const [presses, setPresses] = useState<Readonly<Record<string, ViewedPress>>>({});
-  const live = unreplacedPresses(result, presses);
-  if (live !== presses) setPresses(live);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const isViewed = useCallback(
     (path: string) =>
-      pressedViewed(key, live[path]) ??
+      pressedViewed(key, reads, presses[path]) ??
       server?.files.some((file) => file.path === path && file.state === "viewed") ??
       false,
-    [key, live, server],
+    [key, presses, reads, server],
   );
   const toggle = useCallback(
     async (path: string) => {
@@ -121,16 +127,17 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
         { reportFailure: false },
       );
       const message = commandError(response);
-      appAtomRegistry.refresh(pullRequests.filesViewed(target));
-      const landed = appAtomRegistry.get(pullRequests.filesViewed(target));
+      // A read completed by the time the write lands may predate it; the next one carries it.
+      const readsAtWrite = appAtomRegistry.get(readsAtom);
       setPresses((current) => {
         if (current[path] !== press) return current;
         const { [path]: _, ...rest } = current;
-        return message === null ? { ...rest, [path]: { ...press, landed } } : rest;
+        return message === null ? { ...rest, [path]: { ...press, readsAtWrite } } : rest;
       });
+      appAtomRegistry.refresh(pullRequests.filesViewed(target));
       setFailure(message === null ? null : { key, message });
     },
-    [allowed, isViewed, key, server, supported, target],
+    [allowed, isViewed, key, readsAtom, server, supported, target],
   );
   const error = failure?.key === key ? failure.message : null;
   return useMemo(

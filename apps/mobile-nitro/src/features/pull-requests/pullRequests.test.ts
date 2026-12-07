@@ -8,8 +8,6 @@ import {
   type PullRequestListResult,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
 import { mFallback } from "gt-i18n";
 
 import {
@@ -26,7 +24,7 @@ import {
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
-import { pressedViewed, unreplacedPresses } from "./pullRequestFilesViewed.ts";
+import { pressedViewed } from "./pullRequestFilesViewed.ts";
 import {
   canPerformPullRequestAction,
   pullRequestReviewSummary,
@@ -336,25 +334,18 @@ describe("pull request actions", () => {
   });
 });
 
-describe("viewed presses", () => {
-  const reread = AsyncResult.success({ files: [] }, { waiting: true });
-  const failed = AsyncResult.failure(Cause.fail("offline"));
-
+describe("pressedViewed", () => {
   it("shows a press only on the pull request it was made on", () => {
     const press = { key: "pr-1", viewed: true };
-    expect(pressedViewed("pr-1", press)).toBe(true);
-    expect(pressedViewed("pr-2", press)).toBeUndefined();
+    expect(pressedViewed("pr-1", 0, press)).toBe(true);
+    expect(pressedViewed("pr-2", 0, press)).toBeUndefined();
   });
 
-  it("keeps a press until a successful read after its write, then never brings it back", () => {
-    let presses: ReturnType<typeof unreplacedPresses> = {
-      a: { key: "pr-1", viewed: true, landed: reread },
-    };
-    for (const next of [reread, failed]) presses = unreplacedPresses(next, presses);
-    expect(pressedViewed("pr-1", presses.a)).toBe(true);
-    for (const next of [AsyncResult.success({ files: [] }), reread, failed]) {
-      presses = unreplacedPresses(next, presses);
-      expect(pressedViewed("pr-1", presses.a)).toBeUndefined();
-    }
+  it("keeps a written press until a host read completes after it, then never again", () => {
+    const press = { key: "pr-1", viewed: true, readsAtWrite: 3 };
+    // Waiting, failed and offline-cached reads do not count as host reads.
+    expect(pressedViewed("pr-1", 3, press)).toBe(true);
+    expect(pressedViewed("pr-1", 4, press)).toBeUndefined();
+    expect(pressedViewed("pr-1", 5, press)).toBeUndefined();
   });
 });

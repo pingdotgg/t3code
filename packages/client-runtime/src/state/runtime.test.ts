@@ -2464,6 +2464,7 @@ describe("persisted environment queries", () => {
     () =>
       Effect.gen(function* () {
         let saved = Option.none<string>();
+        let answers = 0;
         const saves = yield* Queue.unbounded<string>();
         const persistence: QueryPersistence<string> = {
           load: () => Effect.sync(() => saved),
@@ -2482,12 +2483,19 @@ describe("persisted environment queries", () => {
         const restarted = yield* makeEnvironmentQueryHarness(Effect.succeed("updated"), {
           persistence,
           initialState: queryConnectionState({ phase: "offline", network: "offline" }),
+          onAnswer: () =>
+            Effect.sync(() => {
+              answers += 1;
+            }),
         });
         const registry = yield* mountEnvironmentQuery(restarted.atom);
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("first");
+        // Callers count answers as completed host reads, so a cached value must not be one.
+        expect(answers).toBe(0);
         yield* SubscriptionRef.set(restarted.supervisorState, queryConnectionState());
         yield* Effect.yieldNow;
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("updated");
+        expect(answers).toBe(1);
         expect(yield* Queue.take(saves)).toBe("updated");
       }),
   );
