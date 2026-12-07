@@ -89,9 +89,9 @@ describe("scrubFeedback", () => {
     ],
     [
       "single-slash file URLs",
-      `Failed at file:/Users/alice/acme/secret.txt line 3\nRead 'file:/C:/Users/Alice/O'Reilly/a.xlsx' after\nfile: see notes, profile:/x, myfile:/foo and https://example.com/file:/docs`,
+      `Failed at file:/Users/alice/acme/secret.txt line 3\nRead 'file:/C:/Users/Alice/O'Reilly/a.xlsx' after\nand 'C:/Users/O'Reilly/b.txt' too\nRead "file:/Users/alice/My Project/a.txt" for file: see notes, profile:/x, myfile:/foo and https://example.com/file:/docs`,
       [],
-      "Failed at [redacted]\nRead '[redacted]\nfile: see notes, profile:/x, myfile:/foo and https://example.com/file:/docs",
+      `Failed at [redacted]\nRead '[redacted]\nand '[redacted]\nRead "[redacted]" for file: see notes, profile:/x, myfile:/foo and https://example.com/file:/docs`,
     ],
   ])("scrubs %s", (_, text, sensitive, expected) => {
     expect(scrubFeedback(text, sensitive)).toBe(expected);

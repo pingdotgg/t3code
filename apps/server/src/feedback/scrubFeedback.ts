@@ -9,14 +9,15 @@ const TOKEN_PREFIX =
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gu;
 const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@\S+/giu;
 const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;
-// Where an absolute path starts: `/a/`, `~/` or `~\`, `file://`, a drive, UNC, or a redacted known
+// Where an absolute path starts: `/a/`, `~/` or `~\`, `file:/`, a drive, UNC, or a redacted known
 // prefix.
 const pathStart = (outside: string) =>
-  String.raw`(?:/[^${outside}/]*/|~[\\/]|file://|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`;
-// A path inside quotes, spaces included, up to the quote that opened it.
+  String.raw`(?:/[^${outside}/]*/|~[\\/]|file:/|[A-Za-z]:[\\/]|\\\\|\[redacted\][\\/])`;
+// A path inside quotes, spaces included, up to the quote that opened it. A quote followed by a
+// letter is an apostrophe (`O'Reilly`), not the close, so such a path is left to the line pass.
 const QUOTED_PATH = new RegExp(
   ['"', "'", "\\x60"]
-    .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`)}[^${quote}\n]*${quote}`)
+    .map((quote) => String.raw`${quote}${pathStart(`${quote}\n`)}[^${quote}\n]*${quote}(?!\w)`)
     .join("|"),
   "gu",
 );
