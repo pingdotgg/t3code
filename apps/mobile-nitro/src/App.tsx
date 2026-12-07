@@ -230,9 +230,9 @@ function TabsScreen() {
   const okTitle = m(msg("OK"));
 
   // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's. Installing
-  // it hides the system tab bar, which has to happen before UIKit first lays the tabs out: an iPad
-  // split column laid out under that bar keeps its height in the safe area after the bar hides.
-  // A layout effect is queued before that first pass; a passive effect lands on either side of it.
+  // it decides whether the system tab bar shows, which has to be settled before UIKit first lays
+  // the tabs out: decided later, the iPhone Duo's rail comes up without its tabs. A layout effect
+  // is queued before that first pass; a passive effect lands on either side of it.
   useLayoutEffect(() => {
     const activeTabs = (
       visibleTabsKey ? visibleTabsKey.split(",") : []
