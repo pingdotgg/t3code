@@ -136,8 +136,10 @@ const toDraft = (row: typeof DraftRow.Type): LanGroupDraft => ({
 
 type BoardFailure = LanGroupError | SqlError.SqlError | Schema.SchemaError;
 
-const boardError = (code: "not-found" | "forbidden" | "invalid" | "conflict", message: string) =>
-  new LanGroupError({ message, code });
+const boardError = (
+  code: "not-found" | "forbidden" | "invalid" | "conflict" | "unavailable",
+  message: string,
+) => new LanGroupError({ message, code });
 
 /** What one change decides: tasks it changes or adds, and the draft it settles, if any. */
 interface BoardDecision {
@@ -481,8 +483,18 @@ const make = Effect.gen(function* () {
         case "review.return":
           yield* returnReview(caller, command.taskId, command.reason);
           break;
+        case "task.create":
+        case "task.assignToMyAi":
+        case "task.retry":
+        case "task.remove":
+        case "job.delegate":
+          return yield* boardError("unavailable", "This group's host cannot do that yet.");
       }
       return {};
+    }),
+
+    createWorkPlan: Effect.fn("LanGroupBoard.createWorkPlan")(function* () {
+      return yield* boardError("unavailable", "This group's host cannot take work plans yet.");
     }),
 
     createDraft: Effect.fn("LanGroupBoard.createDraft")(function* (groupId, input) {

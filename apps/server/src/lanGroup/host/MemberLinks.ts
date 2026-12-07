@@ -33,7 +33,7 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import * as NodeHttps from "node:https";
 
-import { LanGroupJobs, LanGroupPersonalAi } from "../ports/LanGroupAi.ts";
+import { isLanGroupJobEvent, LanGroupJobs, LanGroupPersonalAi } from "../ports/LanGroupAi.ts";
 import { ensureLanGroupHostSchema } from "./schema.ts";
 import { PeerNotOnLan, PinnedCertificateMismatch, pinnedConnection } from "./tls.ts";
 
@@ -381,7 +381,7 @@ const make = Effect.gen(function* () {
         }
         // Already in the snapshot or seen: each event reaches this machine's clients once.
         if (link.snapshot !== null && envelope.value.seq <= link.snapshot.lastSeq) continue;
-        if (event.type === "job.offered" || event.type === "job.withdrawn") {
+        if (isLanGroupJobEvent(event)) {
           yield* jobs.receive(link.groupId, event);
         }
         if (link.snapshot !== null) link.snapshot = applyEvent(link.snapshot, envelope.value);

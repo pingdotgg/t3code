@@ -18,6 +18,13 @@ export const ensureLanGroupHostSchema = Effect.gen(function* () {
       created_at TEXT NOT NULL
     )
   `;
+  // Added after the first release: the group AI's model, trusted dispatchers and approvers.
+  const groupColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(lan_group_groups)`;
+  if (!groupColumns.some((column) => column.name === "group_ai_settings_json")) {
+    yield* sql`
+      ALTER TABLE lan_group_groups ADD COLUMN group_ai_settings_json TEXT NOT NULL DEFAULT '{}'
+    `;
+  }
   // A removed member keeps its row; the bumped credential version refuses its old credential.
   yield* sql`
     CREATE TABLE IF NOT EXISTS lan_group_members (

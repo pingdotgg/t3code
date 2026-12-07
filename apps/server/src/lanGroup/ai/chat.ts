@@ -3,6 +3,7 @@ import type {
   LanGroupMember,
   LanGroupMemberId,
   LanGroupMessage,
+  LanGroupWorkPlan,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,11 +11,12 @@ import * as FileSystem from "effect/FileSystem";
 
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
-import { LanGroupAiChat, LanGroupJobs } from "../ports/LanGroupAi.ts";
+import { LanGroupAiChat } from "../ports/LanGroupAi.ts";
 import { LanGroupBoard } from "../ports/LanGroupBoard.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import { LanGroupAiBackground } from "./background.ts";
-import { chatPrompt, parseChatAnswer, taskFromMention } from "./logic.ts";
+import { chatPrompt, parseChatAnswer } from "./logic.ts";
+import { makeMentionTasks } from "./mentionTasks.ts";
 
 const GENERATE_TIMEOUT = Duration.seconds(90);
 /** What the group AI remembers of each chat; the host keeps the messages themselves. */
@@ -22,12 +24,12 @@ const REMEMBERED = 20;
 
 /**
  * The group AI in the chat, on the host: answers a person who @-ed it, with a task draft when they
- * asked for a plan, and turns "@someone's AI do this" into a task for that AI.
+ * asked for a plan. The work a message hands out goes to `mentionTasks.ts`.
  */
 export const makeChat = Effect.gen(function* () {
   const bus = yield* LanGroupBus;
   const board = yield* LanGroupBoard;
-  const jobs = yield* LanGroupJobs;
+  const mentionTasks = yield* makeMentionTasks;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fs = yield* FileSystem.FileSystem;
@@ -101,59 +103,31 @@ export const makeChat = Effect.gen(function* () {
     }
   });
 
-  const assign = Effect.fn("LanGroupAiChat.assign")(function* (
-    groupId: LanGroupId,
-    message: LanGroupMessage,
-    authorId: LanGroupMemberId,
-    members: ReadonlyArray<LanGroupMember>,
-    aiMemberIds: ReadonlyArray<LanGroupMemberId>,
-  ) {
-    const { title, details } = taskFromMention(message.text, members);
-    for (const memberId of aiMemberIds) {
-      yield* board.createTask(groupId, {
-        title,
-        details,
-        acceptanceCriteria: [],
-        assignee: { type: "member-ai", memberId },
-        requestedBy: authorId,
-        sourceMessageId: message.id,
-      });
-    }
-    // The host offered ready tasks after this message's command, before these existed.
-    yield* jobs.offerReady(groupId);
-  });
-
   const handle = Effect.fn("LanGroupAiChat.handle")(function* (
     groupId: LanGroupId,
     message: LanGroupMessage,
     authorId: LanGroupMemberId,
+    workPlan: LanGroupWorkPlan | undefined,
   ) {
     const members = yield* bus.listMembers(groupId);
     if (!members.some((member) => member.id === authorId)) return;
     remember(groupId, message);
-    const aiMemberIds = [
-      ...new Set(
-        message.mentions.flatMap((mention) =>
-          mention.type === "member-ai" && members.some((member) => member.id === mention.memberId)
-            ? [mention.memberId]
-            : [],
-        ),
-      ),
-    ];
-    if (message.mentions.some((mention) => mention.type === "group-ai")) {
+    // A confirmed work plan hands the group AI a task instead of asking it in the chat.
+    if (workPlan === undefined && message.mentions.some((mention) => mention.type === "group-ai")) {
       yield* answer(groupId, message, authorId, members);
     }
-    if (aiMemberIds.length > 0) yield* assign(groupId, message, authorId, members, aiMemberIds);
+    yield* mentionTasks.fromMessage(groupId, message, authorId, members, workPlan);
   });
 
   const onHumanMessage = Effect.fn("LanGroupAiChat.onHumanMessage")(function* (
     groupId: LanGroupId,
     message: LanGroupMessage,
+    workPlan?: LanGroupWorkPlan,
   ) {
     // AI and system messages never wake an AI, even if one reaches here.
     const author = message.author;
     if (author.type !== "member") return;
-    yield* background.run("chat", handle(groupId, message, author.memberId));
+    yield* background.run("chat", handle(groupId, message, author.memberId, workPlan));
   });
 
   return LanGroupAiChat.of({ onHumanMessage });

@@ -18,6 +18,7 @@ import {
   LanGroupMessageId,
   type LanGroupCommandResult,
   LanGroupCommandResult as LanGroupCommandResultSchema,
+  ModelSelection,
   ProjectId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -81,6 +82,7 @@ interface GroupRow {
   readonly group_ai_project_id: string | null;
   readonly group_ai_project_label: string | null;
   readonly direct_commanders_json: string;
+  readonly group_ai_settings_json: string;
   readonly last_seq: number;
   readonly created_at: string;
 }
@@ -111,6 +113,15 @@ interface MessageRow {
   readonly updated_at: string;
 }
 
+const GroupAiSettings = Schema.Struct({
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  trustedDispatchers: Schema.optional(Schema.Array(LanGroupMemberId)),
+  requesterMayApprove: Schema.optional(Schema.Boolean),
+});
+type GroupAiSettings = typeof GroupAiSettings.Type;
+const GroupAiSettingsJson = Schema.fromJsonString(GroupAiSettings);
+const decodeGroupAiSettings = Schema.decodeUnknownEffect(GroupAiSettingsJson);
+const encodeGroupAiSettings = Schema.encodeEffect(GroupAiSettingsJson);
 const MemberIds = Schema.fromJsonString(Schema.Array(LanGroupMemberId));
 const ActorJson = Schema.fromJsonString(LanGroupActor);
 const MentionsJson = Schema.fromJsonString(Schema.Array(LanGroupMention));
@@ -165,6 +176,8 @@ const cardKey = (card: LanGroupMessageCard): string => {
       return `task-progress:${card.taskId}`;
     case "member-event":
       return `member-event:${card.event}:${card.memberId}`;
+    case "job-request":
+      return `job-request:${card.jobId}:${card.requestId}`;
   }
 };
 
@@ -232,6 +245,8 @@ export class LanGroupHostStore extends Context.Service<
           readonly label: string | null;
         };
         readonly directCommanders?: ReadonlyArray<LanGroupMemberId>;
+        /** Each field given replaces the stored one. */
+        readonly groupAi?: GroupAiSettings;
       },
     ) => Effect.Effect<void, LanGroupError>;
     /** The group's invite code; an expired one is replaced first. */
@@ -332,6 +347,7 @@ const make = Effect.gen(function* () {
       groupAi: {
         projectLabel: row.group_ai_project_label,
         directCommanders: yield* decodeMemberIds(row.direct_commanders_json),
+        ...(yield* decodeGroupAiSettings(row.group_ai_settings_json)),
       },
     } satisfies LanGroupInfo;
   });
@@ -560,6 +576,36 @@ const make = Effect.gen(function* () {
       `.pipe(storeFailure("read the messages"));
       const row = rows[0];
       return row === undefined ? null : yield* toMessage(row).pipe(storeFailure("read a message"));
+    }),
+    getMessage: Effect.fn("LanGroupBus.getMessage")(function* (groupId, messageId) {
+      const rows = yield* sql<MessageRow>`
+        SELECT * FROM lan_group_messages
+        WHERE group_id = ${groupId} AND message_id = ${messageId}
+      `.pipe(storeFailure("read the messages"));
+      const row = rows[0];
+      return row === undefined ? null : yield* toMessage(row).pipe(storeFailure("read a message"));
+    }),
+    readMessages: Effect.fn("LanGroupBus.readMessages")(function* (groupId, uptoSeq) {
+      const rows = yield* sql<MessageRow>`
+        SELECT * FROM lan_group_messages
+        WHERE group_id = ${groupId} AND seq <= ${uptoSeq}
+        ORDER BY seq ASC
+      `.pipe(storeFailure("read the messages"));
+      return yield* Effect.forEach(rows, (row) =>
+        toMessage(row).pipe(storeFailure("read a message")),
+      );
+    }),
+    readAttachment: Effect.fn("LanGroupBus.readAttachment")(function* (groupId, attachmentId) {
+      const rows = yield* sql<{ name: string; mime_type: string; bytes: number; data: Uint8Array }>`
+        SELECT name, mime_type, bytes, data FROM lan_group_attachments
+        WHERE group_id = ${groupId} AND attachment_id = ${attachmentId}
+      `.pipe(storeFailure("read the attachment"));
+      const row = rows[0];
+      if (row === undefined) return yield* notFound("No such attachment.");
+      return {
+        attachment: { id: attachmentId, name: row.name, mimeType: row.mime_type, bytes: row.bytes },
+        data: new Uint8Array(row.data),
+      };
     }),
   });
 
@@ -832,12 +878,20 @@ const make = Effect.gen(function* () {
         patch.directCommanders === undefined
           ? row.direct_commanders_json
           : yield* encodeMemberIds(patch.directCommanders).pipe(storeFailure("save the group"));
+      const groupAiSettings =
+        patch.groupAi === undefined
+          ? row.group_ai_settings_json
+          : yield* decodeGroupAiSettings(row.group_ai_settings_json).pipe(
+              Effect.flatMap((stored) => encodeGroupAiSettings({ ...stored, ...patch.groupAi })),
+              storeFailure("save the group"),
+            );
       yield* sql`
         UPDATE lan_group_groups SET
           name = ${patch.name ?? row.name},
           group_ai_project_id = ${patch.groupAiProject === undefined ? row.group_ai_project_id : patch.groupAiProject.id},
           group_ai_project_label = ${patch.groupAiProject === undefined ? row.group_ai_project_label : patch.groupAiProject.label},
-          direct_commanders_json = ${directCommanders}
+          direct_commanders_json = ${directCommanders},
+          group_ai_settings_json = ${groupAiSettings}
         WHERE group_id = ${groupId}
       `.pipe(storeFailure("save the group"));
       const group = yield* toInfo(yield* requireGroup(groupId)).pipe(

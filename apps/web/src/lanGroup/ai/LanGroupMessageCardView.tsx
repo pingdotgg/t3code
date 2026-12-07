@@ -71,6 +71,8 @@ export function LanGroupMessageCardView({
     }
     case "member-event":
       return <MemberEventLine card={card} snapshot={snapshot} />;
+    case "job-request":
+      return <MissingCard />;
   }
 }
 

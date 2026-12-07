@@ -459,6 +459,8 @@ export const makeExecutor = Effect.gen(function* () {
         yield* withdraw(event.jobId);
         return;
       }
+      // Answers to its requests and replies from the group reach the job's thread in a later step.
+      if (event.type === "job.answered" || event.type === "job.message") return;
       const job = event.job;
       if (job.groupId !== groupId || !(yield* runsHere(job))) {
         yield* Effect.logWarning("LAN group job is not for an AI on this machine", {

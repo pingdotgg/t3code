@@ -13,7 +13,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
-import { LanGroupJobs, LanGroupPersonalAi } from "../ports/LanGroupAi.ts";
+import { isLanGroupJobEvent, LanGroupJobs, LanGroupPersonalAi } from "../ports/LanGroupAi.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import { LanGroupClient } from "../ports/LanGroupClient.ts";
 import { LanGroupUplink } from "../ports/LanGroupUplink.ts";
@@ -61,8 +61,11 @@ const makeClient = Effect.gen(function* () {
     );
   const uplinkRequestId = random.uuidV4().pipe(Effect.map((id) => `uplink:${id}`));
 
-  yield* uplink.registerLocal(store.bus.isHosted, (groupId, command) =>
-    Effect.flatMap(uplinkRequestId, (requestId) => hostedCommand(groupId, requestId, command)),
+  yield* uplink.registerLocal(
+    store.bus.isHosted,
+    (groupId, command) =>
+      Effect.flatMap(uplinkRequestId, (requestId) => hostedCommand(groupId, requestId, command)),
+    store.bus.readAttachment,
   );
   yield* uplink.registerRemote((groupId, command) =>
     Effect.flatMap(uplinkRequestId, (requestId) => links.command(groupId, requestId, command)),
@@ -75,9 +78,7 @@ const makeClient = Effect.gen(function* () {
       Effect.gen(function* () {
         const item = yield* PubSub.take(ownerEvents);
         const { event } = item;
-        if (item.to === null || (event.type !== "job.offered" && event.type !== "job.withdrawn")) {
-          return;
-        }
+        if (item.to === null || !isLanGroupJobEvent(event)) return;
         const ownerId = yield* store.bus.ownerMemberId(item.groupId).pipe(Effect.option);
         if (ownerId._tag === "Some" && ownerId.value === item.to) {
           yield* jobs.receive(item.groupId, event);

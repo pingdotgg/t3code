@@ -1,4 +1,7 @@
 import type {
+  LanGroupAttachment,
+  LanGroupTaskOrigin,
+  LanGroupWorkPlan,
   LanGroupCommand,
   LanGroupCommandResult,
   LanGroupDraft,
@@ -27,9 +30,21 @@ export type LanGroupBoardCommand = Extract<
       | "draft.discard"
       | "task.complete"
       | "review.pass"
-      | "review.return";
+      | "review.return"
+      | "task.create"
+      | "task.assignToMyAi"
+      | "task.retry"
+      | "task.remove"
+      | "job.delegate";
   }
 >;
+
+/** What a new task starts with besides its title and assignee. */
+export interface LanGroupNewTaskExtras {
+  readonly attachments?: ReadonlyArray<LanGroupAttachment>;
+  readonly origin?: LanGroupTaskOrigin | null;
+  readonly waitsOn?: ReadonlyArray<LanGroupTaskId>;
+}
 
 export interface LanGroupBoardCaller {
   readonly groupId: LanGroupId;
@@ -71,8 +86,21 @@ export class LanGroupBoard extends Context.Service<
         readonly assignee: LanGroupAssignee;
         readonly requestedBy: LanGroupMemberId;
         readonly sourceMessageId: LanGroupMessageId | null;
-      },
+      } & LanGroupNewTaskExtras,
     ) => Effect.Effect<LanGroupTask, LanGroupError>;
+    /**
+     * The steps of a message's work plan onto the board in one transaction: in order, each step
+     * waits on the one before; at once, none waits. Returns the tasks in step order.
+     */
+    readonly createWorkPlan: (
+      groupId: LanGroupId,
+      input: {
+        readonly plan: LanGroupWorkPlan;
+        readonly requestedBy: LanGroupMemberId;
+        readonly sourceMessageId: LanGroupMessageId;
+        readonly attachments: ReadonlyArray<LanGroupAttachment>;
+      },
+    ) => Effect.Effect<ReadonlyArray<LanGroupTask>, LanGroupError>;
     readonly getTask: (
       groupId: LanGroupId,
       taskId: LanGroupTaskId,
