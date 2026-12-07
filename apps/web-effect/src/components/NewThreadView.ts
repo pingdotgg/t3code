@@ -1375,6 +1375,7 @@ function projectDefaultProviderSelection(
   providers: ReadonlyArray<ServerProvider>,
   settings: ServerSettings,
   projectId: ProjectId,
+  preferredDriver?: ServerProvider["driver"],
 ): ModelSelection | null {
   const entries = providers.map((provider) => ({
     provider,
@@ -1401,9 +1402,9 @@ function projectDefaultProviderSelection(
   const pick = (list: ReadonlyArray<(typeof sorted)[number]>) =>
     list.find(healthy) ??
     list.find((entry) => selectable(entry) && entry.provider.status !== "error");
+  const firstDriver = preferredDriver ?? sorted[0]?.provider.driver;
   const entry =
-    pick(sorted.filter((candidate) => candidate.provider.driver === sorted[0]?.provider.driver)) ??
-    pick(sorted);
+    pick(sorted.filter((candidate) => candidate.provider.driver === firstDriver)) ?? pick(sorted);
   if (entry === undefined) return null;
   const models = entry.provider.models;
   const model =
@@ -1483,13 +1484,47 @@ function resolveModel(
       ? { provider: project.defaultProvider, model: project.defaultModel }
       : null;
   const first = options[0];
-  return (
+  const firstChoice = first ? { provider: first.provider, model: first.model } : null;
+  const config = facts.config;
+  if (config === null || project === undefined) {
+    return (
+      offered(model.pickedModel) ??
+      serverChoice ??
+      offered(projectChoice) ??
+      firstChoice ??
+      projectChoice
+    );
+  }
+  // apps/web's resolveComposerProviderSelection: a provider that is off or unavailable here gives
+  // way to a healthy one, its own driver's first.
+  const providerOf = (choice: ModelChoice) =>
+    config.providers.find((provider) => provider.instanceId === choice.provider);
+  const selectable = (choice: ModelChoice | null) => {
+    const provider = choice === null ? undefined : providerOf(choice);
+    return provider === undefined ||
+      (resolveProjectProviderInstanceEnabled(config.settings, project.id, provider.instanceId) &&
+        provider.availability !== "unavailable")
+      ? choice
+      : null;
+  };
+  const requested =
     offered(model.pickedModel) ??
     serverChoice ??
     offered(projectChoice) ??
-    (first ? { provider: first.provider, model: first.model } : null) ??
-    projectChoice
+    firstChoice ??
+    projectChoice;
+  const chosen =
+    selectable(offered(model.pickedModel)) ??
+    selectable(serverChoice) ??
+    selectable(offered(projectChoice));
+  if (chosen !== null || requested === null) return chosen ?? requested;
+  const fallback = projectDefaultProviderSelection(
+    config.providers,
+    config.settings,
+    project.id,
+    providerOf(requested)?.driver,
   );
+  return fallback === null ? requested : { provider: fallback.instanceId, model: fallback.model };
 }
 
 /**

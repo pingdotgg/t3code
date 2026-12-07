@@ -429,6 +429,42 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect("a draft leaves a provider that broke for an available one, as apps/web", () =>
+    Effect.gen(function* () {
+      const base = config({});
+      // Codex can no longer start here, and Claude still runs, if limited.
+      const broken: ServerConfigValue = {
+        ...base,
+        providers: base.providers.map((provider) =>
+          provider.instanceId === codex
+            ? {
+                ...provider,
+                enabled: false,
+                installed: false,
+                status: "error",
+                availability: "unavailable",
+              }
+            : { ...provider, status: "warning", message: "Limited" },
+        ),
+      };
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("config", broken)
+        .loaded("catalog", catalog(false))
+        .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in app"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
   it.effect("asks for a project when the draft's project is no longer listed", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, {
