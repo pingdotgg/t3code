@@ -383,7 +383,7 @@ function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
     FOOTNOTE_BLOCK_INTERRUPT.test(line) ||
     HTML_BLOCK_TAG.test(line) ||
     HTML_STANDALONE_TAG.test(line) ||
-    isSpanningBlockOpen(line, math)
+    (isSpanningBlockOpen(line, math) && !INLINE_MATH_LINE.test(line))
   );
 }
 
