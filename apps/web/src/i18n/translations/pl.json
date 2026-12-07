@@ -25351,5 +25351,10 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "909da4d5ef48d8b4": "Projekt wyłączony tutaj nie trafia do wyszukiwania w pamięci innych projektów. Jego własne rozmowy nadal go znajdują.",
+  "1701334d26547091": ["Pozwól innym projektom znajdować pamięć projektu ", ["project"]],
+  "e5cb676c70a3a50f": "Nie udało się zmienić, czy inne projekty znajdują ten projekt",
+  "abab1458b9fdcfe8": "Projekty, które inne projekty mogą przeszukiwać",
+  "61b558db7b80c02b": "context-agent pamięć przypominanie wyszukiwanie projekty wyklucz ukryj prywatne"
 }

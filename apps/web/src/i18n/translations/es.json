@@ -23703,5 +23703,10 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "909da4d5ef48d8b4": "Un proyecto desactivado aquí queda fuera de la búsqueda en la memoria de otros proyectos. Sus propias conversaciones lo siguen encontrando.",
+  "1701334d26547091": ["Permitir que otros proyectos encuentren la memoria de ", ["project"]],
+  "e5cb676c70a3a50f": "No se pudo cambiar si otros proyectos encuentran este proyecto",
+  "abab1458b9fdcfe8": "Proyectos que otros proyectos pueden buscar",
+  "61b558db7b80c02b": "context-agent memoria recuerdo búsqueda proyectos excluir ocultar privado"
 }

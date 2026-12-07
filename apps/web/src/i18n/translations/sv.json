@@ -23542,5 +23542,10 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "909da4d5ef48d8b4": "Ett projekt som stängs av här hålls utanför andra projekts minnessökning. Dess egna konversationer hittar det fortfarande.",
+  "1701334d26547091": ["Låt andra projekt hitta minnet för ", ["project"]],
+  "e5cb676c70a3a50f": "Kunde inte ändra om andra projekt hittar det här projektet",
+  "abab1458b9fdcfe8": "Projekt som andra projekt kan söka i",
+  "61b558db7b80c02b": "context-agent minne återkallning sökning projekt undanta dölj privat"
 }

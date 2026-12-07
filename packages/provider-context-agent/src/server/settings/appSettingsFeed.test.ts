@@ -16,6 +16,7 @@ import recorded from "./fixtures/appSettings.json" with { type: "json" };
 const APP_URL = "http://127.0.0.1:5173/";
 const KANBAN = "/api/settings/kanban";
 const IMPORTS = "/api/settings/imports";
+const RECALL = "/api/settings/recall";
 
 interface EventStream {
   readonly send: (frame: string) => void;
@@ -118,6 +119,12 @@ describe("context-agent app settings feed", () => {
       assert.strictEqual(concurrency(yield* Queue.take(first)), 4);
       assert.strictEqual(concurrency(yield* Queue.take(second)), 4);
       assert.strictEqual(yield* app.readsOf(KANBAN), 3);
+
+      // The projects carry each one's recall switch as well as the Goals' order.
+      assert.strictEqual(yield* app.readsOf(RECALL), 2);
+      stream.send(changed("projects"));
+      yield* untilReads(app, 3, RECALL);
+      yield* untilReads(app, 4);
       yield* Scope.close(scope, Exit.void);
     }),
   );

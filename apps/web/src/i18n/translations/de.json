@@ -23773,5 +23773,14 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "909da4d5ef48d8b4": "Ein hier ausgeschaltetes Projekt bleibt aus der Gedächtnissuche anderer Projekte heraus. Seine eigenen Unterhaltungen finden es weiterhin.",
+  "1701334d26547091": [
+    "Anderen Projekten erlauben, das Gedächtnis von ",
+    ["project"],
+    " zu finden"
+  ],
+  "e5cb676c70a3a50f": "Konnte nicht ändern, ob andere Projekte dieses Projekt finden",
+  "abab1458b9fdcfe8": "Projekte, die andere Projekte durchsuchen können",
+  "61b558db7b80c02b": "context-agent Gedächtnis Erinnern Suche Projekte ausschließen verbergen privat"
 }

@@ -23808,5 +23808,10 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "909da4d5ef48d8b4": "Un projet désactivé ici reste hors de la recherche dans la mémoire des autres projets. Ses propres conversations le trouvent toujours.",
+  "1701334d26547091": ["Permettre aux autres projets de trouver la mémoire de ", ["project"]],
+  "e5cb676c70a3a50f": "Impossible de modifier si les autres projets trouvent ce projet",
+  "abab1458b9fdcfe8": "Projets où les autres projets peuvent chercher",
+  "61b558db7b80c02b": "context-agent mémoire rappel recherche projets exclure masquer privé"
 }

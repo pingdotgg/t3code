@@ -37,13 +37,13 @@ const IDLE_TIME_TO_LIVE = Duration.seconds(5);
 
 /**
  * The app's change topics each part is read again on; `all` reads every part. The app announces
- * no change of the conversation, recall and Kagi settings, so only `all` and T3's own commands
- * read them.
+ * no change of the conversation and Kagi settings or of recall's own switch, so only `all` and
+ * T3's own commands read them.
  */
 const PART_TOPICS: { readonly [Part in ContextAgentAppSettingsPart]: ReadonlySet<string> } = {
   goals: new Set(["kanban", "skillRouter", "improvementModel", "projects"]),
   conversation: new Set(),
-  recall: new Set(),
+  recall: new Set(["projects"]),
   embedding: new Set(["embedding", "downloads"]),
   modelDownloads: new Set(["downloads"]),
   interpretation: new Set(["interpretation"]),
