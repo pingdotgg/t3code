@@ -12,6 +12,7 @@ import { DRAFT_SESSION_PREFIX } from "../sidebar/draftSessions.ts";
 import { draftContextStorageKey, writeDraftContext } from "./draftContext.ts";
 import { RuntimeModePicks } from "./runtimeModePicks.ts";
 import { StickyModel } from "./stickyModel.ts";
+import { StickyModelOptions } from "./stickyModelOptions.ts";
 
 /** ComposerApi's key for the draft under a composer key. */
 export const draftStorageKey = (key: string) => `t3code.effect.draft.${key}`;
@@ -64,6 +65,9 @@ export const importAppsWebComposerDrafts = (): void => {
   }
   if (Object.keys(imported.runtimeModes).length > 0) {
     RuntimeModePicks.write({ ...imported.runtimeModes, ...RuntimeModePicks.readOr({}) });
+  }
+  if (Object.keys(imported.stickyOptions).length > 0) {
+    fill(StickyModelOptions.key, () => StickyModelOptions.write(imported.stickyOptions));
   }
   const sticky = imported.stickyModel;
   if (sticky !== null) fill(StickyModel.key, () => StickyModel.write(sticky));

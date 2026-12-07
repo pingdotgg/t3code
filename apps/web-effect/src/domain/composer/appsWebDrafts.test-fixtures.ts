@@ -142,6 +142,9 @@ export const appsWebComposerDrafts = {
     logicalProjectDraftThreadKeyByLogicalProjectKey: { [`${environmentId}:project-1`]: "draft-1" },
     stickyModelSelectionByProvider: { codex: { instanceId: "codex", model: "gpt-5.5" } },
     stickyActiveProvider: "codex",
+    stickyOptionsByModelByProvider: {
+      codex: { "gpt-5.5": [{ id: "reasoningEffort", value: "xhigh" }] },
+    },
   },
 };
 

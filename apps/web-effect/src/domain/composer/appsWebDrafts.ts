@@ -23,12 +23,13 @@ import { ReviewCommentContext } from "../../components/panel/reviewCommentContex
 import { previewAnnotationContextRecord } from "../../components/preview/previewAnnotation.ts";
 import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
 import { UploadedAttachment } from "../../model.ts";
-import { attachmentReference } from "./composerLogic.ts";
+import { attachmentReference, modelKey } from "./composerLogic.ts";
 import {
   CitedContextRecord,
   type DraftContext,
   InteractionModeValue,
   ModelChoice,
+  ModelOptionSelection,
   RuntimeModeValue,
   type StashEntry,
   type StoredDraft,
@@ -73,6 +74,7 @@ const decodeReviewComment = Schema.decodeUnknownOption(ReviewCommentContext);
 const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeModeValue);
 const decodeInteractionMode = Schema.decodeUnknownOption(InteractionModeValue);
 const decodeModelChoice = Schema.decodeUnknownOption(ModelChoice);
+const decodeOptionSelection = Schema.decodeUnknownOption(ModelOptionSelection);
 
 /** apps/web's PersistedTerminalContextDraft. */
 const AppsWebTerminalContext = Schema.Struct({
@@ -176,6 +178,7 @@ const AppsWebComposerDrafts = Schema.fromJsonString(
       draftThreadsByThreadKey: Schema.optional(Rows),
       stickyActiveProvider: Schema.optional(Schema.Unknown),
       stickyModelSelectionByProvider: Schema.optional(Schema.Unknown),
+      stickyOptionsByModelByProvider: Schema.optional(Rows),
     }),
   }),
 );
@@ -320,6 +323,8 @@ export interface ImportedComposerDrafts {
   /** Thread composers' permission picks, by `threadKey`. */
   readonly runtimeModes: Readonly<Record<string, RuntimeModeValue>>;
   readonly stickyModel: ModelChoice | null;
+  /** apps/web's stickyOptionsByModelByProvider, by this app's `modelKey`. */
+  readonly stickyOptions: Readonly<Record<string, ReadonlyArray<ModelOptionSelection>>>;
 }
 
 const EMPTY_IMPORT: ImportedComposerDrafts = {
@@ -329,6 +334,7 @@ const EMPTY_IMPORT: ImportedComposerDrafts = {
   reviewComments: [],
   runtimeModes: {},
   stickyModel: null,
+  stickyOptions: {},
 };
 
 // apps/web's question attachment drafts and queued-message edits live in its composer store
@@ -418,6 +424,18 @@ export const convertAppsWebComposerDrafts = (raw: string): ImportedComposerDraft
     reviewComments,
     runtimeModes,
     stickyModel: modelOf(state.stickyActiveProvider, state.stickyModelSelectionByProvider),
+    stickyOptions: Object.fromEntries(
+      Object.entries(state.stickyOptionsByModelByProvider ?? {}).flatMap(([provider, byModel]) =>
+        Option.match(decodeSelections(byModel), {
+          onNone: () => [],
+          onSome: (models) =>
+            Object.entries(models).flatMap(([model, options]) => {
+              const decoded = each(options, decodeOptionSelection);
+              return decoded.length === 0 ? [] : [[modelKey(provider, model), decoded]];
+            }),
+        }),
+      ),
+    ),
   };
 };
 

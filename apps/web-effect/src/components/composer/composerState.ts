@@ -595,6 +595,8 @@ export const ComposerModel = Schema.Struct({
   expandedSubProviders: Schema.Array(Schema.String),
   defaultRuntimeMode: RuntimeModeValue,
   optionsByModel: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
+  /** apps/web's stickyOptionsByModelByProvider, by `modelKey`: each model's last picked traits. */
+  stickyOptions: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
   runtimeModeOverride: Schema.NullOr(RuntimeModeValue),
   freshSession: Schema.Boolean,
   keepFullHistory: Schema.Boolean,

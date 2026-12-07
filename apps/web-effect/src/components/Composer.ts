@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { StickyModelOptions, withStickyOptions } from "./composer/stickyModelOptions.ts";
 import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
 import {
   shortcutValuesKey,
@@ -6228,8 +6229,14 @@ const toggleModelPicker = ($: ComposerStep) =>
   });
 
 const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
+  // apps/web's rememberedOptions: a picked model starts with the traits last chosen for it.
+  const key = modelKey(provider, model);
+  const remembered = $.model.stickyOptions[key];
   // apps/web focuses the composer after a pick, which opens a resting one.
   const step = $.evolve({
+    ...(remembered === undefined || $.model.optionsByModel[key] !== undefined
+      ? {}
+      : { optionsByModel: { ...$.model.optionsByModel, [key]: remembered } }),
     panel: "none",
     modelQuery: "",
     modelIndex: -1,
@@ -6244,10 +6251,13 @@ const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string)
 
 const selectModelOption = ($: ComposerStep, id: string, value: string | boolean) => {
   const key = modelKey($.props.provider, $.props.model);
-  const current = optionsFor($.model, $.props);
+  const next = withSelection(optionsFor($.model, $.props), id, value);
+  // apps/web's persistSticky: the model's traits are remembered for its next pick.
+  const sticky = withStickyOptions($.model.stickyOptions, key, next);
   return $.evolve({
-    optionsByModel: (map) => ({ ...map, [key]: withSelection(current, id, value) }),
-  });
+    optionsByModel: (map) => ({ ...map, [key]: next }),
+    stickyOptions: sticky,
+  }).run(StickyModelOptions.save(sticky));
 };
 
 const stashDraft = ($: ComposerStep) => {
@@ -6520,6 +6530,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const key = storageKeyOf($.props);
     // The saved draft is there from the first frame, so a long one never grows the composer late.
     const saved = key === null ? null : ComposerApi.readStoredDraft(key);
+    const stickyOptions = StickyModelOptions.readOr({});
     // apps/web's draft keeps the context its chips stand for across a reload.
     const savedContext = key === null ? null : readDraftContext(key);
     return $.set({
@@ -6571,7 +6582,9 @@ export const ComposerNoDeps = ComposerDef.make({
       expandedLegacy: [],
       expandedSubProviders: [],
       defaultRuntimeMode: "full-access",
-      optionsByModel: {},
+      // A new draft starts on the sticky model with its remembered traits, as apps/web's does.
+      optionsByModel: $.props.threadId === undefined ? stickyOptions : {},
+      stickyOptions,
       runtimeModeOverride:
         key === null || $.props.threadId === undefined ? null : runtimeModePickOf(key),
       freshSession: false,

@@ -106,6 +106,9 @@ it("carries apps/web's unsent drafts, draft sessions and composer picks over", (
     provider: ProviderInstanceId.make("codex"),
     model: "gpt-5.5",
   });
+  assert.deepStrictEqual(imported.stickyOptions, {
+    "codex::gpt-5.5": [{ id: "reasoningEffort", value: "xhigh" }],
+  });
 });
 
 it("gives an image apps/web shows without a chip one, so it can be restored", () => {
@@ -138,6 +141,7 @@ it("reads nothing from storage that isn't apps/web's drafts", () => {
       reviewComments: [],
       runtimeModes: {},
       stickyModel: null,
+      stickyOptions: {},
     });
   }
 });

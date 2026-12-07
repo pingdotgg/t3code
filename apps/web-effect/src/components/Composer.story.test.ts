@@ -1824,6 +1824,8 @@ describe("Composer standalone command", () => {
     });
     s.send(ComposerMessage.UpdatedDraft({ value: "half a thought" }));
     s.send(ComposerMessage.SelectedModelOption({ id: "reasoningEffort", value: "high" }));
+    // The trait is remembered for the model, as apps/web's sticky options.
+    for (const pending of s.current.pending) s.keepPending(pending.command);
     // apps/web keeps the pick in the draft; the send saves it.
     s.send(ComposerMessage.PickedRuntimeMode({ runtimeMode: "auto" })).emitted(
       ComposerEvents.SelectedRuntimeMode({ runtimeMode: "auto" }),
