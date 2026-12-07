@@ -266,7 +266,7 @@ export const make = Effect.gen(function* () {
                 "new-window",
                 Effect.gen(function* () {
                   const desktopWindow = yield* DesktopWindow.DesktopWindow;
-                  yield* desktopWindow.createMain;
+                  yield* desktopWindow.openNewMain;
                 }),
               ),
           },
