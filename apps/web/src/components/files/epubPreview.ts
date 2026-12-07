@@ -717,7 +717,15 @@ export async function openEpub(archive: JSZip) {
     const styles: { css: string; media: string }[] = [];
     const stylePaths = new Set<string>();
     let styleBytes = 0;
-    async function addStyle(css: string, base: string, query = "", depth = 0): Promise<void> {
+    // Media queries cannot be joined with "and" ("screen and print" is invalid), so an import's
+    // condition under an outer query nests as @media blocks around the imported sheet.
+    async function addStyle(
+      css: string,
+      base: string,
+      query = "",
+      depth = 0,
+      nested: readonly string[] = [],
+    ): Promise<void> {
       styleBytes += css.length;
       if (depth >= 8 || styleBytes > 1024 * 1024 || styles.length >= 64) return;
       css = css.replace(/^\uFEFF/, "").replace(/^\s*@charset\s+["'][^"']+["']\s*;/i, "");
@@ -738,15 +746,20 @@ export async function openEpub(archive: JSZip) {
           await addStyle(
             imported,
             target,
-            query && condition ? `${query} and ${condition}` : condition || query,
+            query || condition,
             depth + 1,
+            query && condition ? [...nested, condition] : nested,
           );
           stylePaths.delete(target);
         }
       }
       if (css.trim())
         styles.push({
-          css: (await cssUrls(css, base))
+          css: nested
+            .reduceRight(
+              (inner, condition) => `@media ${condition}{${inner}}`,
+              await cssUrls(css, base),
+            )
             .replaceAll(/\bepub\|type\b/g, "epub\\:type")
             .replaceAll(/<(?=\/style)/gi, "\\3c "),
           media: query,
