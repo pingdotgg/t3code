@@ -74,6 +74,7 @@ import * as ContextAgentAccounts from "../contextAgent/ContextAgentAccounts.ts";
 import * as ContextAgentAppSettings from "../contextAgent/ContextAgentAppSettings.ts";
 import * as ContextAgentBoard from "../contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "../contextAgent/ContextAgentGoalWatch.ts";
+import * as GoalStopStore from "../contextAgent/GoalStopStore.ts";
 import * as ThreadClosedReactor from "../contextAgent/ThreadClosedReactor.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -479,7 +480,12 @@ export const layerProduction = Layer.mergeAll(
   ContextAgentAppSettings.layer,
   ThreadClosedReactor.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerOrchestratorProvided, layerEventSink, layerCommandReceiptStoreProvided),
+      Layer.mergeAll(
+        layerOrchestratorProvided,
+        layerEventSink,
+        layerCommandReceiptStoreProvided,
+        GoalStopStore.layer,
+      ),
     ),
   ),
   UsageLimitRecoveryWorker.layer.pipe(
