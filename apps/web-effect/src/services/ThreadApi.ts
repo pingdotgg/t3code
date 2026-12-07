@@ -336,15 +336,18 @@ export interface MintedAsset {
   readonly mcpAppDocumentProof?: string;
 }
 
+/** What a view's rows are projected for: its "Tool calls in chat" and the message a citation reveals. */
+export interface SnapshotDisplay {
+  readonly visibility?: ToolCallVisibility;
+  readonly revealedMessageId?: string;
+}
+
 export class ThreadApi extends Context.Service<
   ThreadApi,
   {
     /** Rich timeline snapshots; null means the caller falls back to `T3Server.threadStream`. */
     readonly snapshots:
-      | ((
-          threadId: ThreadId,
-          toolCallVisibility?: ToolCallVisibility,
-        ) => Stream.Stream<ThreadSnapshot>)
+      | ((threadId: ThreadId, display?: SnapshotDisplay) => Stream.Stream<ThreadSnapshot>)
       | null;
     /** Forks the thread at a run and returns the new thread's id. */
     readonly forkFromRun: (input: {
@@ -711,13 +714,14 @@ const make = Effect.gen(function* () {
       readonly history: EnvironmentThreadState["history"];
       readonly failed: ReadonlySet<string> | undefined;
       readonly visibility: ToolCallVisibility;
+      readonly revealed: string | undefined;
       readonly snapshot: ThreadSnapshot;
     }
   >();
   const snapshotOf = (
     state: EnvironmentThreadState,
     failed: ReadonlySet<string> | undefined,
-    visibility: ToolCallVisibility,
+    { visibility = "showAll", revealedMessageId }: SnapshotDisplay,
   ): ThreadSnapshot | null => {
     if (Option.isNone(state.data)) return null;
     const projection = state.data.value;
@@ -727,6 +731,7 @@ const make = Effect.gen(function* () {
       hit !== undefined &&
       hit.failed === failed &&
       hit.visibility === visibility &&
+      hit.revealed === revealedMessageId &&
       hit.history.hasMoreHistory === state.history.hasMoreHistory &&
       hit.history.loading === state.history.loading &&
       hit.history.error === state.history.error &&
@@ -743,8 +748,15 @@ const make = Effect.gen(function* () {
         ...(failed === undefined ? {} : { failedWork: failed }),
       },
       visibility,
+      revealedMessageId,
     );
-    projected.set(projection, { history: state.history, failed, visibility, snapshot });
+    projected.set(projection, {
+      history: state.history,
+      failed,
+      visibility,
+      revealed: revealedMessageId,
+      snapshot,
+    });
     return snapshot;
   };
 
@@ -752,7 +764,7 @@ const make = Effect.gen(function* () {
   // (kept, prefetched or resumed) paints without waiting on the socket.
   const snapshots = (
     threadId: ThreadId,
-    visibility: ToolCallVisibility = "showAll",
+    display: SnapshotDisplay = {},
   ): Stream.Stream<ThreadSnapshot> =>
     Stream.unwrap(
       Effect.map(refOf(threadId), (ref) =>
@@ -764,7 +776,7 @@ const make = Effect.gen(function* () {
           ),
         ).pipe(
           Stream.filterMap(([state, failed]) =>
-            Result.fromNullishOr(snapshotOf(state, failed, visibility), () => undefined),
+            Result.fromNullishOr(snapshotOf(state, failed, display), () => undefined),
           ),
           Stream.changes,
         ),

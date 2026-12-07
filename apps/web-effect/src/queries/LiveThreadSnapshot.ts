@@ -24,6 +24,8 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
       threadId: ThreadId,
       /** The client's "Tool calls in chat" setting, which the rows are projected for. */
       toolCallVisibility: Schema.optional(ToolCallVisibility),
+      /** The message a citation reveals, which zen shows even when it is not a final answer. */
+      revealedMessageId: Schema.optional(Schema.String),
     },
     success: ThreadSnapshot,
     error: T3ServerRequestError,
@@ -32,7 +34,7 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const route = yield* environmentRouter<ThreadApi | T3Server>();
-      return ({ environmentId, threadId, toolCallVisibility }) =>
+      return ({ environmentId, threadId, toolCallVisibility, revealedMessageId }) =>
         route.stream(
           environmentId,
           Stream.unwrap(
@@ -40,7 +42,10 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
               const api = yield* ThreadApi;
               const server = yield* T3Server;
               return api.snapshots
-                ? api.snapshots(threadId, toolCallVisibility)
+                ? api.snapshots(threadId, {
+                    ...(toolCallVisibility === undefined ? {} : { visibility: toolCallVisibility }),
+                    ...(revealedMessageId === undefined ? {} : { revealedMessageId }),
+                  })
                 : server.threadStream(threadId).pipe(Stream.map(snapshotFromDetail));
             }),
           ),
@@ -49,17 +54,25 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
   );
 }
 
-/** A view's snapshot args: the rows follow the client's "Tool calls in chat" setting. */
+/**
+ * A view's snapshot args: the rows follow the client's "Tool calls in chat" setting. As apps/web,
+ * zen shows the tool calls' rows while find is open, so its matches have somewhere to land.
+ */
 export function liveThreadSnapshotArgs(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   settings: AsyncResult.AsyncResult<ClientSettings, unknown>,
+  view: { readonly finding?: boolean; readonly revealedMessageId?: string | undefined } = {},
 ) {
-  const visibility = Option.getOrUndefined(AsyncResult.value(settings))?.toolCallVisibility;
+  const preferred = Option.getOrUndefined(AsyncResult.value(settings))?.toolCallVisibility;
+  const visibility = view.finding === true && preferred === "zen" ? "hideAll" : preferred;
   return {
     environmentId: ref.environmentId,
     threadId: ref.threadId,
     ...(visibility === undefined || visibility === "showAll"
       ? {}
       : { toolCallVisibility: visibility }),
+    ...(visibility === "zen" && view.revealedMessageId !== undefined
+      ? { revealedMessageId: view.revealedMessageId }
+      : {}),
   };
 }

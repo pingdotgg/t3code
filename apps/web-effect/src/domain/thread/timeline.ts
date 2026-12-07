@@ -660,6 +660,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
      * the step it reports (stored copy) under the provider's logo.
      */
     starting: Schema.optional(Schema.Struct({ label: Schema.String, driver: Schema.String })),
+    /** apps/web liveAnswerPreview: zen's live line, the opening of the latest reply or thought. */
+    preview: Schema.optional(Schema.String),
   },
   /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
   Status: {
@@ -2350,6 +2352,141 @@ const deferredAnchors = (entries: ReadonlyArray<Entry>) =>
 
 // The rows already carry every item; the detail keeps only what ThreadView's derivedOf reads
 // (prompt history, turn count, diff files), so a snapshot doesn't hold the thread twice.
+/** apps/web timelineEntryStartsResponse: a prompt or a notification opens a response; a steer opens none. */
+const startsResponse = (entry: Entry) =>
+  (entry.kind === "user" && !entry.steer) || entry.kind === "notification";
+
+/** apps/web workShownAsFinalAnswerOnly: what zen keeps besides the replies it picks. */
+function zenKeeps(entry: Entry): boolean {
+  switch (entry.kind) {
+    case "user":
+    case "notification":
+    case "standalone":
+      return true;
+    case "assistant":
+      return false;
+    case "work":
+      return entry.item.type === "user_input_request" && entry.item.questionAnswer !== undefined;
+    case "card":
+      switch (entry.row._tag) {
+        case "Subagent":
+        case "Notice":
+          return false;
+        case "ProviderError":
+          // apps/web: a failure, or a provider error that no retry recovered.
+          return (
+            entry.item.type === "error" &&
+            (entry.item.status !== "completed" || entry.item.retry === undefined)
+          );
+        default:
+          return true;
+      }
+  }
+}
+
+/** apps/web deriveTerminalAssistantMessageIds: each response's last reply, async ones aside. */
+function terminalReplies(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const last = new Map<string, Entry>();
+  let prompts = 0;
+  for (const entry of entries) {
+    if (entry.kind === "user") prompts += 1;
+    if (entry.kind !== "assistant" || isAsyncReply(entry.item)) continue;
+    last.set(entry.runId === null ? `unkeyed:${prompts}` : `turn:${entry.runId}`, entry);
+  }
+  return new Set(last.values());
+}
+
+/** apps/web deriveInFlightSteerAnswerIds: a steer's answer, once another reply follows it. */
+function steerAnswers(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const answers = new Set<Entry>();
+  let awaitingReply = false;
+  let candidate: Entry | null = null;
+  for (const entry of entries) {
+    if (entry.kind === "work" && entry.entry.itemType === "reasoning") continue;
+    const reply = entry.kind === "assistant" ? entry : null;
+    if (candidate !== null && reply !== null) answers.add(candidate);
+    candidate = null;
+    if (entry.kind === "user" && entry.steer) {
+      awaitingReply = true;
+    } else if (entry.kind === "user") {
+      awaitingReply = false;
+    } else if (reply !== null && awaitingReply) {
+      candidate = reply;
+      awaitingReply = false;
+    }
+  }
+  return answers;
+}
+
+/** apps/web deriveFoldRetainedAssistantEntryIds across the thread: settled turns only. */
+function threadFoldRetainedReplies(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const retained = new Set<Entry>();
+  let index = 0;
+  while (index < entries.length) {
+    const runId = entries[index]!.runId;
+    let end = index;
+    while (end < entries.length && entries[end]!.runId === runId) end += 1;
+    const segment = entries.slice(index, end);
+    index = end;
+    if (segment.some((entry) => entry.item.type === "assistant_message" && entry.item.streaming)) {
+      continue;
+    }
+    const leading = segment.findIndex(
+      (entry) => entry.kind !== "user" && entry.kind !== "notification",
+    );
+    if (leading === -1) continue;
+    for (const entry of foldRetainedReplies(segment.slice(leading))) retained.add(entry);
+  }
+  return retained;
+}
+
+/**
+ * apps/web timelineRowEntries for zen: final answers only. A running turn's replies wait for it
+ * to end, but a steer's answer, a retained reply and the cited message still show.
+ */
+function zenEntries(
+  entries: ReadonlyArray<Entry>,
+  answeringRunId: string | null,
+  answering: boolean,
+  revealedMessageId: string | undefined,
+): ReadonlyArray<Entry> {
+  const answeringFrom = answering ? entries.findLastIndex(startsResponse) + 1 : entries.length;
+  const terminal = terminalReplies(entries);
+  const steered = steerAnswers(entries);
+  const retained = retainedReplies(entries);
+  const foldRetained = threadFoldRetainedReplies(entries);
+  return entries.filter((entry, index) => {
+    if (entry.kind !== "assistant") return zenKeeps(entry);
+    return (
+      (revealedMessageId !== undefined &&
+        entry.item.type === "assistant_message" &&
+        entry.item.messageId === revealedMessageId) ||
+      steered.has(entry) ||
+      retained.has(entry) ||
+      ((terminal.has(entry) || foldRetained.has(entry)) &&
+        index < answeringFrom &&
+        (answeringRunId === null || entry.runId !== answeringRunId))
+    );
+  });
+}
+
+/** apps/web liveAnswerPreview: the opening line of the running response's latest reply or thought. */
+function liveAnswerPreview(entries: ReadonlyArray<Entry>): string | null {
+  const boundary = entries.findLastIndex(startsResponse);
+  for (let index = entries.length - 1; index > boundary; index -= 1) {
+    const entry = entries[index]!;
+    const text =
+      entry.kind === "assistant" && entry.row._tag === "AssistantMessage"
+        ? entry.row.text
+        : entry.kind === "work" && entry.entry.itemType === "reasoning"
+          ? (entry.presentation.detail ?? "")
+          : "";
+    const line = liveThoughtLine(text);
+    if (line !== "") return line;
+  }
+  return null;
+}
+
 const readByThreadView = (item: OrchestrationV2TurnItem) =>
   item.type === "user_message" || item.type === "checkpoint" || item.type === "file_change";
 
@@ -2357,6 +2494,7 @@ export function projectThreadSnapshot(
   projection: OrchestrationV2ThreadProjection,
   { failedWork, gaps = [], ...history }: ThreadHistoryState = NO_HISTORY,
   toolCallVisibility: ToolCallVisibility = "showAll",
+  revealedMessageId?: string,
 ): ThreadSnapshot {
   let attemptFolds = NO_ATTEMPT_FOLDS;
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
@@ -3009,28 +3147,38 @@ export function projectThreadSnapshot(
           (entry.runId === compactingOnReturn && entry.row.active))
       ),
   );
+  const latestRun = deriveThreadActivityRun(projection);
+  const zen = toolCallVisibility === "zen";
+  const turnEnded = latestRun?.turnEnded === true;
   // apps/web timelineRowEntries: the tool calls the setting hides, except a deferred turn's
   // anchor, which keeps its fold reachable.
   const hidesTools = toolCallVisibility === "hideSuccessful" || toolCallVisibility === "hideAll";
   const hiddenAnchors = new Set<Entry>();
-  const kept = withoutSupersededBlankReplies(shown).filter((entry) => {
-    if (
-      !hidesTools ||
-      entry.kind !== "work" ||
-      !workEntryHiddenByToolCallVisibility(entry.presentation, toolCallVisibility)
-    ) {
-      return true;
-    }
-    if (entry.item.deferredWork?.deferredTurn !== true) return false;
-    hiddenAnchors.add(entry);
-    return true;
-  });
+  const blankless = withoutSupersededBlankReplies(shown);
+  const kept = zen
+    ? zenEntries(
+        blankless,
+        activeRun !== undefined && !turnEnded ? activeRun.id : null,
+        activeRun !== undefined && !turnEnded,
+        revealedMessageId,
+      )
+    : blankless.filter((entry) => {
+        if (
+          !hidesTools ||
+          entry.kind !== "work" ||
+          !workEntryHiddenByToolCallVisibility(entry.presentation, toolCallVisibility)
+        ) {
+          return true;
+        }
+        if (entry.item.deferredWork?.deferredTurn !== true) return false;
+        hiddenAnchors.add(entry);
+        return true;
+      });
   entries.length = 0;
   entries.push(...groupSubagents(kept));
 
   // Split into run segments and fold settled turns behind "Worked for", as apps/web
-  // MessagesTimeline.logic deriveTurnFolds.
-  const latestRun = deriveThreadActivityRun(projection);
+  // MessagesTimeline.logic deriveTurnFolds; zen folds none.
   // Usage-limit pauses keep their folds; any other failure itemizes the run's work.
   const itemized = new Set(failedRuns);
   if (latestRun?.status === "failed" && !usageLimitedRuns.has(latestRun.runId)) {
@@ -3066,7 +3214,7 @@ export function projectThreadSnapshot(
     const hiddenEnd = terminal === -1 ? body.length : terminal;
     const hides = body.slice(0, hiddenEnd).some(foldsWork);
     // Paged-in history has no run records; its turns fold all the same, as apps/web's do.
-    if (runId === null || active || interruptedRuns.has(runId) || !hides) {
+    if (zen || runId === null || active || interruptedRuns.has(runId) || !hides) {
       appendSegment(rows, body, null, active, attemptFolds);
       continue;
     }
@@ -3162,7 +3310,14 @@ export function projectThreadSnapshot(
     });
   }
 
-  if (activeRun) {
+  // apps/web zenAnswerLanded: once the turn ended with its answer in view, nothing is working.
+  const endedRunId = turnEnded ? (latestRun?.runId ?? null) : null;
+  const zenAnswerLanded =
+    zen &&
+    endedRunId !== null &&
+    entries.findLastIndex((entry) => entry.runId === endedRunId) >
+      entries.findLastIndex(startsResponse);
+  if (activeRun && !zenAnswerLanded) {
     // apps/web activeTurnHeaderIndex: the row heads the running turn, after the message that
     // started it (a steer starts none).
     const boundary = rows.findLastIndex(
@@ -3186,7 +3341,7 @@ export function projectThreadSnapshot(
 
   // apps/web's thinking row: the running turn shows nothing live, no reply streams and nothing
   // waits on the user.
-  if (activeRun && activeRun.status !== "preparing" && compactingOnReturn === null) {
+  if (activeRun && activeRun.status !== "preparing" && compactingOnReturn === null && !turnEnded) {
     const last = rows.at(-1);
     const live =
       last !== undefined &&
@@ -3202,11 +3357,14 @@ export function projectThreadSnapshot(
             driver: latestRun.providerStarting?.driver ?? "",
           }
         : null;
+    // apps/web: zen hides the work, so the row reads the opening of the reply or thought instead.
+    const preview = zen ? liveAnswerPreview(shown) : null;
     if (!live && !awaiting) {
       rows.push(
         ThreadRow.Thinking({
           id: `thinking:${activeRun.id}`,
           ...(starting === null ? {} : { starting }),
+          ...(preview === null ? {} : { preview }),
         }),
       );
     }

@@ -1410,6 +1410,7 @@ export class RetryThreadStream extends Command.Service<RetryThreadStream>()(
       environmentId: EnvironmentId,
       threadId: ThreadId,
       toolCallVisibility: Schema.optional(ToolCallVisibility),
+      revealedMessageId: Schema.optional(Schema.String),
     },
     success: Component.Noop,
   },
@@ -1418,6 +1419,15 @@ export class RetryThreadStream extends Command.Service<RetryThreadStream>()(
     Effect.succeed((args) => LiveThreadSnapshot.invalidate(args).pipe(Effect.as(Component.noop))),
   );
 }
+
+/** What the view's rows are projected for besides the setting: an open find and a cited message. */
+const snapshotView = (model: {
+  readonly findOpen: boolean;
+  readonly citationReveal: { readonly messageId: string } | null;
+}) => ({
+  finding: model.findOpen,
+  revealedMessageId: model.citationReveal?.messageId,
+});
 
 /** The thread's snapshot: the latest, or the last one before its stream failed. */
 const snapshotOf = (
@@ -1669,7 +1679,8 @@ const ThreadViewBase = Html.component({
     // encoding megabytes into history on every switch.
     thread: {
       query: LiveThreadSnapshot,
-      args: ({ props, queries }) => liveThreadSnapshotArgs(props, queries.settings),
+      args: ({ props, model, queries }) =>
+        liveThreadSnapshotArgs(props, queries.settings, snapshotView(model)),
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ThreadViewMessage.ReceivedSnapshot() : undefined,
@@ -1917,7 +1928,11 @@ const ThreadViewBase = Html.component({
         return anchorStep(landed === null ? step : step.evolve(landed), snapshot);
       },
       PressedRetryStream: ($) =>
-        $.run(RetryThreadStream.make(liveThreadSnapshotArgs($.props, $.queries.settings))),
+        $.run(
+          RetryThreadStream.make(
+            liveThreadSnapshotArgs($.props, $.queries.settings, snapshotView($.model)),
+          ),
+        ),
       ForwardedLaunchThread: ($, { project, prompt }) =>
         $.emit(ThreadViewEvents.RequestedLaunchThread({ project, prompt })),
       ForwardedOpenThread: ($, { thread }) =>

@@ -2279,7 +2279,7 @@ function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }
               }),
             )
           : ThreadIcons.brain(h, 16),
-      label: starting === undefined ? m(msg("Thinking")) : m(starting.label),
+      label: starting !== undefined ? m(starting.label) : (row.preview ?? m(msg("Thinking"))),
       active: true,
       shimmer: true,
     }),
