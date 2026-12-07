@@ -372,6 +372,7 @@ const resumed = (
     readonly supervised?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly configDocuments?: (directory: string) => ReadonlyArray<unknown>;
     readonly borrowers?: { current: number };
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
@@ -415,6 +416,9 @@ const resumed = (
         ...(options?.borrowers === undefined ? {} : { borrowers: options.borrowers }),
         ...(options?.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
         ...(options?.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
+        ...(options?.configDocuments === undefined
+          ? {}
+          : { configDocuments: options.configDocuments }),
         ...(options?.external === undefined ? {} : { external: options.external }),
         ...(options?.processExit === undefined ? {} : { processExit: options.processExit }),
         ...(options?.beforeResponse === undefined
@@ -2281,14 +2285,15 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     ended?: "succeeded",
     assistant: Record<string, unknown> = {},
     deliveredSteer?: string,
-    models = directoryModels(WORK),
+    catalog = modelCatalog,
   ) => [
     { type: "runtime_exit", status: "success" } as const,
     out("event.subscribe"),
     out("session.active"),
     replyData("session.active", active),
-    ...models,
+    out("model.list", { "location[directory]": WORK }),
     out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
+    reply("model.list", catalog),
     reply("message.list", {
       data: [
         ...(ended === undefined
@@ -2434,25 +2439,45 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
   it.effect("ends a turn that finished while the stream was down with the server's outcome", () =>
     Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
-        promptAccepted,
-        event("session.step.started", {
-          sessionID: SESSION,
-          assistantMessageID: "msg_before_gap",
-          agent: "build",
-          model: { id: "big-pickle", providerID: "opencode", variant: "default" },
-          started: 1,
-        }),
-        event("session.step.ended", {
-          sessionID: SESSION,
-          assistantMessageID: "msg_before_gap",
-          finish: "tool-calls",
-          cost: 0,
-          tokens: { input: 100, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
-        }),
-        ...reconnected({}, "succeeded"),
-      ]);
+      const releaseInventory = yield* Deferred.make<void>();
+      let recovering = false;
+      let inventoryFinished = false;
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+          promptAccepted,
+          event("session.step.started", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_before_gap",
+            agent: "build",
+            model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+            started: 1,
+          }),
+          event("session.step.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_before_gap",
+            finish: "tool-calls",
+            cost: 0,
+            tokens: { input: 100, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+          ...reconnected({}, "succeeded"),
+        ],
+        {
+          external: true,
+          configDocuments: () => [{ type: "document", info: { compaction: { buffer: 8000 } } }],
+          beforeResponse: (path) =>
+            recovering && (path === "/api/model" || path === "/api/config")
+              ? Deferred.await(releaseInventory).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      inventoryFinished = true;
+                    }),
+                  ),
+                )
+              : Effect.void,
+        },
+      );
+      recovering = true;
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
@@ -2460,6 +2485,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       );
       yield* runtime.startTurn(turnInput(thread));
       const collected = yield* Fiber.join(events);
+      assert.isFalse(inventoryFinished);
+      yield* Deferred.succeed(releaseInventory, undefined);
       assert.includeMembers(turnItems(collected), [
         "assistant_message:completed",
         "command_execution:completed",
@@ -2475,7 +2502,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       assert.deepInclude(usage, { usageStatus: "partial", inputTokens: 100, outputTokens: 10 });
       assert.notProperty(usage, "models");
       assert(settled?.type === "provider_turn.updated");
-      assert.equal(settled.providerTurn.tokenUsage?.maxTokens, 160000);
+      assert.include(settled.providerTurn.tokenUsage, {
+        maxTokens: 160000,
+        autoCompactThreshold: 152000,
+      });
     }),
   );
 
@@ -4437,13 +4467,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("skill.list", { "location[directory]": WORK }),
           reply("skill.list", { location: { directory: WORK }, data: [] }),
         ];
-        const updatedModels = directoryModels(WORK, {
+        const updatedCatalog = {
           ...modelCatalog,
           data: modelCatalog.data.map((model) => ({
             ...model,
             limit: { ...model.limit, input: 96000 },
           })),
-        });
+        };
+        const updatedModels = directoryModels(WORK, updatedCatalog);
         const measuredTurn = [
           ...prompt,
           step,
@@ -4460,7 +4491,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             replyData("session.create", sessionInfo()),
             ...prompt,
             ...(change === "reconnect"
-              ? reconnected({}, "succeeded", {}, undefined, updatedModels)
+              ? reconnected({}, "succeeded", {}, undefined, updatedCatalog)
               : [event("session.execution.succeeded", { sessionID: SESSION })]),
             ...prompt,
             step,

@@ -914,6 +914,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const sessionScope = yield* Effect.scope;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
+    const directoryReads = new Map<string, Effect.Effect<void>>();
     const latestModelRead = new Map<string, symbol>();
     const compactionBuffers = new Map<string, number | undefined>();
     const compactionReads = new Map<string, Effect.Effect<void>>();
@@ -3508,19 +3509,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           }),
         ),
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            if (latestModelRead.get(directory) === read) directoryReads.delete(directory);
+          }),
+        ),
         Effect.ignore({ log: true }),
       );
     });
-    const readDirectoryLimitsOnce = (cwd: string | null | undefined) => {
+    const readDirectoryLimitsOnce = Effect.fnUntraced(function* (cwd: string | null | undefined) {
       const directory = directoryOf(cwd);
-      if (contextWindows.has(directory)) {
-        return Effect.void;
-      }
-      return Effect.all([readModels(directory), readCompaction(directory)], {
-        concurrency: 2,
-        discard: true,
-      });
-    };
+      const cached = directoryReads.get(directory);
+      if (cached !== undefined) return yield* cached;
+      const read = yield* Effect.cached(
+        Effect.all([readModels(directory), readCompaction(directory)], {
+          concurrency: 2,
+          discard: true,
+        }),
+      );
+      directoryReads.set(directory, read);
+      yield* read;
+    });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
       if (event.type === "config.updated") {
@@ -3975,7 +3984,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
-        yield* readDirectoryLimitsOnce(turn.input.runtimePolicy.cwd);
+        // Inventory is optional; backfill keeps its full deadline and can use the last known limits.
+        yield* Effect.forkIn(readDirectoryLimitsOnce(turn.input.runtimePolicy.cwd), currentScope, {
+          startImmediately: true,
+        });
         turn.missedEvents = true;
         const ended = yield* backfill(sessionId, state);
         if (ended?.outcome === "missing") {
@@ -4086,11 +4098,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
+      directoryReads.clear();
       latestModelRead.clear();
-      contextWindows.clear();
-      modelVariants.clear();
       compactionReads.clear();
-      compactionBuffers.clear();
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
