@@ -4,10 +4,12 @@ Read this before working in this checkout. It explains what this branch is, how 
 upstream and from the fork it borrows from, and the jobs that come back regularly. It exists only on
 the working branch below. Never include it, `HANDOVER.md`, the pointers to it in `AGENTS.md`
 and `CLAUDE.md`, or `scripts/fork-check.ts`, `scripts/fork-mcp-fixture.mjs`,
-`scripts/fork-copilot-gaps.txt`, `packages/provider-copilot/src/server/forkLive.ts` and their
-entries in `knip.jsonc` in a pull request to another repository.
+`scripts/fork-copilot-gaps.txt`, `packages/provider-copilot/src/server/forkLive.ts`,
+`.agents/skills/fork-update` and their entries in `knip.jsonc` in a pull request to another
+repository.
 
-Work in flight, if any, is in [HANDOVER.md](HANDOVER.md).
+Work in flight, if any, is in [HANDOVER.md](HANDOVER.md). To update the fork, use the
+`fork-update` skill; it gives the order of work, and this file gives the reasons.
 
 ## What this is
 
@@ -93,11 +95,18 @@ or on Windows clearing Binary path.
 
 ### Moving to a newer release, or picking up new sensslen commits
 
-Rebuild the working branch: the new stable release tag, then sensslen's provider squashed on top, then our
-commits cherry-picked in order (including the one that adds this file). Drop any of our commits
-sensslen has merged. Put each commit's own lockfile change in that commit (run
-`pnpm install --lockfile-only` per commit) so every commit installs. This rewrites the branch, so ask
-before force-pushing.
+`node scripts/fork-check.ts rebuild` builds the working branch again in a new worktree next to the
+checkout, on a branch `rebuild/<tag>`: the latest stable release tag (`--tag` to name one), then
+sensslen's provider as one commit, then our commits cherry-picked in order. It stops at the first
+conflict and prints the next command.
+
+- sensslen's provider is their branch's diff against the last upstream commit they merged. When
+  their branch has not moved, the command reuses our previous provider commit instead, because
+  that one already carries what the release needed on top.
+- Drop any of our commits sensslen has merged (`git cherry-pick --skip`).
+- Put each commit's own lockfile change in that commit (run `pnpm install --lockfile-only` per
+  commit) so every commit installs.
+- This rewrites the branch, so ask before force-pushing.
 
 ## Verifying an update
 
