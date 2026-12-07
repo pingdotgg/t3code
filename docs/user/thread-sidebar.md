@@ -84,6 +84,13 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 New threads refresh their generated title after the first agent turn completes. Manually renaming or regenerating the title cancels that automatic refresh.
 
+### Watching threads
+
+When an agent ends its turn with a pull request watch or another monitor still active, the thread
+moves into **Watching**. It leaves that section when the agent resumes, needs your input, or stops
+watching. Pinned, snoozed, and settled threads keep their placement. Watching is available even
+when the Working section is turned off.
+
 Mobile cannot start a thread in a group, drag threads, add several selected threads to a group, or pin, settle, or snooze a whole group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
 ### Group threads by project (beta)
