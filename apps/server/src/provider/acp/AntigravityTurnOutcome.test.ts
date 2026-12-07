@@ -5836,6 +5836,288 @@ describe("watchAntigravityPromptOutcome", () => {
         "502 Bad Gateway",
         "second fallback read must match the first read",
       );
+
+      // Ambiguous duplicate prompt under extraCompletionPromptCount > 0 must not inherit a delayed
+      // prior prompt's 429 quota details on refusal or resolve as a definite strict upper bound.
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const ambigQuotaWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const ambigQuotaBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(ambigQuotaBCheck.remainingUnanchoredPriorPromptCount, 0);
+      const ambigQuotaEntryB = {
+        needle: "continue",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const ambigQuotaChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [ambigQuotaEntryB],
+      };
+      ambigQuotaBCheck.attachPromptSequence!({
+        chain: ambigQuotaChain,
+        targetEntry: ambigQuotaEntryB,
+        targetIndex: 0,
+        extraCompletionPromptCount: 1,
+        anchorAtSelfBaseline: true,
+      });
+      const ambigQuotaPositionalCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, RETIRED_QUOTA_ERROR],
+      ]);
+      assert.isFalse(yield* ambigQuotaBCheck.hasUserInputSinceBaseline!());
+      assert.isUndefined(
+        yield* ambigQuotaBCheck.ownUserInputIndex!(),
+        "ambiguous zero-shift match must not claim ownUserInputIndex while w=1 leaves B unmatched",
+      );
+      const ambigQuotaRawRefusal = yield* ambigQuotaBCheck(
+        { stopReason: "refusal" },
+        { boundErrorToOwnUserInput: true },
+      );
+      const ambigQuotaRefusal = failureOf(ambigQuotaRawRefusal);
+      assert.equal(ambigQuotaRefusal?.failure.code, "QUOTA_EXHAUSTED");
+      assert.isUndefined(ambigQuotaRefusal?.failure.resetAt);
+      assert.isUndefined(
+        typeof ambigQuotaRawRefusal === "object" ? ambigQuotaRawRefusal.evidenceId : undefined,
+      );
+      const ambigQuotaPositionalRawRefusal = yield* ambigQuotaPositionalCheck(
+        { stopReason: "refusal" },
+        { boundErrorToOwnUserInput: true },
+      );
+      const ambigQuotaPositionalRefusal = failureOf(ambigQuotaPositionalRawRefusal);
+      assert.equal(ambigQuotaPositionalRefusal?.failure.code, "QUOTA_EXHAUSTED");
+      assert.isUndefined(ambigQuotaPositionalRefusal?.failure.resetAt);
+      assert.isUndefined(
+        typeof ambigQuotaPositionalRawRefusal === "object"
+          ? ambigQuotaPositionalRawRefusal.evidenceId
+          : undefined,
+      );
+      assert.isUndefined(
+        yield* ambigQuotaWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => ambigQuotaBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict upper bound must stay ambiguous while w=1 leaves B unresolved",
+      );
+
+      // A delayed input followed by a rejected distinct prompt must preserve outstanding prior
+      // tracking so the next distinct prompt keeps the sequence chain and completes cleanly.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const delayedRejectBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const delayedRejectChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "delayed-reject-b",
+            settled: true,
+            maybeRejected: true,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("delayed-reject-a")]]);
+      const delayedRejectCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        delayedRejectBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: delayedRejectBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: delayedRejectChain, targetIndex: 1 },
+        },
+      );
+      assert.isAbove(
+        delayedRejectCCheck.outstandingPriorPromptCount ?? 0,
+        0,
+        "unique shifted match that consumes only the delayed wildcard must keep B outstanding",
+      );
+      const delayedRejectEntryC = {
+        needle: "delayed-reject-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      delayedRejectChain.entries.push(delayedRejectEntryC);
+      delayedRejectCCheck.attachPromptSequence!({
+        chain: delayedRejectChain,
+        targetEntry: delayedRejectEntryC,
+        targetIndex: 1,
+        extraCompletionPromptCount: 1,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-reject-c")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        yield* delayedRejectCCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+        "retaining the sequence chain after a delayed input + rejected B must let C complete",
+      );
+
+      // Overflowing the 128-entry alignment budget with ambiguous duplicates must recover once a
+      // later distinct prompt establishes a unique anchor, while keeping older watchers conservative.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const overflowBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const overflowEntry0 = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const overflowDupEntries = Array.from({ length: 127 }, () => ({
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      }));
+      const overflowEntryFinish = {
+        needle: "overflow-finish",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const overflowChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [overflowEntry0, ...overflowDupEntries, overflowEntryFinish],
+      };
+      const overflowOlderCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        overflowBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: overflowBase,
+          promptSequence: { chain: overflowChain, targetIndex: 1 },
+        },
+      );
+      overflowOlderCheck.attachPromptSequence!({
+        chain: overflowChain,
+        targetEntry: overflowDupEntries[0]!,
+        targetIndex: 1,
+      });
+      const overflowFinishCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        overflowBase,
+        {
+          priorPromptCount: 128,
+          promptCountBaseline: overflowBase,
+          promptSequence: { chain: overflowChain, targetIndex: 128 },
+        },
+      );
+      overflowFinishCheck.attachPromptSequence!({
+        chain: overflowChain,
+        targetEntry: overflowEntryFinish,
+        targetIndex: 128,
+      });
+      writeResumedEdgeSteps([
+        ...Array.from({ length: 127 }, () => [USER_INPUT, 3, Buffer.from("continue")] as const),
+        [USER_INPUT, 3, Buffer.from("overflow-finish")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isDefined(
+        yield* overflowFinishCheck.ownUserInputIndex!(),
+        "distinct prompt past the 128-entry duplicate cap must recover via unique-anchor compaction",
+      );
+      assert.isAtMost(overflowChain.entries.length, 128);
+      assert.equal(
+        yield* overflowFinishCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+        "distinct prompt past the 128-entry duplicate cap must complete cleanly",
+      );
+      assert.isUndefined(
+        yield* overflowOlderCheck.ownUserInputIndex!(),
+        "older ambiguous duplicate watcher must stay conservative after overflow compaction",
+      );
+      assert.isFalse(yield* overflowOlderCheck.hasUserInputSinceBaseline!());
+      overflowEntryFinish.settled = true;
+      const overflowNextCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        overflowBase,
+        {
+          priorPromptCount: 129,
+          promptCountBaseline: overflowBase,
+          promptSequence: { chain: overflowChain, targetIndex: 129 },
+        },
+      );
+      assert.equal(
+        overflowNextCheck.outstandingPriorPromptCount,
+        0,
+        "subsequent prompt after overflow anchor recovery must reanchor cleanly with 0 outstanding priors",
+      );
+      const overflowNextChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          {
+            needle: "overflow-after-finish",
+            settled: false,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          },
+        ],
+      };
+      overflowNextCheck.attachPromptSequence!({
+        chain: overflowNextChain,
+        targetEntry: overflowNextChain.entries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+        freezePriorChain: overflowChain,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("overflow-after-finish")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        yield* overflowNextCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+        "further distinct prompts after overflow recovery must also complete cleanly",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

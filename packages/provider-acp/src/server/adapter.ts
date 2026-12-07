@@ -24364,8 +24364,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 () => runPromptAttempt({ prompt: steerPrompt }),
                               ),
                               Effect.tapError((error) => {
+                                const isBusyError = isAgentBusyPromptError(error);
                                 const isRetryableBusy =
-                                  isAgentBusyPromptError(error) &&
+                                  isBusyError &&
                                   !context.interrupted &&
                                   !context.finalized &&
                                   !superseded();
@@ -24374,7 +24375,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     trackedSteer.wireRejected = true;
                                     trackedSteer.attemptDispatched = null;
                                   }
-                                  return Effect.void;
+                                  return isBusyError
+                                    ? steerReject.markBusyRetryPending()
+                                    : Effect.void;
                                 }
                                 return steerReject.markBusyRetryPending().pipe(
                                   Effect.andThen(

@@ -1840,6 +1840,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         update: EffectAcpSchema.SessionUpdate,
       ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     }) => Effect.Effect<EffectAcpSchema.PromptResponse | undefined, EffectAcpErrors.AcpError>;
+    readonly onCancel?: () => Effect.Effect<void>;
     readonly onSteerPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -1924,7 +1925,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           ...runtime,
           cancel: Effect.sync(() => {
             cancels += 1;
-          }),
+          }).pipe(Effect.andThen(options?.onCancel?.() ?? Effect.void)),
           handleSessionUpdate: (handler) =>
             Effect.sync(() => {
               sessionUpdate = handler;
@@ -9593,6 +9594,75 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             "Stop during busy-RPC retry backoff on a direct steer must emit pending before turn.terminal",
           );
         }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("emits pending when a direct steer receives a busy rejection after Stop", () =>
+      Effect.gen(function* () {
+        const steerBId = MessageId.make("message-antigravity-direct-steer-stop-then-busy-b");
+        const steerBStarted = yield* Deferred.make<void>();
+        const cancelReached = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            onCancel: () => Deferred.succeed(cancelReached, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: () =>
+              Deferred.succeed(steerBStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(steerBGate)),
+              ),
+          },
+        );
+        const { session, providerThread, startTurn, until, throughPromptSettled } = opened;
+        const threadId = ThreadId.make("thread-antigravity-wake");
+        const runId = RunId.make("run-antigravity-wake-1");
+
+        yield* startTurn(1, false, "Prompt A");
+        const settled = yield* throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const providerTurnId = settled.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+
+        yield* session.steerTurn({
+          threadId,
+          runId,
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(steerBId, "Direct steer B Stop then busy"),
+        });
+        yield* Deferred.await(steerBStarted);
+
+        const stopFiber = yield* session
+          .interruptTurn({
+            providerThread,
+            providerTurnId,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(cancelReached);
+
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Agent is already processing a prompt"),
+        );
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(stopFiber);
+        const finished = yield* until((event) => event.type === "turn.terminal");
+        const terminal = finished.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "interrupted");
+        const steerBStatuses = steerEvents([...settled, ...finished])
+          .filter(([id]) => id === steerBId)
+          .map(([, status]) => status);
+        assert.deepEqual(
+          steerBStatuses,
+          ["pending"],
+          "a busy-RPC rejection arriving after Stop on a direct steer must emit pending before turn.terminal",
+        );
+      }).pipe(Effect.provide(layerSession)),
     );
   });
 
