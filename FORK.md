@@ -49,39 +49,32 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
 
 ## What we changed on top of sensslen's provider
 
-- **SDK pin kept current.** `@microsoft/copilot-sdk` is an exact pin. sensslen's branch had 2.0.4.
-- **Read-only shell commands skip the approval prompt** (`ls`, `git status`), but only when Copilot
-  marks them `readOnly` and none of `managedApprovalRequired`, `requestSandboxBypass` or
-  `hasWriteFileRedirection` is set. This knowingly departs from the "do not auto-answer approvals"
-  rule in `docs/internals/03_providers.md`; the pull request to sensslen says so.
-- **Incompatible CLI error** names which side to update, in the thread and in Settings > Providers.
-- **Settings shows the version of the binary T3 Code launches**, not of another copy on the machine.
+- **SDK pin kept current.** `@microsoft/copilot-sdk` is an exact pin.
 - **Thread titles use a free Copilot utility model**, falling back to the selected model when that
   model fails or its reply does not decode as a title.
 - **Context window choice** (Default / Long) for models Copilot offers with a long-context tier.
 - **MCP tools load on demand** (setting, on by default): Copilot's tool search is on again for the
-  user's own MCP servers and only T3's `t3-code` server is pinned. sensslen's provider preloaded
+  user's own MCP servers and only T3's `t3-code` server is pinned. sensslen's provider preloads
   everything, which put about 310k tokens into every request for the owner (about 108k in the
   Copilot app) and overflowed the default window. The matching error now says how to fix it.
-- **Windows builds ship Copilot's runtime.** With Binary path empty, T3 Code starts the runtime
-  from the SDK's `@microsoft/copilot-sdk-win32-*` package, which the desktop build puts in
-  `resources/node_modules`. It is built for the pinned SDK, so the installed CLI updating itself
-  no longer breaks T3 Code. sensslen's provider always started the installed CLI. Checkouts and
-  other platforms have no such package and still start `copilot` from `PATH`. It adds about 90 MB
-  to the installer and 125 loose files, for which the Windows payload file limit was raised to 260
-  (a v0.1.14 build has 229).
-- A Windows-only test fix, tests for the above, and `docs/user/providers-copilot.md`.
+- Tests for the above, and additions to `docs/user/providers-copilot.md`.
+
+sensslen's own branch now covers what we used to carry besides: read-only shell commands skipping
+the approval prompt, an incompatible-CLI message that names which side to update, and Settings
+showing the version of the binary T3 Code starts.
 
 ## Why the SDK pin matters
 
-Each SDK release is built for one Copilot release (`copilotCliVersion` in the SDK package) and
-accepts a fixed protocol version range. In a Windows build the pin decides which Copilot runs:
-bump it to get a newer one.
+T3 Code starts the Copilot CLI the user has installed (`copilot` on `PATH`, or Binary path). We
+once shipped Copilot's runtime inside Windows builds instead; the owner dropped that on 2026-12-07
+in favour of sensslen's approach. It added 90 MB and a second Copilot beside the installed one,
+both writing to the same Copilot home.
 
-Where T3 Code starts an installed CLI instead (Binary path set, a checkout, another platform), that
-CLI updates itself every few days and T3 Code does not. When its protocol moves past the pinned
-SDK, the provider stops with "newer than this version of T3 Code supports". The fix is a pin bump,
-or on Windows clearing Binary path.
+Each SDK release is built for one Copilot release (`copilotCliVersion` in the SDK package) and
+accepts a fixed protocol version range. The installed CLI updates itself every few days and T3 Code
+does not. When its protocol moves past the pinned SDK, the provider stops and says which side to
+update. The fix is a pin bump. sensslen's compatibility ranges for the CLI are in
+`apps/server/src/provider/model-manifest.json`.
 
 ### Bumping the SDK
 
@@ -114,8 +107,7 @@ Run this after every rebuild, sensslen pickup or SDK bump, before pushing. It is
 do not run repo-wide checks, review whole commits, or re-test upstream's own changes.
 
 1. `node scripts/fork-check.ts status` says which of the branch's release channel, sensslen and the
-   SDK is newer. If
-   none is, stop.
+   SDK is newer. If none is, stop.
 2. Make the update (sections above).
 3. `node scripts/fork-check.ts verify --old origin/<working branch>`. Each step
    prints one line. It checks:
@@ -126,10 +118,9 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
    - `vp run check:changed` against the release tag. This runs format, lint, knip, i18n, typecheck
      of every affected package and its dependents, and the tests beside our changed files, which
      include all of `packages/provider-copilot`.
-4. `node scripts/fork-check.ts dry`. It needs no Copilot sign-in, so it runs in a cloud session.
-   It fetches the SDK's runtime for the machine it runs on, starts it through the provider with
-   Binary path empty, and expects the Copilot version the pin is built for. It also checks that
-   the Windows runtime still fits the payload file limit.
+4. `node scripts/fork-check.ts dry`. It needs no Copilot sign-in and no installed CLI, so it runs
+   in a cloud session. It fetches the runtime the SDK pin is built for, for the machine it runs
+   on, and starts it through the provider's client, which negotiates the protocol.
 5. Act only on what these report:
    - **Provider list** (new file listing other providers but not Copilot): add Copilot to it, or
      list it in `scripts/fork-copilot-gaps.txt` with a reason. Delete stale lines it reports.
@@ -142,27 +133,28 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
      change; give it just that range-diff.
 6. On a machine with a Copilot sign-in, from the checkout: `node scripts/fork-check.ts live`. It
    takes about a minute and nine short Copilot turns, in a temporary git repository. It checks
-   - the shipped runtime and the installed CLI (`--binary <path>` to name one) both start on the
-     pin, signed in;
+   - the installed CLI (`--binary <path>` to name one) starts on the pin, signed in;
    - full access and auto: a read and a write run without asking, and the file exists;
    - approval required: a write asks, and declining it leaves no file;
    - on-demand MCP loading shrinks the first request and the tool is still found;
    - a thread title is generated.
 
    It runs in the signed-in user's own Copilot home, so each run adds about six short sessions
-   to their Copilot history. SKIP and INFO lines are not failures: the Long context check needs a sign-in that lists such
-   a model, and whether `git status` asks under approval required is Copilot's decision.
+   to their Copilot history. SKIP and INFO lines are not failures: the Long context check needs a
+   sign-in that lists such a model, and whether `git status` asks under approval required is
+   Copilot's decision.
 
 7. On the Windows machine, after a rebuild or SDK bump only: build with
    `vp run dist:desktop:win:x64`, install it, and look at what `live` cannot reach: Settings >
-   Providers shows the SDK's `copilotCliVersion` with Binary path empty and the on-demand
-   switch, and one Copilot thread streams a reply.
+   Providers shows the installed CLI's version and the on-demand switch, and one Copilot thread
+   streams a reply.
 
 ## Our fixes and sensslen
 
-Nothing of ours is on offer to sensslen. Pull request 2 offered our commits back; sensslen closed
-it unmerged on 2026-12-07 and merged their own pull request 3, which covers the same ground their
-way. When their branch gains a fix we also carry, drop ours at the next rebuild.
+Pull request 2 offered our commits back; sensslen closed it unmerged on 2026-12-07 and merged their
+own pull request 3, which covers the same ground their way. They invited the free-model titles as a
+separate pull request; none is open, and the owner has not asked for one. When their branch gains
+a fix we also carry, drop ours at the next rebuild.
 
 ## This machine (Windows)
 

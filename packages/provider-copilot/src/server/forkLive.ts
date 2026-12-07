@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off effectFnOpportunity:off - Standalone check script, run by hand.
 // Fork-only tooling (see FORK.md). Never include in a pull request to another repository.
 //
-// Started by `node scripts/fork-check.ts dry|live`, which fetches the SDK's runtime for this
-// platform and points NODE_PATH at it. Prints one PASS, FAIL, SKIP or INFO line per check.
+// Started by `node scripts/fork-check.ts dry|live`. `live` uses the installed Copilot CLI and `dry`
+// is handed the SDK's own runtime. Prints one PASS, FAIL, SKIP or INFO line per check.
 // It asserts on what happened (a prompt, a tool call, a file on disk), never on a reply's wording.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -41,9 +41,11 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { resolveCommandPath } from "@t3tools/shared/shell";
+
 import { GitHubCopilotSettings } from "../settings.ts";
 import { makeGitHubCopilotAdapterV2 } from "./adapter.ts";
-import { makeCopilotSdkClient, resolveCopilotLaunch } from "./copilotSdkClient.ts";
+import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
 import { makeCopilotSdkRuntime } from "./copilotSdkRuntime.ts";
 import { checkGitHubCopilotProviderStatus } from "./status.ts";
 import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
@@ -60,6 +62,8 @@ const flag = (name: string) => {
 };
 const expectedRuntimeVersion = process.env.FORK_EXPECT_CLI;
 const mcpFixture = process.env.FORK_MCP_FIXTURE;
+// Empty means `copilot` on PATH, as in Settings. `dry` names the SDK's own runtime here.
+const BINARY = flag("--binary") ?? process.env.FORK_BINARY ?? "";
 
 let failed = 0;
 function report(outcome: "PASS" | "FAIL" | "SKIP" | "INFO", name: string, detail?: string) {
@@ -165,27 +169,14 @@ const makeHostLayer = (cwd: string) =>
     }),
   ).pipe(Layer.provide(NodeServices.layer));
 
-/** The status check Settings runs, for the shipped runtime (empty path) or a named binary. */
-const checkStatus = Effect.fn("forkLive.checkStatus")(function* (input: {
-  readonly name: string;
-  readonly binaryPath: string;
-  readonly expectBundled: boolean;
-}) {
-  const settings = yield* decodeSettings({ enabled: true, binaryPath: input.binaryPath });
-  const launch = yield* resolveCopilotLaunch(settings.binaryPath, process.env);
-  if (launch.command === null) {
-    return report("SKIP", input.name, `${launch.binary} is not installed or not on PATH`);
-  }
-  if (input.expectBundled && !launch.bundled) {
-    return report("FAIL", input.name, "an empty Binary path did not find the SDK's runtime");
-  }
+/** The status check Settings runs, for the CLI T3 Code would start. */
+const checkStatus = Effect.fn("forkLive.checkStatus")(function* (input: { readonly name: string }) {
+  const settings = yield* decodeSettings({ enabled: true, binaryPath: BINARY });
   const status = yield* checkGitHubCopilotProviderStatus(settings, process.env);
+  if (!status.installed) {
+    return report("FAIL", input.name, status.message ?? "the Copilot CLI was not found");
+  }
   const problems = [
-    input.expectBundled &&
-    expectedRuntimeVersion !== undefined &&
-    status.version !== expectedRuntimeVersion
-      ? `runtime reports ${status.version}, the SDK pin is built for ${expectedRuntimeVersion}`
-      : undefined,
     status.status === "ready"
       ? undefined
       : `status ${status.status}: ${status.message ?? "no message"}`,
@@ -269,7 +260,7 @@ const runTurnsInMode = Effect.fn("forkLive.runTurnsInMode")(function* (input: {
   };
   const adapter = yield* makeGitHubCopilotAdapterV2({
     instanceId: INSTANCE_ID,
-    settings: yield* decodeSettings({ enabled: true }),
+    settings: yield* decodeSettings({ enabled: true, binaryPath: BINARY }),
     environment: process.env,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
@@ -423,11 +414,12 @@ const runMcpTurn = Effect.fn("forkLive.runMcpTurn")(function* (input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly deferMcpTools: boolean;
 }) {
-  const settings = yield* decodeSettings({ enabled: true });
-  const launch = yield* resolveCopilotLaunch(settings.binaryPath, input.environment);
-  if (launch.command === null) return yield* Effect.die("the Copilot runtime was not found");
+  const binary = BINARY || "copilot";
+  const launch = yield* copilotLaunchCommand(
+    (yield* resolveCommandPath(binary, { env: input.environment })) ?? binary,
+  );
   const client = makeCopilotSdkClient({
-    command: launch.command,
+    command: launch,
     args: [],
     env: input.environment,
   });
@@ -479,7 +471,7 @@ const checkMcpOnDemand = Effect.fn("forkLive.checkMcpOnDemand")(function* (cwd: 
   const home = makeCopilotHome(mcpFixture);
   const environment = { ...process.env, COPILOT_HOME: home };
   const status = yield* checkGitHubCopilotProviderStatus(
-    yield* decodeSettings({ enabled: true }),
+    yield* decodeSettings({ enabled: true, binaryPath: BINARY }),
     environment,
   );
   if (status.auth.status !== "authenticated") {
@@ -511,7 +503,7 @@ const checkMcpOnDemand = Effect.fn("forkLive.checkMcpOnDemand")(function* (cwd: 
 
 const checkTitle = Effect.fn("forkLive.checkTitle")(function* (cwd: string) {
   const generation = makeGitHubCopilotTextGeneration({
-    settings: yield* decodeSettings({ enabled: true }),
+    settings: yield* decodeSettings({ enabled: true, binaryPath: BINARY }),
     environment: process.env,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
@@ -564,32 +556,30 @@ function checkContextLabels(
   );
 }
 
-const DRY_NAME = "the SDK's runtime starts and answers with the pinned version";
+const DRY_NAME = "the runtime the SDK pin is built for starts through the provider";
 
-/** Asks the runtime for its own version, so it passes signed in, signed out or half signed in. */
+/**
+ * Starting negotiates the protocol, which is what breaks when the SDK and a Copilot drift apart.
+ * It needs no sign-in. The runtime has no `--version`, so its version is the package's.
+ */
 const dry = guarded(
   DRY_NAME,
   Effect.gen(function* () {
-    const launch = yield* resolveCopilotLaunch("", process.env);
-    if (!launch.bundled || launch.command === null) {
-      return report("FAIL", DRY_NAME, "an empty Binary path did not find the SDK's runtime");
-    }
-    const client = makeCopilotSdkClient({ command: launch.command, args: [], env: process.env });
-    const version = yield* Effect.promise(async () => {
+    if (BINARY === "") return report("FAIL", DRY_NAME, "FORK_BINARY is not set");
+    const client = makeCopilotSdkClient({
+      command: yield* copilotLaunchCommand(BINARY),
+      args: [],
+      env: process.env,
+    });
+    yield* Effect.promise(async () => {
       try {
         await client.start();
-        return await client.runtimeVersion();
+        await client.ping();
       } finally {
         await client.stop().catch(() => undefined);
       }
     });
-    report(
-      version === expectedRuntimeVersion ? "PASS" : "FAIL",
-      `${DRY_NAME} (Copilot ${version})`,
-      version === expectedRuntimeVersion
-        ? undefined
-        : `the SDK pin is built for ${expectedRuntimeVersion}`,
-    );
+    report("PASS", `${DRY_NAME} (Copilot ${expectedRuntimeVersion})`);
   }),
 );
 
@@ -597,27 +587,14 @@ const scratchRepository = command === "live" ? makeScratchRepository() : NodeOS.
 
 const live = Effect.gen(function* () {
   const cwd = scratchRepository;
-  const shipped = "shipped runtime: starts, signed in, pinned version";
-  const status = yield* checkStatus({
-    name: shipped,
-    binaryPath: "",
-    expectBundled: true,
-  }).pipe(
+  const installed = "installed CLI: starts, signed in, compatible with the SDK pin";
+  const status = yield* checkStatus({ name: installed }).pipe(
     Effect.catchCause((cause) =>
-      Effect.sync(() => report("FAIL", shipped, Cause.pretty(cause).split("\n")[0])),
+      Effect.sync(() => report("FAIL", installed, Cause.pretty(cause).split("\n")[0])),
     ),
   );
-  const installed = "installed CLI: compatible with the SDK pin";
-  yield* guarded(
-    installed,
-    checkStatus({
-      name: installed,
-      binaryPath: flag("--binary") ?? "copilot",
-      expectBundled: false,
-    }),
-  );
   if (status === undefined) {
-    return report("SKIP", "all turn checks", "the shipped runtime is not ready");
+    return report("SKIP", "all turn checks", "the installed CLI is not ready");
   }
   checkContextLabels(status.models);
   yield* guarded("full-access", checkUnpromptedMode(cwd, "full-access"));

@@ -100,24 +100,27 @@ function status() {
   );
 }
 
-/** What a Windows build holds besides Copilot's runtime: 229 files at v0.1.14, 123 of them the runtime. */
-const WINDOWS_PAYLOAD_OTHER_FILES = 106;
-const WINDOWS_PAYLOAD_FILE_LIMIT = 260;
-
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node tooling has no Effect runtime; the runtime package is the host's.
 const HOST = `${process.platform}-${process.arch}`;
 
-/** The SDK's runtime package for this machine, installed once per pin outside the checkout. */
+/** The SDK's own Copilot runtime for this machine, installed once per pin outside the checkout. */
 function fetchRuntime() {
   const name = `${SDK}-${HOST}`;
   const prefix = NodePath.join(NodeOS.tmpdir(), "t3-fork-check", `${sdkPin()}-${HOST}`);
-  const modules = NodePath.join(prefix, "node_modules");
-  if (NodeFS.existsSync(NodePath.join(modules, name, "package.json"))) return { ok: true, modules };
+  const prebuilds = NodePath.join(prefix, "node_modules", name, "prebuilds");
+  const find = () =>
+    NodeFS.existsSync(prebuilds)
+      ? NodeFS.readdirSync(prebuilds, { recursive: true, encoding: "utf8" })
+          .filter((file) => /copilot-runtime(.exe)?$/.test(file))
+          .map((file) => NodePath.join(prebuilds, file))[0]
+      : undefined;
+  const cached = find();
+  if (cached !== undefined) return { binary: cached };
   NodeFS.mkdirSync(prefix, { recursive: true });
   const result = run(
     `npm install --prefix "${prefix}" --no-save --no-audit --no-fund ${name}@${sdkPin()}`,
   );
-  return { ok: result.ok, modules, detail: tail(result.out, 8) };
+  return { binary: find(), detail: tail(result.out, 8) };
 }
 
 /** Runs the checks that need the provider's own code, which only resolves inside its package. */
@@ -127,31 +130,21 @@ function runtimeChecks(mode: "dry" | "live", flags: ReadonlyArray<string>) {
   const sdk = JSON.parse(
     NodeFS.readFileSync(NodePath.join(provider, "node_modules", SDK, "package.json"), "utf8"),
   );
-  let failed = 0;
-
   if (sdk.version !== pin) {
     console.log(`FAIL  installed SDK is ${sdk.version}, the pin is ${pin}; install first`);
     process.exitCode = 1;
     return;
   }
 
-  const files = Number(run(`npm view ${SDK}-win32-x64@${pin} dist.fileCount`).out.trim());
-  const total = WINDOWS_PAYLOAD_OTHER_FILES + files;
-  const fits = Number.isFinite(files) && total <= WINDOWS_PAYLOAD_FILE_LIMIT;
-  console.log(
-    `${fits ? "PASS" : "FAIL"}  Windows runtime fits the payload limit (${files} files, about ${total} of ${WINDOWS_PAYLOAD_FILE_LIMIT})`,
-  );
-  if (!fits) failed++;
-
-  const runtime = fetchRuntime();
-  if (!runtime.ok) {
+  // `dry` runs where no Copilot CLI is installed, so it starts the runtime the SDK pin is built for.
+  const runtime = mode === "dry" ? fetchRuntime() : undefined;
+  if (runtime !== undefined && runtime.binary === undefined) {
     console.log(`FAIL  fetch the SDK's runtime for ${HOST}`);
     console.log(indent(runtime.detail ?? ""));
     process.exitCode = 1;
     return;
   }
 
-  // The provider finds the runtime through Node's module paths, as it does in a built app.
   const worker = NodeChildProcess.spawnSync(
     process.execPath,
     [NodePath.join(provider, "src/server/forkLive.ts"), mode, ...flags],
@@ -160,15 +153,13 @@ function runtimeChecks(mode: "dry" | "live", flags: ReadonlyArray<string>) {
       stdio: "inherit",
       env: {
         ...process.env,
-        NODE_PATH: [runtime.modules, process.env.NODE_PATH]
-          .filter(Boolean)
-          .join(NodePath.delimiter),
+        ...(runtime?.binary === undefined ? {} : { FORK_BINARY: runtime.binary }),
         FORK_EXPECT_CLI: sdk.copilotCliVersion,
         FORK_MCP_FIXTURE: NodePath.join(root, "scripts/fork-mcp-fixture.mjs"),
       },
     },
   );
-  process.exitCode = failed === 0 && worker.status === 0 ? 0 : 1;
+  process.exitCode = worker.status === 0 ? 0 : 1;
 }
 
 /**
