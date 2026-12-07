@@ -155,6 +155,18 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Check [a.md](a.md).x next")).toEqual([]);
   });
 
+  it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
+    expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
+    ]);
+    expect(collectComposerInlineTokens("*[a.md](a.md) is new* now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 1, end: 13 },
+    ]);
+    expect(collectComposerInlineTokens("~~[a.md](a.md)~~ now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](t3-context://v1/image/ctx_abc) ok"),
