@@ -407,6 +407,9 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         const resolveEnvironment = vibeUsageReader.resolveEnvironment!;
         const environment = yield* resolveEnvironment([], host);
         expect(environment).toEqual({ VIBE_HOME: "/vibe-home" });
+        expect(vibeUsageReader.rateModel?.("mistral-large-4-0-3")).toBe(
+          "mistral/mistral-large-4-0",
+        );
         expect(
           yield* resolveEnvironment(
             [{ name: "MISTRAL_API_KEY", value: "instance-key", sensitive: true }],
@@ -1701,8 +1704,10 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
   it.effect("reloads an evicted history entry without reapplying its append", () =>
     Effect.gen(function* () {
       const entry = assistantMessage("older-answer", "older-turn", "Older", "completed");
+      const cursors: Array<string | undefined> = [];
       const vibe = yield* openFakeVibe((method, params) => {
         if (method !== "session/history/list") return undefined;
+        cursors.push((params["page"] as { cursor?: string }).cursor ?? undefined);
         if (!(params["page"] as { cursor?: string }).cursor)
           return { result: { items: [], nextCursor: "earlier" } };
         return {
@@ -1722,6 +1727,8 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         id: message.id,
         text: "Older answer",
       });
+      // Only an evicted entry is read back from history.
+      expect(cursors).toEqual([undefined, "earlier"]);
     }),
   );
 
@@ -1760,7 +1767,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       }),
   );
 
-  it.effect.each(["live update", "rejected resume"] as const)(
+  it.effect.each(["live update", "rejected resume", "stalled resume"] as const)(
     "publishes a reloaded final reply before its turn ends (%s)",
     (mode) =>
       Effect.gen(function* () {
@@ -1781,6 +1788,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
             };
           }
           if (method === "session/resume") {
+            if (mode === "stalled resume") return { noReply: true };
             resuming = true;
             return sessionReply({}, [textAppended(entry.id, " answer"), turnCompleted]);
           }
@@ -1792,8 +1800,19 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         yield* vibe.turnStarted(entry.turnId);
         if (mode === "live update") {
           yield* vibe.notify("history/entryUpdated", { entryId: entry.id, patch: [] });
-        } else {
+        } else if (mode === "rejected resume") {
           yield* Effect.flip(vibe.runtime.resumeThread({ providerThread: vibe.providerThread }));
+        } else {
+          const resume = yield* vibe.runtime
+            .resumeThread({ providerThread: vibe.providerThread })
+            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+          yield* vibe.takeRequest("session/resume");
+          yield* vibe.send(textAppended(entry.id, " answer"));
+          yield* vibe.send(turnCompleted);
+          yield* vibe.send({ id: 501, method: "unhandled", params: {} });
+          yield* Queue.take(vibe.responses);
+          yield* TestClock.adjust("30 seconds");
+          yield* Fiber.join(resume);
         }
         const order: string[] = [];
         while (order.at(-1) !== "turn.terminal") {
@@ -1928,7 +1947,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       let modelWrites = 0;
       let starts = 0;
       let interrupts = 0;
-      let steerReply: "normal" | "malformed" | "stalled" = "normal";
+      let steerReply: "normal" | "declined" | "malformed" | "stalled" = "normal";
       let failNextResume = false;
       let adoptionFailure: "buffered-terminal" | "snapshot-terminal" | undefined;
       let reconcileFinalAnswer = false;
@@ -1972,6 +1991,9 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         if (method === "turn/steer") {
           if (steerReply === "stalled") return { noReply: true };
           if (steerReply === "malformed") return { result: { accepted: false } };
+          if (steerReply === "declined") {
+            return { error: { code: "stale_turn", message: "Expected turn is not active" } };
+          }
         }
         if (method === "session/read" && reconcileFinalAnswer) {
           reconcileFinalAnswer = false;
@@ -2166,6 +2188,12 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           },
         ],
       });
+      // A steer Vibe turns down is reported as declined, so the message runs as a follow-up.
+      steerReply = "declined";
+      expect(
+        (yield* Effect.flip(runtime.steerTurn({ ...steer, providerTurnId: second.id })))._tag,
+      ).toBe("ProviderAdapterSteerDeclinedError");
+      yield* takeRequest("turn/steer");
       // A steer Vibe may have taken is not retried: the adapter says so and settles it.
       const takeSteerNotice = Effect.gen(function* () {
         while (true) {
@@ -2637,6 +2665,21 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           providerTurnId: providerTurn.id,
         });
       }),
+  );
+
+  it.effect("keeps the native session when a resume needs a sign-in", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/resume"
+          ? { error: { code: "unauthorized", message: "Missing key" } }
+          : undefined,
+      );
+      // Callers answer any other resume failure by starting a fresh native session.
+      expect(
+        (yield* Effect.flip(vibe.runtime.resumeThread({ providerThread: vibe.providerThread })))
+          ._tag,
+      ).toBe("ProviderAdapterThreadInUseError");
+    }),
   );
 
   it.effect.each(["completed", "timed out", "interrupted"] as const)(

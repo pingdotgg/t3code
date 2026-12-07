@@ -17,6 +17,10 @@ import { resolveVibeInstanceEnvironment, withVibeAppServerClient } from "./appSe
 
 const SCAN_DEADLINE_MS = 19_000;
 
+// Vibe pins this model to a revision the rate table does not list.
+const vibeRateModel = (model: string) =>
+  model === "mistral-large-4-0-3" ? "mistral/mistral-large-4-0" : model;
+
 export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   client: VibeAppServerClient,
   sinceMs: number,
@@ -69,7 +73,7 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
           provider: "vibe",
           timestampMs,
           model: model || "vibe-unknown",
-          ...(model === "mistral-large-4-0-3" ? { rateModel: "mistral/mistral-large-4-0" } : {}),
+          ...(model && vibeRateModel(model) !== model ? { rateModel: vibeRateModel(model) } : {}),
           sessionId: session.id,
           totals: {
             ...EMPTY_TOTALS,
@@ -107,6 +111,7 @@ export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = 
   kind: "scan",
   provider: "vibe",
   resolveEnvironment: resolveVibeInstanceEnvironment,
+  rateModel: vibeRateModel,
   scan: Effect.fn("VibeUsage.scan")(function* ({ instances, windowStartMs, retentionCutoffMs }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;

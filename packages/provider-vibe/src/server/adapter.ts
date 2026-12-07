@@ -1475,18 +1475,24 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         ),
         Effect.mapError((cause) => {
           const providerThread = ensureInput.existingProviderThread;
+          const signInRequired =
+            cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized";
+          const sessionBusy =
+            cause._tag === "VibeAppServerRequestError" &&
+            cause.code === "conflict" &&
+            asRecord(asRecord(cause.cause)?.["data"])?.["harnessCode"] === "session_busy";
+          // Signing in or closing the other process keeps the session, so callers must not replace it.
           if (
             nativeId !== undefined &&
             providerThread !== undefined &&
-            cause._tag === "VibeAppServerRequestError" &&
-            cause.code === "conflict" &&
-            asRecord(asRecord(cause.cause)?.["data"])?.["harnessCode"] === "session_busy"
+            (signInRequired || sessionBusy)
           ) {
             return new ProviderAdapter.ProviderAdapterThreadInUseError({
               driver: VIBE_PROVIDER,
               providerThreadId: providerThread.id,
-              detail:
-                "This conversation is open in another Vibe process. Close it there and retry.",
+              detail: signInRequired
+                ? new VibeSignInRequiredError().message
+                : "This conversation is open in another Vibe process. Close it there and retry.",
               cause,
             });
           }
@@ -1494,7 +1500,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             return unconfirmed("Vibe did not confirm the session resume.", cause);
           }
           return protocolError(
-            cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized"
+            signInRequired
               ? new VibeSignInRequiredError()
               : vibeModelPickError(resolveVibeModelId(ensureInput.modelSelection.model), cause),
           );
@@ -1719,10 +1725,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 (event) => event.cancel ?? Effect.succeed(true),
                 { concurrency: "unbounded" },
               );
+              // A tracked turn whose terminal is only held back has a known outcome.
               const unresolvedOpen =
                 adoption.unconfirmedOpen !== undefined &&
                 (sessionId === undefined ||
-                  state.activeTurn !== undefined ||
+                  (state.activeTurn !== undefined &&
+                    !state.deferredTerminals.has(state.activeTurn.nativeTurnId)) ||
                   state.startingRun !== undefined);
               if (!recovered || unresolvedOpen || outcomes.some((settled) => !settled)) {
                 yield* retireConnection(connection);
@@ -1919,7 +1927,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           })
           .pipe(Effect.timeoutOption("10 seconds"), Effect.result);
         if (delivery._tag === "Failure" && !unconfirmedRequest(delivery.failure)) {
-          return yield* protocolError(delivery.failure);
+          const cause = delivery.failure;
+          // Vibe answers `conflict` or `stale_turn` when the turn can no longer take the steer.
+          return yield* cause._tag === "VibeAppServerRequestError" &&
+          (cause.code === "conflict" || cause.code === "stale_turn")
+            ? new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: VIBE_PROVIDER,
+                providerThreadId: steerInput.providerThread.id,
+                providerTurnId: steerInput.providerTurnId,
+              })
+            : protocolError(cause);
         }
         if (delivery._tag === "Success" && Option.isSome(delivery.success)) return;
         // Vibe may have taken the steer, so sending it again could deliver it twice.
