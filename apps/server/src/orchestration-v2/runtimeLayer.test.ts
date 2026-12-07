@@ -4159,6 +4159,48 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ),
         [previous.number, dismissed.number],
       );
+      for (const pr of [dismissed, previous]) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.unlink",
+          commandId: CommandId.make(`dismiss-again-${pr.number}`),
+          threadId,
+          ...key,
+          number: pr.number,
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("old-client-detected-dismissed"),
+        threadId,
+        linkedPullRequest: dismissed,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.linkedPullRequest);
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        restoreDismissedPullRequest: true,
+        commandId: CommandId.make("restore-through-metadata"),
+        threadId,
+        linkedPullRequest: dismissed,
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.dismissedPullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("restore-through-watch"),
+        threadId,
+        ...key,
+        number: previous.number,
+        watching: true,
+        link: { url: previous.url, source: "manual" },
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.dismissedPullRequests,
+        [],
+      );
     }),
   );
 

@@ -807,9 +807,28 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   };
 
   it.effect.each([
-    { name: "reopened", fresh: { ...mergedPullRequest43, state: "open" as const }, writes: false },
-    { name: "the same merged PR", fresh: mergedPullRequest43, writes: true },
-  ])("saves a remembered merged PR only when fresh git state finds $name", ({ fresh, writes }) =>
+    {
+      name: "the remembered PR reopened during discovery",
+      detected: mergedPullRequest43,
+      fresh: { ...mergedPullRequest43, state: "open" as const },
+      writes: false,
+      replaces: false,
+    },
+    {
+      name: "the remembered merged PR stayed merged",
+      detected: mergedPullRequest43,
+      fresh: mergedPullRequest43,
+      writes: true,
+      replaces: false,
+    },
+    {
+      name: "an open replacement superseded a saved legacy link",
+      detected: { ...mergedPullRequest43, state: "open" as const, mergedAt: null },
+      fresh: { ...mergedPullRequest43, state: "open" as const, mergedAt: null },
+      writes: true,
+      replaces: true,
+    },
+  ])("syncs branch pull requests when $name", ({ detected, fresh, writes, replaces }) =>
     Effect.gen(function* () {
       const savedReference = {
         projectId: ProjectId.make("project-1"),
@@ -822,6 +841,21 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: DateTime.makeUnsafe("2026-09-01T00:00:00.000Z"),
         branch: mergedPullRequest43.headRef,
         branchPullRequest: savedReference,
+        ...(replaces && {
+          linkedPullRequest: savedReference,
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: savedReference.repository,
+              number: savedReference.number,
+              url: savedReference.url,
+              source: "manual" as const,
+              linkedAt: "2026-09-20T00:00:00.000Z",
+              snapshot: null,
+              stack: null,
+            },
+          ],
+        }),
       };
       const project: OrchestrationProjectShell = {
         id: thread.projectId,
@@ -860,10 +894,20 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         // Only the fresh read disagrees with the remembered detection.
         Layer.mock(GitManager.GitManager)({
           branchPullRequest: (_input, options) =>
-            Effect.succeed(options?.freshGitState === true ? fresh : mergedPullRequest43),
+            Effect.succeed(options?.freshGitState === true ? fresh : detected),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
           notifyLinkedThreadsChanged: Effect.void,
+          summary: () =>
+            Effect.succeed({
+              ...savedReference,
+              provider: SourceControlProviderKind.make("github"),
+              title: "Previous work",
+              state: "merged",
+              headBranch: thread.branch,
+              baseBranch: "main",
+              updatedAt: "2026-09-19T00:00:00.000Z",
+            }),
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
           resolve: () =>
@@ -914,6 +958,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             ]
           : [],
       );
+      expect(
+        commands.flatMap((command) =>
+          command.type === "thread.pull-request.sync" && command.linkedPullRequest
+            ? [command.linkedPullRequest.number]
+            : [],
+        ),
+      ).toEqual(replaces ? [43] : []);
     }),
   );
 });

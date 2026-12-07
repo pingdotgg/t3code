@@ -32,6 +32,7 @@ import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
+  legacyThreadPullRequestKey,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -398,18 +399,28 @@ export const make = Effect.gen(function* () {
               }
 
               let replacement: ThreadLinkedPullRequest | undefined;
+              const links = thread.pullRequests ?? [];
+              const onlyLink = links[0];
               if (
-                (thread.pullRequests ?? []).length === 0 &&
                 thread.linkedPullRequest != null &&
+                (links.length === 0 ||
+                  (links.length === 1 &&
+                    onlyLink?.source === "manual" &&
+                    onlyLink.stack === null &&
+                    threadPullRequestKeysEqual(
+                      onlyLink,
+                      legacyThreadPullRequestKey(thread.linkedPullRequest),
+                    ))) &&
                 detected?.state === "open" &&
-                detectedReference !== null &&
-                !samePullRequest(thread.linkedPullRequest, detectedReference)
+                detected.headRef === thread.branch &&
+                branchPullRequest !== null &&
+                !samePullRequest(thread.linkedPullRequest, branchPullRequest)
               ) {
                 const linked = yield* pullRequests.summary(thread.linkedPullRequest, {
                   recoverTransientFailure: false,
                 });
                 if (linked.state === "merged" || linked.state === "closed") {
-                  replacement = detectedReference;
+                  replacement = branchPullRequest;
                 }
               }
               if (

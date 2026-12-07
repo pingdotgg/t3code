@@ -40,6 +40,7 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
+  type ThreadPullRequestKey,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
@@ -1025,6 +1026,15 @@ export function foldDuplicatesInto(
       link === existing ? [survivor] : duplicates.includes(link) ? [] : [link],
     ),
   };
+}
+
+function clearPullRequestDismissal(thread: OrchestrationV2AppThread, key: ThreadPullRequestKey) {
+  const dismissed = thread.dismissedPullRequests;
+  if (!dismissed?.length) return thread;
+  const remaining = dismissed.filter((entry) => !threadPullRequestKeysEqual(entry, key));
+  return remaining.length === dismissed.length
+    ? thread
+    : { ...thread, dismissedPullRequests: remaining };
 }
 
 function legacyPullRequestLink(
@@ -5569,8 +5579,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
+          const key =
+            command.linkedPullRequest && legacyThreadPullRequestKey(command.linkedPullRequest);
+          const dismissed =
+            key &&
+            !command.restoreDismissedPullRequest &&
+            (thread.dismissedPullRequests?.some((entry) =>
+              threadPullRequestKeysEqual(entry, key),
+            ) ||
+              thread.pullRequests?.some(
+                (link) =>
+                  link.source === "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+              ));
+          const linkedPullRequest = dismissed ? undefined : command.linkedPullRequest;
           return {
-            ...thread,
+            ...(key && command.restoreDismissedPullRequest
+              ? clearPullRequestDismissal(thread, key)
+              : thread),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
@@ -5590,10 +5615,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
-            ...(command.linkedPullRequest === undefined
+            ...(linkedPullRequest === undefined
               ? {}
               : {
-                  linkedPullRequest: command.linkedPullRequest,
+                  linkedPullRequest,
                   pullRequests: [
                     ...threadPullRequestsOf(thread).filter(
                       (link) =>
@@ -5605,15 +5630,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           )
                         ) &&
                         !(
-                          command.linkedPullRequest &&
+                          linkedPullRequest &&
                           threadPullRequestKeysEqual(
                             link,
-                            legacyThreadPullRequestKey(command.linkedPullRequest),
+                            legacyThreadPullRequestKey(linkedPullRequest),
                           )
                         ),
                     ),
-                    ...(command.linkedPullRequest
-                      ? [legacyPullRequestLink(thread, command.linkedPullRequest, now)]
+                    ...(linkedPullRequest
+                      ? [legacyPullRequestLink(thread, linkedPullRequest, now)]
                       : []),
                   ],
                 }),
@@ -5648,12 +5673,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               existing?.source === "stack-dismissed" &&
               command.source !== "stack" &&
               command.source !== "stack-dismissed";
-            if (existing && !undismisses) return thread;
-            if (wasDismissed) {
-              dismissedPullRequests = dismissed.filter(
-                (entry) => !threadPullRequestKeysEqual(entry, key),
-              );
-            }
+            const relinked = clearPullRequestDismissal(thread, key);
+            if (existing && !undismisses) return relinked;
+            dismissedPullRequests = relinked.dismissedPullRequests ?? dismissed;
             // A synced link carries the host's URL, whose path can give another key for the
             // same pull request (a forge served under a subpath).
             const url = canonicalizeGitCafePullRequestUrl(command.url);
@@ -5927,13 +5949,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     },
                     command.until,
                   );
-          if (watch === existing.watch && links === linked) return thread;
+          const relinked =
+            command.type === "thread.pull-request.watch" && command.watching
+              ? clearPullRequestDismissal(thread, key)
+              : thread;
+          if (watch === existing.watch && links === linked && relinked === thread) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
               ? command.endedWatch
               : undefined;
           return {
-            ...thread,
+            ...relinked,
             pullRequests: links.map((link) =>
               link === existing
                 ? withPullRequestWatch(final ? { ...link, watch: final } : link, watch)
