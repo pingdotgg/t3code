@@ -1,6 +1,7 @@
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import { AgentSessionScanResult, ProjectId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
@@ -164,4 +165,76 @@ it("keeps the import when setup can't be saved, so Start again resumes it", () =
     (pending) => pending.command.name === "onboarding/RunImport",
   );
   assert.deepInclude(again?.command.args, { progress });
+});
+
+const scanOf = (paths: ReadonlyArray<string>) =>
+  Schema.decodeSync(AgentSessionScanResult)({
+    candidates: paths.map((path) => ({
+      path,
+      title: path.slice(path.lastIndexOf("/") + 1),
+      sources: ["claudeAgent"],
+      threadCount: 1,
+      lastActiveAt: null,
+      alreadyImported: false,
+    })),
+    scannedAt: "2026-11-26T00:00:00.000Z",
+  });
+
+it("keeps the project choices until setup finishes, as apps/web", () => {
+  const s = Story.start(WelcomeView, {
+    keybindings: [],
+    primaryEnvironmentId: memoryEnvironmentId,
+    environmentIds: [memoryEnvironmentId],
+  });
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.send(WelcomeMessage.ReadResumeHash({ hash: "" }));
+  settle();
+  const key = (path: string) => JSON.stringify([memoryEnvironmentId, path]);
+  // A visit cut short picked "/work/a" from a list that had "/work/a" and "/work/b".
+  s.send(
+    WelcomeMessage.ReadImportSelection({
+      selection: {
+        knownKeys: [key("/work/a"), key("/work/b")],
+        keys: [key("/work/a")],
+        optedOut: false,
+      },
+    }),
+  );
+  // The stored choice reads agent history at once.
+  assert.isTrue(
+    s.current.pending.some((pending) => pending.command.name === "onboarding/ScanProjects"),
+  );
+  settle();
+  s.send(
+    WelcomeMessage.SucceededScanProjects({
+      scan: scanOf(["/work/a", "/work/b"]),
+      scannedAt: Date.parse("2026-11-26T00:00:00.000Z"),
+    }),
+  );
+  assert.deepStrictEqual(s.current.model.picked, { "/work/a": true, "/work/b": false });
+
+  s.send(WelcomeMessage.ToggledProject({ path: "/work/b", checked: true }));
+  const saved = s.current.pending.findLast(
+    (pending) => pending.command.name === "PersistStoredValue",
+  )?.command.args as { readonly key: string; readonly value: string | null } | undefined;
+  assert.strictEqual(saved?.key, `t3code:welcome-import-selection:${memoryEnvironmentId}`);
+  assert.deepStrictEqual(JSON.parse(saved?.value ?? "null"), {
+    knownKeys: [key("/work/a"), key("/work/b")],
+    keys: [key("/work/a"), key("/work/b")],
+    optedOut: false,
+  });
+  settle();
+
+  // Finishing setup forgets them.
+  s.send(WelcomeMessage.CompletedOnboarding({ project: null }));
+  const cleared = s.current.pending.findLast(
+    (pending) => pending.command.name === "PersistStoredValue",
+  )?.command.args as { readonly key: string; readonly value: string | null } | undefined;
+  assert.deepStrictEqual(cleared, {
+    key: `t3code:welcome-import-selection:${memoryEnvironmentId}`,
+    value: null,
+  });
 });

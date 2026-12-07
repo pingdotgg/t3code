@@ -208,3 +208,57 @@ export const importWarning = (input: {
   }
   return { kind: "nothing-imported" };
 };
+
+/**
+ * apps/web's WelcomeImportSelection: a computer's project choices, stored until setup finishes,
+ * so a visit to Settings or a restart during setup keeps them. Keys are apps/web's project keys.
+ */
+export const WelcomeImportSelection = Schema.Struct({
+  // Projects listed when the selection changed; projects found later get the defaults.
+  knownKeys: Schema.Array(Schema.String),
+  keys: Schema.Array(Schema.String),
+  // Unchecking the main box also leaves out projects found later, until it is checked again.
+  optedOut: Schema.Boolean,
+});
+export type WelcomeImportSelection = typeof WelcomeImportSelection.Type;
+
+export const welcomeImportSelectionKey = (environmentId: string) =>
+  `t3code:welcome-import-selection:${environmentId}`;
+
+/** apps/web's onboardingProjectKey. */
+export const onboardingProjectKey = (environmentId: string, path: string) =>
+  JSON.stringify([environmentId, path]);
+
+/** apps/web's selection rule: a project the choice knew keeps its pick; a new one gets the default. */
+export const pickedPaths = (
+  candidates: ReadonlyArray<ProjectCandidate>,
+  selection: WelcomeImportSelection | null,
+  environmentId: string,
+  now: number,
+): ReadonlyArray<string> => {
+  const defaults = new Set(defaultProjectPaths(candidates, now, { fallback: false }));
+  if (selection === null) return [...defaults];
+  if (selection.optedOut) return [];
+  const known = new Set(selection.knownKeys);
+  const keys = new Set(selection.keys);
+  return candidates
+    .filter((candidate) => {
+      const key = onboardingProjectKey(environmentId, candidate.path);
+      return known.has(key) ? keys.has(key) : defaults.has(candidate.path);
+    })
+    .map((candidate) => candidate.path);
+};
+
+/** The selection to store once the picks change. */
+export const selectionOf = (
+  candidates: ReadonlyArray<ProjectCandidate>,
+  picked: Readonly<Record<string, boolean>>,
+  environmentId: string,
+  optedOut = false,
+): WelcomeImportSelection => ({
+  knownKeys: candidates.map((candidate) => onboardingProjectKey(environmentId, candidate.path)),
+  keys: candidates
+    .filter((candidate) => picked[candidate.path] === true)
+    .map((candidate) => onboardingProjectKey(environmentId, candidate.path)),
+  optedOut,
+});

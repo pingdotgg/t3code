@@ -53,7 +53,12 @@ import {
   WelcomeImportProgress,
   type WelcomeImportWarning,
   type WelcomeAgentState,
+  pickedPaths,
+  selectionOf,
+  WelcomeImportSelection,
+  welcomeImportSelectionKey,
 } from "./welcomeLogic.ts";
+import { storedJson } from "../../lib/storage.ts";
 
 const SignIn = Schema.Struct({
   instanceId: ProviderInstanceId,
@@ -118,6 +123,8 @@ export const WelcomeModel = Schema.Struct({
   includeUsage: Schema.Boolean,
   /** From Start until the landing: leaving earlier would drop the import or the landing. */
   finishing: Schema.Boolean,
+  /** The stored project choices, once read; null when there are none. */
+  selection: Schema.NullOr(WelcomeImportSelection),
   /** apps/web's import refs, so a second Start resumes instead of adding the projects again. */
   importProgress: WelcomeImportProgress,
   /** The last import's selection, threads it could not bring, and its warning, for the landing. */
@@ -166,6 +173,8 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
   ToggledAllProjects: { checked: Schema.Boolean },
   ToggledReviewProjects: {},
   PressedSelectNoProjects: {},
+  /** The computer's stored project choices, from a visit cut short. */
+  ReadImportSelection: { selection: Schema.NullOr(WelcomeImportSelection) },
   PressedStart: {},
   /** The import ran: what it brought, kept for a second Start, and what it could not. */
   FinishedImport: {
@@ -232,6 +241,46 @@ const noUnloadWarning = Stream.callback<never>(() =>
     ),
   ),
 );
+
+/** apps/web's setImportSelection: the new picks, stored for this computer. */
+const picksSaved = (
+  model: Pick<WelcomeModel, "environmentId" | "scan">,
+  props: { readonly primaryEnvironmentId: EnvironmentId | null },
+  picked: Readonly<Record<string, boolean>>,
+  optedOut: boolean,
+) => {
+  const environment = selectionEnvironment(model, props);
+  return environment === null
+    ? []
+    : [
+        selectionStore(environment).save(
+          selectionOf(model.scan?.candidates ?? [], picked, environment, optedOut),
+        ),
+      ];
+};
+
+/** The computer whose stored choices this page reads and writes. */
+const selectionEnvironment = (
+  model: Pick<WelcomeModel, "environmentId">,
+  props: { readonly primaryEnvironmentId: EnvironmentId | null },
+) => model.environmentId ?? props.primaryEnvironmentId;
+
+const selectionStore = (environmentId: EnvironmentId) =>
+  storedJson(welcomeImportSelectionKey(environmentId), WelcomeImportSelection);
+
+/** apps/web's choices, stored until setup finishes, so a restart during setup keeps them. */
+class ReadImportSelection extends Command.Service<ReadImportSelection>()(
+  "onboarding/ReadImportSelection",
+  { args: { environmentId: EnvironmentId }, success: WelcomeMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ environmentId }) =>
+      Effect.map(selectionStore(environmentId).get, (stored) =>
+        WelcomeMessage.ReadImportSelection({ selection: Option.getOrNull(stored) }),
+      ),
+    ),
+  );
+}
 
 /** apps/web's runImport warning, in its words. */
 const importWarningText = (m: Messages, warning: WelcomeImportWarning) => {
@@ -641,6 +690,7 @@ export const WelcomeView = Html.component({
         finishing: false,
         importProgress: EMPTY_IMPORT_PROGRESS,
         lastImport: null,
+        selection: null,
       }).run(ReadResumeHash.make({})),
     update: {
       // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
@@ -656,6 +706,7 @@ export const WelcomeView = Html.component({
         const environmentId = known ?? $.props.primaryEnvironmentId;
         const step = $.evolve({ environmentId }).run(
           LoadWelcome.make({ environmentId, refresh: true }),
+          ...(environmentId === null ? [] : [ReadImportSelection.make({ environmentId })]),
         );
         if (!reviewProjects) return step;
         const reviewing = step
@@ -687,6 +738,15 @@ export const WelcomeView = Html.component({
         });
       },
       FailedLoadWelcome: ($, { message }) => $.evolve({ loadError: message }),
+      // apps/web reads agent history at once when a stored choice says a visit was cut short.
+      ReadImportSelection: ($, { selection }) =>
+        selection === null
+          ? $.model
+          : $.model.scanRequested
+            ? $.evolve({ selection })
+            : $.evolve({ selection, scanRequested: true }).run(
+                ScanProjects.make({ environmentId: $.model.environmentId }),
+              ),
       SucceededScanProjects: ($, { scan, scannedAt }) =>
         $.evolve({
           scan,
@@ -694,7 +754,12 @@ export const WelcomeView = Html.component({
           scanError: null,
           picked: pickedFrom(
             scan.candidates,
-            defaultProjectPaths(scan.candidates, scannedAt, { fallback: false }),
+            pickedPaths(
+              scan.candidates,
+              $.model.selection,
+              selectionEnvironment($.model, $.props) ?? "",
+              scannedAt,
+            ),
           ),
         }),
       FailedScanProjects: ($, { message }) => $.evolve({ scanError: message }),
@@ -767,32 +832,34 @@ export const WelcomeView = Html.component({
             title: messagesFor($.reads.i18n.locale)(msg("Could not save usage access")),
           }),
         ),
-      ToggledProject: ($, { path, checked }) =>
-        $.evolve({ picked: (picked) => ({ ...picked, [path]: checked }) }),
-      ToggledAllProjects: ($, { checked }) =>
-        $.evolve({
-          picked: pickedFrom(
-            $.model.scan?.candidates ?? [],
-            checked
-              ? defaultProjectPaths($.model.scan?.candidates ?? [], $.model.scannedAt, {
-                  fallback: true,
-                })
-              : [],
-          ),
-        }),
+      ToggledProject: ($, { path, checked }) => {
+        const picked = { ...$.model.picked, [path]: checked };
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
+      },
+      ToggledAllProjects: ($, { checked }) => {
+        const picked = pickedFrom(
+          $.model.scan?.candidates ?? [],
+          checked
+            ? defaultProjectPaths($.model.scan?.candidates ?? [], $.model.scannedAt, {
+                fallback: true,
+              })
+            : [],
+        );
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, !checked));
+      },
       ToggledReviewProjects: ($) => $.evolve({ reviewingProjects: (open) => !open }),
-      PressedSelectAllProjects: ($) =>
-        $.evolve({
-          picked: Object.fromEntries(
-            ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, true]),
-          ),
-        }),
-      PressedSelectNoProjects: ($) =>
-        $.evolve({
-          picked: Object.fromEntries(
-            ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, false]),
-          ),
-        }),
+      PressedSelectAllProjects: ($) => {
+        const picked = Object.fromEntries(
+          ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, true]),
+        );
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
+      },
+      PressedSelectNoProjects: ($) => {
+        const picked = Object.fromEntries(
+          ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, false]),
+        );
+        return $.evolve({ picked }).run(...picksSaved($.model, $.props, picked, false));
+      },
       PressedStart: ($) => {
         const projects = ($.model.scan?.candidates ?? [])
           .filter((candidate) => $.model.picked[candidate.path] === true)
@@ -840,11 +907,20 @@ export const WelcomeView = Html.component({
                 importedThreads,
                 skippedThreads: last.skippedThreads,
               });
+        const environment = selectionEnvironment($.model, $.props);
+        // apps/web keeps the choices when the project list never loaded, as after a quit.
+        const forget =
+          environment === null || $.model.scan === null
+            ? []
+            : [selectionStore(environment).clear()];
         const step = $.evolve({
           finishing: false,
           importProgress: EMPTY_IMPORT_PROGRESS,
           lastImport: null,
-        }).emit(WelcomeEvents.Finished({ project }));
+          selection: forget.length > 0 ? null : $.model.selection,
+        })
+          .emit(WelcomeEvents.Finished({ project }))
+          .run(...forget);
         if (warning !== null) {
           return step.send(
             Toast.Owner,
@@ -1573,6 +1649,7 @@ export const WelcomeView = Html.component({
     Component.provide(StartChatGptSignIn.layer),
     Component.provide(UseExistingCli.layer),
     Component.provide(RunImport.layer),
+    Component.provide(ReadImportSelection.layer),
     Component.provide(CompleteSetup.layer),
     Component.provide(DeclineNavigation.layer),
   );
