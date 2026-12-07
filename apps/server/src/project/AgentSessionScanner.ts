@@ -2003,6 +2003,7 @@ export const make = Effect.gen(function* () {
       ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
     );
     const raw: Array<RawCandidate> = [];
+    const codexActiveRolloutPathsByHome = new Map<string, Array<string>>();
     let truncated = false;
     let metadataTruncated = false;
 
@@ -2038,6 +2039,7 @@ export const make = Effect.gen(function* () {
       const seenHomes = new Set<string>();
       const homeIdByPath = new Map<string, string>();
       const sharedHomeIdByManagedShadowId = new Map<string, string>();
+      const managedShadowIdsBySharedId = new Map<string, Array<string>>();
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
           const configured = instance.environment?.findLast(
@@ -2101,6 +2103,9 @@ export const make = Effect.gen(function* () {
           homeIdByPath.set(managedLegacySharedHomePath, sharedDirId);
           if (sharedDirId !== dirId) {
             sharedHomeIdByManagedShadowId.set(dirId, sharedDirId);
+            const shadows = managedShadowIdsBySharedId.get(sharedDirId);
+            if (shadows === undefined) managedShadowIdsBySharedId.set(sharedDirId, [dirId]);
+            else if (!shadows.includes(dirId)) shadows.push(dirId);
           }
         }
         const homeKey = `${source}\0${dirId}`;
@@ -2164,6 +2169,16 @@ export const make = Effect.gen(function* () {
         truncated ||= result.truncated;
         rawDiscoveredTranscripts.push(...result.transcripts);
       }
+      if (source === "codex") {
+        for (const transcript of rawDiscoveredTranscripts) {
+          const homePaths = codexActiveRolloutPathsByHome.get(transcript.homePath);
+          if (homePaths === undefined) {
+            codexActiveRolloutPathsByHome.set(transcript.homePath, [transcript.filePath]);
+          } else {
+            homePaths.push(transcript.filePath);
+          }
+        }
+      }
       rawDiscoveredTranscripts.sort(
         (left, right) =>
           right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath),
@@ -2184,7 +2199,7 @@ export const make = Effect.gen(function* () {
           const rel = path.relative(transcript.homePath, transcript.filePath).replaceAll("\\", "/");
           return isCompressedTranscript(rel) ? rel.slice(0, -".zst".length) : rel;
         };
-        const sharedByHomeAndRel = new Map<
+        const byHomeAndRel = new Map<
           string,
           Array<{ index: number; transcript: TranscriptCandidate }>
         >();
@@ -2192,23 +2207,65 @@ export const make = Effect.gen(function* () {
           const dirId = homeIdByPath.get(transcript.homePath);
           if (dirId === undefined) continue;
           const key = `${dirId}\0${normalizedRelKey(transcript)}`;
-          const bucket = sharedByHomeAndRel.get(key);
+          const bucket = byHomeAndRel.get(key);
           if (bucket) bucket.push({ index, transcript });
-          else sharedByHomeAndRel.set(key, [{ index, transcript }]);
+          else byHomeAndRel.set(key, [{ index, transcript }]);
         }
-        const replacedSharedIndices = new Set<number>();
-        const mergedByShadowIndex = new Map<number, TranscriptCandidate>();
-        let reconciledShadowPairs = 0;
-        for (const [shadowIndex, shadowTranscript] of rawDiscoveredTranscripts.entries()) {
-          const shadowDirId = homeIdByPath.get(shadowTranscript.homePath);
-          if (shadowDirId === undefined) continue;
-          const pairedSharedDirId = sharedHomeIdByManagedShadowId.get(shadowDirId);
-          if (pairedSharedDirId === undefined) continue;
-          const matches = sharedByHomeAndRel.get(
-            `${pairedSharedDirId}\0${normalizedRelKey(shadowTranscript)}`,
-          );
-          if (matches === undefined || matches.length === 0) continue;
-          if (reconciledShadowPairs >= MAX_TRANSCRIPTS_PER_SOURCE) {
+
+        const mergeSharedIntoShadow = (
+          shadow: TranscriptCandidate,
+          shared: TranscriptCandidate,
+        ): TranscriptCandidate => {
+          const legacyCompletedLookups: Array<LegacyCompletedLookup> = [
+            ...(shadow.legacyCompletedLookups ?? []),
+            {
+              providerInstanceId: shared.providerInstanceId,
+              filePath: shared.filePath,
+              identity: shared.identity,
+            },
+            ...(shared.providerInstanceId !== shadow.providerInstanceId
+              ? [
+                  {
+                    providerInstanceId: shadow.providerInstanceId,
+                    filePath: shared.filePath,
+                    identity: shared.identity,
+                  },
+                ]
+              : []),
+          ];
+          return {
+            ...shadow,
+            legacyHomePath: shadow.legacyHomePath ?? shared.homePath,
+            projectRoots: shadow.projectRoots ?? shared.projectRoots,
+            legacyCompletedLookups,
+          };
+        };
+
+        // Visit transcripts in the same round-robin newest-first order as selectMetadataTranscripts
+        // so fresh unpaired sessions read their metadata before older duplicate pairs can exhaust the budget.
+        const indexedByInstance = new Map<ProviderInstanceId, Array<number>>();
+        for (const [index, transcript] of rawDiscoveredTranscripts.entries()) {
+          const bucket = indexedByInstance.get(transcript.providerInstanceId);
+          if (bucket) bucket.push(index);
+          else indexedByInstance.set(transcript.providerInstanceId, [index]);
+        }
+        const visitOrder: Array<number> = [];
+        let pending = Array.from(indexedByInstance.values(), (entries) => entries.values());
+        while (pending.length > 0) {
+          const nextRound: typeof pending = [];
+          for (const iterator of pending) {
+            const next = iterator.next();
+            if (next.done) continue;
+            visitOrder.push(next.value);
+            nextRound.push(iterator);
+          }
+          pending = nextRound;
+        }
+
+        const consumedIndices = new Set<number>();
+        for (const index of visitOrder) {
+          if (consumedIndices.has(index)) continue;
+          if (transcriptCandidates.length >= MAX_TRANSCRIPTS_PER_SOURCE) {
             truncated = true;
             break;
           }
@@ -2216,64 +2273,122 @@ export const make = Effect.gen(function* () {
             metadataBudget.truncated = true;
             break;
           }
-          reconciledShadowPairs += 1;
-          const shadowMeta = (yield* readTranscriptMetadata(
+          const transcript = rawDiscoveredTranscripts[index]!;
+          const meta = yield* readTranscriptMetadata(
             source,
-            shadowTranscript,
+            transcript,
             metadataBudget,
             metadataCache,
-          )).codexSessionMeta;
-          if (shadowMeta?.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER || !shadowMeta.id) {
+          );
+          const dirId = homeIdByPath.get(transcript.homePath);
+          const relKey = normalizedRelKey(transcript);
+
+          const pairedSharedDirId =
+            dirId === undefined ? undefined : sharedHomeIdByManagedShadowId.get(dirId);
+          if (pairedSharedDirId !== undefined) {
+            consumedIndices.add(index);
+            let merged = transcript;
+            const shadowMeta = meta.codexSessionMeta;
+            if (shadowMeta?.modelProvider === MANAGED_CODEX_MODEL_PROVIDER && shadowMeta.id) {
+              const sharedMatches = byHomeAndRel.get(`${pairedSharedDirId}\0${relKey}`) ?? [];
+              for (const { index: sharedIndex, transcript: sharedTranscript } of sharedMatches) {
+                if (sharedIndex === index || consumedIndices.has(sharedIndex)) continue;
+                if (metadataBudgetExhausted()) {
+                  metadataBudget.truncated = true;
+                  break;
+                }
+                const sharedMeta = (yield* readTranscriptMetadata(
+                  source,
+                  sharedTranscript,
+                  metadataBudget,
+                  metadataCache,
+                )).codexSessionMeta;
+                if (
+                  sharedMeta?.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER ||
+                  sharedMeta.id !== shadowMeta.id
+                ) {
+                  continue;
+                }
+                consumedIndices.add(sharedIndex);
+                merged = mergeSharedIntoShadow(merged, sharedTranscript);
+              }
+            }
+            transcriptCandidates.push(merged);
             continue;
           }
-          for (const { index: sharedIndex, transcript: sharedTranscript } of matches) {
-            if (sharedIndex === shadowIndex || replacedSharedIndices.has(sharedIndex)) continue;
-            if (metadataBudgetExhausted()) {
-              metadataBudget.truncated = true;
-              break;
+
+          const pairedShadowDirIds =
+            dirId === undefined ? undefined : managedShadowIdsBySharedId.get(dirId);
+          if (
+            pairedShadowDirIds !== undefined &&
+            meta.codexSessionMeta?.modelProvider === MANAGED_CODEX_MODEL_PROVIDER &&
+            meta.codexSessionMeta.id
+          ) {
+            const sharedSessionId = meta.codexSessionMeta.id;
+            let matchedShadow: { index: number; transcript: TranscriptCandidate } | undefined;
+            for (const shadowDirId of pairedShadowDirIds) {
+              const shadowMatches = byHomeAndRel.get(`${shadowDirId}\0${relKey}`) ?? [];
+              for (const candidateShadow of shadowMatches) {
+                if (candidateShadow.index === index || consumedIndices.has(candidateShadow.index)) {
+                  continue;
+                }
+                if (metadataBudgetExhausted()) {
+                  metadataBudget.truncated = true;
+                  break;
+                }
+                const shadowMeta = (yield* readTranscriptMetadata(
+                  source,
+                  candidateShadow.transcript,
+                  metadataBudget,
+                  metadataCache,
+                )).codexSessionMeta;
+                if (
+                  shadowMeta?.modelProvider === MANAGED_CODEX_MODEL_PROVIDER &&
+                  shadowMeta.id === sharedSessionId
+                ) {
+                  matchedShadow = candidateShadow;
+                  break;
+                }
+              }
+              if (matchedShadow !== undefined) break;
             }
-            const sharedMeta = (yield* readTranscriptMetadata(
-              source,
-              sharedTranscript,
-              metadataBudget,
-              metadataCache,
-            )).codexSessionMeta;
-            if (
-              sharedMeta?.modelProvider !== MANAGED_CODEX_MODEL_PROVIDER ||
-              sharedMeta.id !== shadowMeta.id
-            ) {
+            if (matchedShadow !== undefined) {
+              consumedIndices.add(index);
+              consumedIndices.add(matchedShadow.index);
+              let merged = mergeSharedIntoShadow(matchedShadow.transcript, transcript);
+              const siblingSharedMatches = byHomeAndRel.get(`${dirId}\0${relKey}`) ?? [];
+              for (const {
+                index: sharedIndex,
+                transcript: sharedTranscript,
+              } of siblingSharedMatches) {
+                if (sharedIndex === matchedShadow.index || consumedIndices.has(sharedIndex)) {
+                  continue;
+                }
+                if (metadataBudgetExhausted()) {
+                  metadataBudget.truncated = true;
+                  break;
+                }
+                const siblingMeta = (yield* readTranscriptMetadata(
+                  source,
+                  sharedTranscript,
+                  metadataBudget,
+                  metadataCache,
+                )).codexSessionMeta;
+                if (
+                  siblingMeta?.modelProvider === MANAGED_CODEX_MODEL_PROVIDER &&
+                  siblingMeta.id === sharedSessionId
+                ) {
+                  consumedIndices.add(sharedIndex);
+                  merged = mergeSharedIntoShadow(merged, sharedTranscript);
+                }
+              }
+              transcriptCandidates.push(merged);
               continue;
             }
-            replacedSharedIndices.add(sharedIndex);
-            const current = mergedByShadowIndex.get(shadowIndex) ?? shadowTranscript;
-            const legacyCompletedLookups: Array<LegacyCompletedLookup> = [
-              ...(current.legacyCompletedLookups ?? []),
-              {
-                providerInstanceId: sharedTranscript.providerInstanceId,
-                filePath: sharedTranscript.filePath,
-                identity: sharedTranscript.identity,
-              },
-              ...(sharedTranscript.providerInstanceId !== shadowTranscript.providerInstanceId
-                ? [
-                    {
-                      providerInstanceId: shadowTranscript.providerInstanceId,
-                      filePath: sharedTranscript.filePath,
-                      identity: sharedTranscript.identity,
-                    },
-                  ]
-                : []),
-            ];
-            mergedByShadowIndex.set(shadowIndex, {
-              ...current,
-              legacyHomePath: current.legacyHomePath ?? sharedTranscript.homePath,
-              projectRoots: current.projectRoots ?? sharedTranscript.projectRoots,
-              legacyCompletedLookups,
-            });
           }
-        }
-        for (const [index, transcript] of rawDiscoveredTranscripts.entries()) {
-          if (replacedSharedIndices.has(index)) continue;
-          transcriptCandidates.push(mergedByShadowIndex.get(index) ?? transcript);
+
+          consumedIndices.add(index);
+          transcriptCandidates.push(transcript);
         }
       } else {
         transcriptCandidates.push(...rawDiscoveredTranscripts);
@@ -2295,7 +2410,12 @@ export const make = Effect.gen(function* () {
       metadataTruncated ||= metadataBudget.truncated;
     }
 
-    return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
+    return {
+      candidates: raw,
+      truncated: truncated || metadataTruncated,
+      metadataTruncated,
+      codexActiveRolloutPathsByHome,
+    };
   });
 
   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
@@ -2415,7 +2535,7 @@ export const make = Effect.gen(function* () {
     if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
       cachedCandidates = yield* collectCandidates();
     }
-    const { candidates } = cachedCandidates;
+    const { candidates, codexActiveRolloutPathsByHome } = cachedCandidates;
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
@@ -2526,15 +2646,7 @@ export const make = Effect.gen(function* () {
     const codexRolloutPath = Effect.fnUntraced(function* (homePath: string, rolloutId: string) {
       let paths = codexRolloutPathsByHome.get(homePath);
       if (paths === undefined) {
-        paths = indexCodexRollouts(
-          candidates.flatMap((candidate) =>
-            candidate.source === "codex"
-              ? candidate.transcripts
-                  .filter((transcript) => transcript.homePath === homePath)
-                  .map((transcript) => transcript.filePath)
-              : [],
-          ),
-        );
+        paths = indexCodexRollouts(codexActiveRolloutPathsByHome.get(homePath) ?? []);
         codexRolloutPathsByHome.set(homePath, paths);
       }
       const found = paths.get(rolloutId);

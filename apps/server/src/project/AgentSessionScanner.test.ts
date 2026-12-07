@@ -989,8 +989,30 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const sharedCodexHome = yield* makeTempDir("t3code-codex-budget-shared-");
           const managedShadowHome = yield* makeTempDir("t3code-codex-budget-shadow-");
           const workspace = yield* makeTempDir("t3code-workspace-budget-");
+          const freshWorkspace = yield* makeTempDir("t3code-workspace-fresh-unpaired-");
           const managedId = ProviderInstanceId.make("codex");
           const largeInstructions = "x".repeat(512 * 1024);
+
+          // Newer tiny unpaired session in a distinct workspace must survive older duplicate pairs.
+          yield* writeTranscript({
+            filePath: path.join(
+              managedShadowHome,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              "rollout-fresh-019a5f00-0000-7000-8000-00000000ffff.jsonl",
+            ),
+            contents: `${encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: "019a5f00-0000-7000-8000-00000000ffff",
+                cwd: freshWorkspace,
+                model_provider: "openai_token_sharing",
+              },
+            })}\n`,
+            mtimeMs: nowMs + 1000,
+          });
 
           for (let index = 0; index < 66; index += 1) {
             const id = `019a5f00-0000-7000-8000-${String(index).padStart(12, "0")}`;
@@ -1064,6 +1086,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           expect(totalBytesRead).toBeLessThanOrEqual(64 * 1024 * 1024);
           expect(opensByFile.size).toBeGreaterThan(0);
           expect(Math.max(...opensByFile.values())).toBe(1);
+          expect(result.candidates.some((candidate) => candidate.path === freshWorkspace)).toBe(
+            true,
+          );
         }),
     );
 
@@ -1144,6 +1169,72 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             });
           }
 
+          // Part 1b: migrated managed base A reconciled out of sharedHome candidates must still be
+          // indexed for a shared-only child A_B referencing it via history_base.
+          const reconciledBaseId = "019a5f00-0000-7000-8000-0000000000d1";
+          const sharedOnlyChildRolloutId = "019a5f00-0000-7000-8000-0000000000d2";
+          const reconciledBaseHistory = `${[
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: reconciledBaseId,
+                cwd: workspace,
+                model_provider: "openai_token_sharing",
+              },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T08:15:00.000Z",
+              payload: { type: "user_message", message: "Reconciled base prompt" },
+            }),
+          ].join("\n")}\n`;
+          for (const home of [sharedCodexHome, managedShadowHome]) {
+            yield* writeTranscript({
+              filePath: path.join(
+                home,
+                "sessions",
+                "2026",
+                "11",
+                "08",
+                `rollout-2026-11-08T08-15-00-${reconciledBaseId}.jsonl`,
+              ),
+              contents: reconciledBaseHistory,
+              mtimeMs: nowMs - 90 * 60 * 1000,
+            });
+          }
+          yield* writeTranscript({
+            filePath: path.join(
+              sharedCodexHome,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              `rollout-2026-11-08T09-30-00-${reconciledBaseId}_${sharedOnlyChildRolloutId}.jsonl`,
+            ),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: reconciledBaseId,
+                  cwd: workspace,
+                  model_provider: "openai",
+                  history_mode: "paginated",
+                  history_base: {
+                    thread_id: reconciledBaseId,
+                    end_ordinal_exclusive: 2,
+                    end_byte_offset: Buffer.byteLength(reconciledBaseHistory),
+                  },
+                },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-11-08T09:30:00.000Z",
+                payload: { type: "user_message", message: "Shared-only child prompt" },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 30 * 60 * 1000,
+          });
+
           const threads = yield* runRecentThreads({
             claudeHomePath,
             codexHomePath: sharedCodexHome,
@@ -1174,6 +1265,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             "Active CLI base prompt",
             "Migrated managed child prompt",
           ]);
+          const sharedOnlyChild = threads.find(
+            (thread) =>
+              thread.providerInstanceId === cliId && thread.providerSessionId === reconciledBaseId,
+          );
+          expect(sharedOnlyChild?.messages.map((message) => message.text)).toEqual([
+            "Reconciled base prompt",
+            "Shared-only child prompt",
+          ]);
 
           // Part 2: symlinked shadow home pointing to shared home must not self-pair and drop sessions.
           const symlinkParent = yield* makeTempDir("t3code-codex-selflink-");
@@ -1197,7 +1296,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 },
               },
             });
-            expect(selfScan.candidates.find((c) => c.path === workspace)?.threadCount).toBe(2);
+            expect(selfScan.candidates.find((c) => c.path === workspace)?.threadCount).toBe(4);
           }
         }),
     );

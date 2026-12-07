@@ -76,6 +76,32 @@ function isPrivateEntryName(entryName: string): boolean {
   return PRIVATE_ENTRY_NAMES.has(entryName) || PARTITIONED_MODELS_CACHE_PATTERN.test(entryName);
 }
 
+// Runtime/session state entries must stay local to a configOverlay shadow home even if a legacy
+// symlink previously pointed at a different shared home path.
+const CONFIG_OVERLAY_PRIVATE_RUNTIME_ENTRY_NAMES = new Set([
+  "sessions",
+  "archived_sessions",
+  "session_index.jsonl",
+  "sqlite",
+  "shell_snapshots",
+  "worktrees",
+  "cache",
+  "logs",
+  "thread-writer-locks",
+  ".sqlite-maintenance.lock",
+  ".tmp",
+]);
+
+function isConfigOverlayPrivateRuntimeEntry(entryName: string): boolean {
+  return (
+    isPrivateEntryName(entryName) ||
+    CONFIG_OVERLAY_PRIVATE_RUNTIME_ENTRY_NAMES.has(entryName) ||
+    entryName.endsWith(".sqlite") ||
+    entryName.endsWith(".sqlite-wal") ||
+    entryName.endsWith(".sqlite-shm")
+  );
+}
+
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
@@ -136,7 +162,11 @@ const MAX_ROLLOUT_HEADER_BYTES = 16 * 1024 * 1024;
 
 const SharedConfigCopyEntrySchema = Schema.Union([
   Schema.String,
-  Schema.Struct({ pending: Schema.Literal(true) }),
+  Schema.Struct({
+    pending: Schema.Literal(true),
+    content: Schema.optionalKey(Schema.String),
+    previous: Schema.optionalKey(Schema.String),
+  }),
 ]);
 type SharedConfigCopyEntry = typeof SharedConfigCopyEntrySchema.Type;
 const SharedConfigCopiesSchema = Schema.fromJsonString(
@@ -147,7 +177,23 @@ const encodeSharedConfigCopies = Schema.encodeSync(SharedConfigCopiesSchema);
 
 const isPendingCopyEntry = (
   entry: SharedConfigCopyEntry | undefined,
-): entry is { readonly pending: true } => typeof entry === "object" && entry !== null;
+): entry is {
+  readonly pending: true;
+  readonly content?: string;
+  readonly previous?: string;
+} => typeof entry === "object" && entry !== null;
+
+const matchesCopiedBaseline = (
+  entry: SharedConfigCopyEntry | undefined,
+  contents: string,
+): boolean => {
+  if (entry === undefined) return false;
+  if (typeof entry === "string") return contents === entry;
+  return (
+    (entry.content !== undefined && contents === entry.content) ||
+    (entry.previous !== undefined && contents === entry.previous)
+  );
+};
 
 const materializationSemaphores = new Map<string, Semaphore.Semaphore>();
 
@@ -523,9 +569,9 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     const copiedFiles = input.copiedFiles;
     const previous = copiedFiles?.get(input.entryName);
     if (previous === undefined && copiedFiles !== undefined) {
-      // Reserve ownership in the manifest before creating the destination file so a failed
-      // manifest write never leaves an untracked copy that conflicts on the next startup.
-      copiedFiles.set(input.entryName, { pending: true });
+      // Reserve ownership and the exact content being copied before writing the destination so an
+      // interrupted copy can distinguish unmodified copies from subsequent local edits.
+      copiedFiles.set(input.entryName, { pending: true, content: source });
       yield* persistManifest().pipe(
         Effect.tapError(() =>
           Effect.sync(() => {
@@ -533,7 +579,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
           }),
         ),
       );
-    } else if (previous !== undefined && !isPendingCopyEntry(previous)) {
+    } else if (previous !== undefined) {
       const current = yield* input.fileSystem.readFileString(link).pipe(
         Effect.asSome,
         Effect.catchTags({
@@ -544,9 +590,39 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         }),
       );
       if (Option.isSome(current)) {
-        // Keep local edits to a copied file untouched; refresh unmodified copies from sharedHome.
-        if (current.value !== previous) return;
-        if (current.value === source) return;
+        // Keep local edits (or pending entries whose baseline cannot be proved) untouched.
+        if (!matchesCopiedBaseline(previous, current.value)) return;
+        if (current.value === source) {
+          if (isPendingCopyEntry(previous) && copiedFiles !== undefined) {
+            copiedFiles.set(input.entryName, source);
+            yield* persistManifest();
+          }
+          return;
+        }
+        if (copiedFiles !== undefined) {
+          const priorBaseline = typeof previous === "string" ? previous : previous.content;
+          copiedFiles.set(input.entryName, {
+            pending: true,
+            content: source,
+            ...(priorBaseline !== undefined ? { previous: priorBaseline } : {}),
+          });
+          yield* persistManifest().pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                copiedFiles.set(input.entryName, previous);
+              }),
+            ),
+          );
+        }
+      } else if (copiedFiles !== undefined) {
+        copiedFiles.set(input.entryName, { pending: true, content: source });
+        yield* persistManifest().pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              copiedFiles.set(input.entryName, previous);
+            }),
+          ),
+        );
       }
     }
     yield* input.fileSystem
@@ -1172,7 +1248,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
                   cleanupMutatedManifest = true;
                   return;
                 }
-                if (isPendingCopyEntry(previous) || current.value === previous) {
+                if (matchesCopiedBaseline(previous, current.value)) {
                   yield* fileSystem.remove(copiedPath).pipe(
                     Effect.catchTags({
                       PlatformError: (cause) =>
@@ -1191,8 +1267,9 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
                   copiedFiles.delete(entryName);
                   cleanupMutatedManifest = true;
                 }
-                // Retain the manifest record when keeping a locally edited copy so re-adding the
-                // shared file later does not trigger an entry-conflict error.
+                // Retain the manifest record when keeping a locally edited copy (or an interrupted
+                // pending copy whose contents cannot be proved unmodified) so re-adding the shared
+                // file later does not trigger an entry-conflict error.
               });
             }
             return removeStaleSharedSymlink({
@@ -1200,7 +1277,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
               sharedHomePath: layout.sharedHomePath,
               effectiveHomePath,
               entryName,
-              removePrivate: isPrivateEntryName(entryName),
+              removePrivate: isConfigOverlayPrivateRuntimeEntry(entryName),
             });
           }
           return isPrivateEntryName(entryName)

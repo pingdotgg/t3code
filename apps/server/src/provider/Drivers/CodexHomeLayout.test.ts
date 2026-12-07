@@ -441,6 +441,48 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
             "keep-local",
           );
+
+          // Runtime-state symlinks pointing at an older shared home path must also be detached
+          // when the configured shared home changes, without touching the older home's files.
+          const oldSharedHome = yield* makeTempDir("t3code-codex-old-shared-");
+          const newSharedHome = yield* makeTempDir("t3code-codex-new-shared-");
+          const switchedShadow = path.join(shadowRoot, "switched-shadow");
+          yield* writeTextFile(
+            path.join(oldSharedHome, "sessions", "2026", "12", "06", "rollout-old.jsonl"),
+            `${JSON.stringify({ type: "session_meta", payload: { id: "old-1", model_provider: "openai" } })}\n`,
+          );
+          yield* writeTextFile(path.join(oldSharedHome, "state_5.sqlite"), "old-shared-db");
+          yield* writeTextFile(path.join(newSharedHome, "config.toml"), 'model = "gpt-5.5"\n');
+          yield* fileSystem.makeDirectory(switchedShadow, { recursive: true });
+          yield* fileSystem.symlink(
+            path.join(oldSharedHome, "sessions"),
+            path.join(switchedShadow, "sessions"),
+          );
+          yield* fileSystem.symlink(
+            path.join(oldSharedHome, "state_5.sqlite"),
+            path.join(switchedShadow, "state_5.sqlite"),
+          );
+
+          const switchedLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: newSharedHome,
+              shadowHomePath: switchedShadow,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          yield* materializeCodexShadowHome(switchedLayout);
+
+          expect(
+            (yield* fileSystem.readLink(path.join(switchedShadow, "sessions")).pipe(Effect.result))
+              ._tag,
+          ).toBe("Failure");
+          expect(yield* fileSystem.exists(path.join(switchedShadow, "state_5.sqlite"))).toBe(false);
+          expect(yield* fileSystem.readLink(path.join(switchedShadow, "config.toml"))).toBe(
+            path.join(newSharedHome, "config.toml"),
+          );
+          expect(yield* fileSystem.readFileString(path.join(oldSharedHome, "state_5.sqlite"))).toBe(
+            "old-shared-db",
+          );
         }),
     );
 
@@ -579,6 +621,64 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* realFs.readFileString(path.join(retryShadow, "config.toml"))).toBe(
             'model = "gpt-5.5"\n',
           );
+
+          // An interrupted pending copy followed by a local edit must be preserved both on sync
+          // and when the shared source file is removed (including legacy pending records without baseline).
+          const pendingShadow = path.join(shadowRoot, "pending-shadow");
+          const pendingShared = yield* makeTempDir("t3code-codex-win-pending-shared-");
+          yield* writeTextFile(path.join(pendingShared, "AGENTS.md"), "# Original shared\n");
+          yield* writeTextFile(path.join(pendingShared, "instructions.md"), "# Legacy shared\n");
+          yield* writeTextFile(path.join(pendingShared, "rules"), "# Unmodified pending\n");
+          yield* writeTextFile(path.join(pendingShadow, "AGENTS.md"), "# Edited after crash\n");
+          yield* writeTextFile(
+            path.join(pendingShadow, "instructions.md"),
+            "# Edited legacy pending\n",
+          );
+          yield* writeTextFile(path.join(pendingShadow, "rules"), "# Unmodified pending\n");
+          yield* writeTextFile(
+            path.join(pendingShadow, ".t3-shared-config-copies.json"),
+            JSON.stringify({
+              "AGENTS.md": { pending: true, content: "# Original shared\n" },
+              "instructions.md": { pending: true },
+              rules: { pending: true, content: "# Unmodified pending\n" },
+            }),
+          );
+          const pendingLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: pendingShared,
+              shadowHomePath: pendingShadow,
+            }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          // Sync with shared sources present must not overwrite locally edited pending copies.
+          yield* materializeCodexShadowHome(pendingLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(pendingShadow, "AGENTS.md"))).toBe(
+            "# Edited after crash\n",
+          );
+          expect(yield* realFs.readFileString(path.join(pendingShadow, "instructions.md"))).toBe(
+            "# Edited legacy pending\n",
+          );
+          expect(yield* realFs.readFileString(path.join(pendingShadow, "rules"))).toBe(
+            "# Unmodified pending\n",
+          );
+          // Removing shared sources preserves edited pending files and removes the proved unmodified one.
+          yield* realFs.remove(path.join(pendingShared, "AGENTS.md"));
+          yield* realFs.remove(path.join(pendingShared, "instructions.md"));
+          yield* realFs.remove(path.join(pendingShared, "rules"));
+          yield* materializeCodexShadowHome(pendingLayout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+          expect(yield* realFs.readFileString(path.join(pendingShadow, "AGENTS.md"))).toBe(
+            "# Edited after crash\n",
+          );
+          expect(yield* realFs.readFileString(path.join(pendingShadow, "instructions.md"))).toBe(
+            "# Edited legacy pending\n",
+          );
+          expect(yield* realFs.exists(path.join(pendingShadow, "rules"))).toBe(false);
 
           // An unrelated pre-existing untracked shadow file still raises an entry conflict.
           const conflictShadow = path.join(shadowRoot, "conflict-shadow");
