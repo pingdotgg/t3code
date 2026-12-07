@@ -786,6 +786,10 @@ type PromptOutcomeCheck = ((
   ) => Effect.Effect<number | undefined>;
   readonly noteSubsequentPrompt?: () => (() => void) | undefined;
   readonly notePriorPromptRejected?: () => void;
+  readonly checkPromptInserted?: (
+    promptText: string | ReadonlyArray<string>,
+    subsequentPromptTexts?: ReadonlyArray<string | ReadonlyArray<string>>,
+  ) => Effect.Effect<"inserted" | "absent" | "inconclusive">;
 };
 
 interface PromptBaseline {
@@ -1264,6 +1268,57 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     selfBaseline.ownUserInputOffset = Math.max(0, rawOwnOffset);
     selfBaseline.completionUserInputOffset = Math.max(0, rawCompletionOffset);
   };
+  const checkPromptInserted = Effect.fn("AntigravityTurnOutcome.checkPromptInserted")(function* (
+    promptText: string | ReadonlyArray<string>,
+    subsequentPromptTexts?: ReadonlyArray<string | ReadonlyArray<string>>,
+  ): Effect.fn.Return<"inserted" | "absent" | "inconclusive"> {
+    const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
+    if (afterLookup._tag === "absent") return "absent";
+    if (!sameFile || afterLookup._tag !== "managed") return "inconclusive";
+    const ownOffset = selfBaseline.ownUserInputOffset;
+    const rowLimit = Math.max(8, ownOffset + 2 + (subsequentPromptTexts?.length ?? 0));
+    return yield* readSteps(afterLookup.file.path, (database) => {
+      const rows = database
+        .prepare(
+          `SELECT idx, length(CAST(step_payload AS BLOB)) AS size,
+             CASE WHEN length(CAST(step_payload AS BLOB)) <= ? THEN step_payload END AS payload
+           FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT ?`,
+        )
+        .all(MAX_USER_INPUT_MATCH_BYTES, selfBaseline.startIndex, USER_INPUT_STEP_TYPE, rowLimit);
+      const normalizedOwn = normalizeUnanchoredPromptNeedles(promptText);
+      if (rows.length <= ownOffset) {
+        if (
+          normalizedOwn.length > 0 &&
+          rows.some((row) => matchesUnanchoredUserInputRow(database, row, promptText))
+        ) {
+          return "inserted" as const;
+        }
+        return "absent" as const;
+      }
+      if (normalizedOwn.length === 0) {
+        return "inconclusive" as const;
+      }
+      const tailRows = rows.slice(ownOffset);
+      if (tailRows.some((row) => matchesUnanchoredUserInputRow(database, row, promptText))) {
+        return "inserted" as const;
+      }
+      if (tailRows.every((row) => row.payload !== null && row.payload !== undefined)) {
+        return "absent" as const;
+      }
+      if (
+        subsequentPromptTexts !== undefined &&
+        subsequentPromptTexts.some((nextNeedle) =>
+          matchesUnanchoredUserInputRow(database, tailRows[0], nextNeedle),
+        )
+      ) {
+        return "absent" as const;
+      }
+      return "inconclusive" as const;
+    }).pipe(
+      Effect.map((result) => result ?? ("absent" as const)),
+      Effect.orElseSucceed(() => "inconclusive" as const),
+    );
+  });
   const check: PromptOutcomeCheck = Object.assign(
     Effect.fn("AntigravityTurnOutcome.check")(function* (
       result: EffectAcpSchema.PromptResponse,
@@ -1357,6 +1412,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       hasUserInputSinceBaseline,
       ownUserInputIndex,
       notePriorPromptRejected,
+      checkPromptInserted,
       ...(completionUserInputOffset !== ownUserInputOffset ? { noteSubsequentPrompt } : {}),
     },
   );

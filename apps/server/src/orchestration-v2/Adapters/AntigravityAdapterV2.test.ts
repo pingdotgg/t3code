@@ -1813,6 +1813,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onPromptWireSettled?: () => Effect.Effect<void>;
     readonly onPromptErrorCallback?: () => Effect.Effect<void>;
+    readonly onUsageOutcomeCheck?: () => Effect.Effect<void>;
     readonly onSessionUpdateInPermit?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => Effect.Effect<void>;
@@ -2107,6 +2108,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...(options?.onPromptErrorCallback === undefined
               ? {}
               : { afterPromptErrorCallback: options.onPromptErrorCallback }),
+            ...(options?.onUsageOutcomeCheck === undefined
+              ? {}
+              : { afterUsageOutcomeCheck: options.onUsageOutcomeCheck }),
             ...(options?.onSessionUpdateInPermit === undefined
               ? {}
               : { onSessionUpdateInPermit: options.onSessionUpdateInPermit }),
@@ -4655,12 +4659,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         );
         const turnCReached = yield* Deferred.make<void>();
         const turnCRelease = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const usageOutcomeChecks = yield* Queue.unbounded<void>();
         const opened = yield* openSessionWithRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           undefined,
           { agentVersion: "1.5.11", holdsFirstPrompt: false },
           {
             profileDirectory,
+            onUsageOutcomeCheck: () =>
+              Queue.offer(usageOutcomeChecks, undefined).pipe(Effect.asVoid),
             onSteerPrompt: ({ attempt, send }) =>
               attempt === 1
                 ? Effect.succeed({ stopReason: "end_turn" as const })
@@ -4723,32 +4730,51 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Wake reply." },
         });
+        yield* opened.send(opened.usage);
         assert.lengthOf(opened.offers, 1);
-        // Ordinary Turn C starts; B's USER_INPUT + delayed 503 and C's USER_INPUT + reply commit.
+        // Ordinary Turn C starts and completes on the wire before Steer B's 503 or Turn C's
+        // USER_INPUT commits to SQLite.
         yield* opened.startTurn(2, false, "Ordinary Turn C");
         yield* Deferred.await(turnCReached);
-        appendStatusSteps([
-          [14, 3, Buffer.from("Steer B")],
-          [17, 3, serviceUnavailable],
-          [14, 3, Buffer.from("Ordinary Turn C")],
-          [15, 3, Buffer.from("Turn C reply.")],
-        ]);
         yield* Deferred.succeed(turnCRelease, { stopReason: "end_turn" });
         const turnCDone = yield* opened.until((event) => event.type === "turn.terminal");
         const turnCTerminal = turnCDone.at(-1);
         assert.equal(turnCTerminal?.type === "turn.terminal" && turnCTerminal.status, "completed");
-        // Continuation D receives usage_update (whose live check sees Turn C's completed progress)
-        // and must still revalidate B's bounded watcher to surface B's 503.
+        // Continuation D attaches inheriting B's bounded tentative watcher and Turn C's watcher.
         yield* opened.startTurn(3, true);
         yield* opened.until((event) => event.type === "provider_turn.updated");
+        yield* Queue.take(usageOutcomeChecks);
+        // Steer B's USER_INPUT and delayed 503 commit before Turn C's USER_INPUT; usage_update
+        // sees the 503 pre-ownership on Turn C's watcher and must NOT overwrite B's bounded watcher.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer B")],
+          [17, 3, serviceUnavailable],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Pre-C wake chunk." },
+        });
         yield* opened.send(opened.usage);
+        yield* Queue.take(usageOutcomeChecks);
+        // Now Turn C's USER_INPUT and reply commit and a second usage_update sees Turn C progress;
+        // finalization must still revalidate B's bounded watcher and fail with B's 503.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Ordinary Turn C")],
+          [15, 3, Buffer.from("Turn C reply.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Post-C wake chunk." },
+        });
+        yield* opened.send(opened.usage);
+        yield* Queue.take(usageOutcomeChecks);
         yield* TestClock.adjust("3 seconds");
         const turnDDone = yield* opened.until((event) => event.type === "turn.terminal");
         const turnDTerminal = turnDDone.at(-1);
         assert.equal(
           turnDTerminal?.type === "turn.terminal" && turnDTerminal.status,
           "failed",
-          "usage progress on Turn C must not clear a bounded pre-Turn-C tentative failure",
+          "usage updates before or after Turn C's input must not overwrite or clear a bounded pre-Turn-C failure",
         );
         if (turnDTerminal?.type === "turn.terminal") {
           assert.equal(turnDTerminal.failure?.code, "503 Service Unavailable");
@@ -5672,13 +5698,19 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             creationSource: "web",
           },
         });
+        // Steer C dispatches and commits its USER_INPUT + silent reply to SQLite BEFORE Steer B's
+        // rejection probe runs; B's probe must not claim C's row as B's own input.
+        yield* Deferred.await(steerCStarted);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer C silent completion")],
+          [15, 3, Buffer.from("Steer C finished.")],
+        ]);
         // Reject Steer B before SQLite insertion; rollback must decrement Steer C's watcher offsets.
         yield* Deferred.fail(
           steerBGate,
           EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
         );
         yield* Deferred.await(steerBRejectionHandled);
-        yield* Deferred.await(steerCStarted);
         // Finish the background command so Steer C's inactivity watchdog can fire.
         yield* opened.send({
           sessionUpdate: "tool_call_update",
@@ -5686,11 +5718,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           status: "completed",
           rawOutput: { output: "Done.", exit_code: 0 },
         });
-        // Only Steer C commits to SQLite and finishes silently (wire hangs).
-        appendStatusSteps([
-          [14, 3, Buffer.from("Steer C silent completion")],
-          [15, 3, Buffer.from("Steer C finished.")],
-        ]);
         yield* TestClock.adjust("15 minutes");
         const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
         const turn1Terminal = turn1Done.at(-1);
