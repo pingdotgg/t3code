@@ -95,7 +95,7 @@ export function SettingsVoiceModelsRouteScreen({
           ListEmptyComponent={
             voice.loading ? (
               <AppActivityIndicator className="my-8" />
-            ) : voice.failed && !needle ? (
+            ) : voice.failed && voice.models.length === 0 ? (
               <EmptyState
                 title={gt`Couldn’t load transcription models`}
                 detail={gt`${{ environment: label }} didn’t return its model list.`}

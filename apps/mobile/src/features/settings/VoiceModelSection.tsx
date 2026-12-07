@@ -82,8 +82,10 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     connection,
     status,
     models,
-    loading: modelsResult._tag === "Initial",
-    failed: AsyncResult.isFailure(modelsResult),
+    loading:
+      modelsResult._tag === "Initial" ||
+      (AsyncResult.isFailure(modelsResult) && modelsResult.waiting),
+    failed: AsyncResult.isFailure(modelsResult) && !modelsResult.waiting,
     retry: refreshModels,
     canManage,
     requested,
