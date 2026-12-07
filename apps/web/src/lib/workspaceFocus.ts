@@ -317,6 +317,19 @@ export function createWorkspaceFocusController(doc: Document) {
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
     const lostTop = lost.getBoundingClientRect().top;
+    const namesake = (element: HTMLElement) =>
+      element !== lost &&
+      element.tagName === lost.tagName &&
+      Boolean(
+        (lost.id && element.id === lost.id) ||
+        (label && element.getAttribute("aria-label") === label),
+      );
+    // A control already on screen under the same name (another tab's Close) is not a remount.
+    const siblings = new Set(
+      label || lost.id
+        ? Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(namesake)
+        : [],
+    );
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
@@ -328,12 +341,14 @@ export function createWorkspaceFocusController(doc: Document) {
         return;
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
-          element.tagName === lost.tagName &&
-          ((lost.id && element.id === lost.id) ||
-            (label && element.getAttribute("aria-label") === label)) &&
+          namesake(element) &&
+          !siblings.has(element) &&
           isWorkspaceElementVisible(element) &&
           !element.matches(":disabled"),
       );
+      // Restoring the removed control by name would land on that same sibling.
+      if (siblings.size > 0 && !lost.isConnected)
+        for (const [key, element] of lastFocused) if (element === lost) lastFocused.delete(key);
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
       const neighbour =
