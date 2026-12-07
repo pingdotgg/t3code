@@ -4175,7 +4175,7 @@ export default function ChatView(props: ChatViewProps) {
                                 <PopoverPopup
                                   side="top"
                                   align="center"
-                                  className="w-[min(28rem,calc(100vw-2rem))] p-0"
+                                  className="w-[min(26rem,calc(100vw-2rem))] rounded-2xl border p-1 shadow-xl"
                                 >
                                   <ThreadDetailsTasks plan={detailsTaskList} compact={false} />
                                 </PopoverPopup>
