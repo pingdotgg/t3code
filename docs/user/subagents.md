@@ -19,3 +19,5 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.
 - **Linked machines**: Delegating to a linked machine runs a regular thread on that host and wakes the parent when done; you can watch it live (read-only) without pairing directly ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).
+
+To see it in action, watch Claude spawn Codex subagents in [T3 Code V2 changes EVERYTHING](https://www.youtube.com/watch?v=D1E44MRofVg&t=488s). More walkthroughs are in [Video tutorials](./videos.md).

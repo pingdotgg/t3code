@@ -125,3 +125,5 @@ T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serv
 - [Permission modes](./permission-modes.md): control when agents ask before acting.
 - [Remote access](./remote-access.md): connect from another device.
 - [Updating T3 Code](./updating.md): keep apps, servers, and providers up to date.
+
+Prefer video? [Learn T3 Code in 25 Minutes](https://www.youtube.com/watch?v=2KP_kolv7SQ) goes from install to a first pull request. More walkthroughs are in [Video tutorials](./videos.md).

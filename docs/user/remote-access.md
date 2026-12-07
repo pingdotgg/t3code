@@ -133,3 +133,5 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 ## Troubleshooting
 
 See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+
+For walkthroughs, [T3 Code tutorial: my whole setup, every agent on every computer](https://www.youtube.com/watch?v=PMoS6QIZem4) runs agents across several machines over Tailscale, and [T3 Code Remote + Grok Bot](https://www.youtube.com/watch?v=PwuEb_lm0y4) runs T3 Code on a VPS. More are in [Video tutorials](./videos.md).
