@@ -53,6 +53,8 @@ export const ThreadAsk = UiSchema.TaggedEnum({
   ReplaceDraftWithLinkedPrompt: {},
   /** Open the terminal drawer on this terminal. */
   RevealTerminal: { terminalId: Schema.String },
+  /** A `script.<id>.run` shortcut: run the project's script, as apps/web's chat route does. */
+  RunProjectScript: { scriptId: Schema.String },
 });
 export type ThreadAsk = typeof ThreadAsk.Type;
 

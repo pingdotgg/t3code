@@ -11,6 +11,7 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { StoredLastInvokedScripts } from "./thread/lastInvokedScripts.ts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
   formatAssistantCitationHref,
@@ -1633,6 +1634,7 @@ const ThreadViewBase = Html.component({
   events: ThreadViewEvents,
   reads: {
     i18n: I18n,
+    lastInvokedScripts: StoredLastInvokedScripts,
     dismissedBranchMismatches: DismissedBranchMismatches,
     dismissedThreadHandoffs: DismissedThreadHandoffs,
     pendingQueued: {
@@ -1957,6 +1959,23 @@ const ThreadViewBase = Html.component({
           LinkedPromptFailed: ({ message }) =>
             askComposer($, ComposerAsk.LinkedPromptFailed({ message })),
           RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId, $.props.terminalOpen),
+          // apps/web's runProjectScript from a shortcut, which the scripts row then leads with.
+          RunProjectScript: ({ scriptId }) => {
+            const script = ($.props.scripts ?? []).find((entry) => entry.id === scriptId);
+            const projectId = $.props.fallbackThread?.projectId;
+            if (script === undefined) return $;
+            const step = $.evolve({ actionError: null })
+              .emit(ThreadViewEvents.RequestedOpenTerminal())
+              .run(RunProjectScript.make({ threadId: $.props.threadId, command: script.command }));
+            return projectId === undefined || $.reads.lastInvokedScripts[projectId] === script.id
+              ? step
+              : step.run(
+                  StoredLastInvokedScripts.set({
+                    ...$.reads.lastInvokedScripts,
+                    [projectId]: script.id,
+                  }),
+                );
+          },
         }).emit(ThreadViewEvents.HandledRequest({ seq })),
       // Once shown, the quote is not revealed again when the timeline remounts.
       RevealedCitation: ($, { nonce }) =>

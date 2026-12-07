@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -187,10 +188,6 @@ const PublishRepositoryDialog = Component.lazy("PublishRepositoryDialog", () =>
 // apps/web's preferred editor key, shared with Settings and the file preview.
 
 const lastEditor = storedJson("t3code:last-editor", EditorId);
-const lastInvokedScripts = storedJson(
-  "t3code:last-invoked-script-by-project",
-  Schema.Record(Schema.String, Schema.String),
-);
 const OpenMenu = Schema.NullOr(Schema.Literals(["editor", "scripts", "branch", "git", "lineage"]));
 const GitMenuAction = Schema.Literals(["commit", "push", "create_pr"]);
 const QuickAction = Schema.Literals([
@@ -638,8 +635,6 @@ const ThreadDetailsCardModel = Schema.Struct({
   editor: Schema.NullOr(EditorId),
   /** apps/web's one-time "Opens over SSH" hint was seen: a remote link opened once. */
   remoteHintSeen: Schema.Boolean,
-  /** apps/web's lastInvokedScriptByProjectId: the script each project ran last leads the row. */
-  lastInvokedScripts: Schema.Record(Schema.String, Schema.String),
   pullRequestsExpanded: Schema.Boolean,
   /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
   lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
@@ -790,7 +785,7 @@ export const ThreadDetailsCard = Html.component({
   model: ThreadDetailsCardModel,
   message: ThreadDetailsCardMessage,
   events: ThreadDetailsCardEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, lastInvokedScripts: StoredLastInvokedScripts },
   queries: {
     vcs: {
       query: LiveVcsStatus,
@@ -875,7 +870,6 @@ export const ThreadDetailsCard = Html.component({
         menu: null,
         editor: Option.getOrNull(lastEditor.read()),
         remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
-        lastInvokedScripts: lastInvokedScripts.readOr({}),
         pullRequestsExpanded: false,
         lineageOpen: {},
         lineageShown: {},
@@ -962,13 +956,17 @@ export const ThreadDetailsCard = Html.component({
         );
         if (script === undefined) return $.evolve({ menu: null });
         const projectId = valueOf($.queries.relations)?.projectId ?? $.props.projectId;
-        const remembered =
-          projectId === undefined
-            ? $.model.lastInvokedScripts
-            : { ...$.model.lastInvokedScripts, [projectId]: script.id };
-        return $.evolve({ menu: null, lastInvokedScripts: remembered })
-          .run(lastInvokedScripts.save(remembered))
-          .emit(ThreadDetailsCardEvents.RequestedRunScript({ command: script.command }));
+        const step = $.evolve({ menu: null });
+        return (
+          projectId === undefined || $.reads.lastInvokedScripts[projectId] === script.id
+            ? step
+            : step.run(
+                StoredLastInvokedScripts.set({
+                  ...$.reads.lastInvokedScripts,
+                  [projectId]: script.id,
+                }),
+              )
+        ).emit(ThreadDetailsCardEvents.RequestedRunScript({ command: script.command }));
       },
       PressedAddScript: ($) => $.evolve({ menu: null, scriptEditorOpen: true }),
       ClosedScriptEditor: ($) => $.evolve({ scriptEditorOpen: false }),
@@ -1322,7 +1320,13 @@ export const ThreadDetailsCard = Html.component({
         openIn: [density !== "essential" && visible.openIn && editorRow(h, m, model)],
         scripts: [
           visible.scripts &&
-            scriptsRow(h, m, model, scripts, model.relations?.projectId ?? props.projectId),
+            scriptsRow(
+              h,
+              m,
+              model,
+              scripts,
+              h.reads.lastInvokedScripts[model.relations?.projectId ?? props.projectId ?? ""],
+            ),
         ],
         branch: [
           isRepo &&
@@ -2039,12 +2043,9 @@ function scriptsRow(
   m: M,
   model: Shown,
   scripts: ReadonlyArray<ProjectScript>,
-  projectId: ProjectId | undefined,
+  preferredId: string | undefined,
 ) {
-  const primary = primaryScript(
-    scripts,
-    projectId === undefined ? undefined : model.lastInvokedScripts[projectId],
-  );
+  const primary = primaryScript(scripts, preferredId);
   if (primary === null && scripts.length === 0) {
     const label = m(msg("Add project script"));
     return Tooltip.Trigger(h, {

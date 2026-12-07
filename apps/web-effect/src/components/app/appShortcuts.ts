@@ -3,6 +3,7 @@ import type { Html, HtmlSubscription } from "effect/ui/html";
 
 import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";
 import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
+import { scriptRunCommands } from "../thread/lastInvokedScripts.ts";
 import { AppMessage } from "./appSchema.ts";
 import type { AppState } from "./appShells.ts";
 import { activeThreadOf, type PanelStores, rightPanelOpen, terminalOpenOf } from "./appState.ts";
@@ -95,7 +96,14 @@ export function shortcutOf(
     return AppMessage.PressedEscapeOnPullRequests();
   }
   if (phase === "capture" && model.focus.keybindingCapture) return undefined;
-  const command = resolveHandledCommand(press, handledOn(model), options);
+  const handled = handledOn(model);
+  // apps/web's chat route also runs the open project's script shortcuts.
+  const scripts = activeThreadOf(model) === null ? null : scriptRunCommands(keybindings);
+  const command = resolveHandledCommand(
+    press,
+    scripts === null || scripts.size === 0 ? handled : new Set([...handled, ...scripts]),
+    options,
+  );
   return command === null ||
     HISTORY.has(command) !== (phase === "capture") ||
     isShortcutBlockedByOpenLayer(command)

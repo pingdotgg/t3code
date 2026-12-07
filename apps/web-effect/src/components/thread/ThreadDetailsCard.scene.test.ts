@@ -9,6 +9,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { ThreadDetailsCard, UpdateItemSettings } from "./ThreadDetailsCard.ts";
+import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -42,6 +43,7 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
@@ -87,7 +89,7 @@ it.effect(
         threadId: null,
         projectId: ProjectId.make("project-1"),
       });
-      s.expectMount(FitDetailsDensity({ density: "full" }));
+      s.shared(StoredLastInvokedScripts, {}).expectMount(FitDetailsDensity({ density: "full" }));
       s.shared(I18n, { locale: "en" })
         .keepPending("access")
         .keepPending("config")
@@ -120,6 +122,7 @@ it.effect("draws the agent tasks block only when it is turned on and the agent h
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     const tasksBlock = HtmlLocator.role("button", { name: "Move Agent tasks" });
     s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")

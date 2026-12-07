@@ -1,4 +1,5 @@
 import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
 import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
@@ -1338,8 +1339,21 @@ export const AppNoDeps = Html.component({
             return $.run(Router.Back.make({}).pipe(Command.asNoop));
           case "navigation.forward":
             return $.run(Router.Forward.make({}).pipe(Command.asNoop));
-          default:
-            return $;
+          default: {
+            const scriptId = projectScriptIdFromCommand(command);
+            const thread = activeThreadOf($.model);
+            return scriptId === null || thread === null
+              ? $
+              : $.evolve(
+                  ask(
+                    $.model,
+                    PageAsk.Thread({
+                      threadKey: scopedThreadKey(thread),
+                      ask: ThreadAsk.RunProjectScript({ scriptId }),
+                    }),
+                  ),
+                );
+          }
         }
       },
       PressedToastLink: ($, { toastId }) => $.run(OpenToastLink.make({ toastId })),
