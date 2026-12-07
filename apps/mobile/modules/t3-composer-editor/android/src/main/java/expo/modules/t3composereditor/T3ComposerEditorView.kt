@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.InputFilter
@@ -642,6 +643,9 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   emptyList()
 }
 
+// How long after a hardware Return its IME may send the key back; a later Return was tapped.
+private const val IME_RESEND_WINDOW_MS = 500L
+
 internal class SelectionAwareEditText(
   context: Context,
   private val currentActivity: () -> Activity? = { context as? Activity }
@@ -654,6 +658,8 @@ internal class SelectionAwareEditText(
   var submitListener: ((Boolean) -> Unit)? = null
   var submitEnabled = false
   var returnSends = true
+  private var hardwareReturn: KeyEvent? = null
+  private var hardwareReturnAt = 0L
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
@@ -743,19 +749,19 @@ internal class SelectionAwareEditText(
 
   // Mirrors the iOS key commands with Ctrl for Command. Returns `alternate`, or null to type Return.
   // No composing-text guard: some IMEs keep a composing region over the last word while hardware typing.
-  private fun returnSubmission(keyCode: Int, event: KeyEvent): Boolean? {
+  private fun returnSubmission(keyCode: Int, key: KeyEvent): Boolean? {
     val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-    if (!isReturn || !canSubmit() || !isFromPhysicalKeyboard(event)) return null
+    if (!isReturn || !canSubmit()) return null
     return if (returnSends) {
       when {
-        event.hasNoModifiers() -> false
-        event.hasModifiers(KeyEvent.META_CTRL_ON) -> true
+        key.hasNoModifiers() -> false
+        key.hasModifiers(KeyEvent.META_CTRL_ON) -> true
         else -> null
       }
     } else {
       when {
-        event.hasModifiers(KeyEvent.META_CTRL_ON) -> false
-        event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) -> true
+        key.hasModifiers(KeyEvent.META_CTRL_ON) -> false
+        key.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) -> true
         else -> null
       }
     }
@@ -773,11 +779,31 @@ internal class SelectionAwareEditText(
       device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
   }
 
+  // Samsung Keyboard takes a hardware Return and sends it back as a soft keyboard key. The key is
+  // seen here first with its real device, so remember it; the IME still decides what Return does.
+  override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_DOWN) {
+      hardwareReturn = event.takeIf { isFromPhysicalKeyboard(it) }
+      hardwareReturnAt = SystemClock.uptimeMillis()
+    }
+    return super.onKeyPreIme(keyCode, event)
+  }
+
+  // The hardware key behind this Return: the event itself, or the one its IME just sent back.
+  private fun hardwareKey(keyCode: Int, event: KeyEvent): KeyEvent? {
+    val pending = hardwareReturn
+    hardwareReturn = null
+    if (isFromPhysicalKeyboard(event)) return event
+    val recent = SystemClock.uptimeMillis() - hardwareReturnAt <= IME_RESEND_WINDOW_MS
+    return pending?.takeIf { it.keyCode == keyCode && recent }
+  }
+
   override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-    val alternate = returnSubmission(keyCode, event)
-    if (alternate != null) {
+    val key = hardwareKey(keyCode, event)
+    val alternate = key?.let { returnSubmission(keyCode, it) }
+    if (key != null && alternate != null) {
       // A held Return repeats; send once and swallow the repeats instead of typing newlines.
-      if (event.repeatCount == 0) submitListener?.invoke(alternate)
+      if (key.repeatCount == 0) submitListener?.invoke(alternate)
       return true
     }
     val handled = when (keyCode) {

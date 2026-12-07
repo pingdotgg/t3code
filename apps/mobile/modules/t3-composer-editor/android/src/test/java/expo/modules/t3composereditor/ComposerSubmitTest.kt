@@ -4,6 +4,7 @@ import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,6 +13,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.InputDeviceBuilder
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], manifest = Config.NONE)
@@ -36,10 +38,20 @@ class ComposerSubmitTest {
     repeatCount: Int = 0,
     flags: Int = 0
   ) {
+    editor.onKeyDown(KeyEvent.KEYCODE_ENTER, returnEvent(metaState, device, repeatCount, flags))
+  }
+
+  private fun returnEvent(
+    metaState: Int = 0,
+    device: InputDevice = keyboard(1),
+    repeatCount: Int = 0,
+    flags: Int = 0,
+    action: Int = KeyEvent.ACTION_DOWN
+  ): KeyEvent {
     val event = KeyEvent(
       0,
       0,
-      KeyEvent.ACTION_DOWN,
+      action,
       KeyEvent.KEYCODE_ENTER,
       repeatCount,
       metaState,
@@ -49,7 +61,7 @@ class ComposerSubmitTest {
     )
     // Robolectric's getDevice() reads the event's shadow, not the InputManager device list.
     shadowOf(event).setDevice(device)
-    editor.onKeyDown(KeyEvent.KEYCODE_ENTER, event)
+    return event
   }
 
   @Test
@@ -85,6 +97,39 @@ class ComposerSubmitTest {
 
     assertEquals(emptyList<Boolean>(), sends)
     assertEquals("\n\n", editor.text.toString())
+  }
+
+  // Samsung Keyboard takes the hardware Return and sends it back from the virtual keyboard.
+  private fun pressReturnThroughKeyboardApp(metaState: Int = 0, repeatCount: Int = 0) {
+    editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent(metaState, repeatCount = repeatCount))
+    pressReturn(
+      device = keyboard(KeyCharacterMap.VIRTUAL_KEYBOARD),
+      flags = KeyEvent.FLAG_SOFT_KEYBOARD
+    )
+  }
+
+  @Test
+  fun hardwareReturnSentBackByTheKeyboardAppSends() {
+    pressReturnThroughKeyboardApp()
+    pressReturnThroughKeyboardApp(repeatCount = 1)
+    pressReturnThroughKeyboardApp(KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+
+    assertEquals(listOf(false), sends)
+    assertEquals("\n", editor.text.toString())
+  }
+
+  @Test
+  fun onScreenReturnAfterAHardwareKeyInsertsANewline() {
+    // The keyboard app kept this Return, to commit a composition for example.
+    editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    pressReturn(
+      device = keyboard(KeyCharacterMap.VIRTUAL_KEYBOARD),
+      flags = KeyEvent.FLAG_SOFT_KEYBOARD
+    )
+
+    assertEquals(emptyList<Boolean>(), sends)
+    assertEquals("\n", editor.text.toString())
   }
 
   @Test
