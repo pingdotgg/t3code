@@ -1011,6 +1011,8 @@ it("pastes oversized local files as path chips in full access and keeps the limi
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
   using _environment = installFakeEnvironment([deleted]);
   __setClientSettingsForTests({
