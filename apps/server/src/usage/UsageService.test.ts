@@ -1709,6 +1709,47 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("keeps counting an allowed instance's history after the instance is disabled", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      const claude = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        config: { homePath: NodePath.join(home, "claude") },
+        usageAccess: "allowed" as const,
+      };
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const setClaude = (instance: ProviderInstanceConfig) =>
+          Effect.flatMap(settingsService.getSettings, (current) =>
+            settingsService.updateSettings({
+              providerInstances: {
+                ...current.providerInstances,
+                [ProviderInstanceId.make("claudeAgent")]: instance,
+              },
+            }),
+          );
+        yield* setClaude({ ...claude, enabled: true });
+        const service = yield* UsageService.make;
+        const enabled = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(enabled), 5);
+
+        yield* setClaude({ ...claude, enabled: false });
+        const disabled = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(disabled), 5);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-disabled-instance-test",
+            home,
+            settings,
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "uses explicit account settings before environment and default homes, then refreshes them",
     () =>
