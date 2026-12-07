@@ -41,6 +41,7 @@ interface BoardMoveEffectsInput {
   readonly column: BoardColumn;
   readonly moveId: BoardMoveId;
   readonly actor: BoardMoveActor;
+  readonly startsAgent: boolean;
 }
 
 const failed = (reason: string) => (cause: unknown) =>
@@ -77,6 +78,16 @@ export const make = Effect.gen(function* () {
     scope: card.scope,
     key: card.key,
   });
+
+  // The new-thread composer's default: the repository's default branch, else the checked-out one.
+  const defaultBaseRef = (workspaceRoot: string) =>
+    git.listRefs({ cwd: workspaceRoot }).pipe(
+      Effect.map(
+        ({ refs }) =>
+          (refs.find((ref) => ref.isDefault) ?? refs.find((ref) => ref.current))?.name ?? "HEAD",
+      ),
+      Effect.orElseSucceed(() => "HEAD"),
+    );
 
   const setTrackerState = Effect.fn("boardMoveEffects.setTrackerState")(function* (
     input: BoardMoveEffectsInput,
@@ -134,10 +145,7 @@ export const make = Effect.gen(function* () {
             projectId,
             workspaceStrategy: {
               type: "worktree",
-              baseRef:
-                (yield* git
-                  .readCurrentBranch(project.value.workspaceRoot)
-                  .pipe(Effect.orElseSucceed(() => null))) ?? "HEAD",
+              baseRef: yield* defaultBaseRef(project.value.workspaceRoot),
               startFromOrigin: defaults.newWorktreesStartFromOrigin,
             },
           });
@@ -186,14 +194,7 @@ export const make = Effect.gen(function* () {
         title: card.title,
         source: "manual",
       })
-      .pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not link a board session to its issue", {
-            threadId: launched.threadId,
-            cause,
-          }),
-        ),
-      );
+      .pipe(Effect.mapError(failed("Could not link the session to the issue")));
   });
 
   const runStage = Effect.fn("boardMoveEffects.runStage")(function* (
@@ -233,7 +234,9 @@ export const make = Effect.gen(function* () {
     const instruction = input.column.instruction?.trim() ?? "";
     const errors = [
       trackerState === null ? null : yield* errorMessageOf(setTrackerState(input, trackerState)),
-      instruction === "" ? null : yield* errorMessageOf(runStage(input, instruction)),
+      instruction === "" || !input.startsAgent
+        ? null
+        : yield* errorMessageOf(runStage(input, instruction)),
     ].filter((message) => message !== null);
     yield* sql`
       UPDATE board_cards SET last_error = ${errors.length === 0 ? null : errors.join("\n")}

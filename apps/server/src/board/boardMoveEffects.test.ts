@@ -12,6 +12,7 @@ import {
   type Project,
   ProjectId,
   ProviderInstanceId,
+  type VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -111,7 +112,15 @@ const makeFakes = Effect.gen(function* () {
       }),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-    Layer.mock(GitVcsDriver.GitVcsDriver)({ readCurrentBranch: () => Effect.succeed("main") }),
+    Layer.mock(GitVcsDriver.GitVcsDriver)({
+      listRefs: () =>
+        Effect.succeed({
+          refs: [
+            { name: "feature", current: true, isDefault: false, worktreePath: null },
+            { name: "main", current: false, isDefault: true, worktreePath: null },
+          ],
+        } as unknown as VcsListRefsResult),
+    }),
   );
   return { launches, sends, links, stateSets, trackerFails, shells, layer };
 });
@@ -293,7 +302,7 @@ it.effect("move into column without instruction or tracker state runs no effects
   ),
 );
 
-it.effect("setState failure sets lastError and still launches", () =>
+it.effect("setState failure sets lastError, still launches, and its retry launches nothing", () =>
   withBoard((board, fakes) =>
     Effect.gen(function* () {
       const added = yield* board.addCard(issue);
@@ -306,6 +315,37 @@ it.effect("setState failure sets lastError and still launches", () =>
         (yield* board.get(projectId)).cards[0]!.lastError ?? "",
         /^Could not set "Doing" in the tracker: .*No such state\.$/,
       );
+      yield* Ref.set(fakes.trackerFails, false);
+      yield* board.retryCard({ projectId, id: added.cards[0]!.id });
+      assert.equal(yield* Ref.get(fakes.stateSets), 2);
+      assert.equal((yield* Ref.get(fakes.launches)).length, 1);
+      assert.isNull((yield* board.get(projectId)).cards[0]!.lastError);
+    }),
+  ),
+);
+
+it.effect("retry during the undo window launches once in total", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      const added = yield* board.addCard(issue);
+      yield* moveTo(board, "In progress", true);
+      yield* board.retryCard({ projectId, id: added.cards[0]!.id });
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* Ref.get(fakes.launches)).length, 1);
+      assert.isNull((yield* board.get(projectId)).cards[0]!.pendingMove);
+    }),
+  ),
+);
+
+it.effect("moving a card backwards sets the tracker state but launches nothing", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      const initial = yield* board.get(projectId);
+      yield* updateColumn(board, columnNamed(initial, "In progress"), { trackerState: "Doing" });
+      yield* board.addCard({ ...issue, columnId: columnNamed(initial, "QA").id });
+      yield* moveTo(board, "In progress");
+      assert.equal(yield* Ref.get(fakes.stateSets), 1);
+      assert.equal((yield* Ref.get(fakes.launches)).length, 0);
     }),
   ),
 );
