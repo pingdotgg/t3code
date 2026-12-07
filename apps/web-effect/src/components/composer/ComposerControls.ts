@@ -1791,12 +1791,17 @@ const PickerPermissionsMenu = (
  * apps/web's ComposerStashMenu placement: the stash opens over the prompt, where the command menu
  * does, from the badge in the banner dock.
  */
+/** A stash entry's restore button, which a moved highlight keeps in view. */
+export const StashEntryRef = Html.ref("ComposerStashEntry", "button");
+
 export const StashDrawer = (
   h: H,
   options: {
     readonly m: Messages;
     readonly entries: ReadonlyArray<StashEntry>;
     readonly mod: string;
+    /** apps/web's highlighted entry, which Enter restores and Mod+Backspace deletes. */
+    readonly highlighted: string | null;
   },
 ) =>
   h.div
@@ -1823,9 +1828,21 @@ export const StashDrawer = (
             : options.entries.map((entry) => {
                 const snippet =
                   entry.text.trim().split("\n")[0]?.slice(0, 80) || options.m(msg("(empty)"));
+                const highlighted = entry.id === options.highlighted;
                 return h.li
                   .key(entry.id)
-                  .class("flex items-center gap-1")
+                  .attr("data-stash-entry", entry.id)
+                  .attr("data-highlighted", highlighted ? "" : undefined)
+                  .class(
+                    "flex items-center gap-1 rounded-sm",
+                    highlighted ? "bg-accent text-accent-foreground" : "",
+                  )
+                  .on("pointermove", () =>
+                    highlighted ? undefined : ComposerMessage.HighlightedStash({ id: entry.id }),
+                  )
+                  .on("focusin", () =>
+                    highlighted ? undefined : ComposerMessage.HighlightedStash({ id: entry.id }),
+                  )
                   .children(
                     Button(h, {
                       variant: "ghost",
@@ -1836,6 +1853,7 @@ export const StashDrawer = (
                       onPress: ComposerMessage.RestoredStash({ id: entry.id }),
                     })
                       .attr("aria-label", options.m(msg`Restore stashed prompt: ${{ snippet }}`))
+                      .ref(StashEntryRef.at(entry.id))
                       .class("min-w-0")
                       .children(
                         h.span
@@ -1857,6 +1875,7 @@ export const StashDrawer = (
                       onPress: ComposerMessage.DeletedStash({ id: entry.id }),
                     })
                       .attr("aria-label", options.m(msg("Delete stashed prompt")))
+                      .attr("data-stash-delete", "")
                       .children(Icons.trash(h, 11)),
                   );
               }),

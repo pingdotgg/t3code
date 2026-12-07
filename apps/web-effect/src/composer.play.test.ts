@@ -1525,6 +1525,41 @@ it.effect("the stash badge sits in the banner dock and opens the stash over the 
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect(
+  "the open stash's arrows move its highlight and Mod+Backspace, without Shift or Alt, deletes it (#49473)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("First idea"));
+      yield* play.press("s", { meta: true });
+      yield* play.mounted(MountPromptEditor, edited("Second idea"));
+      yield* play.press("s", { meta: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }));
+      const prompt = HtmlLocator.label("Message");
+      const highlighted = play.expect(Locator.attr("data-highlighted"));
+      yield* highlighted.toHaveText(/Second idea/);
+      yield* play.keydown(prompt, "ArrowDown");
+      yield* play.expect(Locator.attr("data-highlighted")).toHaveText(/First idea/);
+      yield* play.keydown(prompt, "ArrowDown");
+      yield* play.expect(Locator.attr("data-highlighted")).toHaveText(/Second idea/);
+
+      yield* play.keydown(prompt, "Backspace", { meta: true, shift: true });
+      yield* play.expectIgnored();
+      yield* play.keydown(prompt, "Backspace", { meta: true, alt: true });
+      yield* play.expectIgnored();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Second idea" }))
+        .toExist();
+      yield* play.keydown(prompt, "Backspace", { meta: true });
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Second idea" }))
+        .toBeAbsent();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: First idea" }))
+        .toExist();
+    }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("a stashed Hebrew prompt opening with an English word reads right to left", () =>
   Effect.gen(function* () {
     const text = "PR נפתח עם תיקון חשוב.";

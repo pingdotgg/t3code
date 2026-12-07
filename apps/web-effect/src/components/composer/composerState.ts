@@ -539,6 +539,8 @@ export const ComposerModel = Schema.Struct({
   ),
   /** The quote whose chip the prompt editor has marked for the comment editor to anchor to. */
   citationAnchor: Schema.NullOr(Schema.Number),
+  /** apps/web's stash highlight; null is the first entry. */
+  stashHighlight: Schema.NullOr(Schema.String),
   /** apps/web's ContextChipPopover: the prompt chip whose details show, over its element. */
   contextDetails: Schema.NullOr(
     Schema.Struct({ contextId: Schema.String, anchorId: Schema.String }),
@@ -863,6 +865,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedLocalPreview: { id: Schema.String, url: Schema.String, open: Schema.Boolean },
   ClosedAttachmentPreview: {},
   PressedContextDetails: { contextId: Schema.String, anchorId: Schema.String },
+  HighlightedStash: { id: Schema.String },
+  MovedStashHighlight: { delta: Schema.Number },
+  /** A stash key held down: its repeats do nothing, as apps/web's suppressHeldKey. */
+  RepeatedStashKey: {},
   ClosedContextDetails: {},
   /** The replaced message's own attachment removed from the edit. */
   RemovedReplacedAttachment: { id: ChatAttachmentId },

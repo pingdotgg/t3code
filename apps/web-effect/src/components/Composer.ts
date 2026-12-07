@@ -181,6 +181,7 @@ import {
   PermissionModeRef,
   PermissionsChip,
   StashDrawer,
+  StashEntryRef,
   SuggestionDrawer,
   WithTooltip,
 } from "./composer/ComposerControls.ts";
@@ -1993,6 +1994,44 @@ const WaitBeforeAdvance = Command.make(
       ComposerMessage.ElapsedOptionPause({ requestId, questionId }),
     ),
 );
+
+/** apps/web's highlighted stash entry: the one the user moved to, or else the first. */
+const highlightedStash = (model: Pick<ComposerModel, "stash" | "stashHighlight">) =>
+  model.stash.find((entry) => entry.id === model.stashHighlight) ?? model.stash[0];
+
+/**
+ * apps/web's ComposerStashMenu keys while the stash is open: arrows move the highlight, Enter
+ * restores it and Mod+Backspace deletes it. Shift and Alt leave each to the editor.
+ */
+const stashKeyMessage = (
+  press: Pick<Html.KeyPayload, "key" | "shift" | "alt" | "meta" | "ctrl" | "repeat">,
+  model: Pick<ComposerModel, "panel" | "stash" | "stashHighlight">,
+): ComposerMessage | null => {
+  if (model.panel !== "stash") return null;
+  const modified = press.shift || press.alt || press.meta || press.ctrl;
+  if (press.key === "ArrowDown" || press.key === "ArrowUp") {
+    if (model.stash.length === 0 || modified) return null;
+    return ComposerMessage.MovedStashHighlight({ delta: press.key === "ArrowDown" ? 1 : -1 });
+  }
+  const highlighted = highlightedStash(model);
+  if (press.key === "Enter" && !modified && highlighted !== undefined) {
+    return press.repeat
+      ? ComposerMessage.RepeatedStashKey()
+      : ComposerMessage.RestoredStash({ id: highlighted.id });
+  }
+  if (
+    press.key === "Backspace" &&
+    (press.meta || press.ctrl) &&
+    !press.shift &&
+    !press.alt &&
+    highlighted !== undefined
+  ) {
+    return press.repeat
+      ? ComposerMessage.RepeatedStashKey()
+      : ComposerMessage.DeletedStash({ id: highlighted.id });
+  }
+  return null;
+};
 
 const composerTheme = (props: Pick<ComposerProps, "theme">) =>
   props.theme ??
@@ -6051,7 +6090,7 @@ const selectModelOption = ($: ComposerStep, id: string, value: string | boolean)
 const stashDraft = ($: ComposerStep) => {
   const text = $.model.draft;
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
-    return $.model.stash.length > 0 ? $.evolve({ panel: "stash" }) : $.model;
+    return $.model.stash.length > 0 ? $.evolve({ panel: "stash", stashHighlight: null }) : $.model;
   }
   // A file still uploading goes into the stash as apps/web's marker, to attach again on restore.
   const files = draftFiles($.model, text);
@@ -6337,6 +6376,7 @@ export const ComposerNoDeps = ComposerDef.make({
       citationComment: null,
       citationAnchor: null,
       contextDetails: null,
+      stashHighlight: null,
       panel: "none",
       modelQuery: "",
       pickerProvider: null,
@@ -7568,7 +7608,24 @@ export const ComposerNoDeps = ComposerDef.make({
       const text = $.model.suggestion;
       return text === null || $.model.draft.length > 0 ? $.model : editPrompt($, text, text.length);
     },
-    ToggledStash: ($) => $.evolve({ panel: $.model.panel === "stash" ? "none" : "stash" }),
+    ToggledStash: ($) =>
+      $.evolve({ panel: $.model.panel === "stash" ? "none" : "stash", stashHighlight: null }),
+    HighlightedStash: ($, { id }) => $.evolve({ stashHighlight: id }),
+    MovedStashHighlight: ($, { delta }) => {
+      const entries = $.model.stash;
+      if (entries.length === 0) return $.model;
+      const current = entries.findIndex((entry) => entry.id === highlightedStash($.model)?.id);
+      const from = current >= 0 ? current : delta > 0 ? -1 : 0;
+      const next = entries[(from + delta + entries.length) % entries.length];
+      return next === undefined
+        ? $.model
+        : $.evolve({ stashHighlight: next.id }).run(
+            HtmlCommand.scrollIntoView(StashEntryRef.at(next.id), () => Component.noop, {
+              block: "nearest",
+            }),
+          );
+    },
+    RepeatedStashKey: ($) => $.model,
     PressedStashShortcut: ($) => stashDraft($),
     PressedStashShortcutBehindModal: ($) => $.model,
     RestoredStash: ($, { id }) => {
@@ -8320,6 +8377,21 @@ export const ComposerNoDeps = ComposerDef.make({
             if (press.key === "Escape" && !press.modal && dictating(model)) {
               return ComposerMessage.CancelledVoice();
             }
+            // apps/web: the open stash takes its keys from the page, its drawer and the prompt, but
+            // Enter on another of the drawer's buttons presses that button.
+            if (
+              !press.modal &&
+              (!press.editable || active?.closest("[data-slot=composer-stash-menu]"))
+            ) {
+              const stashKey =
+                press.key === "Enter" && active?.closest("[data-stash-delete]")
+                  ? null
+                  : stashKeyMessage(press, model);
+              if (stashKey !== null) return stashKey;
+              if (press.key === "Escape" && model.panel === "stash") {
+                return ComposerMessage.DismissedPanels();
+              }
+            }
             const option = questionOptionForKey(press, model, props);
             if (option !== null) {
               return press.repeat
@@ -8583,6 +8655,8 @@ export const ComposerNoDeps = ComposerDef.make({
       if (model.holdingRestoreKey && p.key === "Enter" && p.repeat) {
         return ComposerMessage.RepeatedRestoreKey();
       }
+      const stashKey = stashKeyMessage(p, model);
+      if (stashKey !== null) return stashKey;
       const modKey = p.meta || p.ctrl;
       if (menuOpen && menu.items.length > 0) {
         // A modified arrow is the editor's: line and document jumps, or word selection.
@@ -8961,7 +9035,12 @@ export const ComposerNoDeps = ComposerDef.make({
               }),
             !menuOpen &&
               model.panel === "stash" &&
-              StashDrawer(h, { m, entries: model.stash, mod: MOD_LABEL }).key("stash"),
+              StashDrawer(h, {
+                m,
+                entries: model.stash,
+                mod: MOD_LABEL,
+                highlighted: highlightedStash(model)?.id ?? null,
+              }).key("stash"),
             menuOpen &&
               SuggestionDrawer(h, {
                 m,
