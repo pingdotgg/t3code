@@ -146,6 +146,11 @@
     "."
   ],
   "1f5f812f6dfbddce": "Se produjo un error desconocido. Vuelve a intentarlo más tarde.",
+  "5090bb6f64bd88c0": "Las actualizaciones están desactivadas en este equipo.",
+  "ea082490e2d242a2": "Las actualizaciones automáticas no están disponibles porque no hay ninguna fuente de actualizaciones configurada.",
+  "8f162d317d1c7dd9": "Las actualizaciones automáticas solo están disponibles en compilaciones de producción empaquetadas.",
+  "2285b4279bb921c5": "Las actualizaciones automáticas están desactivadas por la opción T3CODE_DISABLE_AUTO_UPDATE.",
+  "12d8ea1893037f2e": "Las actualizaciones automáticas en Linux requieren la AppImage o el paquete .deb.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "f50c240922fc42a6": "Las actualizaciones automáticas no están disponibles ahora mismo.",
   "461d2709ee66419a": ["Acerca de ", ["appName"]],

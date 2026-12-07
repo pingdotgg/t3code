@@ -4,6 +4,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateDisabledReason,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -26,6 +27,25 @@ const baseState: DesktopUpdateState = {
   errorContext: null,
   canRetry: false,
 };
+
+describe("desktop update disabled reason", () => {
+  const disabled: DesktopUpdateState = {
+    ...baseState,
+    enabled: false,
+    status: "disabled",
+    message: "English text from the desktop app.",
+  };
+
+  it("shows a known reason from the web catalog instead of the desktop's English", () => {
+    expect(getDesktopUpdateDisabledReason({ ...disabled, disabledReason: "not-packaged" })).toBe(
+      "Automatic updates are only available in packaged production builds.",
+    );
+  });
+
+  it("keeps a message that has no reason, such as a policy's own text", () => {
+    expect(getDesktopUpdateDisabledReason(disabled)).toBe("English text from the desktop app.");
+  });
+});
 
 describe("desktop update button state", () => {
   it("keeps retry action available after a download error", () => {

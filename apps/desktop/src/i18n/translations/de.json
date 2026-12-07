@@ -148,6 +148,11 @@
     " erneut zu versuchen."
   ],
   "1f5f812f6dfbddce": "Ein unbekannter Fehler ist aufgetreten. Bitte versuche es später erneut.",
+  "5090bb6f64bd88c0": "Updates sind auf diesem Rechner deaktiviert.",
+  "ea082490e2d242a2": "Automatische Updates sind nicht verfügbar, weil kein Update-Feed eingerichtet ist.",
+  "8f162d317d1c7dd9": "Automatische Updates sind nur in gepackten Produktions-Builds verfügbar.",
+  "2285b4279bb921c5": "Automatische Updates sind durch die Einstellung T3CODE_DISABLE_AUTO_UPDATE deaktiviert.",
+  "12d8ea1893037f2e": "Automatische Updates unter Linux erfordern das AppImage oder das .deb-Paket.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "f50c240922fc42a6": "Automatische Updates sind derzeit nicht verfügbar.",
   "461d2709ee66419a": ["Über ", ["appName"]],

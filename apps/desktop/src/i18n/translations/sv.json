@@ -146,6 +146,11 @@
     " igen."
   ],
   "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
+  "5090bb6f64bd88c0": "Uppdateringar är avstängda på den här datorn.",
+  "ea082490e2d242a2": "Automatiska uppdateringar är inte tillgängliga eftersom inget uppdateringsflöde är konfigurerat.",
+  "8f162d317d1c7dd9": "Automatiska uppdateringar finns bara i paketerade produktionsversioner.",
+  "2285b4279bb921c5": "Automatiska uppdateringar är avstängda av inställningen T3CODE_DISABLE_AUTO_UPDATE.",
+  "12d8ea1893037f2e": "Automatiska uppdateringar på Linux kräver AppImage eller .deb-paketet.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
   "461d2709ee66419a": ["Om ", ["appName"]],

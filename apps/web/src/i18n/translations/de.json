@@ -8728,6 +8728,11 @@
     " installieren und Context Agent neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst."
   ],
   "ead543380f9bccd6": "Update installieren und Context Agent neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst.",
+  "5090bb6f64bd88c0": "Updates sind auf diesem Rechner deaktiviert.",
+  "ea082490e2d242a2": "Automatische Updates sind nicht verfügbar, weil kein Update-Feed eingerichtet ist.",
+  "8f162d317d1c7dd9": "Automatische Updates sind nur in gepackten Produktions-Builds verfügbar.",
+  "2285b4279bb921c5": "Automatische Updates sind durch die Einstellung T3CODE_DISABLE_AUTO_UPDATE deaktiviert.",
+  "12d8ea1893037f2e": "Automatische Updates unter Linux erfordern das AppImage oder das .deb-Paket.",
   "592fa6b64e637926": "Automatische Updates sind in diesem Build nicht verfügbar.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "785d723afe13e35d": "Nach Updates suchen",

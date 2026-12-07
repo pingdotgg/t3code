@@ -3,13 +3,16 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   DesktopUpdateChannelSchema,
+  DesktopUpdateDisabledReasonSchema,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
+  type DesktopUpdateDisabledReason,
   type DesktopUpdateState,
 } from "@t3tools/contracts";
 import { errorTag } from "@t3tools/shared/observability";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -348,6 +351,22 @@ function shouldBroadcastDownloadProgress(
   return nextStep !== previousStep || nextPercent === 100;
 }
 
+// Clients localize `disabledReason`; this English text serves older renderers and remote reports.
+const DISABLED_REASON_TEXT: Record<DesktopUpdateDisabledReason, string> = {
+  "policy-off": "Updates are turned off on this machine.",
+  "no-update-feed": "Automatic updates are not available because no update feed is configured.",
+  "not-packaged": "Automatic updates are only available in packaged production builds.",
+  "disabled-by-env": "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.",
+  "linux-needs-package": "Automatic updates on Linux require the AppImage or the .deb package.",
+};
+
+/** The reason behind one of the texts above; a policy's own message has none. */
+export const disabledReasonOf = (message: string): Option.Option<DesktopUpdateDisabledReason> =>
+  Arr.findFirst(
+    DesktopUpdateDisabledReasonSchema.literals,
+    (reason) => DISABLED_REASON_TEXT[reason] === message,
+  );
+
 function getAutoUpdateDisabledReason(args: {
   policy: DesktopUpdatePolicy.UpdatePolicy;
   isDevelopment: boolean;
@@ -359,19 +378,19 @@ function getAutoUpdateDisabledReason(args: {
   hasUpdateFeedConfig: boolean;
 }): string | null {
   if (args.policy.mode === "off") {
-    return args.policy.message ?? "Updates are turned off on this machine.";
+    return args.policy.message ?? DISABLED_REASON_TEXT["policy-off"];
   }
   if (!args.hasUpdateFeedConfig) {
-    return "Automatic updates are not available because no update feed is configured.";
+    return DISABLED_REASON_TEXT["no-update-feed"];
   }
   if (args.isDevelopment || !args.isPackaged) {
-    return "Automatic updates are only available in packaged production builds.";
+    return DISABLED_REASON_TEXT["not-packaged"];
   }
   if (args.disabledByEnv) {
-    return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
+    return DISABLED_REASON_TEXT["disabled-by-env"];
   }
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
-    return "Automatic updates on Linux require the AppImage or the .deb package.";
+    return DISABLED_REASON_TEXT["linux-needs-package"];
   }
   return null;
 }
@@ -877,6 +896,10 @@ export const make = Effect.gen(function* () {
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
           ? { channelBlockedByPolicy: true as const }
           : {}),
+        ...Option.match(Option.flatMap(disabledReason, disabledReasonOf), {
+          onNone: () => ({}),
+          onSome: (reason) => ({ disabledReason: reason }),
+        }),
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
