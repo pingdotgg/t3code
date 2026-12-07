@@ -23,17 +23,9 @@ const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.st
 const isSeed = (english: Catalog, locale: Catalog, key: string) =>
   !Object.hasOwn(locale, key) || same(locale[key], english[key]);
 
-/** git show reports a path absent from a revision this way; any other failure is real. */
-export const isMissingPath = (stderr: string) =>
-  /does not exist in|exists on disk, but not in/.test(stderr);
-
-/**
- * Merges each key of `english` three ways. `locale` is upstream's rekeyed catalog (theirs),
- * `overlay` is main's (ours) and `previous` is the last sync's upstream, rekeyed (base).
- * A side still holding the English seed, or lacking the key, yields to the other side. When
- * both hold real translations, the side that changed from base wins; when both changed and
- * differ, main wins and the key is listed in `conflicts`.
- */
+// Three-way merge per key: upstream `locale` (theirs), main `overlay` (ours), `previous` (base).
+// A side that changed from base beats one that did not, even when it now holds the English seed.
+// Without a deciding base, a seeded or missing side yields. Both changed: main wins, key in conflicts.
 export const overlayCatalog = (input: {
   readonly english: Catalog;
   readonly locale: Catalog;
@@ -42,26 +34,74 @@ export const overlayCatalog = (input: {
 }) => {
   const locale: Catalog = { ...input.locale };
   let overlaid = 0;
-  let seeded = 0;
   const conflicts: Array<string> = [];
-  for (const key of Object.keys(input.english)) {
-    if (isSeed(input.english, input.overlay, key)) {
-      if (isSeed(input.english, locale, key)) seeded += 1;
-      continue;
-    }
+  const pick = (key: string): "ours" | "theirs" | "conflict" => {
+    if (!Object.hasOwn(input.overlay, key)) return "theirs";
     const ours = input.overlay[key];
-    if (!isSeed(input.english, locale, key)) {
-      const theirs = locale[key];
-      if (same(ours, theirs)) continue;
-      const base = input.previous[key];
-      if (same(ours, base)) continue;
-      if (!same(theirs, base)) conflicts.push(key);
-    }
-    locale[key] = ours;
+    const oursSeed = isSeed(input.english, input.overlay, key);
+    if (!Object.hasOwn(locale, key)) return oursSeed ? "theirs" : "ours";
+    const theirs = locale[key];
+    if (same(ours, theirs)) return "theirs";
+    const hasBase = Object.hasOwn(input.previous, key);
+    if (hasBase && same(ours, input.previous[key])) return "theirs";
+    if (hasBase && same(theirs, input.previous[key])) return "ours";
+    if (isSeed(input.english, locale, key)) return "ours";
+    if (oursSeed && !hasBase) return "theirs";
+    return "conflict";
+  };
+  for (const key of Object.keys(input.english)) {
+    const side = pick(key);
+    if (side === "theirs") continue;
+    if (side === "conflict") conflicts.push(key);
+    locale[key] = input.overlay[key];
     overlaid += 1;
   }
+  const seeded = Object.keys(input.english).filter((key) =>
+    isSeed(input.english, locale, key),
+  ).length;
   return { locale, overlaid, seeded, conflicts };
 };
+
+interface Snapshot {
+  readonly english: Catalog;
+  readonly locale: Catalog;
+}
+
+// Rekeys upstream, base and main onto the regenerated English, each from its own en.json, so a
+// main correction follows its key when the hash moves. Main's English is already L3 text: no rename.
+export const deriveLocale = (input: {
+  readonly english: Catalog;
+  readonly generated: Catalog;
+  readonly base: Snapshot;
+  readonly previous: Snapshot;
+  readonly main: Snapshot;
+  readonly rename: (text: string) => string;
+}) => {
+  const rekey = (side: Snapshot, newLocale: Catalog, rename: (text: string) => string) =>
+    rekeyCatalog({
+      oldEnglish: side.english,
+      newEnglish: input.english,
+      oldLocale: side.locale,
+      newLocale,
+      rename,
+    });
+  const upstream = rekey(input.base, input.generated, input.rename);
+  const result = overlayCatalog({
+    english: input.english,
+    locale: upstream.locale,
+    overlay: rekey(input.main, input.main.locale, (text) => text).locale,
+    previous: rekey(input.previous, input.previous.locale, input.rename).locale,
+  });
+  return { ...result, carried: upstream.carried };
+};
+
+const git = (root: string, args: Array<string>) =>
+  NodeChildProcess.execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 
 const main = () => {
   const args = process.argv.slice(2);
@@ -75,15 +115,20 @@ const main = () => {
     );
     return;
   }
-  const base = option("--base");
+  const baseRev = option("--base");
   const previousRev = option("--previous");
   const overlayRev = option("--overlay");
   const conflictsFile = option("--conflicts");
-  if (base === undefined || previousRev === undefined || overlayRev === undefined) {
+  if (baseRev === undefined || previousRev === undefined || overlayRev === undefined) {
     console.error("i18n-derive: --base, --previous and --overlay are required");
     process.exit(2);
   }
   const root = NodePath.resolve(option("--root") ?? process.cwd());
+  // An unknown revision throws here, so a failed lookup below can only mean an absent path.
+  const resolve = (rev: string) => git(root, ["rev-parse", "--verify", `${rev}^{commit}`]).trim();
+  const base = resolve(baseRev);
+  const previousSha = resolve(previousRev);
+  const overlaySha = resolve(overlayRev);
 
   if (!args.includes("--skip-generate")) {
     for (const app of APPS) {
@@ -96,21 +141,13 @@ const main = () => {
   }
 
   const codemod = loadCodemod(root);
-  const show = (rev: string, path: string): Catalog => {
-    let text: string;
+  const show = (sha: string, path: string): Catalog => {
     try {
-      text = NodeChildProcess.execFileSync("git", ["show", `${rev}:${path}`], {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, LC_ALL: "C" },
-        maxBuffer: 256 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    } catch (error) {
-      if (isMissingPath(String((error as { stderr?: unknown }).stderr ?? ""))) return {};
-      throw error;
+      git(root, ["cat-file", "-e", `${sha}:${path}`]);
+    } catch {
+      return {};
     }
-    return JSON.parse(text) as Catalog;
+    return JSON.parse(git(root, ["show", `${sha}:${path}`])) as Catalog;
   };
   const read = (path: string) =>
     JSON.parse(NodeFS.readFileSync(NodePath.join(root, path), "utf8")) as Catalog;
@@ -118,34 +155,23 @@ const main = () => {
   const conflicts: Array<string> = [];
   for (const app of APPS) {
     const directory = `${app}/src/i18n/translations`;
+    const snapshot = (sha: string, path: string): Snapshot => ({
+      english: show(sha, `${directory}/en.json`),
+      locale: show(sha, path),
+    });
     const english = read(`${directory}/en.json`);
-    const oldEnglish = show(base, `${directory}/en.json`);
-    const previousEnglish = show(previousRev, `${directory}/en.json`);
     const locales = NodeFS.readdirSync(NodePath.join(root, directory)).filter(
       (name) => name.endsWith(".json") && name !== "en.json",
     );
     for (const name of locales) {
       const path = `${directory}/${name}`;
-      const rekeyed = rekeyCatalog({
-        oldEnglish,
-        newEnglish: english,
-        oldLocale: show(base, path),
-        newLocale: read(path),
-        rename: (text) => codemod.rewriteContent(path, text).text,
-      });
-      const previousLocale = show(previousRev, path);
-      const previous = rekeyCatalog({
-        oldEnglish: previousEnglish,
-        newEnglish: english,
-        oldLocale: previousLocale,
-        newLocale: previousLocale,
-        rename: (text) => codemod.rewriteContent(path, text).text,
-      });
-      const result = overlayCatalog({
+      const result = deriveLocale({
         english,
-        locale: rekeyed.locale,
-        overlay: show(overlayRev, path),
-        previous: previous.locale,
+        generated: read(path),
+        base: snapshot(base, path),
+        previous: snapshot(previousSha, path),
+        main: snapshot(overlaySha, path),
+        rename: (text) => codemod.rewriteContent(path, text).text,
       });
       for (const key of result.conflicts) {
         conflicts.push(`${path} ${key}`);
@@ -156,7 +182,7 @@ const main = () => {
         `${JSON.stringify(result.locale, null, 2)}\n`,
       );
       console.log(
-        `${path}: ${rekeyed.carried} carried, ${result.overlaid} from main (${result.conflicts.length} conflicts), ${result.seeded} still seeded`,
+        `${path}: ${result.carried} carried, ${result.overlaid} from main (${result.conflicts.length} conflicts), ${result.seeded} still seeded`,
       );
     }
   }

@@ -15,9 +15,9 @@ Commands:
          stack's, the assembly uses main's codemod (rebuilding the codemod
          commit) and the folded stack must pass the gate with its own rules.
          Prints the commit and the push command.
-  sync   (default) gate, then rebuild the stack on the upstream ref as branch
-         sync/upstream-<date>, check domains, regenerate the lockfile and i18n
-         catalogs, run checks, and write a report.
+  sync   (default) gate, then rebuild the stack on the upstream ref, check
+         domains, regenerate the lockfile and i18n catalogs, run checks, write
+         a report, and only then create the branch sync/upstream-<date>.
 
 Options:
   --upstream <ref>      upstream ref (default upstream/main)
@@ -43,7 +43,9 @@ CODEMOD_SUBJECT="chore(sync): apply the L3 rebrand codemod"
 DOMAINS='t3\.codes|t3coderelay|t3tools\.com|t3\.sh|t3\.gg|pinglabs|clerk|posthog|phc_|axiom\.co|u\.expo\.dev|registry\.npmjs\.org/t3|pingdotgg'
 DERIVED_EXCLUDES=(
   ':(top,exclude)pnpm-lock.yaml'
-  ':(top,exclude,glob)apps/*/src/i18n/translations/*.json'
+  ':(top,exclude,glob)apps/web/src/i18n/translations/*.json'
+  ':(top,exclude,glob)apps/mobile/src/i18n/translations/*.json'
+  ':(top,exclude,glob)apps/desktop/src/i18n/translations/*.json'
 )
 REBRAND_FILES="l3-codemod.ts rules.json allowlist.txt"
 
@@ -156,10 +158,9 @@ load_stack() {
 load_stack "$stack_sha"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/l3-sync.XXXXXX")
-# Worktrees and the branch are registered before they are created; cleanup touches only these.
+# Worktrees are registered before they are created; cleanup touches only these. The script
+# creates its branch as its last step, so cleanup never deletes a branch.
 worktrees=""
-created_branch=""
-keep_branch=""
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   local path
@@ -167,9 +168,6 @@ cleanup() {
     [[ -n "$path" ]] || continue
     git -C "$repo" worktree remove --force "$path" >/dev/null 2>&1 || rm -rf "$path"
   done <<<"$worktrees"
-  if [[ -n "$created_branch" && "$keep_branch" != 1 ]]; then
-    git -C "$repo" branch -D "$created_branch" >/dev/null 2>&1 || true
-  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -299,10 +297,11 @@ pick_stack() {
 excludes=("${DERIVED_EXCLUDES[@]}")
 while IFS= read -r line; do
   line=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-  [[ -z "$line" || "$line" == "#"* ]] || excludes+=(":(exclude)$line")
+  [[ -z "$line" || "$line" == "#"* ]] || excludes+=(":(top,exclude)$line")
 done < <(git show "$main_sha:scripts/sync/gate-exclude.txt" 2>/dev/null || true)
 
 gate_tree=""
+gate_codemod=""
 gate_diff=""
 gate_status=0
 # run_gate [worktree name]: assemble codemod + stack on the stack base and diff it against main.
@@ -311,6 +310,7 @@ run_gate() {
   new_worktree "${1:-gate}" "$stack_base" --detach
   gate_tree=$new_path
   run_codemod "$gate_tree" "$(git rev-parse --short "$stack_base")"
+  gate_codemod=$(git -C "$gate_tree" rev-parse HEAD)
   echo "Picking $(printf '%s\n' "$stack_commits" | grep -c . || true) stack commits onto the stack base..."
   pick_stack "$gate_tree" 0
   if [[ $pick_status -ne 0 ]]; then
@@ -367,18 +367,19 @@ if [[ "$command_name" == fold ]]; then
   folded_tree=$(wgit "$gate_tree" write-tree)
   main_short=$(git rev-parse --short "$main_sha")
   branch=${stack_ref#origin/}
-  if [[ "$assembled_tree" == "$(git rev-parse "$stack_sha^{tree}")" ]]; then
+  if [[ "$(git rev-parse "$gate_codemod^{tree}")" == "$(git rev-parse "$codemod_commit^{tree}")" ]]; then
     parent=$stack_sha
     push="git push origin <sha>:refs/heads/$branch"
   else
-    # The fresh codemod output differs from the committed one (rules changed): the fold sits on the rebuilt stack.
+    # The fresh codemod output differs from the committed one: the fold sits on the rebuilt stack.
     parent=$(git -C "$gate_tree" rev-parse HEAD)
     push="git push origin <sha>:refs/heads/$branch --force-with-lease=$branch:$stack_sha"
     echo "Note: the codemod output changed since $stack_ref was built, so the codemod commit was rebuilt."
   fi
   folded=$(git commit-tree "$folded_tree" -p "$parent" -m "chore(sync): fold $main_short into the stack")
   echo "Fold commit: $folded"
-  if [[ $rules_changed -eq 1 || "$parent" != "$stack_sha" ]]; then
+  if [[ $rules_changed -eq 1 || "$parent" != "$stack_sha" ||
+    "$assembled_tree" != "$(git rev-parse "$stack_sha^{tree}")" ]]; then
     echo "Verifying that the folded stack reproduces $main_ref with its own committed codemod..."
     load_stack "$folded"
     load_codemod "$folded"
@@ -409,10 +410,7 @@ i18n_conflicts=""
 check_logs=""
 leftover=""
 
-write_report() {
-  local dir
-  dir=$(dirname "$report")
-  mkdir -p "$dir" || return 1
+render_report() {
   {
     echo "# Upstream sync $date_stamp"
     echo
@@ -490,7 +488,18 @@ write_report() {
       echo '```'
     fi
     [[ -z "$check_logs" ]] || printf '\n%s' "$check_logs"
-  } >"$report" || return 1
+  }
+}
+
+# Errexit is off in callers' || context, so every step is checked: a short write (disk full) fails.
+write_report() {
+  local content tmp="$report.tmp.$$"
+  content=$(render_report) || return 1
+  mkdir -p "$(dirname "$report")" || return 1
+  if ! printf '%s\n' "$content" >"$tmp" || ! mv -f "$tmp" "$report"; then
+    rm -f "$tmp"
+    return 1
+  fi
   echo "Report: $report"
 }
 
@@ -499,10 +508,11 @@ finish() {
   exit "$1"
 }
 
-# check_domains <stage>: no T3 domain may remain outside allowlist.txt. Exits on a hit or a grep error.
+# check_domains <commit> <stage>: no T3 domain may remain in that committed tree outside allowlist.txt.
+# Exits on a hit or a grep error.
 check_domains() {
-  local raw status=0
-  raw=$(cd "$tree" && git grep -nIE "$DOMAINS" -- . ':!.repos' ':!pnpm-lock.yaml' ':!third-party-licenses') || status=$?
+  local sha=$1 stage=$2 raw status=0
+  raw=$(git grep -nIE "$DOMAINS" "$sha" -- . ':!.repos' ':!pnpm-lock.yaml' ':!third-party-licenses') || status=$?
   if [[ $status -gt 1 ]]; then
     domain_check="fail (git grep error)"
     echo "sync-upstream: git grep failed with status $status" >&2
@@ -510,8 +520,8 @@ check_domains() {
   fi
   domain_hits=""
   if [[ $status -eq 0 ]]; then
-    status=0
-    domain_hits=$(printf '%s\n' "$raw" | grep -vEf "$work/allow-patterns.txt") || status=$?
+    # Allowlist patterns are anchored on "path:line:", so drop git grep's "<sha>:" prefix.
+    domain_hits=$(printf '%s\n' "$raw" | sed "s/^$sha://" | grep -vEf "$work/allow-patterns.txt") || status=$?
     if [[ $status -gt 1 ]]; then
       domain_check="fail (allowlist pattern error)"
       echo "sync-upstream: grep failed with status $status on scripts/rebrand/allowlist.txt" >&2
@@ -519,8 +529,8 @@ check_domains() {
     fi
   fi
   if [[ -n "$domain_hits" ]]; then
-    domain_check="fail ($1)"
-    echo "sync-upstream: T3 domains remain $1:" >&2
+    domain_check="fail ($stage)"
+    echo "sync-upstream: T3 domains remain $stage:" >&2
     printf '%s\n' "$domain_hits" >&2
     finish 1
   fi
@@ -538,8 +548,7 @@ if [[ $gate_status -ne 0 ]]; then
 fi
 tree_match=pass
 
-created_branch=$sync_branch
-new_worktree sync "$upstream_sha" -b "$sync_branch"
+new_worktree sync "$upstream_sha" --detach
 tree=$new_path
 run_codemod "$tree" "$upstream_short"
 new_codemod_commit=$(git -C "$tree" rev-parse HEAD)
@@ -552,7 +561,7 @@ fi
 picks=pass
 stack_tip=$(git -C "$tree" rev-parse HEAD)
 
-check_domains "after the stack"
+check_domains "$stack_tip" "after the stack"
 
 if [[ -z "${SYNC_PNPM:-}" ]]; then
   node_version=$(cd "$tree" && node -p 'require("./package.json").engines.node')
@@ -575,9 +584,11 @@ if ! wgit "$tree" diff --cached --quiet; then
   wgit "$tree" commit --quiet --no-verify -m "chore(sync): regenerate the lockfile and i18n catalogs"
 fi
 derive=pass
+# The checks below run code that could commit; everything after this adopts exactly this commit.
+candidate=$(git -C "$tree" rev-parse HEAD)
 i18n_conflicts=$(cat "$work/i18n-conflicts.txt")
 leftover=$(wgit "$tree" status --porcelain --untracked-files=no)
-check_domains "after the lockfile and i18n commit"
+check_domains "$candidate" "after the lockfile and i18n commit"
 
 check_result=""
 # run_check <name> <command...>: sets check_result to pass or fail; a failure is reported, not fatal.
@@ -608,14 +619,16 @@ else
 fi
 
 # Adopt: main is the first parent, so the PR merges into main without conflicts and records upstream ancestry.
-adopt=$(git commit-tree "$(git -C "$tree" rev-parse 'HEAD^{tree}')" -p "$main_sha" -p "$(git -C "$tree" rev-parse HEAD)" \
+adopt=$(git commit-tree "$candidate^{tree}" -p "$main_sha" -p "$candidate" \
   -m "chore(sync): adopt upstream $upstream_short")
-wgit "$tree" merge --quiet --ff-only "$adopt"
-# The branch survives only with its report; cleanup deletes it otherwise.
 if ! write_report; then
-  echo "sync-upstream: could not write the report $report; deleting $sync_branch" >&2
+  echo "sync-upstream: could not write the report $report; not creating $sync_branch" >&2
   exit 1
 fi
-keep_branch=1
+# Fails rather than moves the branch if it appeared meanwhile.
+if ! git branch "$sync_branch" "$adopt"; then
+  echo "sync-upstream: could not create $sync_branch at $adopt" >&2
+  exit 1
+fi
 echo "Branch $sync_branch is at $adopt."
 exit 0
