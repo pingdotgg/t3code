@@ -106,6 +106,9 @@ const BUS_SCOPED_LAUNCH_SCRIPT = [
   "busctl=$2 unit=$3 count=$4 properties=$5",
   "shift 5",
   "set -f",
+  // Provider settings can replace PATH; the helpers below need date, cat and sleep.
+  'if [ "${PATH+set}" = set ]; then agent_path=$PATH; fi',
+  'PATH="${PATH:+$PATH:}/usr/bin:/bin"',
   'in_scope() { case "$(cat /proc/$$/cgroup 2>/dev/null)" in *"/$unit"*) return 0;; esac; return 1; }',
   "deadline=$(($(date +%s) + 3))",
   'until error=$("$busctl" --address="unix:path=$XDG_RUNTIME_DIR/bus" --timeout=1 \\',
@@ -127,6 +130,7 @@ const BUS_SCOPED_LAUNCH_SCRIPT = [
   "  fi",
   "  sleep 0.02",
   "done",
+  'if [ "${agent_path+set}" = set ]; then PATH=$agent_path; else unset PATH; fi',
   'exec "$@"',
 ].join("\n");
 
