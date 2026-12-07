@@ -281,7 +281,7 @@ function ProjectBoard(props: {
           announcements: {
             onDragStart: ({ active }) => gt`Picked up ${{ item: nameOf(active.id) }}.`,
             onDragOver: ({ active, over }) =>
-              over === null
+              over === null || over.id === active.id
                 ? undefined
                 : gt`${{ item: nameOf(active.id) }} is over ${{ target: nameOf(over.id) }}.`,
             onDragMove: () => undefined,

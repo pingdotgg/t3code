@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type {
@@ -114,7 +115,9 @@ export function BoardCard(props: {
       current !== undefined &&
       (current.instruction !== null || current.trackerState !== null) ? (
         <PendingMoveNotice
+          environmentId={props.environmentId}
           effectsAt={card.pendingMove.effectsAt}
+          disabled={!props.canOperate}
           onUndo={() => props.onUndo(card.pendingMove!.moveId)}
         />
       ) : null}
@@ -154,16 +157,21 @@ export function BoardCard(props: {
   );
 }
 
-function PendingMoveNotice(props: { readonly effectsAt: string; readonly onUndo: () => void }) {
+function PendingMoveNotice(props: {
+  readonly environmentId: EnvironmentId;
+  readonly effectsAt: string;
+  readonly disabled: boolean;
+  readonly onUndo: () => void;
+}) {
   const gt = useGT();
-  const now = useNowSecond();
+  const now = toServerClock(props.environmentId, useNowSecond());
   const seconds = Math.ceil((Date.parse(props.effectsAt) - now) / 1000);
   if (!(seconds > 0)) return null;
   return (
     <div className="flex items-center gap-1.5 rounded-sm bg-primary/10 px-2 py-1 text-xs">
       <TimerIcon aria-hidden className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1">{gt`Takes effect in ${{ seconds }}s`}</span>
-      <Button size="xs" variant="outline" onClick={props.onUndo}>
+      <Button size="xs" variant="outline" disabled={props.disabled} onClick={props.onUndo}>
         <T context="verb, reverts a board card move">Undo</T>
       </Button>
     </div>
