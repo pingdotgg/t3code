@@ -207,6 +207,8 @@ export type CopilotSdkRuntimeOptions = Pick<
 > & {
   readonly client: CopilotSdkClient;
   readonly systemInstructions?: string;
+  /** Copilot's tool search for the user's own MCP servers; T3's servers always stay loaded. */
+  readonly deferMcpTools?: boolean;
   readonly onTermination?: (error: AcpErrors.AcpError) => Effect.Effect<void>;
 };
 
@@ -400,11 +402,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       );
     }
     if (event.type === "session.error" && event.agentId === undefined) {
+      const hint = staticContextHint(event.data);
       yield* settlePrompt(
         Effect.fail(
           new AcpErrors.AcpRequestError({
             code: -32603,
-            errorMessage: event.data.message,
+            errorMessage: hint === undefined ? event.data.message : `${event.data.message} ${hint}`,
             method: "session/prompt",
             data: { errorType: event.data.errorType },
           }),
@@ -525,6 +528,24 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     });
   };
 
+  // Copilot refuses a turn whose instructions and tool definitions alone exceed the window.
+  const staticContextHint = (error: { readonly message: string }) => {
+    if (!error.message.includes("static system messages")) return undefined;
+    const longContext = copilotContextTiers(models.find((model) => model.id === modelId)).some(
+      (tier) => tier.id === "long_context",
+    );
+    const remedies = [
+      ...(options.deferMcpTools === true
+        ? []
+        : ['turn on "Load MCP tools on demand" in Settings > Providers > GitHub Copilot']),
+      ...(longContext && contextTier !== "long_context"
+        ? ["choose the Long context for this model"]
+        : []),
+      "remove MCP servers you do not use from Copilot's configuration",
+    ];
+    return `To fix this, ${remedies.join(", or ")}.`;
+  };
+
   const sessionConfig = (activation?: AcpSessionRuntime.AcpSessionActivationOptions) => {
     const httpServers = activation?.httpMcpServers ?? options.httpMcpServers ?? [];
     const selectedServers =
@@ -543,8 +564,10 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         enableApps: true,
         servers: copilotSdkMcpServers(selectedServers),
       },
-      // Deferred tools halved how often models found the right one, and saved no tokens per task.
-      tools: { search: { enabled: false } },
+      // Preloading every tool of the user's own MCP servers can outgrow the default context
+      // window. T3's servers above are never deferred: deferring those halved how often models
+      // found the right tool.
+      tools: { search: { enabled: options.deferMcpTools === true } },
       permissions: { onRequest: onPermissionRequest },
       interaction: {
         onUserInputRequest,

@@ -429,6 +429,7 @@ it.effect("prefers httpMcpServers when non-empty and preserves user stdio server
         url: "http://127.0.0.1/mcp",
         headers: { Authorization: "Bearer tok" },
         tools: ["*"],
+        deferTools: "never",
       },
       "user-stdio": {
         type: "stdio",
@@ -717,6 +718,49 @@ it.effect("fails the prompt with an error the lost-session restart recognises", 
 
     const failure = yield* Fiber.join(prompt).pipe(Effect.flip);
     assert.isTrue(isCopilotLostSessionError(failure));
+  }).pipe(Effect.scoped),
+);
+
+const STATIC_CONTEXT_ERROR =
+  "No response was returned because static system messages and tool definitions exceed this model's context budget.";
+
+it.effect("says how to fix a turn whose instructions and tools outgrow the context window", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setModels(
+      [
+        {
+          id: "model-a",
+          name: "A",
+          billing: { tokenPrices: { longContext: { maxPromptTokens: 936_000 } } },
+        } as Model,
+      ],
+      undefined,
+    );
+    const failWith = Effect.fnUntraced(function* (deferMcpTools: boolean, longContext: boolean) {
+      const runtime = yield* makeCopilotSdkRuntime({
+        cwd: "/repo",
+        client: fakes.client,
+        deferMcpTools,
+      });
+      const prompt = yield* startPrompt(runtime);
+      assert.strictEqual(fakes.sessionConfig().tools?.search?.enabled, deferMcpTools);
+      if (longContext) yield* runtime.setConfigOption("context_tier", "long_context");
+      fakes.emit(
+        event("session.error", { errorType: "context_limit", message: STATIC_CONTEXT_ERROR }),
+      );
+      const failure = yield* Fiber.join(prompt).pipe(Effect.flip);
+      return isAcpRequestError(failure) ? failure.errorMessage : "";
+    });
+
+    assert.strictEqual(
+      yield* failWith(false, false),
+      `${STATIC_CONTEXT_ERROR} To fix this, turn on "Load MCP tools on demand" in Settings > Providers > GitHub Copilot, or choose the Long context for this model, or remove MCP servers you do not use from Copilot's configuration.`,
+    );
+    assert.strictEqual(
+      yield* failWith(true, true),
+      `${STATIC_CONTEXT_ERROR} To fix this, remove MCP servers you do not use from Copilot's configuration.`,
+    );
   }).pipe(Effect.scoped),
 );
 

@@ -294,6 +294,7 @@ it("maps HTTP, SSE, and stdio MCP servers and skips unsupported transports", () 
         url: "http://127.0.0.1/mcp",
         headers: { Authorization: "Bearer token" },
         tools: ["*"],
+        deferTools: "never",
       },
       "user-stdio": {
         type: "stdio",

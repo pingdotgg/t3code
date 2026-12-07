@@ -21,6 +21,14 @@ export const GitHubCopilotSettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "copilot", clearWhenEmpty: "omit" },
       }),
     ),
+    deferMcpTools: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({
+        title: "Load MCP tools on demand",
+        description:
+          "Copilot looks up tools from your MCP servers when it needs them instead of loading every definition into each request. Turn off only if Copilot stops finding those tools.",
+      }),
+    ),
     freeThreadTitles: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({
@@ -47,7 +55,7 @@ export const GitHubCopilotSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "freeThreadTitles", "freeThreadTitleTimeout"],
+    order: ["binaryPath", "deferMcpTools", "freeThreadTitles", "freeThreadTitleTimeout"],
   },
 );
 export type GitHubCopilotSettings = typeof GitHubCopilotSettings.Type;

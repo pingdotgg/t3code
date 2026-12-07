@@ -57,6 +57,13 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
 - **Settings shows the version of the binary T3 Code launches**, not of another copy on the machine.
 - **Thread titles use a free Copilot utility model**, falling back to the selected model when that
   model fails or its reply does not decode as a title.
+- **Context window choice** (Default / Long) for models Copilot offers with a long-context tier.
+- **MCP tools load on demand** (setting, on by default): Copilot's tool search is on again for the
+  user's own MCP servers and only T3's `t3-code` server is pinned. sensslen's provider preloaded
+  everything, which put about 310k tokens into every request for the owner (about 108k in the
+  Copilot app) and overflowed the default window. The matching error now says how to fix it.
+- The two entries above are on the stable branch only so far. On-demand loading has not been tried
+  against a live account.
 - A Windows-only test fix, tests for the above, and `docs/user/providers-copilot.md`.
 
 ## Why the SDK pin matters

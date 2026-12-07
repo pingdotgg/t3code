@@ -178,6 +178,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
         }
         return yield* makeCopilotSdkRuntime({
           ...runtimeInput,
+          deferMcpTools: options.settings.deferMcpTools,
           client: makeCopilotSdkClient({
             command: yield* copilotLaunchCommand(command),
             args: [],

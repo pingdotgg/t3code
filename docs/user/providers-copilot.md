@@ -36,10 +36,19 @@ Models that support reasoning show a **Reasoning** level in the model picker. Se
 (or **Copilot Fusion**) exposes any routing tiers advertised by the Copilot CLI for your account.
 
 Models that Copilot offers with two context windows show a **Context** choice. **Long** accepts
-larger inputs and is billed at Copilot's long-context rate. Choose it when a thread stops with "static
-system messages and tool definitions exceed this model's context budget": your instructions and
-tools, including every MCP server Copilot loads, no longer fit the default window. Removing MCP
-servers you do not use from Copilot's configuration also helps.
+larger inputs and is billed at Copilot's long-context rate.
+
+## MCP tools and the context window
+
+Copilot loads the MCP servers from its own configuration into every T3 Code session. With
+**Load MCP tools on demand** on (the default, under Settings > Providers > GitHub Copilot), Copilot
+looks those tools up when it needs them, as its own apps do, and only T3 Code's tools are always
+loaded. Turn it off if Copilot stops finding a tool from one of your servers; every tool
+definition is then sent with each request.
+
+If a thread stops with "static system messages and tool definitions exceed this model's context
+budget", your instructions and tools no longer fit the window: turn the setting on, choose the
+**Long** context, or remove MCP servers you do not use.
 
 ## Account quota and usage statistics
 

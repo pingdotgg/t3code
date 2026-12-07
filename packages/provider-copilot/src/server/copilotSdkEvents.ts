@@ -609,6 +609,11 @@ function namedPairRecord(entries: unknown): Record<string, string> {
   );
 }
 
+// T3's own tools stay loaded when Copilot defers MCP tools: deferring them halved how often
+// models found the right one.
+const pinned = (serverName: string) =>
+  serverName === "t3-code" ? { deferTools: "never" as const } : {};
+
 export function copilotSdkMcpServers(
   servers: ReadonlyArray<AcpSchema.McpServer>,
 ): Record<string, MCPServerConfig> {
@@ -620,7 +625,12 @@ export function copilotSdkMcpServers(
     if (type === "http" || type === "sse") {
       const url = stringField(fields, "url");
       if (url === undefined) return [];
-      return [[name, { type, url, headers: namedPairRecord(fields?.headers), tools: ["*"] }]];
+      return [
+        [
+          name,
+          { type, url, headers: namedPairRecord(fields?.headers), tools: ["*"], ...pinned(name) },
+        ],
+      ];
     }
     if (type === undefined || type === "stdio") {
       const command = stringField(fields, "command");
@@ -638,6 +648,7 @@ export function copilotSdkMcpServers(
             args,
             ...(Object.keys(env).length === 0 ? {} : { env }),
             tools: ["*"],
+            ...pinned(name),
           },
         ],
       ];
