@@ -432,6 +432,8 @@
     ]
   ],
   "fdd298e5952bda51": "Svara på frågan för att redigera köade meddelanden",
+  "efe351f7ec99eea8": "Det gick inte att läsa upp det här svaret.",
+  "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
   "84207cfdd492fd97": "Kontext, ingen kod",
   "79ffc779b271fe0b": [
     [
@@ -3806,7 +3808,6 @@
   "89e943b7b71b1bef": "Den här anslutningen har inte åtkomst till diagnostik och användning.",
   "9f57a1daf0a75a15": "Sessionshistorik och inloggning",
   "a8c1a1e41c6653b5": "Användningsdatabas och Go-nyckel",
-  "a3bf51268bc1a6eb": "Konversationshistorik",
   "38d3b175ee996092": "Kontots användning från Cursor",
   "991b6ef93df44316": "Sessionshistorik",
   "ffe2543835965fb9": ["Uppdaterar ", ["provider"], "…"],
@@ -7289,6 +7290,7 @@
   "105f99a4e5b6c362": "Filer",
   "72c74536ea4cbbb4": "Klar",
   "b0d6a54da63aa886": "Redigera",
+  "9bbecec926c3b695": "Försök igen",
   "f780864e3218484a": "inga",
   "df6dad594cd78417": "Exkluderade",
   "983426d3b3735ae3": "Commit-meddelande (valfritt)",
@@ -7691,6 +7693,7 @@
   "875970433cb2726c": "Namn på enhetsflik",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "Öppna i huvudvyn",
+  "5ecf4ad2b003c0c6": "Håll öppen",
   "c8f1a564df775b96": "Byt namn",
   "59ae8adc37d6edc8": "Duplicera",
   "0d1065ad89bd06ba": "Stäng markerade flikar",
@@ -8033,6 +8036,7 @@
   "c49b9856256d0529": "Tråden misslyckades",
   "3cfff9baf0809826": "Gästbegäran",
   "fdfb7966ab932a7c": "Input behövs",
+  "f3de0e2fedbaace6": "Det gick inte att läsa in den här tråden",
   "70bdebaa3d291d3b": "Tråden är inte tillgänglig",
   "a351ebbdcf1a3f7a": "Den här tråden finns i en miljö som den här appen inte är ansluten till.",
   "54fccb6e1ebbd42a": [["label"], ":"],
@@ -9414,10 +9418,12 @@
   "9589508432b3f913": "Klicka på citatet för att försöka igen.",
   "6d81f52fa8882a54": "Den citerade texten har ändrats",
   "e6314752a98ebf43": "Visar källsvaret. Det sparade citatet är oförändrat.",
+  "f6b33f6c6ccc404d": "Åtgärder för markering",
   "ffabe82493bb2edc": "Markeringen är för lång för att citeras",
   "9e1e62e0dcb6c4a6": "Citera markeringen i inmatningsfältet",
   "3f14c9a413fb5094": "Korta ned markeringen",
   "66181bbbc33b88fc": "Citera",
+  "a64fc1719e73c34e": "Läs upp härifrån",
   "b4e94c16db1d9373": "subagent",
   "a296bc3c238859b9": "kommando",
   "b6ef047cb7b6c0dd": "övervakare",
@@ -10094,7 +10100,6 @@
       "v": "v"
     }
   ],
-  "9bbecec926c3b695": "Försök igen",
   "de5331276861cb54": "Kopiera meddelande",
   "4e61e6a74e395adc": [
     [
@@ -10108,6 +10113,7 @@
   ],
   "42b5d2e261922d73": "Ersatt försök",
   "c2cd1abeed1da46d": "Kontextkomprimering",
+  "96596a9c1cf43dcc": "Det gick inte att läsa upp",
   "b155a9a21242207e": "Kontext från",
   "fe3b3460786d3529": "Subagent till",
   "06eaa31e4413f4f0": "Öppna överordnad tråd",
@@ -10306,6 +10312,12 @@
   "459bdd06ca72b5c2": "Inga modeller är tillgängliga för den här leverantören.",
   "76b7c1e02f8274aa": ["Leverantören ", ["provider"], " är inte tillgänglig."],
   "41d6c5d93adb0138": ["Leverantören ", ["provider"], " har begränsad tillgänglighet."],
+  "5361d09fdf72c0cd": "den här datorn",
+  "54fa0bbc8be95432": [["provider"], " är inte konfigurerad på ", ["computer"]],
+  "6b73fbb752c59656": [["provider"], " är inte inloggad på ", ["computer"]],
+  "4a14ba73f6dafbae": "Installera och logga in. Det tar ungefär en minut.",
+  "dee784c753004b05": "Logga in för att använda den här.",
+  "c363944848453019": ["Stäng konfigurering av ", ["provider"]],
   "dce129cd3f56619c": [["provider"], " är inte autentiserad"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " är känd för att vara trasig"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " stöds inte"],
@@ -10370,6 +10382,16 @@
   "de5c52c3f47ff209": "Skickat av T3 Code",
   "ded43a280aed9f20": "Öppna tråd",
   "7635dd64bbbe10ec": "Öppna automatisering",
+  "a5f0bcfda41e0b8c": "Fortsätt läsa upp",
+  "945aec5c9eb93728": "Pausa uppläsningen",
+  "e8390228d598643b": "Läs upp",
+  "da71f3e542e592d1": "Förbereder uppläsning",
+  "93efe2d31392f93f": "Pausad",
+  "1651b2b4470b3502": "Läser upp",
+  "ee5965c6551e270b": "Gå till aktuell plats",
+  "3156457de567e2e3": "Uppläsningshastighet",
+  "88e63f144acff25e": "Sluta läsa upp",
+  "912fdb97fe4427d7": "Avbryt talgenereringen",
   "6f0e108a57a89d78": "Pull requests är inte tillgängliga",
   "41a63028636d3638": "Uppdatera den här miljöns T3 Code-server för att bläddra bland pull requests.",
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
@@ -10530,6 +10552,27 @@
   "0d10fae8b000d03a": ["Tilldelade: ", ["names"]],
   "42f634397f3960aa": "Visa i tråddetaljer",
   "e3738ef0423ddfe7": "Återställ till standard",
+  "378baf0052fef265": [
+    ["free"],
+    " ledigt på ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " disk"],
+        "other": [["count"], " diskar"]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [["used"], " / ", ["total"], " använt (", ["percent"], "%)"],
+  "dad537d19fd2b20d": [["free"], " ledigt av ", ["total"]],
+  "db135655b9ec1f23": [["percent"], "% använt · 1 disk · ", ["name"]],
+  "5e392fe6184a9cfd": [["percent"], "% använt"],
+  "6e3c8364346c2462": ["Nästan slut på diskutrymme · ", ["free"], " ledigt"],
+  "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
+  "dc7dde9e5aa8c55e": "Agenterna misslyckas när disken är full. Frigör utrymme eller ta bort oanvända worktrees.",
+  "58a95270c996a4c9": ["Ont om diskutrymme · ", ["free"], " ledigt"],
+  "8c4d63afc3ec27fc": "Ont om diskutrymme",
   "6db1a671fe0d556c": "Datorns belastning",
   "a249c54a2e2de3b4": "Processor",
   "15166c1be00d83be": "Inte tillgänglig",
@@ -10548,8 +10591,7 @@
   "1c528b5b00db717f": [["available"], " tillgängligt"],
   "2a38ecc77815d9a8": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "b4d3e3d43fd03323": "Disk",
-  "76e2fbdd0af19a6b": [["free"], " ledigt"],
-  "b1f5101e4ce5006d": "Där T3 Code sparar sina data och worktrees",
+  "41301931ddd142c7": [["used"], " av ", ["total"], " använt, ", ["free"], " ledigt"],
   "8ab1235557b08956": "Välj vad som ska visas",
   "f3e7ef7251a8e6f4": "Tillagd i inmatningsfältet",
   "14f9582ca9470f21": "Uppgiften finns i inmatningsfältet. Läs igenom den och skicka sedan.",
@@ -12363,7 +12405,6 @@
   "8fb4451717425201": "Videoförhandsvisning",
   "2d65ecab1d4b2e9e": "Ljudförhandsvisning",
   "6b15826a94660c9d": "Pausa uppläsningen",
-  "e8390228d598643b": "Läs upp",
   "db2ceba8607de735": "Det gick inte att spela upp uppläsningen.",
   "23bbde5000dbfcac": ["Kapitel ", ["number"]],
   "2eadad21918d4f2e": "Föregående kapitel",
@@ -13055,9 +13096,64 @@
   "a57764994115b134": "Dina sparade inställningar kunde inte läsas in.",
   "ea18b97c64846a15": "T3 Code kunde inte bekräfta den här arbetsytan.",
   "cc423ba542c74378": "Läs in igen",
+  "148cf2b3cf1dc68a": "Urklipps-API:t är inte tillgängligt när inloggningskoden kopieras.",
+  "462408c0af7ee994": "Det gick inte att kopiera inloggningskoden till urklipp.",
+  "b9c52595a28114dd": "Det gick inte att installera.",
+  "9b69b797e414b981": ["Det gick inte att starta inloggningen till ", ["agent"], "."],
+  "c870f332717d2183": "Det gick inte att logga in. Försök igen.",
+  "4591b4cd227d043e": "Installerad · näst på tur",
+  "0275eb1124b6ad4a": "Näst på tur",
+  "8eacea665a81477b": "Inte konfigurerad",
+  "2fd5c6bab62300f4": "Uppdatera",
+  "c1e424b1544bf550": "Detaljer",
+  "5104a3fd52b9baa2": ["Konfigurera ", ["agent"]],
+  "263bbf1f89b24081": ["Installerar · ", ["downloaded"], " av ", ["total"], " MB"],
+  "dda722035074c27b": ["Steg ", ["step"], " av ", ["total"]],
+  "b7a51955fca275ca": ["Avbryt konfigurering: ", ["agent"]],
+  "8301f8ff80b05204": "Kunde inte öppna inloggningssidan. Kopiera länken och öppna den i din webbläsare.",
+  "fca4fee455eb9f83": ["Installerad · ", ["version"]],
+  "621605b2a21e3ef5": "Installerad",
+  "f05e14274ba999ff": ["Installera ", ["agent"]],
+  "3cb18bcc0f51cfd2": "Startar det officiella installationsprogrammet…",
+  "fafa2027faa4bc6f": "Installeras med det officiella installationsprogrammet.",
+  "1f9bc880de61009e": "Installera",
+  "f171602fc732804c": "Dölj kommando",
+  "baeff3aad0343559": "Visa kommando",
+  "173661b658bcef5b": ["Logga in på ", ["agent"]],
+  "80a8c489bfe923f6": "Det gick inte att logga in.",
+  "da3538849237eff4": "Kontrollerar inloggningen…",
+  "30e0e6c6c14637ab": "Inloggningen stoppades.",
+  "1dc0940634d324a9": "Förbereder inloggningssidan…",
+  "7b87ecd5d1497d56": "inloggningssidan",
+  "32f61b4fa30d9d3e": ["Logga in på ", ["host"]],
+  "e960190b2d7ffefd": [["host"], " öppnad"],
+  "f1163af4ee00a757": ["Slutför inloggningen på ", ["host"], ". Sidan uppdateras när du är klar."],
+  "2cf71d200399706e": [
+    "Öppnar ",
+    ["host"],
+    " i en ny flik. Logga in med ditt konto och kom sedan tillbaka hit."
+  ],
+  "68cefbce5ffdea09": ["Öppna ", ["host"]],
+  "d06020f3ae92e53d": [["host"], " visar en kod när du är klar. Klistra in den här."],
+  "f7fb3d2fbe739eec": "Slutför",
+  "842e4cebfe93d23f": ["Kod från ", ["host"]],
+  "e59a86a0ed250222": ["Ange den på ", ["host"]],
+  "a8ada2e08c85bfec": ["Slutför på ", ["host"], ". Sidan uppdateras när du är klar."],
+  "c5425ea5ecdf5fcf": ["Öppnar ", ["host"], " i en ny flik. Klistra in din kod där."],
+  "0c9ac171477867e2": "Din kod",
+  "38d0ce562f196c74": "Kopiera din kod",
+  "2eb756ce7da7d95d": "Redo",
+  "4ed27bf946e504db": "Konfigurera",
+  "c89526a757823139": "Den här servern kan inte installera den åt dig. Installera den här i en terminal.",
+  "245104e37f2b1ee4": "Logga in här i en terminal. Sidan uppdateras när du är klar.",
+  "6a33b3b66c6e7b3a": "Börja om",
+  "9f273d9038db2df4": "Öppna igen",
+  "5925b078f4b29d31": "Första gången? Aktivera inloggning med enhetskod i ChatGPT:s säkerhetsinställningar.",
+  "be77eeb30301c795": "Kopiera kod",
+  "334f545e31230af8": "Andra sätt att logga in",
+  "082d6b5048cbd8b4": "Använd en terminal",
   "d3552539c76d387a": "Sökgränsen nåddes. Vissa projekt eller konversationer kan saknas.",
   "27e2c59b9e59f246": "Den här anslutningen kan inte importera projekt eller trådhistorik.",
-  "5361d09fdf72c0cd": "den här datorn",
   "6ac430698dc9d51d": "Slutför konfigurationen",
   "a8ee96b0bd7d584c": "Ett ögonblick.",
   "b08f0a4eb88f4f02": "En del historik importerades inte",
@@ -13074,6 +13170,7 @@
   "b56e9401514cd4dd": "Kunde inte slutföra konfigurationen",
   "33d42c9d59f5feb3": "Dina inställningar kunde inte sparas. Försök igen.",
   "271368293f28803c": "Välkommen",
+  "6736fa884520a914": "Projekt · när din första agent är redo",
   "20ef7845b99603bb": "Importerar…",
   "e15b25bd53fb80a4": [
     [
@@ -13087,13 +13184,24 @@
   ],
   "642ecfa8af2c8496": "Importera trådar och starta",
   "ac9167d5a510730a": "Starta",
+  "6bb4f61dd7ada5b5": "Allt klart.",
+  "7d5509b89344d487": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent redo."],
+        "other": [["count"], " agenter redo."]
+      }
+    ]
+  ],
+  "43849f5989514f7f": "Konfigurera dina agenter.",
+  "5305bbc5e369b63b": ["Konfigurera dina agenter på ", ["computer"], "."],
+  "379879dcccc4b8de": "Installera, logga in, klistra in en kod.",
   "1c91c20dd24869e1": ["Kunde inte aktivera ", ["agent"]],
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Aktivera: ", ["agent"]],
-  "2fd5c6bab62300f4": "Uppdatera",
-  "850c0ee1a4e84cdc": ["Konfigurera: ", ["agent"]],
   "d2c60c72dce56502": "Logga in",
-  "c1e424b1544bf550": "Detaljer",
   "c3d8d2c3bec5635f": "Konfigurera",
   "5efc72c86adec3f5": "Den här anslutningen kan inte styra terminaler.",
   "441292fac46ad155": "Den här anslutningen kan inte hantera agenter.",
@@ -13102,7 +13210,7 @@
   "df94c015517e1027": "Konfigurera en agent",
   "1f8486f9b5a75976": "Det gick inte att spara användningsåtkomsten",
   "76b95046237ec3d3": ["Kunde inte kontrollera projekt. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
@@ -13140,11 +13248,9 @@
   "d555ef79e7e50037": "Kontrollera T3 Connect",
   "13cf23e550bff7c3": "T3 Connect är på, men appen kan inte nå den här datorn.",
   "2a87380f9cfca8b4": "Inloggad. Dela den här datorn så att appen kan nå den.",
-  "1f756cddcf5cbbd2": "Kunde inte spara Codex-konfigurationen",
   "cbd74fb932556cd7": "Granska kommandot och tryck sedan på Enter för att köra det.",
   "e0d076c5eb27f9e9": "Kunde inte öppna konfigurationsterminalen.",
   "3bc215a0bf819a72": "Förbereder kommando...",
-  "f05e14274ba999ff": ["Installera ", ["agent"]],
   "b4279af606b15e73": [
     [
       "count",
@@ -13187,22 +13293,7 @@
     ]
   ],
   "e91952ce5869d80c": "nu",
-  "edf393ff951b533a": "Välkommen till T3 Code",
-  "85e54785ad23f0a9": [
-    "Konfigurerar",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "."
-  ],
   "216ab7514aea1d61": "Starta utan agent",
-  "501ce2d99da8bfd1": "Konfigurera en agent för att starta.",
   "b089e0792d542bed": [
     "T3 Code samlar in pseudonyma produktanvändningsdata för att förbättra appen. Se",
     " ",
@@ -13224,7 +13315,7 @@
     "."
   ],
   "f77d000c0710f066": "Aktivera",
-  "4ed27bf946e504db": "Konfigurera",
+  "867aad9fa51d58df": "Konfigurera alla",
   "d45aa3e45e1f98e3": [
     "Kontrollerar ",
     {
@@ -13268,7 +13359,6 @@
   "7b10d40dd15938e5": "Din telefon kan nå den här datorn. Logga in i appen med samma konto.",
   "8330812e7b81f020": "T3 Connect är på för den här datorn. Logga in i appen med samma konto.",
   "b625d6ba3be34a56": "Logga in på T3 Connect här och sedan i appen med samma konto.",
-  "2eb756ce7da7d95d": "Redo",
   "fc05a3512bf05489": "Kontrollerar…",
   "8ea6b18a95b11d41": [
     "Kör",
@@ -14205,6 +14295,18 @@
     " finns i en egen worktree, med en tråd öppen på den."
   ],
   "8c5f332ff347a550": "Utcheckningen är redo",
+  "34bb5bc6948a02bf": [
+    "Kunde inte läsa in aktivitet för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ]
+  ],
   "1517e82329a0bdd1": ["Ta bort grenen ", ["branch"], "?"],
   "c4d6af780a065085": [
     "Det här tar bort ",
@@ -15688,6 +15790,7 @@
   "92dc35c84197a455": "Accentfärg",
   "a32bedfa7112003e": "Valfri markering som visas i väljaren.",
   "a48b34d1adb829b6": "Lägger till...",
+  "2d83ef9a9653d5cc": "Logga in på Codex",
   "90678cefd1e1704a": "Fortsätt till inloggning",
   "8e7ed4a9fd24edb6": "Lägg till instans",
   "7d7b55d8d56519b0": [
@@ -15698,6 +15801,7 @@
     },
     "."
   ],
+  "ad7e13b5449c0e58": "Anslut ett ChatGPT-konto i stället",
   "87885e38700e366f": "Eller välj från ACP Registry",
   "2b69552f9e747c4e": "Sök i registret",
   "9588289bb956e0d6": "Dokumentation",
@@ -15852,7 +15956,6 @@
   "95e792b0c8b0121a": "Skapa en ny länk att dela från den här klienten.",
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
   "13488d9b83ff07dc": "Dela",
-  "be77eeb30301c795": "Kopiera kod",
   "5adbfd44f824ee4e": "Nå den här datorn via",
   "8da0cf9e4d783da6": "Kopiera bara koden",
   "ee9a4237b04b3cf5": "Ingen QR-kod för den här slutpunkten. En annan enhet som skannar en loopback-länk skulle ringa upp sig själv; kopiera URL:en för att använda den på den här datorn i stället.",
@@ -16175,7 +16278,6 @@
   "73076e4b1abe7154": "OpenRouter-modell",
   "3dd684fce2f7fd48": "Sök transkriberingsmodeller",
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
-  "5b0a41a3a0a0caba": "Ersätt API-nyckel",
   "e1a304bf7c2b8eb1": "API-nyckel",
   "4c5ece9751576cc4": ["API-nyckel för ", ["company"]],
   "0dc44541671c825b": ["Referens till API-nyckel för ", ["company"]],
@@ -16183,13 +16285,7 @@
   "715783d9968a9d2d": "Ange en API-nyckel, inte en URL eller en hemlighetsreferens.",
   "8edea18701ee8b41": "Om du uppdaterar nyckeln förblir diktering aktiverad.",
   "92c8d5032c9246f6": "Lämna tomt för att behålla den sparade nyckeln.",
-  "5b2c6347bde9c5e5": [
-    "Alla med dikteringsåtkomst till ",
-    ["environment"],
-    " kan debitera den här nyckeln."
-  ],
   "822380c2ff0a8309": ["Ta bort nyckeln för ", ["company"], "?"],
-  "e22c03de4e764460": "Hantera diktering med OpenRouter",
   "4be7d75a16e7a2a4": ["Hantera nyckel för ", ["company"]],
   "1802ae99e5708939": ["Använda ", ["name"], " för diktering?"],
   "157d15b1d1012d1b": [
@@ -16233,7 +16329,6 @@
     " för att använda diktering med OpenRouter."
   ],
   "d7acad5dde4c1d1b": "Söker efter en API-nyckel…",
-  "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
     "Be en administratör på ",
     {
@@ -16260,12 +16355,6 @@
       "v": "v"
     }
   ],
-  "ed66a38561f3551f": "Växla synlighet för kontots e-postadress",
-  "b7dfcbdfda54b4e4": "Klicka för att visa e-postadressen",
-  "7d0ec1fcdf687fe3": "Klicka för att dölja e-postadressen",
-  "8198a326afacb515": "Ansluten med ditt Codex CLI.",
-  "3910d7460bbb090c": "Kontrollerar ditt Codex CLI...",
-  "d231933c667aec40": "Koda med ditt ChatGPT-abonnemang.",
   "a875ca0320fde4a2": "ChatGPT-konto",
   "96e0b0d8c9ffbc58": "Förbereder inloggning.",
   "94906bc2c1703d86": "Konfigurationen av Codex misslyckades. Försök igen.",
@@ -16284,6 +16373,9 @@
   "66f98835467ce801": "Slutför inloggningen...",
   "222f13f4adfb81ed": ["Fortsätt som ", ["email"], " hos OpenAI."],
   "ba40572040ee5f0f": "Slutför inloggningen i webbläsaren.",
+  "ed66a38561f3551f": "Växla synlighet för kontots e-postadress",
+  "b7dfcbdfda54b4e4": "Klicka för att visa e-postadressen",
+  "7d0ec1fcdf687fe3": "Klicka för att dölja e-postadressen",
   "41fced39ff944767": "Inloggad med ChatGPT.",
   "fad27a16da82f2b0": "Använd ditt ChatGPT-abonnemang.",
   "d5f214a66343da58": "Försök ansluta igen",
@@ -16293,11 +16385,9 @@
   "4013359d1e4b68ef": "Omdirigerings-URL för ChatGPT-inloggning",
   "7199856a5d1f82f9": "Klistra in URL:en från inloggningsfliken",
   "28b88ea0d7fa181a": "Problem med att logga in?",
-  "b44b7feeda729d88": "Kunde inte läsa konfigurationsstatusen. Återanslut och försök igen.",
-  "6d23170d98e6ecbb": "Ansluten till ChatGPT.",
+  "9556324c52e143d4": "Codex-konfiguration",
   "e9f0097131f9f67a": "Konfigurerar...",
   "06356117a40f80ea": "Återanslut konto",
-  "9556324c52e143d4": "Codex-konfiguration",
   "564d9e9e3de4ea8d": "Kunde inte läsa konfigurationsstatusen för Codex. Återanslut och försök igen.",
   "9a12ec418f919ea5": "Sökväg till binärfil",
   "1e1898a41b16669f": "Vald av T3 Code.",
@@ -16322,10 +16412,6 @@
     },
     "."
   ],
-  "a697d09d9d25dd04": "Redo",
-  "71adc93e24141120": "Kontrollerar...",
-  "adb02e7b08c65a4a": "Fortsätt med ChatGPT",
-  "ad6392ce4488c5dc": "Använd befintligt CLI",
   "631ca7968ee42f73": "Om inloggningen inte återvänder till T3 Code, klistra in URL:en från den sista localhost-sidan.",
   "90f46dbf8782cfde": "Anslut",
   "2c2103f711ffceb5": "Prova att logga in i webbläsaren",
@@ -16334,6 +16420,7 @@
   "ee07cdc25d1562d0": "Uppdatera Codex",
   "c4e68ca143d1cb28": "Byt konto",
   "d356add77d113720": "Koppla från",
+  "ad6392ce4488c5dc": "Använd befintligt CLI",
   "a7c971fa72a5be93": "T3 Connect-enheter",
   "9cadf972da80c2d7": ["Återkalla ", ["name"], "?"],
   "495adccdce09ec07": "Kunde inte återkalla enheten",
@@ -17758,6 +17845,17 @@
   "9c44d877725e13a7": "Anslut till din server från din telefon eller surfplatta.",
   "a70037f5ab490816": ["Länk till ", ["store"]],
   "cdcdc54a444a3636": "Skanna med telefonens kamera.",
+  "4d8e39af5dac3ee2": "Alla språk",
+  "a08041ce01ad26cd": "Sök modeller",
+  "09239b357ef4f844": ["Filtrera efter språk: ", ["languagesLabel"]],
+  "8718916fbebbc891": "Sök språk",
+  "77dce8bc4cb85009": "Bläddra bland modeller efter språk",
+  "ef01f3dbff322a51": ["Sortera och filtrera modeller: ", ["sort"], ", endast nedladdade"],
+  "4b3d0128311d3d2f": ["Sortera och filtrera modeller: ", ["sort"]],
+  "dc4980666a27677e": "Alla språk",
+  "111dbc8f88feacff": "Inga språk matchar.",
+  "003aa9115365f752": "Sortera efter",
+  "736406a96ddadcd8": "Endast nedladdade",
   "3f2d35c74165d3fb": [
     "Vi rekommenderar inte att du hanterar flera ",
     {
@@ -17777,6 +17875,16 @@
   "ef17f1556922239b": "Aviseringar är inte tillgängliga i den här webbläsaren. Endast ljud är fortfarande tillgängligt.",
   "9ee6f063bf6f5ed6": "Tillåt aviseringar i webbläsarens eller systemets inställningar och välj sedan det här alternativet igen. Endast ljud är fortfarande tillgängligt.",
   "492e983fffbd2d95": "Trådaviseringar",
+  "09b131a81b2a523b": "Det gick inte att börja logga in med OpenRouter. Försök igen.",
+  "02157f2744ed96c4": "OpenRouter godtog inte den här inloggningen. Logga in igen.",
+  "293d38ac52586556": "Det gick inte att nå OpenRouter. Försök igen.",
+  "e395a22746810e5d": "Den här OpenRouter-inloggningen har gått ut. Logga in igen.",
+  "f4abbd30baa9742f": "OpenRouter godtog inte den här koden. Logga in igen.",
+  "3b93e2367d454a12": "Kod från OpenRouter",
+  "efe494823426a7f9": "Logga in igen",
+  "fa06965dfd9ea0d0": "Logga in med OpenRouter",
+  "afbadb4e8f9cf280": "Slutför inloggningen hos OpenRouter och kom sedan tillbaka hit.",
+  "394673f8222519ae": "eller klistra in en API-nyckel",
   "6fecb28c9edcca49": ["Begäran om licensmanifestet misslyckades med status ", ["status"], "."],
   "3da7bd7eaf07f4f9": "Licensmanifestet kunde inte läsas in.",
   "fde6363e9a175991": "Det tog för lång tid att läsa in licensmanifestet.",
@@ -18026,7 +18134,6 @@
   "3447b7e316cd3161": ["Logga in på ", ["environment"], "."],
   "2ff57f87e8109ebd": "Inloggningen hos leverantören misslyckades. Försök igen.",
   "445d87468187ff0e": "Inloggningslänken är inte en webbadress, så den öppnades inte.",
-  "8301f8ff80b05204": "Kunde inte öppna inloggningssidan. Kopiera länken och öppna den i din webbläsare.",
   "fc4d22d805be5987": "Konto",
   "50528e41401a698f": "Inloggningsmetod",
   "1327f20ad8a52cb1": "Leverantörens standard",
@@ -18304,19 +18411,19 @@
   "8692642720160391": ["Återställ leverantörsinställningar för ", ["provider"], " till standard"],
   "1a0c999db1e9896a": "Lägg till leverantör",
   "5f4280344b1853ea": "Uppdatera leverantörsstatus",
-  "4cf0b3f33d06a841": "Konfiguration av Antigravity",
+  "2aa206bd0360e04e": ["Konfiguration av ", ["name"]],
   "adee23dfba3ea5b5": "Enheten som kör den här leverantören.",
+  "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
   "c5dc359ae97ce1e9": "Konfigurationen är inte tillgänglig",
   "a7480b33edca5a5a": "Leverantörskonfigurationen är skrivskyddad.",
   "4a5322248e3eb6a1": "Uppdatering krävs",
-  "27d6b47d06fe4af6": "Uppdatera miljön för att hantera Antigravity.",
-  "fd92bce32a0965f3": "Kontrollerar Antigravity-körmiljön.",
+  "fb86ececef091faa": ["Uppdatera den här miljön för att hantera ", ["name"], "."],
+  "4737b0dad5c901c7": ["Kontrollerar ", ["name"], "."],
   "194825587b4774fd": ["Laddar ned ", ["downloaded"], " MB av ", ["total"], " MB."],
-  "d072dc45541c7eba": "Packar upp Antigravity.",
-  "4a5552a96b6b96c3": "Kontrollerar den nedladdade körmiljön.",
+  "db6a463e0ab588d4": ["Packar upp ", ["name"], "."],
   "0d638292306b307d": "Installerad.",
-  "1ec29f1f7d559e0f": "Den konfigurerade Antigravity-körmiljön är inte tillgänglig.",
-  "df1177f86abd8b79": "Den konfigurerade Antigravity-körmiljön har inte kontrollerats.",
+  "724c25945d4c04d5": ["Den konfigurerade binärfilen för ", ["name"], " är inte tillgänglig."],
+  "15ad1883cffd8252": ["Den konfigurerade binärfilen för ", ["name"], " har inte kontrollerats."],
   "c43633124300955f": ["Nedladdning på ", ["size"], " MB."],
   "a910641d182b4244": "Inte installerad.",
   "cd5668bfc4cbc581": "Leverantörskonfigurationen misslyckades. Försök igen.",
@@ -18327,17 +18434,16 @@
     "? Google-inloggningen och trådhistoriken behålls."
   ],
   "f4bdaf05eef27e2a": "Tar bort körmiljön",
-  "74c54131272cc171": "Installera och hantera Antigravity.",
-  "d272c89b1bd1efcf": "Nedladdning av Antigravity",
+  "5238c68d252eb7bf": ["Installera och hantera ", ["name"], "."],
+  "eacca1311c486942": ["Nedladdning av ", ["name"]],
   "0f617530b2649b5d": "Avbryter installationen",
   "69c610cad71bf4d5": "Startar installationen",
-  "bc85bb8d4aef91a2": "Uppdatera Antigravity",
-  "71d9dcb4ac0430f8": "Installera om Antigravity",
+  "dd3b83e636657ab8": ["Uppdatera ", ["name"]],
+  "94a0ee4100b8c7f5": ["Installera om ", ["name"]],
   "60e3ffec40c4e36a": "Försök installera igen",
   "d0fc32ed0bc10add": "Installera hanterad körmiljö",
-  "9171a17ebce5bfc3": "Installera Antigravity",
+  "b262e505f1757e67": ["Installera ", ["name"]],
   "d7e47f109b65f645": "Ta bort nedladdad körmiljö",
-  "1608adbee6a360c8": "Aktivera Antigravity",
   "38ba1e4df20cf7d1": "Använder den anpassade sökvägen till binärfilen nedan. Installationen behåller den sökvägen.",
   "562e6d8722eaec1e": "Automatisk installation är inte tillgänglig. Ange en sökväg till binärfilen eller använd en annan miljö.",
   "b66d68c080ce9070": "Avbryt installationen",
@@ -18352,6 +18458,163 @@
   "db1e3734340dd332": "Kunde inte spara behörigheten för routning av pull requests",
   "e91d7f236678f00d": ["Routning av pull requests för ", ["environment"]],
   "ae4761ddc038b102": "Datorer du litar på här kan läsa PR-data via varandras åtkomst till versionshantering. Aktivera på båda datorerna. Läs och agera kan använda bredare behörigheter än den dator som äger dem. Gäller bara den här enheten.",
+  "06b1ecea7b15828d": ["Läsa upp svar med ", ["name"], "?"],
+  "bee4ec4cd3cfddf7": "Uppläsningen förblir på när du uppdaterar nyckeln.",
+  "d714166664a03cf0": [
+    "Alla som använder ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för diktering eller uppläsning på ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " förlorar åtkomsten."
+  ],
+  "6a2aa7285096e11d": [
+    "Svar som du spelar upp skickas till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " via ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", som debiterar sin API-nyckel. Nyckeln delas med dikteringen."
+  ],
+  "82c3fa468dc6423c": [
+    "Anslut till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att fortsätta."
+  ],
+  "b0900f4938210634": "API-nyckel",
+  "0387aace40c65bee": ["Sluta använda din ", ["name"], "-fil; filen ligger kvar på disken"],
+  "d810ec7c6078968a": ["Ta bort ", ["name"]],
+  "d36051f565e7adbe": "Det gick inte att ladda ned modellen. Kontrollera miljöns anslutning och diskutrymme.",
+  "0a75e07822f0a9dc": "Det gick inte att ändra modellen. Försök igen.",
+  "b04636a77e7686a9": "Rekommenderad",
+  "d7a188a723ac7d5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " språk"],
+        "other": [["count"], " språk"]
+      }
+    ]
+  ],
+  "382b5d1725db7488": ["Nedladdningsförlopp för ", ["name"]],
+  "43585b71a2f6edd2": "Verifierar nedladdningen…",
+  "f3df412f1662e110": [["percent"], " % nedladdat"],
+  "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
+  "71c234bec79ffadf": "Ordsynkronisering",
+  "3c7e71927fd34fac": "Följer varje uppläst ord exakt och börjar läsa precis vid ordet du väljer. Utan den är markeringen uppskattad. Modellen får endast användas icke-kommersiellt.",
+  "6824eba4ad58e35a": "Avbryt nedladdningen av ordsynkronisering",
+  "6914a3bab90407f8": "Ta bort modellen för ordsynkronisering",
+  "28b12cbfd2d8ff59": ["Ladda ned ", ["size"]],
+  "5980af7915ca477f": "Ingen talmodellfil hittades på den sökvägen.",
+  "f604a0ac7b8d5637": "Sökväg till en modellfil eller mapp som redan finns i den här miljön",
+  "18cdcfdb859e8bde": "Redan nedladdad någon annanstans? Klistra in sökvägen till modellfilen eller mappen",
+  "4c322a734555389a": "Minsta",
+  "7cf85962765685ae": "Laddas ned en gång till den valda miljön, som läser upp svar utan att texten lämnar den.",
+  "5022f68899d7f68b": "Sök talmodeller",
+  "a895ce2cca36dcc5": "Uppläsningsmodeller",
+  "885e0aee8c35a656": "Det gick inte att läsa in talmodeller. Kontrollera den valda miljön och leverantörens konfiguration.",
+  "261386581f512a13": "Talleverantör",
+  "9ed2e7d282523c0e": [
+    ["environment"],
+    " har ingen API-nyckel för ",
+    ["company"],
+    ". Lägg till en med nyckelknappen."
+  ],
+  "effc8d20d853fff8": [
+    "Den här miljön har ingen API-nyckel för ",
+    ["company"],
+    ". Lägg till en med nyckelknappen."
+  ],
+  "281d3070965b1ad3": "Läs upp färdiga svar med uppspelningsknappen bredvid Kopiera. Värdbaserade leverantörer tar emot svarstexten via den valda miljön; en lokal modell körs på den.",
+  "6245b7bc0bbe2c25": "Uppläsningsleverantör",
+  "2852779774344558": "Vald miljö (inte tillgänglig)",
+  "53e6bb4bce806746": "miljö som inte är tillgänglig",
+  "16686b85fec51704": "Systemröster",
+  "dae732e30148d98c": "Av",
+  "d5d3f2346f187a20": "Hantera uppläsningsnyckel",
+  "b4ce3aedbbaf7da7": "Modell",
+  "22ad648f364e866c": [["company"], "-modellen som läser upp svar."],
+  "46358e5ef2c56554": "Uppläsningsmodell",
+  "19e2a9ff13a49122": "Röst",
+  "eebf4c72cea52c81": "Ett tomt värde använder leverantörens standardröst.",
+  "3a00471c7a24c9ca": "Standard",
+  "191adbb054026bc0": "Uppläsningsröst",
+  "97f5396b2104de65": "Sök röster",
+  "95392c8b9041ca83": "Standardröst",
+  "b971c34c2a6001c1": "Hastighet",
+  "b406fdff78ca6204": "Uppspelningshastighet.",
+  "06159fe223ae0433": "Hoppa över kodblock",
+  "8e581086faee8a75": "Läser upp text och inbäddade identifierare utan att läsa upp kodblock.",
+  "a7ed9f047a895afc": "Hoppa över kodblock vid uppläsning",
+  "c4bc14284dfb850e": "Förhandsvisning",
+  "327315889483ee44": "Spelar upp ett kort exempel med den valda talleverantören.",
+  "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
+  "95be9183d2878d55": "Stoppa förhandsvisningen",
+  "92d17671e6a4dff8": "Spela upp förhandsvisning",
+  "41713934f94f2521": [
+    "Använder din fil på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bff944189ba9c100": "Ladda ned",
+  "b3976c9787134fd1": "Vald",
+  "f4c5cba0cd5dbb68": "Använd modell",
+  "0b5ab0399461fdbd": "Använd befintlig",
+  "b2ae5ae37b088f1b": "Inga modeller matchar.",
+  "3b7e02db063aee0c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "c": [
+        "via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ],
+      "i": 2,
+      "t": "span"
+    }
+  ],
+  "26aafec418058787": "På den här enheten",
+  "23196cabaa71f1da": "I en miljö",
+  "0380a55af2abd035": [
+    "Moln via ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6793112a0a873441": "Hantera nyckel",
+  "172bd168010e1783": "Ingen talmodell matchar.",
+  "15cf1e5f6faf65ee": "Ingen röst matchar.",
   "add9fe899cdbb545": "Anslut till den här miljön för att byta namn på den.",
   "b628f596e7e9e45d": "Uppdatera T3 Code i den här miljön för att byta namn på den.",
   "d9b307729a2ddeaf": "Datornamn",
@@ -18628,11 +18891,6 @@
   "0f484a0f0e6fd385": ["Läser in schemalagda uppgifter på ", ["environments"]],
   "b8a4f85c2d1fe38e": ["Kunde inte läsa in schemalagda uppgifter: ", ["environments"]],
   "8e9ec7138b378b59": ["Inga uppgifter på ", ["environments"]],
-  "ee29435a561b86a5": "Inte schemalagd",
-  "91c0fe1419e4a850": "om mindre än en minut",
-  "7137f6f0bd5b92f5": ["om ", ["minutes"], " min"],
-  "6a7f69bef2f46ade": ["om ", ["hours"], " h"],
-  "1f2255cd761b5a11": ["om ", ["days"], " d"],
   "c234d189cb320d47": "Aldrig körd",
   "fc52382a95ac165d": "Körs",
   "5ff891d376a6312e": "Lyckades",
@@ -18657,8 +18915,8 @@
   "5c31830a0107114a": ["Ta bort ”", ["title"], "”?"],
   "916cac37cfe13e64": "Det går inte att ångra.",
   "b0526919863fa87e": "Kunde inte uppdatera den schemalagda uppgiften",
-  "93efe2d31392f93f": "Pausad",
   "1c4e8f979f5fe1f0": "Lyssnar",
+  "ee29435a561b86a5": "Inte schemalagd",
   "9eef6c4b1c023fee": ["Aktivera ", ["title"]],
   "8e922e5211799412": ["Åtgärder för ", ["title"]],
   "8b56e0605e19e3dc": "Schemalagd körning",
@@ -20226,7 +20484,6 @@
   "797a847b60405422": "Lägg till ett modell-API för att skriva trådtitlar, commit-meddelanden och annan kort text utan att starta en kodagent.",
   "6cd8b646b9e46f4f": "Av · ",
   "9f06f839d33cb550": ["Fler åtgärder för ", ["name"]],
-  "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
   "0faf99576edf98ea": "Lägg till en textgenerator",
   "cb48e98d00817f82": "Skriver trådtitlar, commit-meddelanden och annan kort text utan att starta en kodagent. Din API-nyckel lagras i den här miljön.",
   "cb36fd455e309749": "Tjänst",
@@ -20253,7 +20510,6 @@
     ]
   ],
   "62ed9af1f3e53073": "Spara och fortsätt",
-  "a08041ce01ad26cd": "Sök modeller",
   "9ad488fdfbc6d6b0": ["Kunde inte läsa in modeller för ", ["name"]],
   "58515932773d9d0e": ["Modeller för ", ["name"]],
   "b396d0685d40620a": "Modellistan kunde inte läsas in.",
@@ -20301,7 +20557,6 @@
     " svarade. Det fungerar."
   ],
   "74718b8533319acb": "Följer modellen för textgenerering",
-  "b2ae5ae37b088f1b": "Inga modeller matchar.",
   "726e44c1a56e4a44": "Bakgrund",
   "89d6e86f80c8fc6b": "Verktygsfältets bakgrund",
   "27fa2e889df0f1ce": "Verktygsfältets text",
@@ -20394,7 +20649,7 @@
   "962f37a526531b9b": "Kunde inte spara temat.",
   "693e114c9f789723": "Kunde inte skapa temat.",
   "c167a54bfb678882": "Temanamn",
-  "0be9c94f32dd62cd": "t.ex. Aurora",
+  "84eb7b3d58c53952": "t.ex. Rosewood",
   "8f4856b31829e80b": "Temats utseende",
   "879a50cb8891852d": "Filtrera färger",
   "bf893040e7e8c981": "Använd avancerade temafärger",
@@ -20496,9 +20751,7 @@
   "3d5a80b3632103bb": "Ett färgtema från communityn för din redigerare.",
   "f02a82691ebf5309": ["Visa källa för ", ["name"]],
   "7db56829d11fb697": ["Uppdaterar ", ["name"]],
-  "dd3b83e636657ab8": ["Uppdatera ", ["name"]],
   "1edeca56924fd717": ["Installerar ", ["name"]],
-  "b262e505f1757e67": ["Installera ", ["name"]],
   "ea5bf68561e439e3": "Uppdaterar...",
   "99e00c68ff416064": "Installerar...",
   "b2fa8f0ed78a0d2f": "Sök teman från communityn",
@@ -20720,7 +20973,6 @@
   "c40923cf1430cbfe": "Efter 10 minuter",
   "4bd1a474bd649f6f": "Efter 15 minuter",
   "cbf46839bd191a3b": "Efter 1 timme",
-  "b04636a77e7686a9": "Rekommenderad",
   "2f66d69eba48ff4c": "Snabbare",
   "f354124cf85736d0": "Mer exakt",
   "d6680863aecd5aad": "Balanserad noggrannhet och hastighet för dina valda språk i Handys referensbenchmarks.",
@@ -20730,22 +20982,6 @@
   "a7e74fc6f2e96237": "Visar ord i ditt utkast medan du pratar, innan inspelningen är klar.",
   "0e49a875f4e8853c": "Översätt",
   "e8ec4ed1bb30bb41": "Kan skriva engelsk text från tal på ett annat språk. Slå på Översätt till engelska för att använda det.",
-  "d7a188a723ac7d5a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " språk"],
-        "other": [["count"], " språk"]
-      }
-    ]
-  ],
-  "382b5d1725db7488": ["Nedladdningsförlopp för ", ["name"]],
-  "43585b71a2f6edd2": "Verifierar nedladdningen…",
-  "f3df412f1662e110": [["percent"], " % nedladdat"],
-  "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
-  "0387aace40c65bee": ["Sluta använda din ", ["name"], "-fil; filen ligger kvar på disken"],
-  "d810ec7c6078968a": ["Ta bort ", ["name"]],
   "07eef13e9bd59a25": "Lägg till ord, avgränsade med kommatecken",
   "79bd76f73cb78738": ["Lägg till ett ord eller en fras i ", ["label"]],
   "77c7740b0f77268b": ["Alias för ", ["term"]],
@@ -20781,21 +21017,14 @@
   "41672160686ac197": "Ladda ur modellen",
   "df473787d3255703": "Frigör modellens minne i miljön när den har varit inaktiv.",
   "8b1eae2b2d097c84": "Kunde inte ändra när modellen laddas ur",
-  "4c322a734555389a": "Minsta",
   "7093490e3e3d7f13": "Mest exakt",
   "b0666712d61dddd1": "Snabbast",
-  "4d8e39af5dac3ee2": "Alla språk",
   "49948e775d2c43a0": ["Miljön kan inte transkribera ljud: ", ["reason"], "."],
   "5dfc522fe7e3f728": [
     "Betyg och sekunder per 30 s bygger på Handys referens-",
     ["tier"],
     ", inte din hårdvara. Välj språk för balanserade rekommendationer."
   ],
-  "09239b357ef4f844": ["Filtrera efter språk: ", ["languagesLabel"]],
-  "8718916fbebbc891": "Sök språk",
-  "77dce8bc4cb85009": "Bläddra bland modeller efter språk",
-  "ef01f3dbff322a51": ["Sortera och filtrera modeller: ", ["sort"], ", endast nedladdade"],
-  "4b3d0128311d3d2f": ["Sortera och filtrera modeller: ", ["sort"]],
   "23604cafef636979": ["Mest exakt på ", ["language"]],
   "fe315230bfb476ef": "Transkriberingsmodeller",
   "75aebd806f505fd2": "Kunde inte ladda ned modellen",
@@ -20803,14 +21032,11 @@
   "d3d4ee48c1a1c271": "Kunde inte avbryta nedladdningen",
   "61dcc4eb4e4ea337": "Kunde inte ta bort modellen",
   "fcd0d677469f083a": "Kunde inte använda en modell från den sökvägen",
-  "f604a0ac7b8d5637": "Sökväg till en modellfil eller mapp som redan finns i den här miljön",
-  "18cdcfdb859e8bde": "Redan nedladdad någon annanstans? Klistra in sökvägen till modellfilen eller mappen",
   "798b900ac3d8496c": "Väntar på att miljön ansluter",
   "87f5a4a50c13781c": "Testtranskription",
   "8315d9aff8b15b04": "Inget tal kändes igen. Försök igen.",
   "170505c0489f4421": "Stäng modelltestet",
   "a836a4f621b15434": "Apple Speech (inte tillgängligt)",
-  "b12c91a8ad1a965e": "Hantera OpenRouter",
   "f08f50f15e5fb4d4": "Hantera nyckel",
   "84f46bbfb6d142e3": "Inmatning",
   "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",
@@ -20820,8 +21046,8 @@
   "4bd49aa9ad3673e4": "Transkribera med",
   "d8f0cf01b570f653": [["label"], " kan inte transkribera ljud lokalt. Välj ett annat mål."],
   "74f386d545336418": "Var ditt tal omvandlas till text.",
-  "2852779774344558": "Vald miljö (inte tillgänglig)",
-  "53e6bb4bce806746": "miljö som inte är tillgänglig",
+  "466fedece1f482ae": "Modell",
+  "b04d07a7e53f477b": "OpenRouter-modellen som transkriberar din diktering.",
   "5e9c9a38a3605adb": "Kontrollerar vilka språk modellen stöder…",
   "93fbea9e08d34925": "Automatiskt använder din Macs språk. Ett språk hämtas första gången det används.",
   "366c2e196d62d437": "Leverantören identifierar ditt språk automatiskt.",
@@ -20850,37 +21076,14 @@
   "c0669001abafbec7": "Anpassade instruktioner för rensning",
   "aee29150e98ad30c": "Rättelsefras",
   "a828c1aab4c856c6": "Frasen du säger för att rätta ett misstag, till exempel ”stryk det”.",
-  "41713934f94f2521": [
-    "Använder din fil på ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "bff944189ba9c100": "Ladda ned",
-  "b3976c9787134fd1": "Vald",
-  "f4c5cba0cd5dbb68": "Använd modell",
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Anslut en miljö först.",
   "adbdddea9a7ee3ec": "Frigör nu",
   "a4f43ec3d6dbdef6": "Auto",
-  "dc4980666a27677e": "Alla språk",
-  "111dbc8f88feacff": "Inga språk matchar.",
-  "003aa9115365f752": "Sortera efter",
-  "736406a96ddadcd8": "Endast nedladdade",
-  "0b5ab0399461fdbd": "Använd befintlig",
   "790951b4fc82052f": "Testa modell",
   "a3eda37e8d337ebb": "Säg en mening. Rensningen hoppas över, så du ser exakt vad modellen hörde.",
   "c613b9c5d54f3c91": "Uppdatera mikrofoner",
   "1119a2b45988a069": "På den här Macen",
-  "23196cabaa71f1da": "I en miljö",
-  "0380a55af2abd035": [
-    "Moln via ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "625f25278bc683ba": "Vald miljö (inte tillgänglig)",
   "e69e34d4f44d4136": "Inbyggd",
   "cddc988a3dec56bf": "Använder den senaste commiten i basgrenens spårade fjärrgren, även om namnet skiljer sig. Annars används grenen med samma namn på origin. Använder din lokala gren om fjärrgrenen saknas.",
@@ -20993,6 +21196,10 @@
   "422484200eafc3e7": "För gammal",
   "f7dd19c838cedc00": "Öppnade fönster",
   "501f7cad16bb6365": "Kördes",
+  "91c0fe1419e4a850": "om mindre än en minut",
+  "7137f6f0bd5b92f5": ["om ", ["minutes"], " min"],
+  "6a7f69bef2f46ade": ["om ", ["hours"], " h"],
+  "1f2255cd761b5a11": ["om ", ["days"], " d"],
   "78f1a93496fc08c7": "Inställningen gäller hela miljön och kan inte åsidosättas av ett projekt.",
   "2cd5344147152fed": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att spara en projektåsidosättning.",
   "7adfab5b775b2fbe": ["Anslut ", ["environment"], " för att spara inställningen."],
@@ -21107,6 +21314,7 @@
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
+  "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
   "3645943f4c91d7ff": "mikrofon indata ljud enhet ordning prioritet föredragen",
   "a2fbf8687257120c": "tal röst tangentbord snabbtangent håll växla auto",
   "4313846f0ecda368": "tal röst översätt engelska identifiera automatiskt",
@@ -21348,7 +21556,6 @@
   "363c45212a7c270b": [["count"], " datorer är överbelastade"],
   "a5f1381358ff85c4": "Ont om minne",
   "17cd422cc04c96ad": [["name"], " har ont om minne"],
-  "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
   "ac73cf5a2fe2e009": [["name"], " har nästan slut på diskutrymme"],
   "d931ea4a823c5243": "Datorn är överbelastad",
   "20de429f218cecde": [["name"], " är överbelastad"],
@@ -21930,7 +22137,7 @@
   "c23c1f8ee3808edb": "Tillåt",
   "bdce0ad68690fdc1": "Läser sessionshistoriken och inloggningen för att koppla gränserna till ditt konto och fråga Anthropic om dina återställningskrediter.",
   "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
-  "53e3445f40979e50": "Läser konversationshistoriken.",
+  "642b2fc0473884a4": "Läser konversationshistoriken och inloggningen för att fråga Google om dina gränser.",
   "c28218a21b0c1bc4": "Frågar Grok Build om kontots användning med API-nyckeln du gav T3 Code.",
   "dd05e52097323d6a": "Läser sessionshistoriken.",
   "7c9ec5cf59c9dbda": "Före takten: förbrukar snabbare än fönstret löper",
@@ -22104,6 +22311,7 @@
   "6753deea17e91bf5": "Delad användning i ChatGPT",
   "b3481abb98960bd9": "Totalt",
   "8a86175b5560c0b4": "Fördelning",
+  "8257030da7a4ad4e": "Modell",
   "f144193ca84271f5": "Kostnad",
   "fc41173bcd7495a4": "Andel",
   "b4ae29a86f8a6ade": "Token",

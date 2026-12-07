@@ -58,13 +58,13 @@ export type ThreadStructureVisibleTurnItem = Omit<
 };
 
 /**
- * A thread projection without the fields that move while a reply streams, so a
- * reader of the quiet thread cannot depend on them and go stale. A full
+ * A thread projection without the fields that move while a reply streams or when the thread
+ * is opened, so a reader of the quiet thread cannot depend on them and go stale. A full
  * projection is assignable to it.
  */
 export type ThreadStructureThread = Omit<
   OrchestrationV2ThreadProjection["thread"],
-  "updatedAt" | "lastVisitedAt"
+  "updatedAt" | "lastVisitedAt" | "opens"
 >;
 
 export type ThreadStructure = Omit<
@@ -245,6 +245,7 @@ export interface EnvironmentThreadShell {
   readonly ownerBotThreadId?: import("@t3tools/contracts").ThreadId | null;
   /** fork: bots. Another thread's agent sent the latest run's message. */
   readonly latestRunAgentSent?: boolean;
+  readonly activeOrderAt?: string | null;
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -423,6 +424,9 @@ export function presentThreadShell(
     ...(thread.botReply ? { botReply: thread.botReply } : {}), // fork: bots
     ...(thread.ownerBotThreadId ? { ownerBotThreadId: thread.ownerBotThreadId } : {}), // fork: bots
     ...(thread.latestRunAgentSent ? { latestRunAgentSent: true } : {}), // fork: bots
+    ...(thread.activeOrderAt === undefined
+      ? {}
+      : { activeOrderAt: nullableIso(thread.activeOrderAt) }),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),
