@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import {
   commentSendShortcut,
+  isCommentSendKey,
   keybindingsOf,
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -694,10 +695,10 @@ const fileCommentDraftView = (
         .on("input", ({ value }) => FilePreviewMessage.UpdatedComment({ text: value }))
         .on(
           "keydown",
-          ({ key, meta, ctrl }) =>
-            key === "Enter" && (meta || ctrl)
+          (press) =>
+            isCommentSendKey(press)
               ? FilePreviewMessage.SubmittedComment()
-              : key === "Escape"
+              : press.key === "Escape"
                 ? FilePreviewMessage.PressedCancelComment()
                 : undefined,
           { preventDefault: true },

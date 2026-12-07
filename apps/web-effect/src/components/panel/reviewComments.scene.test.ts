@@ -102,7 +102,14 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
     s.mounted(RenderCommentableReviewDiff, draft).mounted(FocusCommentField);
     const field = HtmlLocator.label("Comment on lines +3");
     s.expect(Locator.inside(slot(3), field)).toExist();
-    s.type(field, "  Check the bounds  ").keydown(field, "Enter", { meta: true });
+    s.type(field, "  Check the bounds  ")
+      .keydown(field, "Enter", { meta: true, shift: true })
+      .expectIgnored()
+      .keydown(field, "Enter", { ctrl: true, alt: true })
+      .expectIgnored();
+    // As apps/web, Shift or Alt with the send shortcut leaves the draft unsent.
+    assert.isUndefined(argsOf(s, AddReviewComment.name));
+    s.keydown(field, "Enter", { meta: true });
     assert.deepStrictEqual(argsOf(s, AddReviewComment.name), {
       key,
       comment: { ...draft, text: "Check the bounds" },

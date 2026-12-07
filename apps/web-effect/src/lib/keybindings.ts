@@ -65,6 +65,15 @@ export interface ShortcutOptions {
 export const commentSendShortcut = (platform = currentPlatform()) =>
   `${isMacPlatform(platform) ? "⌘" : "Ctrl"} + Enter`;
 
+/** apps/web's isCommentSubmitShortcut: only a bare Cmd/Ctrl+Enter sends a comment. */
+export const isCommentSendKey = (press: {
+  readonly key: string;
+  readonly meta: boolean;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+}) => press.key === "Enter" && (press.meta || press.ctrl) && !press.shift && !press.alt;
+
 export function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
 }

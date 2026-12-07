@@ -105,7 +105,7 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { commentSendShortcut } from "../../lib/keybindings.ts";
+import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
@@ -3314,8 +3314,7 @@ const commentDraftView = (
         .on("input", ({ value }) => DiffPanelMessage.UpdatedComment({ text: value }))
         .on(
           "keydown",
-          ({ key, meta, ctrl }) =>
-            key === "Enter" && (meta || ctrl) ? DiffPanelMessage.SubmittedComment() : undefined,
+          (press) => (isCommentSendKey(press) ? DiffPanelMessage.SubmittedComment() : undefined),
           { preventDefault: true },
         ),
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
