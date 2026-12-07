@@ -237,9 +237,6 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
 const uploadRequestsAtom = Atom.make((get) =>
   Object.values(get(draftsAtom)).flatMap(({ environmentId, attachments }) => {
     if (
-      // The session and prepared connection outlive a dropped socket (Android closes it while a
-      // system picker covers the app), and an upload started before the reconnect fails to mint.
-      get(environmentPresentations.connectionPhaseAtom(environmentId)) !== "connected" ||
       !sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
@@ -249,9 +246,11 @@ const uploadRequestsAtom = Atom.make((get) =>
       return [];
     }
     const config = get(serverEnvironment.configValueAtom(environmentId));
+    const connected =
+      get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
     return attachments
       .filter((attachment) => canUpload(attachment, config))
-      .map((attachment) => ({ environmentId, attachment }));
+      .map((attachment) => ({ connected, request: { environmentId, attachment } }));
   }),
 ).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
 
@@ -264,9 +263,21 @@ function createRegistry() {
     upload: uploadAttachment,
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
-  appAtomRegistry.subscribe(uploadRequestsAtom, (requests) => uploads.sync(requests), {
-    immediate: true,
-  });
+  // The session and prepared connection outlive a dropped socket (Android closes it while a
+  // system picker covers the app), and an upload started before the reconnect fails to mint.
+  // Uploads already running or done stay held, so a reconnect does not send them again.
+  const startable = (entry: { readonly connected: boolean; readonly request: UploadRequest }) => {
+    if (entry.connected) return true;
+    const status = uploads.status(
+      uploadKey(entry.request.environmentId, entry.request.attachment.id),
+    );
+    return status?.status === "uploading" || status?.status === "ready";
+  };
+  appAtomRegistry.subscribe(
+    uploadRequestsAtom,
+    (entries) => uploads.sync(entries.filter(startable).map((entry) => entry.request)),
+    { immediate: true },
+  );
   return uploads;
 }
 function uploads() {

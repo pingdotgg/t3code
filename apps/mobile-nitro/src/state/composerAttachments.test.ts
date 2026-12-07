@@ -41,7 +41,7 @@ vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => (
   runAttachmentUploadCycle,
 }));
 
-it("uploads a picked attachment once its environment has reconnected", async () => {
+it("uploads a picked attachment once, after its environment has reconnected", async () => {
   const phase = Atom.make<"reconnecting" | "connected">("reconnecting").pipe(Atom.keepAlive);
   const atoms = AtomRegistry.make();
   registry.current = atoms;
@@ -67,6 +67,10 @@ it("uploads a picked attachment once its environment has reconnected", async () 
   ]);
   expect(runAttachmentUploadCycle).not.toHaveBeenCalled();
 
+  atoms.set(phase, "connected");
+  expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+
+  atoms.set(phase, "reconnecting");
   atoms.set(phase, "connected");
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });
