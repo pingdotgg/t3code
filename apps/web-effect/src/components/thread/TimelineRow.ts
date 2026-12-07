@@ -1,3 +1,4 @@
+import { trimMessageText } from "@t3tools/shared/model";
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import {
@@ -481,7 +482,7 @@ function timestampText(
 
 /** apps/web promptLinkFor: a hosted-app link that starts a thread with this prompt. */
 function promptLinkFor(prompt: string): string | null {
-  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
+  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : trimMessageText(prompt);
   if (trimmed.length === 0 || trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   return buildNewThreadLink({ prompt: trimmed });
 }
