@@ -267,6 +267,11 @@ export function UsagePage() {
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
+    else if (showingLimits)
+      setWindowSelection({
+        days: windowDays,
+        window: makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day"),
+      });
     updatePreferences({ metric: nextMetric });
   };
   const refreshLimits = (automatic = false) =>
