@@ -31,7 +31,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export type { DiffFileTreeEntry } from "./diffFileTree.logic";
 
-// Session-only: a remounted tree with the same expansionKey collapses the folders it left collapsed.
+// Session-only: a remounted tree with the same expansionKey collapses the folders it left collapsed,
+// including folders from later diff pages once they load again.
 const collapsedDirectoriesByExpansionKey = new Map<string, ReadonlyArray<string>>();
 
 interface DiffFileTreeProps {
@@ -105,16 +106,20 @@ export function DiffFileTree({
     sort: ordering.sort,
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
   });
-  const restoredExpansionKey = useRef<string | undefined>(undefined);
+  // The folders shown under expansionKey that already have their saved state applied.
+  const appliedDirectories = useRef<{ key: string; paths: ReadonlySet<string> } | null>(null);
   const rememberCollapsedDirectories = useStableCallback(() => {
-    if (expansionKey === undefined || restoredExpansionKey.current !== expansionKey) return;
-    collapsedDirectoriesByExpansionKey.set(
-      expansionKey,
-      directoryPaths.filter((path) => {
-        const directory = model.getItem(path);
-        return directory !== null && "isExpanded" in directory && !directory.isExpanded();
-      }),
-    );
+    const applied = appliedDirectories.current;
+    if (expansionKey === undefined || applied?.key !== expansionKey) return;
+    // Folders not loaded right now keep their saved state.
+    const collapsed = new Set(collapsedDirectoriesByExpansionKey.get(expansionKey));
+    for (const path of applied.paths) {
+      const directory = model.getItem(path);
+      if (directory === null || !("isExpanded" in directory)) continue;
+      if (directory.isExpanded()) collapsed.delete(path);
+      else collapsed.add(path);
+    }
+    collapsedDirectoriesByExpansionKey.set(expansionKey, [...collapsed]);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records folder collapses from the imperative Pierre file tree model
   useEffect(
@@ -174,19 +179,18 @@ export function DiffFileTree({
         model.focusPath(nextFocusedPath);
       }
     }
-    if (
-      expansionKey !== undefined &&
-      restoredExpansionKey.current !== expansionKey &&
-      directoryPaths.length > 0
-    ) {
-      restoredExpansionKey.current = expansionKey;
+    if (expansionKey !== undefined) {
+      const applied = appliedDirectories.current;
+      const shown = applied?.key === expansionKey ? applied.paths : new Set<string>();
       const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey) ?? [];
       for (const path of directoryPaths) {
+        if (shown.has(path)) continue;
         const directory = model.getItem(path);
         if (directory === null || !("expand" in directory)) continue;
         if (collapsed.includes(path)) directory.collapse();
         else directory.expand();
       }
+      appliedDirectories.current = { key: expansionKey, paths: new Set(directoryPaths) };
     }
     model.setGitStatus(gitStatus);
   }, [directoryPaths, expansionKey, gitStatus, model, modelPaths, ordering, positions, presented]);
