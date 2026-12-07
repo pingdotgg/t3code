@@ -71,7 +71,7 @@ const AMBIGUOUS_ROMAN_BODIES = new Set(["i", "v", "x", "I", "V", "X"]);
 const LOWER_MULTI_ROMAN =
   "x{2,3}(?:ix|iv|v?i{0,3})?|x(?:ix|iv|vi{0,3}|i{1,3})|ix|iv|vi{1,3}|i{2,3}";
 const UPPER_MULTI_ROMAN = LOWER_MULTI_ROMAN.toUpperCase();
-const ORDERED_MARKER_BODY = `(?:\\d+|${LOWER_MULTI_ROMAN}|${UPPER_MULTI_ROMAN}|[a-zA-Z])`;
+const ORDERED_MARKER_BODY = `(?:\\d{1,9}|${LOWER_MULTI_ROMAN}|${UPPER_MULTI_ROMAN}|[a-zA-Z])`;
 
 export const ORDERED_LIST_INPUT_RULE_REGEX = new RegExp(
   `^(?<marker>${ORDERED_MARKER_BODY}[.)])(?<space>\\s)$`,

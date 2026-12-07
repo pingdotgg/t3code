@@ -398,6 +398,8 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rolledBackAttemptIds: ReadonlyArray<RunAttemptId>;
   readonly runsToRollback: ReadonlyArray<OrchestrationV2Run>;
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
+  /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
+  readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
 }
@@ -2198,6 +2200,9 @@ export function threadShellFromProjection(
     ...(projection.thread.activeOrderKey === undefined
       ? {}
       : { activeOrderKey: projection.thread.activeOrderKey }),
+    ...(projection.thread.activeOrderKey == null
+      ? {}
+      : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
     lineage: projection.thread.lineage,
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
@@ -2540,6 +2545,9 @@ function shellFromState(input: {
     ...(input.state.thread.activeOrderKey === undefined
       ? {}
       : { activeOrderKey: input.state.thread.activeOrderKey }),
+    ...(input.state.thread.activeOrderKey == null
+      ? {}
+      : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
     lineage: input.state.thread.lineage,
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
@@ -4644,7 +4652,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     /**
      * What a command reads of prompts and errors: the failed errors of every run, and the prompts
-     * of the recent runs, of fresh-context runs, and of the newest runs back to the one
+     * of the recent runs, of fresh-context runs and the first run, and of the newest runs back to the one
      * `modelSwitchSince` measures from. That one can be older than the recent runs.
      */
     const commandTurnItems = Effect.fn("ProjectionStore.commandTurnItems")(function* (
@@ -4659,7 +4667,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE thread_id = ${threadId} AND type = 'error' AND status = 'failed'
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
       const read = new Set<string>(recentRunIds);
-      for (const run of runs) if (run.freshContext === true) read.add(run.id);
+      for (const run of runs) if (run.freshContext === true || run.ordinal === 1) read.add(run.id);
       const prompts = yield* readCommandPrompts(threadId, [...read]);
       const shownMessageIds = new Set<string>();
       const showPrompts = (items: ReadonlyArray<OrchestrationV2TurnItem>) => {
@@ -4966,7 +4974,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     status <> 'completed' OR ordinal >= ${completedRunFloor.keep_from_ordinal}
                     OR completed_at IS NULL OR completed_at > ${completedRunFloor.completed_at}
                     OR json_extract(payload_json, '$.startedAt') > ${completedRunFloor.started_at}
-                    OR json_extract(payload_json, '$.freshContext') IS 1
+                    OR json_extract(payload_json, '$.freshContext') IS 1 OR ordinal = 1
                     OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
                   )`
               }
@@ -7905,22 +7913,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
             const rolledBackRunIds = runsToRollback.map((run) => run.id);
-            const [nodeRows, turnRows, discardedInlineHandoffRows] = yield* Effect.all([
-              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
+            const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows] =
+              yield* Effect.all([
+                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND ${sql.in(
               "node_id",
               runsToRollback.map((run) => run.rootNodeId),
             )}
             ORDER BY node_id ASC`,
-              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
+                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
             WHERE thread_id = ${threadId} AND (
               provider_thread_id = ${providerThread.id}
               OR provider_turn_id = ${targetAttempt?.providerTurnId ?? null}
               OR run_attempt_id = ${targetAttempt?.id ?? null})
             ORDER BY provider_thread_id ASC, ordinal ASC`,
-              rolledBackRunIds.length === 0
-                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+                rolledBackRunIds.length === 0
+                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
               AND json_extract(payload_json, '$.delivery.status') = 'inline'
@@ -7932,10 +7941,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
             ORDER BY rowid ASC`,
-            ]);
+                rolledBackRunIds.length === 0
+                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
+            WHERE thread_id = ${threadId} AND status <> 'superseded'
+              AND run_id IN ${sql.in(rolledBackRunIds)}
+            ORDER BY plan_id ASC`,
+              ]);
             return {
               ...context,
               rewindHandoff,
+              discardedPlans: yield* decodeRows(decodePlanJson, threadId)(discardedPlanRows),
               discardedInlineHandoffs: yield* decodeRows(
                 decodeContextHandoffPayload,
                 threadId,

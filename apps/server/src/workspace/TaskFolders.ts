@@ -546,6 +546,9 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const real = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
   /** Where a folder's `.git` file points, or null when `.git` is a directory or absent. */
   const gitDirPointer = Effect.fnUntraced(function* (folder: string) {
     const pointer = yield* fileSystem
@@ -555,7 +558,7 @@ const make = Effect.gen(function* () {
     const gitDir = pointer.startsWith(prefix)
       ? pointer.slice(prefix.length).replace(/[\r\n]+$/u, "")
       : "";
-    return gitDir === "" ? null : path.resolve(folder, gitDir);
+    return gitDir === "" ? null : path.resolve(yield* real(folder), gitDir);
   });
   // A repository that is itself a linked worktree registers worktrees under the Git dir it shares.
   const commonGitDir = Effect.fnUntraced(function* (repositoryPath: string) {
@@ -572,12 +575,13 @@ const make = Effect.gen(function* () {
   /** The checkout's own Git directory when it is a worktree linked to its repository. */
   const linkedGitDir = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
     const resolved = yield* gitDirPointer(checkout.worktreePath);
+    if (resolved === null) return null;
+    const realResolved = yield* real(resolved);
     if (
-      resolved === null ||
       !isWithinRoot(
         path,
-        yield* realPath(resolved),
-        path.join(yield* realPath(yield* commonGitDir(checkout.repositoryPath)), "worktrees"),
+        realResolved,
+        path.join(yield* real(yield* commonGitDir(checkout.repositoryPath)), "worktrees"),
       )
     )
       return null;
@@ -585,9 +589,9 @@ const make = Effect.gen(function* () {
     const registered = (yield* fileSystem
       .readFileString(path.join(resolved, "gitdir"))
       .pipe(Effect.orElseSucceed(() => ""))).trim();
-    if (registered === "") return null;
-    const registeredDirectory = path.dirname(path.resolve(resolved, registered));
-    return (yield* realPath(registeredDirectory)) === (yield* realPath(checkout.worktreePath))
+    return registered !== "" &&
+      (yield* real(path.dirname(path.resolve(realResolved, registered)))) ===
+        (yield* real(checkout.worktreePath))
       ? resolved
       : null;
   });

@@ -8485,6 +8485,7 @@
   "875970433cb2726c": "Nazwa karty urządzenia",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "Otwórz w widoku głównym",
+  "5ecf4ad2b003c0c6": "Pozostaw otwartą",
   "c8f1a564df775b96": "Zmień nazwę",
   "59ae8adc37d6edc8": "Duplikuj",
   "0d1065ad89bd06ba": "Zamknij wybrane karty",
@@ -14222,7 +14223,7 @@
   "df94c015517e1027": "Skonfiguruj agenta",
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "76b95046237ec3d3": ["Nie udało się sprawdzić projektów. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
@@ -21938,7 +21939,7 @@
   "962f37a526531b9b": "Nie udało się zapisać motywu.",
   "693e114c9f789723": "Nie udało się utworzyć motywu.",
   "c167a54bfb678882": "Nazwa motywu",
-  "0be9c94f32dd62cd": "np. Aurora",
+  "84eb7b3d58c53952": "np. Rosewood",
   "8f4856b31829e80b": "Wygląd motywu",
   "879a50cb8891852d": "Filtruj kolory",
   "bf893040e7e8c981": "Użyj zaawansowanych kolorów motywu",
@@ -24871,5 +24872,6 @@
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
-  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]]
 }

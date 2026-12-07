@@ -295,7 +295,10 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   };
 }
 
-function nonEmptyProbeString(value: string): string | undefined {
+// Older Claude Code CLIs send a plugin's unquoted YAML `argument-hint: [a|b]` as an array,
+// despite the SDK typing these fields as strings.
+function nonEmptyProbeString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
   const candidate = value.trim();
   return candidate ? candidate : undefined;
 }

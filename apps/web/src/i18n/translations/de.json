@@ -7779,6 +7779,7 @@
   "875970433cb2726c": "Name des Geräte-Tabs",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "21eea487049664c8": "In Hauptansicht öffnen",
+  "5ecf4ad2b003c0c6": "Geöffnet lassen",
   "c8f1a564df775b96": "Umbenennen",
   "59ae8adc37d6edc8": "Duplizieren",
   "0d1065ad89bd06ba": "Ausgewählte Tabs schließen",
@@ -13269,7 +13270,7 @@
   "df94c015517e1027": "Einen Agenten einrichten",
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "76b95046237ec3d3": ["Projekte konnten nicht geprüft werden. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
@@ -20526,7 +20527,7 @@
   "962f37a526531b9b": "Das Design konnte nicht gespeichert werden.",
   "693e114c9f789723": "Das Design konnte nicht erstellt werden.",
   "c167a54bfb678882": "Name des Designs",
-  "0be9c94f32dd62cd": "z. B. Aurora",
+  "84eb7b3d58c53952": "z. B. Rosewood",
   "8f4856b31829e80b": "Darstellung des Designs",
   "879a50cb8891852d": "Farben filtern",
   "bf893040e7e8c981": "Erweiterte Designfarben verwenden",
@@ -23303,5 +23304,6 @@
   "15cf1e5f6faf65ee": "Keine Stimme passt.",
   "466fedece1f482ae": "Modell",
   "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
-  "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"]
 }

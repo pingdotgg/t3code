@@ -3,7 +3,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { useServerConfigs } from "../state/entities";
 import { useRightPanelStore } from "../rightPanelStore";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
   type AtomCommandResult,
