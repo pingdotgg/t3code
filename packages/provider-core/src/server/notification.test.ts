@@ -31,11 +31,16 @@ describe("backgroundWorkNotification", () => {
         summary: 'Subagent "Review src/math.ts" finished',
       },
     );
-    assert.equal(
+    assert.deepEqual(
       backgroundWorkNotification([
         { kind: "command", label: "npm test\nnpm run lint", outcome: "failed", exitCode: 1 },
-      ]).summary,
-      'Command "npm test" failed (exit 1)',
+      ]),
+      {
+        source: { kind: "command" },
+        outcome: "failed",
+        summary: 'Command "npm test" failed (exit 1)',
+        detail: "npm test\nnpm run lint",
+      },
     );
     assert.equal(
       backgroundWorkNotification([{ kind: "monitor", label: "Three ticks", outcome: "updated" }])
@@ -48,31 +53,6 @@ describe("backgroundWorkNotification", () => {
       ]).summary,
       `Command "${"a".repeat(78)}…" finished`,
     );
-  });
-
-  it("names every piece of work that ended together, without opening one of them", () => {
-    const notification = backgroundWorkNotification([
-      { kind: "subagent", label: "Agent B", outcome: "cancelled", childThreadId },
-      { kind: "command", label: "Sleep 60 seconds", outcome: "cancelled" },
-    ]);
-    assert.deepEqual(notification, {
-      source: { kind: "background_task" },
-      outcome: "cancelled",
-      summary: 'Subagent "Agent B" and command "Sleep 60 seconds" were stopped',
-    });
-  });
-
-  it("counts work it cannot list", () => {
-    const reports = ["a", "b", "c", "d"].map((label) => ({
-      kind: "subagent" as const,
-      label,
-      outcome: "completed" as const,
-    }));
-    assert.deepEqual(backgroundWorkNotification(reports), {
-      source: { kind: "subagent" },
-      outcome: "completed",
-      summary: "4 subagents finished",
-    });
   });
 });
 

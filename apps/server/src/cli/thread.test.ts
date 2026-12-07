@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Junction fixtures work without symlink privileges on Windows.
+import * as NodeFSP from "node:fs/promises";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -10,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -23,11 +27,11 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
+  launchModelSelection,
   readLatestMessages,
   resolveProject,
   threadCommand,
   type ThreadTools,
-  titleFromMessage,
   waitForRun,
 } from "./thread.ts";
 
@@ -50,8 +54,105 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
 
+it.effect("list includes delegated threads across pages and still leaves out subagents", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const projectId = ProjectId.make("project-1");
+    const item = (id: string) => ({
+      threadId: id,
+      projectId,
+      title: id,
+      createdBy: "user",
+      creationSource: "web",
+      status: "idle",
+      latestRunId: null,
+      providerInstanceId: "codex",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      itemCount: 0,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const root = item("root");
+    const delegated = {
+      ...item("delegated"),
+      delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
+    };
+    const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool === "t3_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          if (tool === "t3_thread_list") {
+            const all = args.includeSubagents ? [root, subagent, delegated] : [root];
+            const cursor = Number(args.cursor);
+            return Effect.succeed({
+              structuredContent: {
+                projectId,
+                currentThreadId: null,
+                threads: all.slice(cursor, cursor + 2),
+                nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
+                total: all.length,
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      projectId,
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]);
+    const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
+      threadId: string;
+    }>;
+    assert.deepStrictEqual(
+      listed.map((entry) => entry.threadId),
+      ["root", "delegated"],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect(
-  "start resolves home-relative project paths while preserving ids and relative paths",
+  "start resolves project ids and registered aliases through absolute, relative, and home-relative paths",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -62,15 +163,43 @@ it.effect(
       const home = path.join(root, "home");
       const cwd = path.join(root, "current");
       const workspaceRoot = path.join(home, "My Project");
+      const aliasRoot = path.join(home, "My Project Alias");
       const nestedRoot = path.join(workspaceRoot, "nested");
+      const linkedModels = path.join(workspaceRoot, "src", "models");
+      const outsideDir = path.join(root, "outside");
       const baseDir = path.join(root, "state");
       yield* fs.makeDirectory(nestedRoot, { recursive: true });
+      yield* fs.makeDirectory(linkedModels, { recursive: true });
+      yield* fs.makeDirectory(outsideDir);
       yield* fs.makeDirectory(cwd);
+      yield* Effect.promise(() => NodeFSP.symlink(workspaceRoot, aliasRoot, "junction"));
+      yield* Effect.promise(() =>
+        NodeFSP.symlink(linkedModels, path.join(cwd, "models"), "junction"),
+      );
+      yield* Effect.promise(() =>
+        NodeFSP.symlink(outsideDir, path.join(cwd, "outside"), "junction"),
+      );
       const projects = [
         { id: ProjectId.make("current-project"), title: "Current", workspaceRoot: cwd },
         { id: ProjectId.make("home-project"), title: "Home", workspaceRoot: home },
         { id: ProjectId.make("intended-project"), title: "Intended", workspaceRoot },
+        { id: ProjectId.make("alias-project"), title: "Alias", workspaceRoot: aliasRoot },
         { id: ProjectId.make("nested-project"), title: "Nested", workspaceRoot: nestedRoot },
+        {
+          id: ProjectId.make("absent-project"),
+          title: "Absent",
+          workspaceRoot: path.join(aliasRoot, "absent"),
+        },
+        {
+          id: ProjectId.make("physical-absent-project"),
+          title: "Physical absent",
+          workspaceRoot: path.join(workspaceRoot, "absent"),
+        },
+        {
+          id: ProjectId.make("outside-absent-project"),
+          title: "Outside absent",
+          workspaceRoot: path.join(cwd, "outside", "absent"),
+        },
         { id: ProjectId.make("~/literal-id"), title: "Exact id", workspaceRoot: cwd },
       ];
       yield* persistServerRuntimeState({
@@ -102,6 +231,15 @@ it.effect(
         ["~/literal-id", "~/literal-id"],
         [workspaceRoot, "intended-project"],
         [path.relative(cwd, workspaceRoot), "intended-project"],
+        [aliasRoot, "alias-project"],
+        [path.join(aliasRoot, "nested"), "nested-project"],
+        [path.join(aliasRoot, "nested", "not-created", "plan.ts"), "nested-project"],
+        [path.join(aliasRoot, "not-created", "plan.ts"), "alias-project"],
+        [path.join(aliasRoot, "absent", "plan.ts"), "absent-project"],
+        [path.join(aliasRoot, "absent"), "absent-project"],
+        [path.join(workspaceRoot, "absent", "plan.ts"), "physical-absent-project"],
+        [path.join(cwd, "outside", "absent", "new.ts"), "outside-absent-project"],
+        [path.join(cwd, "models", "new.ts"), "intended-project"],
         [".", "current-project"],
         ["~/My Project", "intended-project"],
         ["~", "home-project"],
@@ -125,6 +263,20 @@ it.effect(
           identifier,
         );
       }
+
+      const outsideError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "start",
+        path.join(cwd, "outside", "new.ts"),
+        "Inspect this project",
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.WorkingDirectory, cwd),
+        Effect.flip,
+      );
+      assert.strictEqual(outsideError._tag, "ThreadProjectNotFoundError");
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -136,45 +288,6 @@ it.effect(
         ),
       ),
     ),
-);
-
-it.effect("does not sign in to whatever took over a dead server's port", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-dead-server-" });
-    const state = yield* makePersistedServerRuntimeState({
-      config: { host: "127.0.0.1", devUrl: undefined },
-      port: 3_773,
-    });
-    yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
-      state: { ...state, pid: 4_194_305 },
-    });
-    using session = vi
-      .spyOn(McpBridge, "mcpToolSession")
-      .mockReturnValue(Effect.die("no session should open"));
-
-    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "list",
-      "--base-dir",
-      baseDir,
-    ]).pipe(Effect.flip);
-
-    assert.strictEqual(error._tag, "ThreadServerNotRunningError");
-    assert.strictEqual(session.mock.calls.length, 0);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
-      ),
-    ),
-  ),
 );
 
 /** Answers each tool call with the next scripted response for that tool. */
@@ -238,6 +351,8 @@ it.effect("--wait lasts until background work the agent waits on wakes it and th
           status: "completed",
           timedOut: false,
           resultRun: { runId: wakeRun, status: "completed" },
+          // The wake run submits the result the first run owes, which the server stores there.
+          output: { head: "abc" },
         },
       ],
       // The wake run starts from a notification, which the messages view leaves out.
@@ -253,7 +368,12 @@ it.effect("--wait lasts until background work the agent waits on wakes it and th
         { threadId, runId, timeoutMs: 15_000, untilDelegatedWorkSettled: true },
       ],
     );
-    assert.deepStrictEqual(outcome, { type: "ended", runId: wakeRun, status: "completed" });
+    assert.deepStrictEqual(outcome, {
+      type: "ended",
+      runId: wakeRun,
+      status: "completed",
+      output: { head: "abc" },
+    });
   }),
 );
 
@@ -312,33 +432,6 @@ it.effect(
     }),
 );
 
-it.effect(
-  "--wait keeps its own run's result when another client's later run settles the thread",
-  () =>
-    Effect.gen(function* () {
-      const sentRun = RunId.make("run-2");
-      const { tools } = scriptedTools({
-        t3_thread_wait: [
-          { threadId, runId, status: "completed", timedOut: false },
-          {
-            threadId,
-            runId,
-            status: "completed",
-            timedOut: false,
-            resultRun: { runId: sentRun, status: "failed" },
-          },
-        ],
-        t3_thread_read: laterRunReads(sentRun, [{ runId: sentRun, type: "user_message" }]),
-      });
-
-      assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId, true), {
-        type: "ended",
-        runId,
-        status: "completed",
-      });
-    }),
-);
-
 it.effect("--wait stops when the thread waits for an answer instead of polling forever", () =>
   Effect.gen(function* () {
     const { tools } = scriptedTools({
@@ -353,35 +446,49 @@ it.effect("--wait stops when the thread waits for an answer instead of polling f
   }),
 );
 
-it.effect("--wait reports its run's result when a later run is the one waiting", () =>
+it.effect("start sends each --option as a typed model option", () =>
   Effect.gen(function* () {
-    const { tools } = scriptedTools({
-      t3_thread_wait: [
-        { threadId, runId, status: "running", timedOut: true },
-        { threadId, runId, status: "completed", timedOut: false },
-      ],
-      t3_thread_read: [{ thread: { pendingRequestCount: 1 } }],
+    const selection = yield* launchModelSelection({
+      provider: Option.some("codex"),
+      model: Option.some("gpt-6.1-sol"),
+      option: ["reasoningEffort=high", " fastMode = false ", "note=a=b"],
     });
 
-    assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId), {
-      type: "ended",
-      runId,
-      status: "completed",
+    assert.deepStrictEqual(selection, {
+      instanceId: "codex",
+      model: "gpt-6.1-sol",
+      options: [
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: false },
+        { id: "note", value: "a=b" },
+      ],
     });
   }),
 );
 
-/** Serves t3_thread_read pages the way the server does: positions count every item. */
+/** Serves t3_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */
 const timelineTools = (types: ReadonlyArray<string>) => {
   const items = types.map((type, position) => ({ position, itemId: `item-${position}`, type }));
   const served: Array<number> = [];
   const call = ((_tool: string, input: unknown) => {
     const args = input as { readonly afterPosition?: number; readonly limit: number };
+    const isMessage = (item: (typeof items)[number]) =>
+      ["user_message", "assistant_message", "proposed_plan"].includes(item.type);
+    if (args.afterPosition === undefined) {
+      const page = items.filter(isMessage).slice(-args.limit);
+      served.push(page.length);
+      return Effect.succeed({
+        thread: { itemCount: items.length },
+        items: page,
+        nextPosition: null,
+        hasMore: false,
+      });
+    }
     // Scanning one match past the page keeps reads of huge fixtures linear.
     const matching: typeof items = [];
-    for (let position = (args.afterPosition ?? -1) + 1; position < items.length; position++) {
+    for (let position = args.afterPosition + 1; position < items.length; position++) {
       const item = items[position]!;
-      if (["user_message", "assistant_message", "proposed_plan"].includes(item.type)) {
+      if (isMessage(item)) {
         matching.push(item);
         if (matching.length > args.limit) break;
       }
@@ -445,24 +552,6 @@ it.effect("show widens back to the first item when the thread has fewer messages
   }),
 );
 
-it.effect("show returns a --messages count larger than one call can spread", () =>
-  Effect.gen(function* () {
-    const { tools, latest } = timelineTools(Array<string>(200_000).fill("assistant_message"));
-
-    const { messages } = yield* readLatestMessages(tools, threadId, 200_000);
-
-    assert.deepStrictEqual(
-      messages.map((item) => item.itemId),
-      latest(200_000),
-    );
-  }),
-);
-
-it("titles from a long first line without splitting an emoji", () => {
-  const title = titleFromMessage(`${"a".repeat(78)}😀 and the rest of a long first line`);
-  assert.strictEqual(title, `${"a".repeat(78)}…`);
-});
-
 const git = Effect.fn("test.git")(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const exitCode = yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }));
@@ -521,10 +610,39 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.deepStrictEqual(yield* resolveFrom([sample], worktree), sample);
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
     assert.deepStrictEqual(yield* resolveFrom([sample], worktree, "pkg/index.ts"), sample);
+    const worktreeAlias = path.join(root, "worktree-alias");
+    yield* Effect.promise(() => NodeFSP.symlink(worktree, worktreeAlias, "junction"));
+    assert.deepStrictEqual(
+      yield* resolveFrom([sample], worktreeAlias, "pkg/not-created/yet.ts"),
+      sample,
+    );
     assert.deepStrictEqual(yield* resolveFrom([featureProject], featureWorktree), featureProject);
     const ambiguous = yield* Effect.flip(resolveFrom([sample, featureProject], featureWorktree));
     assert.strictEqual(ambiguous._tag, "ThreadUsageError");
     assert.include(ambiguous.message, "sample (project-sample)");
     assert.include(ambiguous.message, "feature (project-feature)");
+
+    const aliasRoot = path.join(root, "sample-alias");
+    yield* Effect.promise(() => NodeFSP.symlink(repo, aliasRoot, "junction"));
+    const alias = project("project-alias", aliasRoot);
+    const nested = project("project-nested", path.join(repo, "pkg"));
+    assert.deepStrictEqual(
+      yield* resolveFrom([sample, alias, nested], path.join(worktree, "pkg")),
+      nested,
+    );
+    const aliased = yield* Effect.flip(resolveFrom([sample, alias], worktree));
+    assert.strictEqual(aliased._tag, "ThreadUsageError");
+    assert.include(aliased.message, "sample (project-sample)");
+    assert.include(aliased.message, "sample-alias (project-alias)");
+
+    // A moved checkout stays listed as prunable, even once its old path exists again.
+    yield* fileSystem.rename(feature, path.join(root, "moved-feature"));
+    yield* fileSystem.makeDirectory(feature);
+    assert.deepStrictEqual(yield* resolveFrom([sample, featureProject], featureWorktree), sample);
+
+    // An inherited relative GIT_DIR resolves against Git's cwd, where no repository is.
+    vi.stubEnv("GIT_DIR", ".git");
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+    assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

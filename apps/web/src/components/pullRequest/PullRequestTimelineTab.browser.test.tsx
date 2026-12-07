@@ -6,6 +6,17 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+const linkState = vi.hoisted(() => ({
+  openLink: vi.fn(async () => {}),
+  useOpenLink: vi.fn(),
+}));
+vi.mock(import("~/browser/useOpenLink"), () => ({
+  useOpenLink: (threadRef: unknown) => {
+    linkState.useOpenLink(threadRef);
+    return linkState.openLink;
+  },
+}));
+
 import { render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
@@ -157,6 +168,9 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
     );
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+    const target = screen.container.querySelector("[data-pr-link-target=true]");
+    expect(target?.textContent).toContain("Linked reply");
+    expect(document.activeElement).toBe(target);
     await screen.rerender(
       <div style={{ height: 600 }}>
         <PullRequestTimelineTab
@@ -174,3 +188,51 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
   },
 );
+
+it("keeps an unsaved comment edit when a new comment arrives on refresh", async () => {
+  const comment = (id: string, login: string, body: string, createdAt: string) => ({
+    id,
+    kind: "issue-comment" as const,
+    author: { login, name: null, avatarUrl: null },
+    body,
+    createdAt,
+    url: `${detail.url}#issuecomment-${id}`,
+    path: null,
+    reviewState: null,
+  });
+  const mine = comment("1", "author", "Original words", "2026-10-01T00:00:00Z");
+  const conversation = (comments: PullRequestDetailView["comments"]): PullRequestDetailView => ({
+    ...detail,
+    commits: [],
+    comments,
+    commentCount: comments.length,
+    capabilities: { ...detail.capabilities, edit: { changeRequest: false, comment: true } },
+  });
+  const timeline = (view: PullRequestDetailView) => (
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        detail={view}
+        environmentId={EnvironmentId.make("environment")}
+        reference={detail}
+        order="newest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>
+  );
+  await using screen = await render(timeline(conversation([mine])));
+  await screen.getByText("1 comment", { exact: true }).click();
+  await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
+  const input = () => screen.getByRole("textbox", { name: "Edit comment" });
+  await input().fill("Unsaved words");
+
+  await screen.rerender(
+    timeline(
+      conversation([mine, comment("2", "teammate", "A new comment", "2026-10-01T00:05:00Z")]),
+    ),
+  );
+
+  await expect.element(screen.getByText("2 comments", { exact: true })).toBeVisible();
+  await expect.element(input()).toHaveValue("Unsaved words");
+});

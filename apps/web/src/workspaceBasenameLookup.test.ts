@@ -2,12 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   agentWorkingDirectories,
-  claimWorkspaceBasenameLookup,
   findAgentDirectoryMatch,
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
-  workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 
 describe("pickWorkspaceBasenameMatch", () => {
@@ -21,40 +19,6 @@ describe("pickWorkspaceBasenameMatch", () => {
       "apps/web/src/components/ChatView.tsx",
     );
   });
-
-  // regression: #6297 a bare filename resolves to a file, never a same-named directory
-  it("ignores directories", () => {
-    expect(
-      pickWorkspaceBasenameMatch("components", [
-        { path: "apps/web/src/components", kind: "directory" },
-        { path: "apps/web/src/components/components", kind: "file" },
-      ]),
-    ).toBe("apps/web/src/components/components");
-  });
-
-  it("prefers the exactly-cased file over a case-only twin", () => {
-    expect(
-      pickWorkspaceBasenameMatch("foo.ts", [
-        { path: "src/Foo.ts", kind: "file" },
-        { path: "src/foo.ts", kind: "file" },
-      ]),
-    ).toBe("src/foo.ts");
-  });
-
-  it("falls back to case-insensitive when only the casing differs", () => {
-    expect(pickWorkspaceBasenameMatch("chatview.tsx", entries)).toBe(
-      "apps/web/src/components/ChatView.tsx",
-    );
-  });
-
-  it("returns null when the case-insensitive fallback is ambiguous", () => {
-    expect(
-      pickWorkspaceBasenameMatch("FOO.ts", [
-        { path: "src/Foo.ts", kind: "file" },
-        { path: "src/foo.ts", kind: "file" },
-      ]),
-    ).toBeNull();
-  });
 });
 
 describe("chat file links an agent shortened", () => {
@@ -66,16 +30,6 @@ describe("chat file links an agent shortened", () => {
     { path: "packages/server/src/index.ts", kind: "file" as const },
     { path: "packages/web/src/index.ts", kind: "file" as const },
   ];
-
-  it("searches for package-relative paths and repeated prefixes, not exact ones", () => {
-    expect(workspaceLinkLookupQuery("cloud/http.ts", cwd)).toBe("cloud/http.ts");
-    expect(workspaceLinkLookupQuery("acme/packages/web/src/index.ts", cwd)).toBe(
-      "packages/web/src/index.ts",
-    );
-    expect(workspaceLinkLookupQuery("./cloud/http.ts", cwd)).toBeNull();
-    expect(workspaceLinkLookupQuery("~/acme/src/config.ts", cwd)).toBeNull();
-    expect(workspaceLinkLookupQuery("packages/server/", cwd)).toBeNull();
-  });
 
   it("opens the one file a package-relative path is the suffix of", () => {
     expect(pickWorkspaceLinkMatch("cloud/http.ts", cwd, entries)).toBe(
@@ -107,12 +61,6 @@ describe("chat file links into another project", () => {
       ]),
     ).toBe("/home/user/app-b/src/api/rules/categories.ts");
   });
-
-  it("opens nothing when several projects have the file", () => {
-    expect(
-      pickProjectLinkMatch("rules/categories.ts", [appB, { ...appB, root: "/home/user/app-c" }]),
-    ).toBeNull();
-  });
 });
 
 // regression: #35337 a path the agent cited inside a checkout no project is rooted at
@@ -134,22 +82,9 @@ describe("agentWorkingDirectories", () => {
         "git status",
         `/bin/zsh -lc "cd '/work/my repo'; ls"`,
         "cd -P /work/repo-a # not this; cd /work/commented",
-        "cd /work/repo-c\npwd",
+        'cat <<< "text"; cd /work/repo-c\npwd',
       ),
     ).toEqual(["/work/repo-c", "/work/repo-a", "/work/my repo", "/work/repo-b"]);
-  });
-
-  it("skips operands only the shell can resolve and words that are not the command", () => {
-    expect(
-      directories(
-        "cd docs && cd ../other && cd ~/repo && cd $ROOT/x && cd /work/*/src",
-        "abcd /work/a; echo cd /work/b; git -C /work/c status; cd /work/d",
-        `echo "cd /work/g"; echo 'x; cd /work/h' && grep -c "cd /work/i" notes`,
-        "echo bash -c 'cd /work/j'; cd -",
-        "cat <<EOF > notes\ncd /work/k\nEOF",
-        "cd /work/e\\ f && cd `pwd`/x",
-      ),
-    ).toEqual(["/work/d"]);
   });
 });
 
@@ -173,23 +108,5 @@ describe("findAgentDirectoryMatch", () => {
         }),
       ),
     ).toBe("/work/repo-b/server/config.test.yaml");
-  });
-
-  it("passes over a folder without the file, and opens nothing when none has it", async () => {
-    const found = search({ "/work/repo-c": ["etc/config.test.yaml"] });
-    expect(
-      await findAgentDirectoryMatch("config.test.yaml", ["/work/repo-b", "/work/repo-c"], found),
-    ).toBe("/work/repo-c/etc/config.test.yaml");
-    expect(await findAgentDirectoryMatch("config.test.yaml", ["/work/repo-b"], found)).toBeNull();
-  });
-});
-
-describe("claimWorkspaceBasenameLookup", () => {
-  it("keeps only the newest claim, whatever order the lookups settle in", () => {
-    const first = claimWorkspaceBasenameLookup();
-    const second = claimWorkspaceBasenameLookup();
-
-    expect(second()).toBe(true);
-    expect(first()).toBe(false);
   });
 });

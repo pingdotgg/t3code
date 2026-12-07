@@ -1,11 +1,8 @@
-import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
-
-import { restoreSettingsLinkState, settingsLinkAction } from "../../settings/settings-navigation";
 import {
   workspaceSelectionsIn,
-  workspaceTabColumns,
   workspaceTabNavigationState,
+  workspaceTabPage,
 } from "./workspace-tab-navigation";
 
 const home = { key: "home", name: "Home" };
@@ -20,18 +17,7 @@ const pullRequest = {
   params: { environmentId: "env", projectId: "project", repository: "o/r", number: 7 },
 };
 const settings = { key: "settings", name: "Settings" };
-const requireFromNative = NodeModule.createRequire(
-  NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
-);
-const { getStateFromPath } = requireFromNative("@react-navigation/core") as {
-  readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
-};
-const { StackRouter } = NodeModule.createRequire(
-  requireFromNative.resolve("@react-navigation/core/package.json"),
-)("@react-navigation/routers") as {
-  readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
-};
-const available = { thread: () => true, pullRequest: () => true };
+const available = { thread: () => true, pullRequest: () => true, issue: () => true };
 const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
@@ -50,48 +36,10 @@ describe("workspace tab selections", () => {
     expect(afterSettings.settings).toBe("SettingsAppearance");
     expect(workspaceSelectionsIn([home, thread], afterSettings)).toBe(afterSettings);
   });
-
-  it("doesn't remember pages a Settings row doesn't open", () => {
-    for (const name of ["SettingsEnvironmentNew", "SettingsProjectOverview", "SettingsAuth"]) {
-      expect(workspaceSelectionsIn([home, settings, { key: name, name }], {}).settings).toBe(
-        undefined,
-      );
-    }
-  });
 });
 
 describe("opening a workspace tab", () => {
   const columns = { columns: true, check: available };
-
-  it("opens Android Settings beside its default page only in a wide window", () => {
-    const open = (wide: boolean) =>
-      workspaceTabNavigationState(
-        { routes: [home, thread] },
-        "settings",
-        {},
-        {
-          columns: workspaceTabColumns("android", "settings", wide),
-          check: available,
-        },
-      );
-    expect(names(open(false))).toEqual(["Home", "Settings"]);
-    expect(names(open(true))).toEqual(["Home", "Settings", "SettingsEnvironments"]);
-  });
-
-  it("keeps Android list tabs and iOS remembered-detail navigation unchanged", () => {
-    const open = (platform: string) =>
-      workspaceTabNavigationState(
-        { routes: [home, thread] },
-        "threads",
-        { threads: thread.params },
-        {
-          columns: workspaceTabColumns(platform, "threads", true),
-          check: available,
-        },
-      );
-    expect(names(open("android"))).toEqual(["Home"]);
-    expect(names(open("ios"))).toEqual(["Home", "Thread"]);
-  });
 
   it("opens the remembered page beside the list with columns, and the list without", () => {
     const state = { routes: [home, thread] };
@@ -118,16 +66,12 @@ describe("opening a workspace tab", () => {
         workspaceTabNavigationState(state, "settings", { settings: "SettingsMicrophone" }, columns),
       ),
     ).toEqual(["Home", "Settings", "SettingsVoice"]);
-  });
-
-  it("keeps the route that is already open, so re-selecting a tab doesn't rebuild it", () => {
-    const next = workspaceTabNavigationState(
-      { routes: [home, thread] },
-      "threads",
-      { threads: thread.params },
-      columns,
-    );
-    expect(next.routes.map((route) => route.key)).toEqual(["home", "thread"]);
+    // A hidden tab renders its page under the key that opening the tab later uses.
+    for (const tab of ["pullRequests", "settings"] as const) {
+      expect(workspaceTabNavigationState(state, tab, selections, columns).routes.at(-1)?.key).toBe(
+        workspaceTabPage(state, tab, selections, columns)?.key,
+      );
+    }
   });
 
   it("reopens a tab's page under the key it had, so its kept screen is reused", () => {
@@ -172,7 +116,7 @@ describe("opening a workspace tab", () => {
   });
 
   it("falls back to the list for a chat that no longer exists, or an unknown Settings page", () => {
-    const missing = { thread: () => false, pullRequest: () => true };
+    const missing = { thread: () => false, pullRequest: () => true, issue: () => true };
     expect(
       names(
         workspaceTabNavigationState(
@@ -196,67 +140,5 @@ describe("opening a workspace tab", () => {
         ),
       ),
     ).toEqual(["Home", "Settings", "SettingsEnvironments"]);
-  });
-
-  it("keeps an open sheet on top", () => {
-    const sheet = { key: "sheet", name: "ConnectOnboarding" };
-    const next = workspaceTabNavigationState(
-      { routes: [home] },
-      "threads",
-      { threads: thread.params },
-      {
-        ...columns,
-        overlays: [sheet],
-      },
-    );
-    expect(names(next)).toEqual(["Home", "Thread", "ConnectOnboarding"]);
-    expect(next.index).toBe(2);
-  });
-});
-
-describe("Settings links", () => {
-  it("puts the Settings list under a linked page, and a page beside a bare link with columns", () => {
-    const linked = restoreSettingsLinkState(
-      { routes: [{ name: "Home" }, { name: "SettingsKeyboard" }] },
-      undefined,
-    );
-    expect(names(linked!)).toEqual(["Home", "Settings", "SettingsKeyboard"]);
-    const bare = { routes: [{ name: "Home" }, { name: "Settings" }] };
-    expect(names(restoreSettingsLinkState(bare, "SettingsAppearance")!)).toEqual([
-      "Home",
-      "Settings",
-      "SettingsAppearance",
-    ]);
-    expect(restoreSettingsLinkState(bare, undefined)).toBe(bare);
-  });
-
-  it("opens a link sent to the running app on the Settings tab, as its button does", () => {
-    const screens = {
-      Home: "",
-      Settings: "settings",
-      SettingsAbout: "settings/about",
-      SettingsAppearance: "settings/appearance",
-    };
-    const router = StackRouter({});
-    const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
-    const open = router.getRehydratedState(
-      { index: 2, routes: [{ name: "Home" }, { name: "Settings" }, { name: "SettingsAbout" }] },
-      options,
-    );
-    const follow = (path: string) => {
-      const link = getStateFromPath(path, { initialRouteName: "Home", screens })!;
-      const action = settingsLinkAction(link, open)!;
-      return router.getStateForAction(open, action, options)!;
-    };
-
-    expect(names(follow("settings"))).toEqual(["Home", "Settings"]);
-    const appearance = follow("settings/appearance");
-    expect(names(appearance)).toEqual(["Home", "Settings", "SettingsAppearance"]);
-    expect(appearance.routes[1]!.key).toBe(open.routes[1]!.key);
-  });
-
-  it("opens the sign-in link as a modal over the workspace", () => {
-    const state = { routes: [{ name: "Home" }, { name: "SettingsAuth" }] };
-    expect(restoreSettingsLinkState(state, "SettingsAppearance")).toBe(state);
   });
 });

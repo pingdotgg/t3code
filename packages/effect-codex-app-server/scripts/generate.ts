@@ -66,7 +66,27 @@ class GeneratorError extends Schema.TaggedError<GeneratorError>()("GeneratorErro
   }
 }
 
+// Codex leaves experimental requests out of its published schema.
+const ManualClientRequests: ReadonlyArray<MethodEntry> = [
+  { method: "thread/settings/update", paramsType: "ThreadSettingsUpdateParams" },
+];
+
 const ManualSchemas: Record<string, Schema.Json> = {
+  ThreadSettingsUpdateParams: {
+    type: "object",
+    title: "ThreadSettingsUpdateParams",
+    properties: {
+      threadId: { type: "string" },
+      serviceTier: {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      },
+    },
+    required: ["threadId"],
+  },
+  ThreadSettingsUpdateResponse: {
+    type: "object",
+    title: "ThreadSettingsUpdateResponse",
+  },
   GetAuthStatusParams: {
     type: "object",
     title: "GetAuthStatusParams",
@@ -211,6 +231,24 @@ function acceptImageFileIds(schema: Schema.Json): Schema.Json {
         required: variant.required.filter((key: Schema.Json) => key !== "result"),
       };
     }),
+  };
+}
+
+// Newer Codex reports a Vertex AI login as `gcp`. A closed account union fails the whole
+// `account/read` decode, which hides the provider's models and skills.
+function acceptGcpAccount(schema: Schema.Json): Schema.Json {
+  if (!isJsonSchemaNode(schema) || !Array.isArray(schema.oneOf)) return schema;
+  return {
+    ...schema,
+    oneOf: [
+      ...schema.oneOf,
+      {
+        type: "object",
+        title: "GcpAccount",
+        properties: { type: { type: "string", enum: ["gcp"], title: "GcpAccountType" } },
+        required: ["type"],
+      },
+    ],
   };
 }
 
@@ -712,7 +750,9 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
               ? openStringEnum(definitionSchema)
               : definitionName === "ThreadItem"
                 ? acceptImageFileIds(definitionSchema)
-                : definitionSchema),
+                : definitionName === "Account"
+                  ? acceptGcpAccount(definitionSchema)
+                  : definitionSchema),
           localDefinitionNames,
           file.namespace,
           exportNameByQualifiedName,
@@ -779,7 +819,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     `https://raw.githubusercontent.com/openai/codex/${UPSTREAM_REF}/codex-rs/app-server-protocol/schema/typescript/ServerNotification.ts`,
   );
 
-  const clientRequestEntries = parseRequestEntries(clientRequestRaw);
+  const clientRequestEntries = [...parseRequestEntries(clientRequestRaw), ...ManualClientRequests];
   const clientNotificationEntries = parseNotificationEntries(clientNotificationRaw);
   const serverRequestEntries = parseRequestEntries(serverRequestRaw);
   const serverNotificationEntries = parseNotificationEntries(serverNotificationRaw);
