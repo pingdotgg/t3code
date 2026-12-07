@@ -17783,7 +17783,7 @@
   "e1fcc4b74faaae02": "Usuń skrót…",
   "efa55bbb1d3aa45e": "Przejrzyj zmiany",
   "3e02b74615e20d82": "Konfiguracja ręczna",
-  "4fb197edb2fbe57e": [
+  "eab85d90c7727d9c": [
     "Wyłącz przechwytywanie w Context Agent, aby to zatrzymać. Usuń skrót z ",
     {
       "i": 1,
@@ -19752,8 +19752,8 @@
     " również się zakończy, jeśli odpowiada."
   ],
   "0c2beb684fd0c722": [["label"], " nie odpowiedział"],
-  "17acf807aa38a29a": [
-    "Odwołaj \"T3 Code · …\" w Udostępnianiu i dostępie ",
+  "e6caa80dfe2bb2fc": [
+    "Odwołaj \"Context Agent · …\" w Udostępnianiu i dostępie ",
     ["label"],
     "'s, aby tam też zakończyć sesję."
   ],

@@ -16318,7 +16318,7 @@
   "e1fcc4b74faaae02": "Ta bort kortkommando…",
   "efa55bbb1d3aa45e": "Granska ändringar",
   "3e02b74615e20d82": "Manuell konfiguration",
-  "4fb197edb2fbe57e": [
+  "eab85d90c7727d9c": [
     "Stäng av inspelning i Context Agent för att stoppa den. Ta bort kortkommandot från ",
     {
       "i": 1,
@@ -18206,8 +18206,8 @@
     " avslutas också om den svarar."
   ],
   "0c2beb684fd0c722": [["label"], " svarade inte"],
-  "17acf807aa38a29a": [
-    "Återkalla ”T3 Code · …” under Delning och åtkomst på ",
+  "e6caa80dfe2bb2fc": [
+    "Återkalla ”Context Agent · …” under Delning och åtkomst på ",
     ["label"],
     " för att avsluta sessionen där också."
   ],

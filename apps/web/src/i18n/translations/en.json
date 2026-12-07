@@ -16204,14 +16204,14 @@
   "e1fcc4b74faaae02": "Remove shortcut…",
   "efa55bbb1d3aa45e": "Review changes",
   "3e02b74615e20d82": "Manual setup",
-  "4fb197edb2fbe57e": [
-    "Turn capture off in Context Agent to stop it. Remove the shortcut from ",
+  "eab85d90c7727d9c": [
+    "Turn capture off in Context Agent to stop it. Remove the shortcut from",
+    " ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "to free up the keys."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "I've added the shortcut",
   "cfbbe439fd61d6dd": "ChatGPT account to connect",
@@ -18077,8 +18077,8 @@
     " ends too if it answers."
   ],
   "0c2beb684fd0c722": [["label"], " did not answer"],
-  "17acf807aa38a29a": [
-    "Revoke \"T3 Code · …\" in ",
+  "e6caa80dfe2bb2fc": [
+    "Revoke \"Context Agent · …\" in ",
     ["label"],
     "'s Sharing & access to end the session there too."
   ],

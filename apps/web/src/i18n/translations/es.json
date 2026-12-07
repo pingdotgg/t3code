@@ -16393,7 +16393,7 @@
   "e1fcc4b74faaae02": "Quitar atajo…",
   "efa55bbb1d3aa45e": "Revisar cambios",
   "3e02b74615e20d82": "Configuración manual",
-  "4fb197edb2fbe57e": [
+  "eab85d90c7727d9c": [
     "Desactiva la captura en Context Agent para detenerla. Quita el atajo de ",
     {
       "i": 1,
@@ -18300,8 +18300,8 @@
     " también termina si responde."
   ],
   "0c2beb684fd0c722": [["label"], " no respondió"],
-  "17acf807aa38a29a": [
-    "Revoca \"T3 Code · …\" en Compartir y acceso de ",
+  "e6caa80dfe2bb2fc": [
+    "Revoca \"Context Agent · …\" en Compartir y acceso de ",
     ["label"],
     " para cerrar también la sesión allí."
   ],

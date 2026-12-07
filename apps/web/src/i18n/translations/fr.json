@@ -16481,7 +16481,7 @@
   "e1fcc4b74faaae02": "Supprimer le raccourci…",
   "efa55bbb1d3aa45e": "Vérifier les modifications",
   "3e02b74615e20d82": "Configuration manuelle",
-  "4fb197edb2fbe57e": [
+  "eab85d90c7727d9c": [
     "Désactivez la capture dans Context Agent pour l’arrêter. Supprimez le raccourci de ",
     {
       "i": 1,
@@ -18388,8 +18388,8 @@
     " prend fin aussi s’il répond."
   ],
   "0c2beb684fd0c722": [["label"], " n’a pas répondu"],
-  "17acf807aa38a29a": [
-    "Révoquez « T3 Code · … » dans Partage et accès sur ",
+  "e6caa80dfe2bb2fc": [
+    "Révoquez « Context Agent · … » dans Partage et accès sur ",
     ["label"],
     " pour y fermer aussi la session."
   ],

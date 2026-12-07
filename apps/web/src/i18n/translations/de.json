@@ -16473,7 +16473,7 @@
   "e1fcc4b74faaae02": "Tastenkürzel entfernen…",
   "efa55bbb1d3aa45e": "Änderungen prüfen",
   "3e02b74615e20d82": "Manuelle Einrichtung",
-  "4fb197edb2fbe57e": [
+  "eab85d90c7727d9c": [
     "Deaktiviere die Aufnahme in Context Agent, um sie zu beenden. Entferne das Tastenkürzel aus ",
     {
       "i": 1,
@@ -18391,8 +18391,8 @@
     " endet ebenfalls, wenn es antwortet."
   ],
   "0c2beb684fd0c722": [["label"], " hat nicht geantwortet"],
-  "17acf807aa38a29a": [
-    "Widerrufe „T3 Code · …“ unter „Freigabe & Zugriff“ auf ",
+  "e6caa80dfe2bb2fc": [
+    "Widerrufe „Context Agent · …“ unter „Freigabe & Zugriff“ auf ",
     ["label"],
     ", um die Sitzung auch dort zu beenden."
   ],
