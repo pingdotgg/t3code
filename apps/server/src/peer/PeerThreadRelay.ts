@@ -62,6 +62,7 @@ export class PeerThreadRelay extends Context.Service<
 const decodeStreamItem = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
 );
+const decodeLinkExpiry = Schema.decodeUnknownOption(McpInvocationContext.LinkExpiryFrame);
 const decodeHistoryPage = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
@@ -243,6 +244,13 @@ const make = Effect.gen(function* () {
             }),
             Stream.decodeText,
             Stream.pipeThroughChannel(Sse.decode()),
+            // The open stream renews the link there, as each request does.
+            Stream.tap((event) => {
+              const expiry = decodeLinkExpiry(event.data);
+              return Option.isSome(expiry)
+                ? links.recordExpiry(input.environmentId, expiry.value.linkExpiresAt)
+                : Effect.void;
+            }),
             // An item this version cannot read is skipped, as the owner's own client skips it.
             // That includes an event type from a newer peer, which cannot be encoded again.
             Stream.filterMap((event) => {
