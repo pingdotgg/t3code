@@ -3113,7 +3113,6 @@ const make = Effect.gen(function* () {
 
     if (
       READ_OPERATIONS.has(request.operation) &&
-      tab.control.agentId !== agentSessionId &&
       !tab.control.agentCanActNow(agentSessionId)
     ) {
       return tab.control.observe(async () => {
