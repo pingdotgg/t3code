@@ -66,20 +66,15 @@ describe("GitLabMediaFetch", () => {
     });
   });
 
-  it.effect("loads a gitlab.com upload without a login, as a public project serves it", () => {
+  it.effect("without a login, asks only gitlab.com, where public projects serve uploads", () => {
     const upload = `https://gitlab.com/group/app/uploads/${SECRET}/shot.png`;
-    const { status, requests } = fetchWith(null, () => new Response(null, { status: 200 }), upload);
+    const publicUpload = fetchWith(null, () => new Response(null, { status: 200 }), upload);
+    const selfHosted = fetchWith(null, () => new Response(null, { status: 200 }));
     return Effect.gen(function* () {
-      expect(yield* status).toBe(200);
-      expect(requests).toEqual([[upload, undefined]]);
-    });
-  });
-
-  it.effect("asks no host that glab is not signed in to", () => {
-    const { status, requests } = fetchWith(null, () => new Response(null, { status: 200 }));
-    return Effect.gen(function* () {
-      expect(yield* status).toBeUndefined();
-      expect(requests).toEqual([]);
+      expect(yield* publicUpload.status).toBe(200);
+      expect(publicUpload.requests).toEqual([[upload, undefined]]);
+      expect(yield* selfHosted.status).toBeUndefined();
+      expect(selfHosted.requests).toEqual([]);
     });
   });
 

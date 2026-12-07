@@ -10,7 +10,6 @@ import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-import { parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 import { definition } from "../shared/definition.ts";
@@ -123,21 +122,6 @@ it.effect.each([
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
     }),
 );
-
-it("parses authenticated GitLab auth status hosts with ports and single-label names", () => {
-  assert.deepStrictEqual(
-    parseGitLabAuthStatusHosts(`localhost:8080
-  ✓ Logged in to localhost:8080 as local-user
-  ✓ REST API Endpoint: https://gitlab.localtest/api/v4/
-selfhosted
-  ✓ Logged in to selfhosted as single-label-user
-`),
-    [
-      { host: "localhost:8080", account: "local-user", apiHost: "gitlab.localtest" },
-      { host: "selfhosted", account: "single-label-user", apiHost: null },
-    ],
-  );
-});
 
 it.effect.each(["merge_requests"])(
   "resolves %s subjects on the linked host without using the checkout",

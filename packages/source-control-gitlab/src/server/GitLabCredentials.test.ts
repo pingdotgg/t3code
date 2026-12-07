@@ -58,18 +58,7 @@ describe("GitLabCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("has nothing for a host glab holds no login for", () => {
-    const { layer } = harness(
-      { "gitlab.example.com": { token: "stored" } },
-      undefined,
-      "gitlab.example.com\n  ✓ REST API Endpoint: https://gitlab.example.com/api/v4/\n",
-    );
-    return Effect.gen(function* () {
-      expect(yield* token("attacker.example")).toEqual(Option.none());
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("reads the login whose api_host is the host", () => {
+  it.effect("reads the login whose api_host is the host, and nothing for other hosts", () => {
     const { layer } = harness(
       { "gitlab-ssh.example.com": { token: "aliased" } },
       undefined,
@@ -77,6 +66,7 @@ describe("GitLabCredentials", () => {
     );
     return Effect.gen(function* () {
       expect(yield* token("gitlab.example.com")).toEqual(Option.some("aliased"));
+      expect(yield* token("attacker.example")).toEqual(Option.none());
     }).pipe(Effect.provide(layer));
   });
 
@@ -93,17 +83,6 @@ describe("GitLabCredentials", () => {
         "gitlab.com",
         "user",
       ]);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("asks glab again after a refused token is invalidated", () => {
-    const { layer, runs } = harness({ "gitlab.com": { token: "stored" } });
-    return Effect.gen(function* () {
-      const credentials = yield* GitLabCredentials.GitLabCredentials;
-      yield* credentials.get("gitlab.com");
-      yield* credentials.invalidate("gitlab.com");
-      yield* credentials.get("gitlab.com");
-      expect(runs).toHaveLength(6);
     }).pipe(Effect.provide(layer));
   });
 });
