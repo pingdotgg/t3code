@@ -69,6 +69,10 @@ const notice: ProviderStatusNotice = {
   status: "unauthenticated",
   message: "Sign in to Codex",
   hasSetup: false,
+  welcomeSetup: null,
+  welcomeGuided: true,
+  environmentId: EnvironmentId.make("local"),
+  computer: null,
 };
 
 it.effect("dismissing a provider notice writes the session's dismissals, not module state", () =>
@@ -97,6 +101,31 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
     assert.notProperty(next.current.model, "dismissedProviderStatus");
+  }),
+);
+
+it.effect("a provider Welcome can set up opens Welcome for it on its computer (#49783)", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .shared(DismissedProviderStatuses, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(
+      ComposerMessage.ReceivedProviderStatus({
+        notice: { ...notice, welcomeSetup: "install" },
+      }),
+    ).send(ComposerMessage.PressedSetUpProvider());
+    const open = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerOpenWelcomeSetup",
+    );
+    assert.deepStrictEqual(open?.command.args, {
+      environmentId: notice.environmentId,
+      instanceId: notice.instanceId,
+    });
   }),
 );
 

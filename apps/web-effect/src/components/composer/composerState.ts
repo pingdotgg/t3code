@@ -1094,6 +1094,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   CompletedRefreshProviderStatus: {},
   DismissedProviderStatus: { key: Schema.String },
   PressedOpenProviderSetup: {},
+  PressedSetUpProvider: {},
   ReceivedProjectClone: { clone: Schema.NullOr(ProjectCloneNotice) },
   PressedProjectCloneAction: { action: Schema.Literals(["cancel", "retry"]) },
   FailedProjectCloneAction: {

@@ -3,6 +3,10 @@ import {
   AuthMcpApprovalDetails,
   GuestStreamEvent,
   type AuthMcpApprovalDecision,
+  type ProviderAuthState,
+  type ProviderInstallState,
+  type ProviderInstanceId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -10,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   type McpApprovalAnswer,
   type WelcomeEnvironment,
@@ -60,6 +65,9 @@ export const defaultOnboardingMemoryState: OnboardingMemoryState = {
     binaryPaths: {},
     cwd: "/Users/memory",
     codexModes: {},
+    setupModeLocked: [],
+    canManageProviders: true,
+    canOperateTerminal: true,
   },
   guest: null,
   scan: Schema.decodeSync(AgentSessionScanResult)({
@@ -82,6 +90,36 @@ export const makeMemory = (initial: OnboardingMemoryState = defaultOnboardingMem
     OnboardingApi,
     Effect.gen(function* () {
       const completedRef = yield* Ref.make(initial.completed ?? false);
+      // Installs finish at once and sign-ins wait for a code; both change the computer's agents.
+      const welcomeRef = yield* SubscriptionRef.make(initial.welcome);
+      const installs = yield* SubscriptionRef.make<Record<string, ProviderInstallState>>({});
+      const auths = yield* SubscriptionRef.make<Record<string, ProviderAuthState>>({});
+      const changeProvider = (
+        instanceId: ProviderInstanceId,
+        change: (provider: ServerProvider) => ServerProvider,
+      ) =>
+        SubscriptionRef.update(welcomeRef, (welcome) => ({
+          ...welcome,
+          providers: welcome.providers.map((provider) =>
+            provider.instanceId === instanceId ? change(provider) : provider,
+          ),
+        }));
+      const authState = (
+        instanceId: ProviderInstanceId,
+        phase: ProviderAuthState["phase"],
+        interaction: ProviderAuthState["interaction"] = null,
+      ): ProviderAuthState => ({
+        instanceId,
+        phase,
+        flowId: phase === "idle" ? null : "flow-1",
+        authorizationUrl: null,
+        expiresAt: null,
+        message: null,
+        methods: [],
+        interaction,
+      });
+      const setAuth = (state: ProviderAuthState) =>
+        SubscriptionRef.update(auths, (all) => ({ ...all, [state.instanceId]: state }));
       const pairedRef = yield* Ref.make(false);
       const guestPaired = yield* Ref.make(false);
       return {
@@ -141,7 +179,11 @@ export const makeMemory = (initial: OnboardingMemoryState = defaultOnboardingMem
               : ({ kind: "redirect", url: "http://127.0.0.1:43123/callback?code=memory" } as const),
           );
         }),
-        welcome: Effect.succeed(initial.welcome),
+        welcome: SubscriptionRef.get(welcomeRef),
+        welcomeUpdates: Stream.concat(
+          Stream.fromEffect(SubscriptionRef.get(welcomeRef)),
+          SubscriptionRef.changes(welcomeRef),
+        ),
         refreshProviders: Effect.void,
         scanProjects: Effect.succeed(initial.scan),
         allowUsageAccess: Effect.void,
@@ -151,17 +193,85 @@ export const makeMemory = (initial: OnboardingMemoryState = defaultOnboardingMem
         turnOnProvider: Effect.fn("OnboardingApiMemory.turnOnProvider")(function* () {
           yield* Effect.void;
         }),
-        setCodexMode: Effect.fn("OnboardingApiMemory.setCodexMode")(function* () {
-          yield* Effect.void;
+        setUpProvider: Effect.fn("OnboardingApiMemory.setUpProvider")(function* (instanceId) {
+          yield* changeProvider(instanceId, (provider) => ({
+            ...provider,
+            enabled: true,
+            status: "warning",
+          }));
         }),
-        startSignIn: Effect.fn("OnboardingApiMemory.startSignIn")(function* () {
-          return yield* Effect.succeed({
-            phase: "waiting",
-            url: "https://auth.openai.com/authorize?memory=1",
+        installUpdates: (instanceId) =>
+          Stream.concat(
+            Stream.fromEffect(SubscriptionRef.get(installs)),
+            SubscriptionRef.changes(installs),
+          ).pipe(
+            Stream.map((all) => all[instanceId]),
+            Stream.filter((state): state is ProviderInstallState => state !== undefined),
+          ),
+        startInstall: Effect.fn("OnboardingApiMemory.startInstall")(function* (instanceId) {
+          const welcome = yield* SubscriptionRef.get(welcomeRef);
+          const provider = welcome.providers.find((entry) => entry.instanceId === instanceId);
+          if (provider === undefined) return yield* Effect.die("unknown agent");
+          const state = (phase: ProviderInstallState["phase"]): ProviderInstallState => ({
+            driver: provider.driver,
+            operationId: "install-1",
+            phase,
+            downloadedBytes: 0,
+            totalBytes: null,
+            version: null,
+            installedVersion: null,
+            canRemove: false,
             message: null,
           });
+          yield* SubscriptionRef.update(installs, (all) => ({
+            ...all,
+            [instanceId]: state("succeeded"),
+          }));
+          yield* changeProvider(instanceId, (entry) => ({
+            ...entry,
+            installed: true,
+            version: "1.0.0",
+            status: "error",
+            auth: { status: "unauthenticated" },
+          }));
+          return state("downloading");
         }),
-        signInUpdates: () => Stream.empty,
+        cancelInstall: Effect.fn("OnboardingApiMemory.cancelInstall")(function* () {
+          yield* Effect.void;
+        }),
+        authUpdates: (instanceId) =>
+          Stream.concat(
+            Stream.fromEffect(SubscriptionRef.get(auths)),
+            SubscriptionRef.changes(auths),
+          ).pipe(Stream.map((all) => all[instanceId] ?? authState(instanceId, "idle"))),
+        startAuth: Effect.fn("OnboardingApiMemory.startAuth")(function* ({ instanceId }) {
+          const state = authState(instanceId, "waiting", {
+            type: "browser",
+            id: "interaction-1",
+            url: "https://claude.ai/oauth/authorize?memory=1",
+            requiresConsent: false,
+            acceptsCallback: true,
+          });
+          yield* setAuth(state);
+          return state;
+        }),
+        cancelAuth: Effect.fn("OnboardingApiMemory.cancelAuth")(function* ({ instanceId }) {
+          yield* setAuth(authState(instanceId, "cancelled"));
+        }),
+        respondAuth: Effect.fn("OnboardingApiMemory.respondAuth")(function* () {
+          yield* Effect.void;
+        }),
+        completeAuth: Effect.fn("OnboardingApiMemory.completeAuth")(function* ({ instanceId }) {
+          yield* setAuth(authState(instanceId, "succeeded"));
+          yield* changeProvider(instanceId, (entry) => ({
+            ...entry,
+            status: "ready",
+            auth: { status: "authenticated" },
+          }));
+        }),
+        openSignInPage: Effect.fn("OnboardingApiMemory.openSignInPage")(function* () {
+          return yield* Effect.succeed(true);
+        }),
         importThreads: Effect.fn("OnboardingApiMemory.importThreads")(function* () {
           return yield* Effect.succeed(12);
         }),

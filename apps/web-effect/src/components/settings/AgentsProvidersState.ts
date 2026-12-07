@@ -90,6 +90,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   addSaving: Schema.Boolean,
   /** The registry instance just created; the wizard's Sign in step runs its sign-in. */
   addCreatedInstanceId: Schema.NullOr(ProviderInstanceId),
+  /** Sign in to Codex: the new instance's sign-in follows its save instead of closing. */
+  addSignIn: Schema.Boolean,
   /** A local ACP command's launch arguments, one per row. */
   addCommandArgs: Schema.Array(Schema.String),
   /** A local ACP command's environment; `restore` blanks sensitive values. */
@@ -260,6 +262,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   CreatedChatGptAccount: { instanceId: ProviderInstanceId, error: Schema.NullOr(Schema.String) },
   FailedCreateChatGptAccount: { error: Schema.String },
   PressedCreateProvider: {},
+  PressedSignInToCodex: {},
   PressedAddLocalArgument: {},
   ChangedLocalArgument: { index: Schema.Number, value: Schema.String },
   PressedRemoveLocalArgument: { index: Schema.Number },

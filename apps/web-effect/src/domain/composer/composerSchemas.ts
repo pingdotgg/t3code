@@ -379,6 +379,13 @@ export const ProviderStatusNotice = Schema.Struct({
   /** Marked or server-written text; the view resolves it. */
   message: Schema.String,
   hasSetup: Schema.Boolean,
+  /** apps/web's welcomeSetupFor: what Welcome can do for it, when this session may manage agents. */
+  welcomeSetup: Schema.NullOr(Schema.Literals(["install", "signIn"])),
+  /** Welcome guides only the first-class rows; another instance opens its provider settings. */
+  welcomeGuided: Schema.Boolean,
+  environmentId: EnvironmentId,
+  /** The environment's name, or null for this computer. */
+  computer: Schema.NullOr(Schema.String),
 });
 export type ProviderStatusNotice = typeof ProviderStatusNotice.Type;
 

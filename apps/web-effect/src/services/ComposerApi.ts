@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  isManagedDriverAllowed,
   CloudSpeechError,
   CloudSpeechKeys,
   type CloudSpeechProvider,
@@ -114,6 +115,8 @@ import { preferredMicrophoneId } from "../domain/composer/microphones.ts";
 import { storedJson, storedString } from "../lib/storage.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
+import { welcomeGuidesInstance } from "../components/onboarding/welcomeLogic.ts";
+import { welcomeSetupFor } from "../components/onboarding/welcomeSetupLogic.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
 import type { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -692,6 +695,11 @@ const providerStatusMessage = (status: ServerProvider, providerName: string): st
 const providerStatusNoticeOf = (
   environmentId: EnvironmentId,
   status: ServerProvider,
+  welcome: {
+    readonly canManage: boolean;
+    readonly guided: boolean;
+    readonly computer: string | null;
+  },
 ): ProviderStatusNotice | null => {
   const key = providerStatusKey(status);
   if (key === null) return null;
@@ -717,6 +725,10 @@ const providerStatusNoticeOf = (
     status: status.status,
     message: incompatible?.message ?? providerStatusMessage(status, providerName),
     hasSetup: hasProviderSetup(status),
+    welcomeSetup: welcome.canManage ? welcomeSetupFor(status) : null,
+    welcomeGuided: welcome.guided,
+    environmentId,
+    computer: welcome.computer,
   };
 };
 
@@ -1982,14 +1994,32 @@ const make = Effect.gen(function* () {
 
   const providerStatus = (instanceId: ProviderInstanceId) =>
     Stream.unwrap(
-      Effect.map(rpc.environmentId, (environmentId) =>
-        servers.config(environmentId).pipe(
+      Effect.gen(function* () {
+        const environmentId = yield* rpc.environmentId;
+        // Welcome refuses Set up without this, so the banner offers it only with it.
+        const canManage = yield* canManageProviders;
+        const entries = Option.getOrElse(
+          yield* Stream.runHead(environments.entries),
+          (): ReadonlyArray<Environments.EnvironmentEntry> => [],
+        );
+        const entry = entries.find((candidate) => candidate.environmentId === environmentId);
+        const computer =
+          entry === undefined ? null : Environments.environmentDisplayLabel(entry, entries);
+        return servers.config(environmentId).pipe(
           Stream.map((config) => {
             const status = config?.providers.find((p) => p.instanceId === instanceId);
-            return status === undefined ? null : providerStatusNoticeOf(environmentId, status);
+            if (config === null || status === undefined) return null;
+            const allowed = config.providers.filter((provider) =>
+              isManagedDriverAllowed(config.managedPolicy, provider.driver),
+            );
+            return providerStatusNoticeOf(environmentId, status, {
+              canManage,
+              guided: welcomeGuidesInstance(allowed, instanceId),
+              computer,
+            });
           }),
-        ),
-      ),
+        );
+      }),
     ).pipe(Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 
   const refreshProviderStatus = (instanceId: ProviderInstanceId) =>

@@ -149,14 +149,16 @@ it.effect("providers: toggle, update, add and remove an instance", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Select Work" })).toHaveCount(0);
 
-    // apps/web starts the new ChatGPT account's sign-in from its dialog after Continue.
+    // apps/web starts the new ChatGPT account's sign-in from its dialog after Continue; the
+    // provider step offers it under the driver picker.
     yield* play.click(
       Locator.inside(
         Locator.attr("data-provider-list"),
         HtmlLocator.role("button", { name: "Add provider" }),
       ),
     );
-    yield* play.click(Locator.text("Continue with ChatGPT"));
+    yield* play.expect(HtmlLocator.role("button", { name: "Sign in to Codex" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Connect a ChatGPT account instead" }));
     yield* play.click(
       Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Continue")),
     );

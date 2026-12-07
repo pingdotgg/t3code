@@ -982,10 +982,13 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
       );
   }
   if (state.interactionType === "browser" || (state.url !== null && state.phase === "waiting")) {
+    // Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL.
+    const claude = row.driver === "claudeAgent";
+    const label = claude
+      ? m(msg("Paste the code"))
+      : m(msg("If the final localhost page does not load, paste its full URL here."));
     return h.div.class("mt-3 grid max-w-xl gap-1.5 pb-2 text-xs").children(
-      h.p
-        .class("text-muted-foreground")
-        .children(m(msg("If the final localhost page does not load, paste its full URL here."))),
+      h.p.class("text-muted-foreground").children(label),
       h.div.class("flex gap-2").children(
         Input(h, {
           value: model.callbackUrl[instanceId] ?? "",
@@ -993,12 +996,10 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
           size: "sm",
           width: "flex-1",
         })
-          .attr("type", "url")
-          .attr(
-            "aria-label",
-            m(msg("If the final localhost page does not load, paste its full URL here.")),
-          )
-          .attr("placeholder", "http://localhost:…"),
+          .attr("type", claude ? "password" : "url")
+          .attr("autocomplete", "off")
+          .attr("aria-label", label)
+          .attr("placeholder", claude ? undefined : "http://localhost:…"),
         Button(h, {
           variant: "outline",
           size: "compact",
@@ -1143,13 +1144,18 @@ const megabytes = (bytes: number) => (bytes / 1_048_576).toFixed(1);
 export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsModel) => {
   const state = model.install[row.instanceId];
   const running = state !== undefined && INSTALL_RUNNING.has(state.phase);
-  // Only Codex and Antigravity have managed installs, worded per provider as apps/web does.
-  const codex = row.driver === "codex";
+  const name = row.driverLabel;
   // apps/web: a custom binary path is kept, so there is nothing to install over it.
   const binaryPath = configValue(row.instance.config, "binaryPath");
   const usesCustomBinary = typeof binaryPath === "string" && binaryPath.trim() !== "";
   const installed = row.live?.installed === true;
   const canInstall = row.live?.canInstall === true && !usesCustomBinary;
+  // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH. The vendor
+  // scripts (Claude Code, and Codex outside ChatGPT account mode) stop at an installed CLI.
+  const offersInstall =
+    row.driver === "antigravity" ||
+    !installed ||
+    (state?.installedVersion != null && row.driver !== "claudeAgent" && row.driver !== "codex");
   const description = running
     ? state.phase === "downloading"
       ? state.totalBytes === null
@@ -1158,8 +1164,8 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
             msg`Downloading ${{ downloaded: megabytes(state.downloadedBytes) }} of ${{ total: megabytes(state.totalBytes) }} MB.`,
           )
       : state.phase === "extracting"
-        ? m(codex ? msg("Installing Codex.") : msg("Extracting Antigravity."))
-        : m(codex ? msg("Checking Codex.") : msg("Checking the downloaded runtime."))
+        ? m(msg`Extracting ${{ name }}.`)
+        : m(msg`Checking ${{ name }}.`)
     : state?.phase === "failed"
       ? (state.message ?? m(msg("Install failed.")))
       : usesCustomBinary
@@ -1170,15 +1176,11 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
                 "Automatic installation unavailable. Set a binary path or use another environment.",
               ),
             )
-          : row.live?.installed
+          : installed
             ? state?.installedVersion
               ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
-              : m(codex ? msg("Managed by T3 Code.") : msg("Installed."))
-            : m(
-                codex
-                  ? msg("T3 Code downloads and manages Codex for you.")
-                  : msg("Install and manage Antigravity."),
-              );
+              : m(msg("Installed."))
+            : m(msg`Install and manage ${{ name }}.`);
   return Settings.Row(h, {
     title: m(msg("Install")),
     description,
@@ -1188,17 +1190,13 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
           size: "compact",
           onPress: Msg.PressedCancelInstall({ instanceId: row.instanceId }),
         }).children(m(msg("Cancel")))
-      : !canInstall
+      : !canInstall || !offersInstall
         ? null
         : Button(h, {
-            variant: row.live?.installed ? "outline" : "default",
+            variant: installed ? "outline" : "default",
             size: "compact",
             onPress: Msg.PressedInstall({ instanceId: row.instanceId }),
-          }).children(
-            row.live?.installed
-              ? m(msg("Reinstall"))
-              : m(msg`Install ${{ name: row.driverLabel }}`),
-          ),
+          }).children(installed ? m(msg("Reinstall")) : m(msg`Install ${{ name }}`)),
   });
 };
 

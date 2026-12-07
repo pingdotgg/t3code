@@ -108,6 +108,7 @@ export const makeMemory = Effect.gen(function* () {
     completeProviderAuth: ({ instanceId }) =>
       Effect.succeed({ ...idle(instanceId), phase: "succeeded" }),
     removeProviderAuthMethod: ({ instanceId }) => Effect.succeed(idle(instanceId)),
+    authCallbackMode: Effect.succeed("server"),
     signInRouting: Effect.succeed({
       environmentId: EnvironmentId.make("env-memory"),
       clientCallback: false,

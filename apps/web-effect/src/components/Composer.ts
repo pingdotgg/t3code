@@ -342,6 +342,25 @@ const PromptRef = Html.ref("ComposerPrompt", "div");
 const DRAFT_SAVE_DELAY = "300 millis";
 const OPTION_ADVANCE_DELAY = "200 millis";
 
+/** apps/web's banner Set up: Welcome sets up its first-class agents on the banner's computer. */
+class OpenWelcomeSetup extends Command.Service<OpenWelcomeSetup>()("t3/ComposerOpenWelcomeSetup", {
+  args: { environmentId: EnvironmentId, instanceId: ProviderInstanceId },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ environmentId, instanceId }) =>
+          router
+            .navigate(
+              `/welcome?setup=${encodeURIComponent(instanceId)}#agents:${encodeURIComponent(environmentId)}`,
+            )
+            .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles", {
   args: { cwd: Schema.String, query: Schema.String },
   success: Schema.Union([ComposerMessage, Component.Noop]),
@@ -8392,6 +8411,24 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     DismissedProviderStatus: ($, { key }) =>
       $.run(DismissedProviderStatuses.set([...$.reads.dismissedProviderStatus, key])),
+    PressedSetUpProvider: ($) => {
+      const notice = $.model.providerStatus;
+      if (notice === null) return $.model;
+      // Welcome sets up only its first-class rows; another instance opens its provider settings.
+      return notice.welcomeGuided
+        ? $.evolve({ panel: "none" }).run(
+            OpenWelcomeSetup.make({
+              environmentId: notice.environmentId,
+              instanceId: notice.instanceId,
+            }),
+          )
+        : $.evolve({ panel: "none" }).run(
+            Router.push(
+              AppRoute,
+              AppRoute.SettingsSection({ params: { section: "providers" }, search: {} }),
+            ).pipe(Command.asNoop),
+          );
+    },
     PressedOpenProviderSetup: ($) =>
       $.evolve({ panel: "none" }).run(
         Router.push(
@@ -9306,6 +9343,7 @@ export const Composer = ComposerNoDeps.pipe(
       UploadCodexFeedback.layer,
       CopyFeedbackId.layer,
       RefreshProviderStatus.layer,
+      OpenWelcomeSetup.layer,
       RunProjectCloneAction.layer,
       SendPrompt.layer,
       SendQueuedMessage.layer,

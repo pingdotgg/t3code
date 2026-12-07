@@ -947,7 +947,7 @@ it.effect("an import link for another computer leaves welcome instead of using t
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Welcome to T3 Code")).toBeAbsent();
+    yield* play.expect(Locator.text("Set up your agents")).toBeAbsent();
     assert.notMatch(router.location().url, /^\/welcome/);
   }).pipe(Effect.provide(welcomeWithClaude("/welcome#projects:elsewhere"))),
 );
@@ -956,7 +956,7 @@ it.effect("a resume link for another known computer sets that computer up, as ap
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Welcome to T3 Code")).toExist();
+    yield* play.expect(Locator.text("Set up your agents")).toExist();
     assert.match(router.location().url, /^\/welcome/);
     // It asks the build box, which this test can't reach, not this computer's ready agent.
     yield* play.expect(HtmlLocator.role("alert")).toExist();
@@ -995,9 +995,53 @@ it.effect("welcome without an agent scans nothing and starts", () =>
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
-    yield* play.expect(Locator.text("Welcome to T3 Code")).toExist();
+    yield* play.expect(Locator.text("Set up your agents")).toExist();
     yield* play.expect(Locator.text("Find my projects")).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
     assert.notStrictEqual(router.location().url, "/welcome");
   }).pipe(Effect.provide(makeTestLayer("/welcome"))),
+);
+
+const missingClaude = Schema.decodeSync(ServerProvider)({
+  instanceId: "claudeAgent",
+  driver: "claudeAgent",
+  enabled: true,
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  checkedAt: "2026-11-26T12:00:00.000Z",
+  models: [],
+  setup: { canInstall: true, canAuthenticate: true },
+});
+
+it.effect("welcome installs Claude Code, then signs in with a pasted code (#49783)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Set up your agents.")).toExist();
+    yield* play.expect(Locator.text("Projects · after your first agent is ready")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Set up Claude" }));
+    yield* play.expect(Locator.text("Installed · 1.0.0")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Open claude.ai" }));
+    yield* play
+      .expect(Locator.text("claude.ai shows a code when you finish. Paste it here."))
+      .toExist();
+    yield* play.type(HtmlLocator.label("Code from claude.ai"), "code-123");
+    yield* play.click(HtmlLocator.role("button", { name: "Finish" }));
+    yield* play.expect(Locator.text("You're set.")).toExist();
+    yield* play.expect(Locator.text("Bring in your projects")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/welcome" },
+        OnboardingApiFixtures.makeMemory({
+          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
+          welcome: {
+            ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
+            providers: [missingClaude],
+          },
+        }),
+      ),
+    ),
+  ),
 );

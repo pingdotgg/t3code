@@ -1376,7 +1376,10 @@ const Editor = (
               : undefined,
         })
       : null,
-    row.driver === "antigravity" ? InstallRow(h, m, row, model) : null,
+    // apps/web's ProviderSetupSection: Antigravity, and any agent the server can install itself.
+    row.driver === "antigravity" || (!codexManaged && row.live?.canInstall === true)
+      ? InstallRow(h, m, row, model)
+      : null,
     !codexManaged &&
     row.live &&
     (row.live.canAuthenticate || (row.driver === "acpRegistry" && row.live.installed))
@@ -1666,6 +1669,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     addAcpAgent: null,
     addSaving: false,
     addCreatedInstanceId: null,
+    addSignIn: false,
     addCommandArgs: [],
     addVariables: [],
     chatGptAccountName: null,
@@ -2321,6 +2325,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addAcpAgent: null,
         addSaving: false,
         addCreatedInstanceId: null,
+        addSignIn: false,
         addCommandArgs: [],
         addVariables: [],
         chatGptAccountName: null,
@@ -2478,6 +2483,21 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.evolve({ addStep: plan.step, addAttempted: true })
         : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
     },
+    // apps/web's Sign in to Codex: saves the instance, then moves on to its sign-in.
+    PressedSignInToCodex: ($) => {
+      const model = $.model;
+      if (model.addSaving || model.addCreatedInstanceId !== null) return model;
+      const plan = planCreateProvider(
+        model,
+        environmentOf($.queries),
+        messagesFor($.reads.i18n.locale),
+      );
+      return plan.kind === "blocked"
+        ? $.evolve({ addStep: plan.step, addAttempted: true })
+        : $.evolve({ addSaving: true, addAttempted: true, addSignIn: true }).run(
+            createProvider(plan),
+          );
+    },
     PressedCreateProvider: ($) => {
       const model = $.model;
       if (model.addSaving || model.addCreatedInstanceId !== null) return model;
@@ -2493,7 +2513,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     CompletedCreateProvider: ($, { instanceId, error }) => {
       const m = messagesFor($.reads.i18n.locale);
       if (error !== null) {
-        return $.evolve({ addSaving: false }).send(
+        return $.evolve({ addSaving: false, addSignIn: false }).send(
           Toast.Owner,
           Toast.add({
             id: "provider-instance-add-failed",
@@ -2503,9 +2523,10 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           }),
         );
       }
-      if (savesBeforeLastStep($.model)) {
+      if (savesBeforeLastStep($.model) || $.model.addSignIn) {
         return $.evolve({
           addSaving: false,
+          addSignIn: false,
           addCreatedInstanceId: instanceId,
           addStep: 2,
           selectedInstanceId: instanceId,

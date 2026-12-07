@@ -243,6 +243,7 @@ export function AppView(
           primaryEnvironmentId:
             model.environments.find((env) => env.primary)?.environmentId ?? null,
           environmentIds: model.environments.map((env) => env.environmentId),
+          setupInstanceId: model.route.search.setup ?? null,
         },
         onEmit: (event) =>
           event._tag === "Finished"

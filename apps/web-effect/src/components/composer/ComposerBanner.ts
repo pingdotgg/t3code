@@ -473,6 +473,29 @@ const providerStatusItem = (
 ): ComposerBannerItem => {
   const provider = notice.providerName;
   const version = notice.version;
+  if (notice.welcomeSetup !== null) {
+    const computer = notice.computer ?? m(msg("this computer"));
+    return {
+      id: `provider-status:${notice.key}`,
+      variant: "info",
+      icon: LucideIcon(h, Info, { size: 12 }),
+      title:
+        notice.welcomeSetup === "install"
+          ? m(msg`${{ provider }} is not set up on ${{ computer }}`)
+          : m(msg`${{ provider }} is not signed in on ${{ computer }}`),
+      description:
+        notice.welcomeSetup === "install"
+          ? m(msg("Install it and sign in. It takes about a minute."))
+          : m(msg("Sign in to use it here.")),
+      actions: [
+        BannerAction(h, m(msg`Set up ${{ provider }}`), ComposerMessage.PressedSetUpProvider()),
+      ],
+      dismiss: {
+        label: m(msg`Dismiss ${{ provider }} setup`),
+        message: ComposerMessage.DismissedProviderStatus({ key: notice.key }),
+      },
+    };
+  }
   return {
     id: `provider-status:${notice.key}`,
     variant: notice.variant,

@@ -137,6 +137,7 @@ it("providers: typed credentials, callback URLs and variable values are cleared 
     addAcpAgent: null,
     addSaving: false,
     addCreatedInstanceId: null,
+    addSignIn: false,
     addCommandArgs: [],
     addVariables: [],
     chatGptAccountName: null,

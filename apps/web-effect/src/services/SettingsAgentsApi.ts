@@ -530,6 +530,7 @@ function brandPatch(patch: AgentsSettingsPatch): typeof ClientServerSettingsPatc
 }
 
 const make = Effect.gen(function* () {
+  const providers = yield* AgentsProvidersApi.make;
   const rpc = yield* T3Rpc.T3Rpc;
   const getClient = rpc.client.pipe(
     Effect.mapError((cause) => new AgentsConnectionError({ source: "rpc", cause })),
@@ -654,7 +655,7 @@ const make = Effect.gen(function* () {
     const client = yield* getClient;
     const state = yield* client[WS_METHODS.providerAuthStart]({
       instanceId,
-      callbackMode: "server",
+      callbackMode: yield* providers.authCallbackMode,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -918,7 +919,7 @@ const make = Effect.gen(function* () {
     ...(yield* AgentsDevicesApi.make),
     ...(yield* AgentsSourceControlApi.make),
     ...(yield* AgentsMcpToolsApi.make),
-    ...(yield* AgentsProvidersApi.make),
+    ...providers,
   } satisfies SettingsAgentsApi["Service"];
 });
 
