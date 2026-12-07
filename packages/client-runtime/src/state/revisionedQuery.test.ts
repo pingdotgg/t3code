@@ -3,7 +3,11 @@ import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
-import { revisionedQuery, workingTreeStatusRevision } from "./revisionedQuery.ts";
+import {
+  branchChangesStatusRevision,
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "./revisionedQuery.ts";
 
 const decodeStatus = Schema.decodeSync(VcsStatusResult);
 const status = (insertions: number, path = "a.txt", refName = "dev") =>
@@ -89,5 +93,61 @@ it("rereads the Uncommitted list when filesOmitted uses filesDigest at the same 
   read(omittedStatus("digest-b"));
   await Promise.resolve();
   expect(reads).toBe(2);
+  first();
+});
+
+it("rereads Branch changes when refs move at equal branch diff totals", async () => {
+  let reads = 0;
+  const query = Atom.make(() => (reads += 1)).pipe(Atom.keepAlive);
+  const registry = AtomRegistry.make();
+  const branchStatus = (overrides: {
+    readonly refsRevision?: number;
+    readonly aheadOfDefaultCount?: number;
+    readonly aheadCount?: number;
+    readonly behindCount?: number;
+  }) =>
+    decodeStatus({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "feature",
+      hasWorkingTreeChanges: false,
+      workingTree: { rootPath: "/repo", files: [], insertions: 0, deletions: 0 },
+      branchChanges: { baseRef: "main", insertions: 1, deletions: 0 },
+      hasUpstream: true,
+      aheadCount: overrides.aheadCount ?? 1,
+      behindCount: overrides.behindCount ?? 0,
+      aheadOfDefaultCount: overrides.aheadOfDefaultCount ?? 1,
+      ...(overrides.refsRevision === undefined ? {} : { refsRevision: overrides.refsRevision }),
+      pr: null,
+    });
+  const read = (current: VcsStatusResult) => {
+    const detail = branchChangesStatusRevision(current);
+    return registry.mount(revisionedQuery(query, null, detail === undefined ? {} : { detail }));
+  };
+
+  const first = read(branchStatus({ refsRevision: 1 }));
+  await Promise.resolve();
+  expect(reads).toBe(1);
+
+  read(branchStatus({ refsRevision: 1 }));
+  await Promise.resolve();
+  expect(reads).toBe(1);
+
+  read(branchStatus({ refsRevision: 2 }));
+  await Promise.resolve();
+  expect(reads).toBe(2);
+
+  read(branchStatus({ refsRevision: 2, aheadOfDefaultCount: 2 }));
+  await Promise.resolve();
+  expect(reads).toBe(3);
+
+  read(branchStatus({ refsRevision: 2, aheadOfDefaultCount: 2, aheadCount: 2 }));
+  await Promise.resolve();
+  expect(reads).toBe(4);
+
+  read(branchStatus({ refsRevision: 2, aheadOfDefaultCount: 2, aheadCount: 2, behindCount: 1 }));
+  await Promise.resolve();
+  expect(reads).toBe(5);
   first();
 });

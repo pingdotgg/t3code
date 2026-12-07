@@ -128,8 +128,8 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
     : undefined;
 
 /**
- * A `detail` for a branch-range diff read: a checkout or pull outside a turn changes Git status
- * but not the workspace mutation id. Every reader of that query passes the same detail.
+ * A `detail` for a branch-range diff read: a commit, checkout, or pull outside a turn changes Git
+ * status but not the workspace mutation id. Every reader of that query passes the same detail.
  */
 export const branchChangesStatusRevision = (status: VcsStatusResult | null | undefined) =>
   status
@@ -138,5 +138,9 @@ export const branchChangesStatusRevision = (status: VcsStatusResult | null | und
         status.branchChanges?.baseRef,
         status.branchChanges?.insertions,
         status.branchChanges?.deletions,
+        status.refsRevision,
+        status.aheadOfDefaultCount,
+        status.aheadCount,
+        status.behindCount,
       ])
     : undefined;
