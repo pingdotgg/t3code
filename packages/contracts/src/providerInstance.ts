@@ -93,6 +93,8 @@ export const ProviderInstanceConfig = Schema.Struct({
   accentColor: Schema.optional(TrimmedNonEmptyString),
   // A plain string so a name a newer client adds survives an older server; clients fall back to initials.
   badgeIcon: Schema.optional(TrimmedNonEmptyString),
+  /** A usage-limited thread moves only between instances of the same group; none means it never moves. */
+  seatGroup: Schema.optional(TrimmedNonEmptyString),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),

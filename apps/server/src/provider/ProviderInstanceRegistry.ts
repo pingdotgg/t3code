@@ -76,6 +76,7 @@ const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
   badgeIcon: _badgeIcon,
+  seatGroup: _seatGroup,
   usageAccess: _usageAccess,
   ...runtime
 }: ProviderInstanceConfig) => runtime;
