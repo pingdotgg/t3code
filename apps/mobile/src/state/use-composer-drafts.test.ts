@@ -837,6 +837,45 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
   });
 
+  it("keeps one photo when its cut chip is pasted back into the draft", () => {
+    const key = "environment-1:cut-photo";
+    const photo = {
+      type: "image" as const,
+      id: "photo",
+      name: "harbor-chart.png",
+      mimeType: "image/png",
+      sizeBytes: 38_000,
+      fileUri: "file:///documents/t3-composer-attachments/photo.png",
+      previewUri: "file:///documents/t3-composer-attachments/photo.png",
+    };
+    setComposerDraftText(key, "Main five ");
+    appendComposerDraftAttachments(key, [photo], { appendReference: true });
+    const [chip] = getComposerDraftSnapshot(key).context!.records;
+    // Cutting the chip leaves the photo in the strip.
+    setComposerDraftText(key, "Main five ");
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([photo]);
+
+    // Pasting imports the clipboard photo as a fresh copy with its own id and file.
+    const copy = {
+      ...photo,
+      id: "photo-copy",
+      fileUri: "file:///documents/t3-composer-attachments/photo-copy.png",
+      previewUri: "file:///documents/t3-composer-attachments/photo-copy.png",
+    };
+    const record = {
+      ...chip!,
+      contextId: ComposerContextId.make("photo-copy"),
+      attachmentId: copy.id,
+    };
+    insertComposerDraftContext(key, {
+      text: formatComposerContextReference(record),
+      context: { version: 1, records: [record] },
+      attachments: [copy],
+    });
+
+    expect(getComposerDraftSnapshot(key).attachments).toHaveLength(1);
+  });
+
   it("drops duplicate attachments, releases their files, and keeps them on restore", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
