@@ -82,6 +82,17 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it("finds separate URLs in a Markdown label and destination", () => {
+    const label = "https://example.com/?q[0]=1";
+    const destination = "https://example.com/wiki/Foo_(bar)";
+    const line = `[see ${label}](${destination})`;
+    const destinationStart = 7 + label.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text: label, start: 5, end: 5 + label.length },
+      { kind: "url", text: destination, start: destinationStart, end: line.length - 1 },
+    ]);
+  });
+
   it.each([
     "src/app/[id]/page.tsx:3:10",
     "node_modules/.pnpm/react@18.3.1/node_modules/react/index.js:12:5",
@@ -149,6 +160,24 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],
+    ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
+    [String.raw`{"msg":"Failed to load \"src/my app.ts:12:4\" from disk"}`, ["src/my app.ts:12:4"]],
+    [
+      String.raw`copy "..\my dir\" "\\server\my share\" "My Folder\child\"`,
+      ["..\\my dir\\", "\\\\server\\my share\\", "My Folder\\child\\"],
+    ],
+    [`{"msg":"ENOENT: no such file, open '/tmp/my file.txt'"}`, ["/tmp/my file.txt"]],
+    [`echo "it's 'src/my file.ts'"`, ["src/my file.ts"]],
+    ["print(b'my dir/a.txt')", ["my dir/a.txt"]],
+    ["'Program Files/x.txt's", ["Program Files/x.txt"]],
+    [`echo '"' "/my folder/app.ts"`, ["/my folder/app.ts"]],
+    [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
+  ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
+    expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {

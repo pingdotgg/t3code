@@ -181,6 +181,8 @@ import { DiffStatBlocks } from "./DiffStatLabel";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
@@ -508,6 +510,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   topFadeEnabled = false,
   historyControls,
 }: MessagesTimelineProps) {
+  const windowsHost =
+    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
+      .os === "windows";
   const gt = useGT();
   const pendingRequest = pendingRequestProp?.blocking === false ? null : pendingRequestProp;
   const canvas = use(ChatCanvasTimelineContext);
@@ -744,6 +749,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
+    usageLimitRunId,
     runningRunId,
     expandedWorkGroupIds,
     hasPendingRequest: pendingRequest !== null,
@@ -1466,6 +1472,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
+    windowsHost,
     skills,
     runs,
     activeThreadEnvironmentId,
@@ -1544,6 +1551,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       level={screenReaderAnnouncements}
       entries={screenReaderAnnouncements === "status" ? EMPTY_TIMELINE_ENTRIES : timelineEntries}
       workspaceRoot={workspaceRoot}
+      windowsHost={windowsHost}
     />
   );
   const listHeaderLeadingContent =
@@ -2224,7 +2232,7 @@ function ContextCompactionTimelineRow({
       : row.label;
   const content = (
     <span className="flex min-w-0 flex-col items-center gap-1.5">
-      <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
         {row.failed ? (
           <CircleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
         ) : (
@@ -2250,7 +2258,7 @@ function ContextCompactionTimelineRow({
           label
         )}
       </span>
-      {row.failure ? <span className="min-w-0 truncate opacity-80">{row.failure}</span> : null}
+      {row.failure ? <span className="min-w-0 text-center opacity-80">{row.failure}</span> : null}
     </span>
   );
   return (

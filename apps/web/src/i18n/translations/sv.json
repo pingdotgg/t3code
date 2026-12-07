@@ -13182,16 +13182,6 @@
   "df94c015517e1027": "Konfigurera en agent",
   "1f8486f9b5a75976": "Det gick inte att spara användningsåtkomsten",
   "76b95046237ec3d3": ["Kunde inte kontrollera projekt. ", ["error"]],
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Importera ", ["count"], " projekt och dess trådar"],
-        "other": ["Importera ", ["count"], " projekt och deras trådar"]
-      }
-    ]
-  ],
   "c58ba8b3cb30b7ea": "Importera projekt och deras trådar",
   "acb2dde56f6e0bf1": "Dölj",
   "cd12ee95288b3b73": [
@@ -23131,5 +23121,16 @@
   "466fedece1f482ae": "Modell",
   "b04d07a7e53f477b": "OpenRouter-modellen som transkriberar din diktering.",
   "e7099a2abf7a2773": "tts text till tal uppläsning läs upp röst uppspelning Grok OpenRouter ElevenLabs",
-  "642b2fc0473884a4": "Läser konversationshistoriken och inloggningen för att fråga Google om dina gränser."
+  "642b2fc0473884a4": "Läser konversationshistoriken och inloggningen för att fråga Google om dina gränser.",
+  "5ecf4ad2b003c0c6": "Håll öppen",
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importera ", ["count"], " projekt och dess trådar"],
+        "other": ["Importera ", ["count"], " projekt och deras trådar"]
+      }
+    ]
+  ]
 }

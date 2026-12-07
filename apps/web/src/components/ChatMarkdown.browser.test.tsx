@@ -290,6 +290,43 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   await reading;
 });
 
+it.each([
+  ["a file chip", "/tmp/project"],
+  ["inline code", undefined],
+])("highlights the words a reply repeats after a path shown as %s", async (_shown, cwd) => {
+  const markdown = "Open `src/app.ts:12` then L, the next line of app.ts in src";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={cwd} text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  expect(spoken).toBe("Open app.ts line 12 then L, the next line of app.ts in src.");
+  const painted = async (at: number, word: string) => {
+    await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
+      (range) =>
+        `${range.startContainer.parentElement?.closest("code, .chat-markdown-file-link") ? "path" : "prose"}: ${String(range)}`,
+    );
+  };
+  expect(await painted(spoken.indexOf("app.ts"), "app.ts")).toEqual(["path: app.ts"]);
+  // "line" is said for the path but shown nowhere in it, so the reply's own "line" stays unlit.
+  expect(await painted(spoken.indexOf("line"), "line")).toEqual([]);
+  expect(await painted(spoken.indexOf("12"), "12")).toEqual(["path: 12"]);
+  // The chip's "L12" and the path's folder are not words the reply says.
+  expect(await painted(spoken.indexOf("L,"), "L")).toEqual(["prose: L"]);
+  expect(await painted(spoken.lastIndexOf("line"), "line")).toEqual(["prose: line"]);
+  expect(await painted(spoken.lastIndexOf("app.ts"), "app.ts")).toEqual(["prose: app.ts"]);
+  expect(await painted(spoken.lastIndexOf("src"), "src")).toEqual(["prose: src"]);
+  readAloudController.stop();
+  await reading;
+});
+
 it("finds a paragraph whose last word is a rendered formula, not an earlier heading that starts alike", async () => {
   settingsOverrides.mathRenderingEnabled = true;
   const spokenMath: Record<string, string> = {
@@ -402,6 +439,10 @@ it("loads a host image through the page's own route when there is no environment
     </HostImageUrlContext>,
   );
   await expect.element(screen.getByAltText("Shot")).toHaveAttribute("src", pixel);
+  // Loaded images can be dragged out of the thread into other apps.
+  await expect
+    .poll(() => (screen.getByAltText("Shot").element() as HTMLImageElement).draggable)
+    .toBe(true);
   expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
     new Set(["/work/my shot.png"]),
   );

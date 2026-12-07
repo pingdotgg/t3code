@@ -251,7 +251,11 @@ function markdownThreadFindText(
     const renderSkills =
       node.tagName === "code" || node.tagName === "a"
         ? false
-        : inlineSkills || node.tagName === "p" || node.tagName === "li";
+        : inlineSkills ||
+          node.tagName === "p" ||
+          node.tagName === "li" ||
+          node.tagName === "th" ||
+          node.tagName === "td";
     // Footnote and recovered over-indented <li> nodes skip direct-child breakLines in wordsHast.ts.
     const isLi =
       userMessage &&

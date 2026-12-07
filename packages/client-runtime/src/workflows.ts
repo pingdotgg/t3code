@@ -901,8 +901,9 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
  * Null when all of it fits.
  */
 export function workflowSaidStart(said: string, limit: number): string | null {
-  if (said.length <= limit) return null;
-  const paragraphs = said.split(/\n{2,}/);
+  const normalized = said.replace(/\r\n?/g, "\n");
+  if (normalized.length <= limit) return null;
+  const paragraphs = normalized.split(/\n{2,}/);
   let kept = paragraphs[0]!;
   for (const paragraph of paragraphs.slice(1)) {
     if (kept.length + paragraph.length + 2 > limit) break;
@@ -918,7 +919,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     const end = space > 0 ? space : highSurrogateLast ? limit - 1 : limit;
     kept = `${kept.slice(0, end)}…`;
   }
-  return kept === said ? null : kept;
+  return kept === normalized ? null : kept;
 }
 
 const decodeIssueAddress = Schema.decodeUnknownOption(WorkflowIssueAddress);
@@ -1107,6 +1108,7 @@ export function workflowOneLine(text: string): string {
       "$2",
     )
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
-  const end = plain.search(/[.!?](\s|$)/);
-  return end === -1 ? plain : plain.slice(0, end + 1);
+  // CJK sentences end in full-width marks with no space after them, before any closing quote.
+  const end = /[.!?](?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
+  return end === null ? plain : plain.slice(0, end.index + end[0].length);
 }
