@@ -394,7 +394,12 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
         runs.push({ start: at, end });
         rest = rest.slice(end - at);
         at = end;
-        while (at < field.text.length && !field.wordStarts[at]) at++;
+        const next = field.text[at + 1] ?? "";
+        if (field.text[at] === "'" && ALPHANUMERIC.test(next) && rest.startsWith(next)) {
+          at++;
+        } else {
+          while (at < field.text.length && !field.wordStarts[at]) at++;
+        }
       } else {
         break;
       }
