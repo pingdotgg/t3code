@@ -454,6 +454,70 @@ describe("ACP Registry probe", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  // On Windows, local ACP launches npm's dsh.cmd shim as node + bin.js.
+  it.live("isolates DeepSeek Harness probe history when its npm shim runs through node", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-dsh-node-" });
+      const binDirectory = NodePath.join(directory, "node_modules", "@deepseek-ai", "dsh", "lib");
+      yield* fs.makeDirectory(binDirectory, { recursive: true });
+      const binScript = NodePath.join(binDirectory, "bin.js");
+      const launchLog = NodePath.join(directory, "launch.json");
+      yield* fs.writeFileString(
+        binScript,
+        `
+import { readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const args = process.argv.slice(2);
+const patchFlag = args.lastIndexOf("--patch");
+const patch = patchFlag === -1 ? null : JSON.parse(readFileSync(args[patchFlag + 1], "utf8"));
+writeFileSync(process.env.DSH_FIXTURE_LOG, JSON.stringify({ args, patch }));
+await import(pathToFileURL(process.env.DSH_FIXTURE_AGENT).href);
+`,
+      );
+      const commandArgs = [binScript, "--profile", "acp"];
+      const environment = {
+        ...process.env,
+        DSH_FIXTURE_AGENT: mockAgentPath,
+        DSH_FIXTURE_LOG: launchLog,
+      };
+      const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
+        search: () => Effect.die("unused search"),
+        prepare: () => Effect.die("unused prepare"),
+        refreshIndex: () => Effect.succeed(false),
+        invalidateIndex: () => Effect.void,
+        inspect: () => Effect.die("unused inspect"),
+        uninstallManagedBinary: () => Effect.die("unused uninstall"),
+        resolve: () =>
+          Effect.succeed({
+            distribution: "local",
+            spawn: { command: process.execPath, args: commandArgs, env: environment },
+          }),
+      });
+      const result = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: decodeSettings({
+          source: "local",
+          commandPath: "dsh",
+          commandArgs: ["--profile", "acp"],
+        }),
+        cwd: directory,
+        environment,
+      }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+      expect(result.probe.ready).toBe(true);
+
+      const { args, patch } = JSON.parse(yield* fs.readFileString(launchLog));
+      expect(args).toEqual(["--profile", "acp", "--patch", expect.any(String)]);
+      expect(patch).toEqual([
+        {
+          id: "session-persistence-jsonl",
+          config: { root: NodePath.join(NodePath.dirname(args.at(-1)), "sessions") },
+        },
+        { id: "session-projection-cache", disabled: true },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it("distinguishes authentication failures from generic probe failures", () => {
     const advertised = normalizeAcpRegistryAuthMethods([
       { id: "grok-login", name: "Log in with Grok" },
