@@ -333,6 +333,15 @@ function pendingRevealAt(node: HTMLElement, pending: PendingReveal | null): Pend
   return Math.abs(node.scrollTop - clampedTop) > 1 ? null : pending;
 }
 
+// Other modified keys belong to the browser, OS, and app shortcuts.
+const MODIFIED_SCROLL_KEYS = new Set([
+  "Shift+ ",
+  "Alt+ArrowDown",
+  "Alt+ArrowUp",
+  "Control+Home",
+  "Control+End",
+]);
+
 function ScaledRows(
   props: Omit<Parameters<typeof RowPage>[0], "page" | "rowHeights"> & {
     hasHorizontalOverflow: boolean;
@@ -654,8 +663,19 @@ function ScaledRows(
     <div
       ref={ref}
       tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
       className="min-h-0 flex-1 overflow-auto"
       onKeyDown={(event) => {
+        const modifiers =
+          (event.altKey ? "Alt+" : "") +
+          (event.ctrlKey ? "Control+" : "") +
+          (event.metaKey ? "Meta+" : "") +
+          (event.shiftKey ? "Shift+" : "");
+        if (
+          event.defaultPrevented ||
+          (modifiers && !MODIFIED_SCROLL_KEYS.has(modifiers + event.key))
+        )
+          return;
         const node = event.currentTarget;
         const delta =
           event.key === "ArrowDown"
@@ -666,7 +686,9 @@ function ScaledRows(
                 ? node.clientHeight
                 : event.key === "PageUp"
                   ? -node.clientHeight
-                  : null;
+                  : event.key === " " && event.target === node
+                    ? (event.shiftKey ? -1 : 1) * node.clientHeight
+                    : null;
         if (delta !== null) {
           pendingEnd.current = null;
           if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;

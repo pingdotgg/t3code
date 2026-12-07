@@ -1,4 +1,5 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
+import { parseUrl } from "@t3tools/shared/url";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
@@ -189,8 +190,17 @@ function numberedListItems(list: Element): { item: Element; number: number }[] {
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
+  // CommonMark markers stop at nine digits and only the first sets the numbering, so items
+  // counted on from a valid marker stay at the limit instead of turning into paragraph text.
+  let cap = Infinity;
   return `${items
-    .map(({ item, number }) => serializeListItem(item, ordered, number, inTableCell))
+    .map(({ item, number }, index) => {
+      if (index === 0 || item.hasAttribute("value")) {
+        cap = number <= 999_999_999 ? 999_999_999 : Infinity;
+        return serializeListItem(item, ordered, number, inTableCell);
+      }
+      return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+    })
     .join("\n")}\n\n`;
 }
 
@@ -231,14 +241,18 @@ function serializeDetails(details: Element): string {
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${summary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
-// backticks, opening brackets, and emphasis or strikethrough runs (user remark-gfm sets
-// singleTilde: false). A closing bracket stays bare: `\[…\]` would read as display math.
-const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|\*+|_+|~{2,}/g;
+// backticks, opening brackets, tag or autolink starts, character references, and emphasis or
+// strikethrough runs (user remark-gfm sets singleTilde: false). A closing bracket stays bare:
+// `\[…\]` would read as display math.
+const INLINE_MARKDOWN =
+  /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
+const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
 function driveStartOf(word: string): number {
@@ -251,8 +265,10 @@ function driveStartOf(word: string): number {
 function escapeProse(text: string): string {
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     const driveStart = driveStartOf(word);
-    return word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
-      if (offset >= driveStart) return match;
+    let bypassDrive = false;
+    let prefix = "";
+    let prefixCursor = 0;
+    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
@@ -261,10 +277,29 @@ function escapeProse(text: string): string {
         before !== undefined && after !== undefined && pattern.test(before) && pattern.test(after);
       if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
       if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
-      return match.replace(/[\s\S]/g, "\\$&");
+      const replacement = match.replace(/[\s\S]/g, "\\$&");
+      if (offset < driveStart) {
+        prefix += word.slice(prefixCursor, offset) + replacement;
+        prefixCursor = offset + match.length;
+      } else
+        bypassDrive ||=
+          match === "\\"
+            ? after === undefined || after === "\n"
+            : !(match.length === 1 && ODD_BACKSLASH.test(word.slice(0, offset)));
+      return replacement;
     });
+    if (escaped === word) return word;
+    if (driveStart === Infinity || bypassDrive) return escaped.replace(DRIVE_COLON, "$1$2\\:");
+    prefix += word.slice(prefixCursor, driveStart);
+    return prefix.replace(DRIVE_COLON, "$1$2\\:") + word.slice(driveStart);
   });
 }
+
+const sameWebUrl = (label: string, href: string) =>
+  /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
+  parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
+const autolinksBare = (label: string, href: string) =>
+  /^https?:/i.test(href) ? sameWebUrl(label, href) : label === href;
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(plain: string, html: string): string {
@@ -334,14 +369,11 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     const href = destinations.get(node);
     if (href === undefined || start === undefined) continue;
     const label = plain.slice(start, end);
-    if (label === href) continue;
+    if (autolinksBare(label, href)) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
-    const destination = href.replaceAll("&", "&amp;");
     parts.push(
       prefix,
-      label.replace(/\S(?:[^\n]*\S)?/g, (line) =>
-        markdownAnchor(escapeProse(line), destination, false),
-      ),
+      label.replace(/\S(?:[^\n]*\S)?/g, (line) => markdownAnchor(escapeProse(line), href, false)),
     );
     resultEnd = end;
   }
@@ -350,7 +382,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
 }
 
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
-  const destination = escapeTablePipes(href.replace(/[\\()]/g, "\\$&"), inTableCell);
+  const destination = escapeTablePipes(
+    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    inTableCell,
+  );
   // Prose leaves `]` bare, but inside a label it would end the label. Drive paths stay literal.
   const text = outsideCode(label, (prose) =>
     prose.replace(/\S+/g, (word) => {
@@ -370,10 +405,13 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const href = anchor.getAttribute("href") ?? "";
   if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
-  if (!label) return "";
+  if (!label) return content;
+  // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
+  if (label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  if (shown === href) return escapeTablePipes(href, inTableCell);
+  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
+  if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
     return shown;
@@ -391,7 +429,14 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
   for (const child of node.childNodes) {
-    out += serializeNode(child, inTableCell);
+    const next = serializeNode(child, inTableCell);
+    // Text ending in an unescaped `!` would turn a following link into an image.
+    if (next.startsWith("[") && out.endsWith("!")) {
+      let backslashes = 0;
+      while (out[out.length - 2 - backslashes] === "\\") backslashes += 1;
+      if (backslashes % 2 === 0) out = out.slice(0, -1) + "\\!";
+    }
+    out += next;
   }
   return out;
 }
@@ -427,7 +472,13 @@ function serializeNode(node: Node, inTableCell = false): string {
 
   const headingLevel = /^H([1-6])$/.exec(element.tagName)?.[1];
   if (headingLevel) {
-    return `${BLOCK_GUARD}${"#".repeat(Number(headingLevel))} ${serializeChildren(element, inTableCell).trim()}\n\n`;
+    // An ATX heading is one line. Setext would keep the breaks, but the composer
+    // reads a `---` underline as a rule, and the underline would absorb list text above it.
+    const content = serializeChildren(element, inTableCell)
+      .trim()
+      .replace(/[ \t]*\n[ \t]*/g, " ")
+      .replace(/(^|[ \t])(#+)$/, "$1\\$2");
+    return `${BLOCK_GUARD}${"#".repeat(Number(headingLevel))} ${content}\n\n`;
   }
 
   switch (element.tagName) {
@@ -441,6 +492,7 @@ function serializeNode(node: Node, inTableCell = false): string {
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
       const content = escapeTablePipes(element.textContent ?? "", inTableCell);
+      if (!content) return "";
       const code = isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
       return protectVerbatim(code);
     }

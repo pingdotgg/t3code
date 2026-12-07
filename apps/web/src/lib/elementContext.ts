@@ -1,7 +1,11 @@
-import type {
-  PickedElementPayload,
-  PickedElementStackFrame,
-  PreviewAnnotationPayload,
+import {
+  COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS,
+  COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+  COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
+  type PickedElementPayload,
+  type PickedElementStackFrame,
+  type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
@@ -25,6 +29,25 @@ function truncateString(value: string, limit: number): string {
   return `${value.slice(0, splitsSurrogatePair(value, cut) ? cut - 1 : cut)}…`;
 }
 
+export function clampPageUrl(pageUrl: string): string {
+  return truncateString(pageUrl, COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS);
+}
+
+export function clampPageTitle(pageTitle: string | null): string | null {
+  return pageTitle === null
+    ? null
+    : truncateString(pageTitle, COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS);
+}
+
+export function clampOptionalShortString(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? truncateString(trimmed, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS) : null;
+}
+
+function normalizeNonNegativeInt(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 function normalizeText(value: string): string {
   return value.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 }
@@ -40,18 +63,18 @@ export function normalizeElementContextSelection(
   }
   const stackFrame = raw.source ?? raw.stack[0] ?? null;
   return {
-    pageUrl,
-    pageTitle: raw.pageTitle?.trim() ?? null,
-    tagName,
-    selector: raw.selector?.trim() || null,
+    pageUrl: clampPageUrl(pageUrl),
+    pageTitle: clampPageTitle(raw.pageTitle?.trim() ?? null),
+    tagName: truncateString(tagName, COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS),
+    selector: clampOptionalShortString(raw.selector),
     htmlPreview: truncateString(normalizeText(raw.htmlPreview), ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT),
-    componentName: raw.componentName?.trim() || null,
+    componentName: clampOptionalShortString(raw.componentName),
     source: stackFrame
       ? {
-          functionName: stackFrame.functionName?.trim() || null,
-          fileName: stackFrame.fileName?.trim() || null,
-          lineNumber: stackFrame.lineNumber ?? null,
-          columnNumber: stackFrame.columnNumber ?? null,
+          functionName: clampOptionalShortString(stackFrame.functionName),
+          fileName: clampOptionalShortString(stackFrame.fileName),
+          lineNumber: normalizeNonNegativeInt(stackFrame.lineNumber),
+          columnNumber: normalizeNonNegativeInt(stackFrame.columnNumber),
         }
       : null,
     styles: truncateString(normalizeText(raw.styles), ELEMENT_CONTEXT_STYLES_LIMIT),

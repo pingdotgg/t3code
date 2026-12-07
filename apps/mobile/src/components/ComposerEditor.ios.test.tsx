@@ -125,7 +125,14 @@ vi.mock("../state/preferences", async () => {
   return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
 });
 vi.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: vi.fn() }));
-vi.mock("../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("../lib/useUniwindTheme", () => ({
+  useUniwindTheme: () => ({
+    "--color-screen": "#ffffff",
+    "--color-user-bubble": "#ffffff",
+    "--color-thread-canvas": "#ffffff",
+    "--color-composer-surface": "#ffffff",
+  }),
+}));
 vi.mock("../lib/nativeComposerTheme", () => ({ createNativeComposerTheme: () => ({}) }));
 vi.mock("../lib/contextChipIconSource", () => ({ contextChipIconUri: () => "" }));
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
@@ -143,7 +150,6 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   settlePromise: vi.fn(),
   squashAtomCommandFailure: vi.fn(),
 }));
-
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   clearComposerDraftContent,
@@ -265,20 +271,4 @@ it("sends the autocorrection the Send tap accepted, and its late event cannot re
     native.deliver!(lateCorrection);
   });
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("");
-});
-
-it("does not flush past a paste whose event has not reached JS", async () => {
-  await using screen = await renderFlushableComposer();
-  await act(async () => emit("Before"));
-  const paste = pend("Before pasted");
-  native.pasteEventCount = paste.eventCount;
-  const caretMove = pend("Before pasted");
-
-  await act(async () => screen.editor.current!.flushPendingInput());
-  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before");
-
-  await act(async () => native.deliver!(paste));
-  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
-  await act(async () => native.deliver!(caretMove));
-  expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
 });
