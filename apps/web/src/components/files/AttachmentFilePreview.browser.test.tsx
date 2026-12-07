@@ -1,4 +1,4 @@
-import { sanitizeDocumentHtml } from "./DocumentPages";
+import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -893,6 +893,48 @@ function officeWorkerReply(
   worker.postMessage(request, transfer);
   return response;
 }
+
+it("counts down a reversed list in a notebook HTML output", async () => {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      nbformat: 4,
+      cells: [
+        {
+          cell_type: "code",
+          source: "show_ranking()",
+          outputs: [
+            {
+              output_type: "display_data",
+              data: {
+                "text/html": "<ol reversed><li>Bronze</li><li>Silver</li><li>Gold</li></ol>",
+                "text/plain": "ranking",
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  ).buffer;
+  const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  try {
+    const result = await officeWorkerReply(worker, { type: "open", kind: "ipynb", bytes }, [bytes]);
+    if (result.type !== "notebook") throw new Error("Expected notebook");
+    const output = result.cells[0]!.outputs[0]!;
+    if (output.kind !== "html") throw new Error("Expected HTML output");
+    await using screen = await render(
+      <DocumentPages html={output.text} name="Cell 1 HTML output" output />,
+    );
+    await vi.waitFor(() => {
+      const list = screen.container.querySelector("iframe")?.contentDocument?.querySelector("ol");
+      expect(list?.textContent).toBe("BronzeSilverGold");
+      expect(list?.reversed).toBe(true);
+    });
+  } finally {
+    worker.terminate();
+  }
+});
 
 it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "unquoted"] as const)(
   "bounds %s image pixels before returning browser markup",
