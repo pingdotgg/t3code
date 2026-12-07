@@ -81,6 +81,7 @@ import LargeTextViewer from "./LargeTextViewer";
 import { MermaidFilePreview } from "./MermaidFilePreview";
 import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
+import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
@@ -206,6 +207,48 @@ describe("bounded binary previews", () => {
       }
     },
   );
+
+  it("keeps Space and Shift+Space in focused SQLite and archive lists", async () => {
+    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
+      import("sql.js"),
+      import("sql.js/dist/sql-wasm.wasm?url"),
+    ]);
+    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+    const database = new SQL.Database();
+    database.run("CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1)");
+    const zip = new JSZip();
+    zip.file("a.txt", "a");
+    const sources = {
+      sqlite: URL.createObjectURL(new Blob([new Uint8Array(database.export())])),
+      archive: URL.createObjectURL(await zip.generateAsync({ type: "blob" })),
+    };
+    database.close();
+    const redirected = (target: HTMLElement, shiftKey: boolean) => {
+      let result: boolean | undefined;
+      const listener = (event: KeyboardEvent) => (result = shouldTypeToFocusComposer(event));
+      document.addEventListener("keydown", listener);
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: " ", shiftKey, bubbles: true }));
+      document.removeEventListener("keydown", listener);
+      return result;
+    };
+    try {
+      for (const kind of ["sqlite", "archive"] as const) {
+        await using screen = await render(
+          <BinaryViewer src={sources[kind]} name={`demo.${kind}`} kind={kind} />,
+        );
+        await vi.waitFor(() => expect(screen.container.querySelector("td")).not.toBeNull(), 10_000);
+        const scroller = screen.container.querySelector("table")!.parentElement!;
+        expect({
+          kind,
+          space: redirected(scroller, false),
+          shift: redirected(scroller, true),
+        }).toEqual({ kind, space: false, shift: false });
+      }
+    } finally {
+      URL.revokeObjectURL(sources.sqlite);
+      URL.revokeObjectURL(sources.archive);
+    }
+  });
 
   it("previews a draft SVG from a data URL, like archive images", async () => {
     const file = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'], {
