@@ -12328,16 +12328,6 @@
   "85ed7d87f9d82e97": "Wird separat auf dem Host gespeichert.",
   "85ee6e84044167f7": "sprache spracheingabe transkription vokabular gemeinsames wörterbuch team umgebung glossar",
   "85f5f7c3376675f8": "Willkommensseite",
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Projekt mit seinen Threads importieren"],
-        "other": [["count"], " Projekte mit ihren Threads importieren"]
-      }
-    ]
-  ],
   "8606cf0257c46069": ["Committen, pushen & ", ["shortLabel"]],
   "861dd46ff249853c": "Fast-Forward-Merge",
   "8627a289f40dea43": [
@@ -14150,6 +14140,16 @@
   ],
   "9aede2e3f482a399": "Das T3-Chat-Konto konnte nicht getrennt werden:",
   "9af1bc483925f286": [["name"], " einklappen"],
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Projekt mit seinen Threads importieren"],
+        "other": [["count"], " Projekte mit ihren Threads importieren"]
+      }
+    ]
+  ],
   "9af41779502534ed": "Text",
   "9af8c46d11370074": "Keine",
   "9b06e8601b5b3727": "Erwähnung kopieren",

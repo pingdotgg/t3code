@@ -12368,16 +12368,6 @@
   "85ed7d87f9d82e97": "Stocké séparément sur l’hôte.",
   "85ee6e84044167f7": "parole voix transcription vocabulaire dictionnaire partagé équipe environnement glossaire",
   "85f5f7c3376675f8": "Page d’accueil",
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Importer ", ["count"], " projet et ses fils"],
-        "other": ["Importer ", ["count"], " projets et leurs fils"]
-      }
-    ]
-  ],
   "8606cf0257c46069": ["Commiter, pousser et ", ["shortLabel"]],
   "861dd46ff249853c": "Fusion fast-forward",
   "8627a289f40dea43": [
@@ -14192,6 +14182,16 @@
   ],
   "9aede2e3f482a399": "Impossible de dissocier le compte T3 Chat :",
   "9af1bc483925f286": ["Réduire ", ["name"]],
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importer ", ["count"], " projet et ses fils"],
+        "other": ["Importer ", ["count"], " projets et leurs fils"]
+      }
+    ]
+  ],
   "9af41779502534ed": "Texte",
   "9af8c46d11370074": "Aucun",
   "9b06e8601b5b3727": "Copier la mention",
