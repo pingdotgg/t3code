@@ -196,10 +196,10 @@ export interface SshEnvironmentManagerShape {
   readonly disconnectEnvironment: (
     target: DesktopSshEnvironmentTarget,
   ) => Effect.Effect<void, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
-  /** Number of currently open SSH tunnels managed by this host. */
+  /** Number of SSH tunnels managed by this host whose ssh process is still running. */
   readonly activeTunnelCount: Effect.Effect<number>;
   /**
-   * Atomically verifies no SSH tunnels are active or starting and raises a fence that rejects
+   * Atomically verifies no live SSH tunnels are open or starting and raises a fence that rejects
    * new tunnel creation until released.
    */
   readonly acquireQuietInstallFence: Effect.Effect<boolean>;
@@ -2434,15 +2434,39 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     );
   });
 
-  const activeTunnelCount = Effect.sync(() => tunnels.size);
+  // An established forward's exit is not watched, so its entry stays until the next ensure or
+  // disconnect retires it. A forward whose ssh is gone must not hold off a quiet install.
+  const exitedTunnelEntries = Effect.suspend(() =>
+    Effect.forEach([...tunnels.values()], (entry) =>
+      entry.process.isRunning.pipe(
+        Effect.orElseSucceed(() => true),
+        Effect.map((running) => (running ? null : entry)),
+      ),
+    ),
+  ).pipe(
+    Effect.map(
+      (entries) => new Set(entries.filter((entry): entry is SshTunnelEntry => entry !== null)),
+    ),
+  );
 
-  const acquireQuietInstallFence = Effect.sync(() => {
-    if (quietInstallFenceHeld || tunnels.size > 0 || pendingTunnelCreations > 0) {
-      return false;
-    }
-    quietInstallFenceHeld = true;
-    return true;
-  });
+  const countLiveTunnels = (exited: ReadonlySet<SshTunnelEntry>) => {
+    let live = 0;
+    for (const entry of tunnels.values()) if (!exited.has(entry)) live += 1;
+    return live;
+  };
+
+  const activeTunnelCount = exitedTunnelEntries.pipe(Effect.map(countLiveTunnels));
+
+  const acquireQuietInstallFence = exitedTunnelEntries.pipe(
+    Effect.map((exited) => {
+      // Rechecked in one synchronous step, so an entry added during the probe counts as live.
+      if (quietInstallFenceHeld || pendingTunnelCreations > 0 || countLiveTunnels(exited) > 0) {
+        return false;
+      }
+      quietInstallFenceHeld = true;
+      return true;
+    }),
+  );
 
   const releaseQuietInstallFence = Effect.sync(() => {
     quietInstallFenceHeld = false;
