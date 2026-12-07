@@ -785,6 +785,7 @@ type PromptOutcomeCheck = ((
     },
   ) => Effect.Effect<number | undefined>;
   readonly noteSubsequentPrompt?: () => (() => void) | undefined;
+  readonly notePriorPromptRejected?: () => void;
 };
 
 interface PromptBaseline {
@@ -792,8 +793,8 @@ interface PromptBaseline {
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
-  readonly ownUserInputOffset: number;
-  readonly completionUserInputOffset: number;
+  ownUserInputOffset: number;
+  completionUserInputOffset: number;
   resolvedBeforeLaterPrompt: number | undefined;
   subsequentDispatchedCount: number;
 }
@@ -1077,20 +1078,19 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   const matchedTurnBaseline = matchesBaseline(turnBaseline, startIndex);
   const matchedCountBaseline = matchesBaseline(countBaseline, startIndex);
   const hasCountAnchor = matchedCountBaseline || countFromSessionStart;
-  const ownUserInputOffset = hasCountAnchor
-    ? Math.max(0, priorPromptCount + unanchoredPriorPromptCount - committedPriorUserInputs)
+  let rawOwnOffset = hasCountAnchor
+    ? priorPromptCount + unanchoredPriorPromptCount - committedPriorUserInputs
     : remainingUnanchoredPriorPromptCount;
   // Without a trusted pre-dispatch log anchor, text matches can still collide with an identical
   // historical prompt, so keep completion ownership conservative while avoiding false 502 shifts.
-  const completionUserInputOffset = hasCountAnchor
-    ? Math.max(
-        0,
-        priorPromptCount +
-          unanchoredPriorPromptCount +
-          extraCompletionPromptCount -
-          committedPriorUserInputs,
-      )
+  let rawCompletionOffset = hasCountAnchor
+    ? priorPromptCount +
+      unanchoredPriorPromptCount +
+      extraCompletionPromptCount -
+      committedPriorUserInputs
     : unanchoredPriorPromptCount + extraCompletionPromptCount;
+  const ownUserInputOffset = Math.max(0, rawOwnOffset);
+  const completionUserInputOffset = Math.max(0, rawCompletionOffset);
   const baseTurnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
   const turnStartIndex =
     matchedTurnBaseline &&
@@ -1257,6 +1257,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     }
     return undefined;
   };
+  const notePriorPromptRejected = () => {
+    if (selfBaseline.resolvedBeforeLaterPrompt !== undefined) return;
+    rawOwnOffset -= 1;
+    rawCompletionOffset -= 1;
+    selfBaseline.ownUserInputOffset = Math.max(0, rawOwnOffset);
+    selfBaseline.completionUserInputOffset = Math.max(0, rawCompletionOffset);
+  };
   const check: PromptOutcomeCheck = Object.assign(
     Effect.fn("AntigravityTurnOutcome.check")(function* (
       result: EffectAcpSchema.PromptResponse,
@@ -1349,18 +1356,27 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     {
       hasUserInputSinceBaseline,
       ownUserInputIndex,
+      notePriorPromptRejected,
       ...(completionUserInputOffset !== ownUserInputOffset ? { noteSubsequentPrompt } : {}),
-      ...(hasCountAnchor
-        ? {
-            outstandingPriorPromptCount: ownUserInputOffset,
-            outstandingCompletionPromptCount: completionUserInputOffset,
-          }
-        : {}),
-      ...(unanchoredPriorPromptTexts !== undefined && !hasCountAnchor
-        ? { remainingUnanchoredPriorPromptCount }
-        : {}),
     },
   );
+  if (hasCountAnchor) {
+    Object.defineProperties(check, {
+      outstandingPriorPromptCount: {
+        enumerable: true,
+        get: () => selfBaseline.ownUserInputOffset,
+      },
+      outstandingCompletionPromptCount: {
+        enumerable: true,
+        get: () => selfBaseline.completionUserInputOffset,
+      },
+    });
+  } else if (unanchoredPriorPromptTexts !== undefined) {
+    Object.defineProperty(check, "remainingUnanchoredPriorPromptCount", {
+      enumerable: true,
+      get: () => selfBaseline.ownUserInputOffset,
+    });
+  }
   promptBaselines.set(check, selfBaseline);
   return check;
 });

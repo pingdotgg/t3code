@@ -1812,6 +1812,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly runtimeMode?: "full-access" | "approval-required";
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onPromptWireSettled?: () => Effect.Effect<void>;
+    readonly onPromptErrorCallback?: () => Effect.Effect<void>;
     readonly onSessionUpdateInPermit?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => Effect.Effect<void>;
@@ -2103,6 +2104,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...(options?.onPromptWireSettled === undefined
               ? {}
               : { afterPromptWireSettled: options.onPromptWireSettled }),
+            ...(options?.onPromptErrorCallback === undefined
+              ? {}
+              : { afterPromptErrorCallback: options.onPromptErrorCallback }),
             ...(options?.onSessionUpdateInPermit === undefined
               ? {}
               : { onSessionUpdateInPermit: options.onSessionUpdateInPermit }),
@@ -5383,6 +5387,317 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
           "completed",
           "confirmed pre-insertion steer rejection must not shift Turn 2's USER_INPUT offset",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves inherited Turn 1 prompt counts when a continuation steer rejects before SQLite insertion",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-continuation-steer-reject-anchor-",
+        );
+        const turn3Reached = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Effect.fail(
+                  EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
+                );
+              }
+              return Deferred.succeed(turn3Reached, undefined).pipe(Effect.andThen(Effect.never));
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt 1");
+        yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Turn 1 completes cleanly BEFORE SQLite commits Prompt 1's USER_INPUT.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        // Detached wake starts Continuation Turn 2 inheriting Turn 1's uncommitted prompt count.
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Background wake update." },
+        });
+        yield* opened.startTurn(2, true);
+        const turn2Started = yield* opened.until((event) => event.type === "provider_turn.updated");
+        const turn2Id = turn2Started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-2"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn2Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-continuation-rejected-steer"),
+            text: "Rejected continuation steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "failed");
+        // Turn 3 starts unanswered; Prompt 1's delayed rows must NOT falsely complete Turn 3.
+        yield* opened.startTurn(3, false, "Turn 3 unanswered");
+        yield* Deferred.await(turn3Reached);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt 1")],
+          [15, 3, Buffer.from("Prompt 1 finished.")],
+        ]);
+        yield* TestClock.adjust("15 minutes");
+        const turn3Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn3Terminal = turn3Done.at(-1);
+        assert.equal(
+          turn3Terminal?.type === "turn.terminal" && turn3Terminal.status,
+          "failed",
+          "rolling back a rejected continuation steer must retain Turn 1's inherited prompt count",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "reconciles prompt counts before publishing post-settle anchor when rejection lands during soft-interrupt finalize",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-soft-interrupt-mid-finalize-reject-",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const finalizeGate = {
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+        const turn2Reached = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            finalizeGate,
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Deferred.succeed(steerBStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerBGate)),
+                );
+              }
+              if (attempt === 2) {
+                return Effect.succeed({ stopReason: "end_turn" as const });
+              }
+              return Deferred.succeed(turn2Reached, undefined).pipe(Effect.andThen(Effect.never));
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-soft-interrupt-reject-steer-b"),
+            text: "Steer B rejected mid-finalize",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        // Admit and settle Steer C while Steer B is still unresolved so the turn is
+        // prompt-settled (count = 3) with Steer B still able to reject during finalizeTurn.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-soft-interrupt-reject-steer-c"),
+            text: "Steer C settled",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Start soft-interrupt finalization while Steer B is still counted (count = 3) and
+        // pause before anchor publication.
+        const stopFiber = yield* opened.session
+          .interruptTurn({
+            providerThread: opened.providerThread,
+            providerTurnId: turn1Id,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(finalizeGate.reached);
+        // Reject Steer B before SQLite insertion while finalizeTurn is still mid-flight.
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        // Now Steer C's own row commits (still no row for Steer B).
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer C settled")],
+          [15, 3, Buffer.from("Steer C finished.")],
+        ]);
+        // Resume finalizeTurn; it must reconcile and publish count = 2, not the stale count = 3.
+        yield* Deferred.succeed(finalizeGate.release, undefined);
+        yield* Fiber.join(stopFiber);
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "interrupted",
+        );
+        // Turn 2 finishes silently in SQLite and must recognize its own input at offset 0.
+        yield* opened.startTurn(2, false, "Turn 2 prompt");
+        yield* Deferred.await(turn2Reached);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Turn 2 prompt")],
+          [15, 3, Buffer.from("Turn 2 finished.")],
+        ]);
+        yield* TestClock.adjust("15 minutes");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "completed",
+          "soft-interrupt finalize must reconcile rejected prompt counts before publishing the anchor",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "adjusts a concurrent steer's watcher offsets when an earlier uncommitted steer rejects before SQLite insertion",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-concurrent-steer-reject-offset-",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Deferred.succeed(steerBStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerBGate)),
+                );
+              }
+              return Deferred.succeed(steerCStarted, undefined).pipe(Effect.andThen(Effect.never));
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // Dispatch Steer B without writing a SQLite USER_INPUT row.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-concurrent-reject-steer-b"),
+            text: "Steer B uncommitted",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        // Admit Steer C while Steer B is dispatched but uncommitted, so C's watcher starts with offset 1.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-concurrent-reject-steer-c"),
+            text: "Steer C silent completion",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        // Reject Steer B before SQLite insertion; rollback must decrement Steer C's watcher offsets.
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        yield* Deferred.await(steerCStarted);
+        // Finish the background command so Steer C's inactivity watchdog can fire.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        // Only Steer C commits to SQLite and finishes silently (wire hangs).
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer C silent completion")],
+          [15, 3, Buffer.from("Steer C finished.")],
+        ]);
+        yield* TestClock.adjust("15 minutes");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "completed",
+          "rolling back rejected Steer B must decrement Steer C's watcher offsets so Steer C recovers silently",
         );
       }).pipe(Effect.provide(layerSession)),
   );
