@@ -268,6 +268,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             requireApproval: true,
           });
           expect(dayAfterDeny.credential).toBe(afterRevoke.credential);
+          // Still in the future, or the relay rejects the signed mint response.
+          expect(dayAfterDeny.expiresAt.epochMilliseconds).toBeGreaterThan(
+            (yield* DateTime.now).epochMilliseconds,
+          );
           yield* TestClock.adjust("2 hours");
           const afterDenyLapses = yield* serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,

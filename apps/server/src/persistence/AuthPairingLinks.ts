@@ -95,6 +95,8 @@ export type GetActiveAuthPairingLinkByIdInput = typeof GetActiveAuthPairingLinkB
 export const FindPendingConnectPairingLinkInput = Schema.Struct({
   proofKeyThumbprint: Schema.String,
   now: Schema.DateTimeUtcFromString,
+  /** Denials of requests created after this still answer the device. */
+  deniedSince: Schema.DateTimeUtcFromString,
 });
 export type FindPendingConnectPairingLinkInput = typeof FindPendingConnectPairingLinkInput.Type;
 
@@ -408,21 +410,17 @@ export const make = Effect.gen(function* () {
   const findPendingConnectPairingLinkRow = SqlSchema.findOneOption({
     Request: FindPendingConnectPairingLinkInput,
     Result: AuthPairingLinkRawDbRow,
-    execute: ({ proofKeyThumbprint, now }) =>
+    execute: ({ proofKeyThumbprint, now, deniedSince }) =>
       sql`
         ${selectRow}
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
           AND requires_connect_approval = 1
           AND consumed_at IS NULL
-          -- A denial stays the device's answer for a day, outliving its short credential, so
-          -- retries get a dead credential back instead of prompting the approver again.
-          -- strftime keeps the cutoff in the ISO format created_at is stored in.
+          -- A denial outlives its short credential, so retries get a dead credential back
+          -- instead of prompting the approver again.
           AND (
             (revoked_at IS NULL AND expires_at > ${now})
-            OR (
-              connect_denied = 1
-              AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', ${now}, '-1 day')
-            )
+            OR (connect_denied = 1 AND created_at > ${deniedSince})
           )
         ORDER BY created_at DESC, id DESC
         LIMIT 1
