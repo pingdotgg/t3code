@@ -63,6 +63,14 @@ export const draftIdOfComposerKey = (key: string): DraftId | null =>
     ? DraftId.make(key.slice(DRAFT_COMPOSER_PREFIX.length))
     : null;
 
+/** A draft session's project, if it has one. */
+export const draftSessionProject = (draftId: DraftId) =>
+  Option.match(storedJson(`${DRAFT_SESSION_PREFIX}${draftId}`, DraftSessionHead).read(), {
+    onNone: () => null,
+    onSome: ({ environmentId, projectId }) =>
+      projectId === null ? null : { environmentId, projectId },
+  });
+
 /** Forgets a discarded draft session, so it no longer opens with its pickers. */
 export const removeDraftSession = (draftId: DraftId) =>
   storedJson(`${DRAFT_SESSION_PREFIX}${draftId}`, DraftSessionHead).remove;

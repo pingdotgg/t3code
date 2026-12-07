@@ -1,4 +1,5 @@
 import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -1493,8 +1494,26 @@ export const AppNoDeps = Html.component({
         : DEFAULT_RESOLVED_KEYBINDINGS;
       const panelKey = rightPanelKey(model);
       const terminalOpen = panelKey !== null && terminalOpenIn(panelStoresNow(), panelKey);
+      const shownThread = activeThreadOf(model);
+      const shownProjectId =
+        shownThread === null
+          ? undefined
+          : model.threads.find(
+              (thread) =>
+                thread.environmentId === shownThread.environmentId &&
+                thread.id === shownThread.threadId,
+            )?.projectId;
       return [
         Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        rememberLastUsedProject(
+          routeProjectOf(
+            model.route,
+            shownThread === null || shownProjectId === undefined
+              ? null
+              : { environmentId: shownThread.environmentId, projectId: shownProjectId },
+            Option.getOrNull(primaryEnvironmentOf(model)),
+          ),
+        ),
         Subscription.make(
           "preview-forwarded-shortcuts",
           `${keybindingsKey(keybindings)}:${terminalOpen}`,

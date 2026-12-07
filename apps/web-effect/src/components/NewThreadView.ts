@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { lastUsedProjectOf } from "./newThread/lastUsedProject.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   AuthFilesystemReadScope,
@@ -1049,6 +1050,8 @@ const projectOf = (model: NewThreadModel, props: NewThreadProps, facts: Environm
   if (picked !== undefined) return picked;
   // Waiting for the scratch project: no other project stands in for it.
   if (model.scratch || model.selectedProjectId !== null) return undefined;
+  const lastUsed = lastUsedProjectOf(projectsIn(props, model.selectedEnvironmentId));
+  if (lastUsed !== undefined) return lastUsed;
   return pickableProjects(projectsIn(props, model.selectedEnvironmentId), {
     scratchRootFor: () => facts.scratchRoot,
     preferred: null,
@@ -1997,7 +2000,16 @@ export const NewThreadViewNoDeps = Html.component({
   init: ($) => {
     const draftId = $.props.draftId ?? null;
     const stored = draftId === null ? Option.none() : draftSessionStore(draftId).read();
-    const initial = $.props.initialProject;
+    // apps/web's defaultProjectRef: a draft opened without a project starts in the last used one.
+    const lastUsed =
+      $.props.initialProject === undefined && $.props.startWithoutProject !== true
+        ? lastUsedProjectOf($.props.projects)
+        : undefined;
+    const initial =
+      $.props.initialProject ??
+      (lastUsed === undefined
+        ? undefined
+        : { environmentId: lastUsed.environmentId, projectId: lastUsed.id });
     const environmentId = initial?.environmentId ?? $.props.primaryEnvironmentId;
     const scratch = $.props.startWithoutProject === true;
     const project =
