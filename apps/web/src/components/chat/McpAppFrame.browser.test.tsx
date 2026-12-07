@@ -63,7 +63,7 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
-import { McpAppFrame } from "./McpAppFrame";
+import { McpAppFrame, McpAppFrameView } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
@@ -187,6 +187,37 @@ describe("McpAppFrame", () => {
         "environment-command:mcp-apps:update-model-context",
       ]),
     );
+  });
+});
+
+describe("McpAppFrameView as a page", () => {
+  it("fills its container, answers through its handlers and refuses tools in the background", async () => {
+    setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
+    const updateModelContext = vi.fn(async () => {});
+    await using screen = await render(
+      <McpAppFrameView
+        environmentId={EnvironmentId.make("environment")}
+        target={{ pageTool: "items.show_items" }}
+        app={{
+          attachmentId: "attachment",
+          server: "executor",
+          tool: "items.show_items",
+          resourceUri: "ui://items/list",
+        }}
+        toolCall={{ arguments: {}, result: { content: [] } }}
+        active={false}
+        handlers={{ sendMessage: undefined, updateModelContext, openLink: async () => {} }}
+      />,
+    );
+    const frame = screen.getByTitle("executor app").element() as HTMLIFrameElement;
+    await vi.waitFor(() => {
+      expect(updateModelContext).toHaveBeenCalledWith({
+        content: [{ type: "text", text: "note" }],
+      });
+      expect(commands.labels).toEqual(["environment-command:mcp-apps:read-resource"]);
+    });
+    // The app's own size report does not shrink a page.
+    expect(frame.parentElement!.parentElement!.style.height).toBe("");
   });
 });
 

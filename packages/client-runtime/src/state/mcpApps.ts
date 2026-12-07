@@ -4,6 +4,12 @@ import { Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
+/** Which server feeds an environment's app pages, and how T3 reaches it. */
+export function mcpAppPagesConnectionKey(settings: ServerSettings): string {
+  const { server } = settings.mcpAppPages;
+  return JSON.stringify([server, settings.mcpServers[server] ?? null]);
+}
+
 export function createMcpAppEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   options: {
@@ -17,8 +23,7 @@ export function createMcpAppEnvironmentAtoms<R, E>(
       const settings =
         settingsValueAtom === undefined ? null : get(settingsValueAtom(environmentId));
       if (settings === null) return null;
-      const { server, hidden } = settings.mcpAppPages;
-      return JSON.stringify([server, hidden, settings.mcpServers[server] ?? null]);
+      return JSON.stringify([mcpAppPagesConnectionKey(settings), settings.mcpAppPages.hidden]);
     }).pipe(Atom.withLabel(`environment-data:mcp-apps:pages-config:${environmentId}`)),
   );
   return {

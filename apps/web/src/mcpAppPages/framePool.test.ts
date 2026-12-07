@@ -1,0 +1,178 @@
+import { EnvironmentId, type McpAppPagesApp, type McpAppPagesState } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import { resolveMcpAppPageLink } from "./pageLinks";
+
+const ALPHA = EnvironmentId.make("alpha");
+const BETA = EnvironmentId.make("beta");
+const CONNECTION = '["executor",{"url":"https://executor.test/mcp"}]';
+
+const uri = (slug: string, own: string) => `ui://${slug}/${encodeURIComponent(own)}`;
+
+/** An app with one sidebar page, `<id>.open`. */
+const app = (id: string): McpAppPagesApp => ({
+  id,
+  hidden: false,
+  pages: [
+    {
+      pageTool: `${id}.open`,
+      title: id,
+      resourceUri: uri(id, `ui://${id}/index.html`),
+      sidebar: true,
+    },
+  ],
+});
+
+const ready = (...apps: ReadonlyArray<McpAppPagesApp | string>): McpAppPagesState => ({
+  _tag: "ready",
+  server: "executor",
+  apps: apps.map((entry) => (typeof entry === "string" ? app(entry) : entry)),
+});
+
+const opened = (
+  app: string,
+  options: { environmentId?: EnvironmentId; attachmentId?: string; connection?: string } = {},
+) => ({
+  environmentId: options.environmentId ?? ALPHA,
+  connection: options.connection ?? CONNECTION,
+  pageTool: `${app}.open`,
+  document: {
+    attachmentId: options.attachmentId ?? `doc-${app}`,
+    server: "executor",
+    tool: `${app}.open`,
+    resourceUri: uri(app, `ui://${app}/index.html`),
+  },
+  toolCall: { arguments: {}, result: { content: [] } },
+});
+
+const keep = (
+  state: McpAppPagesState,
+  options: { environmentId?: EnvironmentId; hidden?: ReadonlyArray<string> } = {},
+) =>
+  keepAliveKeys({
+    environmentId: options.environmentId ?? ALPHA,
+    connection: CONNECTION,
+    state,
+    hidden: options.hidden ?? [],
+  });
+
+/** Opens each page in turn, the way navigating the sidebar does, and returns the pool. */
+const visit = (
+  pages: ReadonlyArray<ReturnType<typeof opened>>,
+  state: McpAppPagesState,
+  limit?: number,
+  pool: ReadonlyArray<PooledPageFrame> = [],
+) => pages.reduce((current, active) => nextFramePool(current, active, keep(state), limit), pool);
+
+const tools = (pool: ReadonlyArray<PooledPageFrame>) => pool.map((entry) => entry.pageTool);
+
+describe("framePool", () => {
+  it("keeps visited pages mounted in the order they were first opened", () => {
+    const state = ready("a", "b");
+    const pool = visit([opened("a"), opened("b"), opened("a")], state);
+    expect(tools(pool)).toEqual(["a.open", "b.open"]);
+    expect(nextFramePool(pool, pool[0], keep(state))).toBe(pool);
+  });
+
+  it("evicts the least recently used page past the limit, never the open one", () => {
+    const state = ready("a", "b", "c", "d");
+    const pool = visit(
+      ["a", "b", "c", "a", "d"].map((app) => opened(app)),
+      state,
+      3,
+    );
+    expect(tools(pool)).toEqual(["a.open", "c.open", "d.open"]);
+    expect(tools(nextFramePool(pool, opened("b"), keep(state), 1))).toEqual(["b.open"]);
+  });
+
+  it("drops a page the server no longer lists or an app that is hidden", () => {
+    const pool = visit([opened("a"), opened("b")], ready("a", "b"));
+    expect(tools(nextFramePool(pool, undefined, keep(ready("b"))))).toEqual(["b.open"]);
+    expect(tools(nextFramePool(pool, undefined, keep(ready("a", "b"), { hidden: ["a"] })))).toEqual(
+      ["b.open"],
+    );
+    const hiddenByServer = ready({ ...app("a"), hidden: true }, "b");
+    expect(tools(nextFramePool(pool, undefined, keep(hiddenByServer)))).toEqual(["b.open"]);
+  });
+
+  it("keeps one frame per environment and drops the others when the environment changes", () => {
+    const [alpha, beta] = [opened("a"), opened("a", { environmentId: BETA })];
+    expect(poolKey(alpha)).not.toBe(poolKey(beta));
+    const pool = visit([alpha], ready("a"));
+    expect(nextFramePool(pool, beta, keep(ready("a"), { environmentId: BETA }))).toEqual([
+      { ...beta, lastUsed: 2 },
+    ]);
+  });
+
+  it("drops every frame when the pages server's settings change", () => {
+    const pool = visit([opened("a"), opened("b")], ready("a", "b"));
+    const elsewhere = keepAliveKeys({
+      environmentId: ALPHA,
+      connection: '["executor",{"url":"https://other.test/mcp"}]',
+      state: ready("a", "b"),
+      hidden: [],
+    });
+    expect(nextFramePool(pool, undefined, elsewhere)).toEqual([]);
+  });
+
+  it("remounts a page whose document changed and keeps its place", () => {
+    const state = ready("a", "b");
+    const pool = visit([opened("a"), opened("b")], state);
+    const redeployed = opened("a", { attachmentId: "doc-a-2" });
+    const next = nextFramePool(pool, redeployed, keep(state));
+    expect(tools(next)).toEqual(["a.open", "b.open"]);
+    expect(frameKey(next[0]!)).not.toBe(frameKey(pool[0]!));
+    expect(next[0]!.document).toBe(redeployed.document);
+  });
+});
+
+describe("resolveMcpAppPageLink", () => {
+  const items = ready(
+    {
+      id: "items",
+      hidden: false,
+      pages: [
+        {
+          pageTool: "items.show_item",
+          title: "Item",
+          resourceUri: uri("items", "ui://items/list.html"),
+          sidebar: false,
+        },
+        {
+          pageTool: "items.show_items",
+          title: "Items",
+          resourceUri: uri("items", "ui://items/list.html"),
+          sidebar: true,
+        },
+      ],
+    },
+    "inbox",
+  );
+
+  it("matches the advertised resource or the app's own URI as Executor wraps it", () => {
+    const listed = uri("inbox", "ui://inbox/index.html");
+    expect(resolveMcpAppPageLink(items, listed, "items.show_items", [])).toBe("inbox.open");
+    expect(resolveMcpAppPageLink(items, "ui://inbox/index.html", "items.show_items", [])).toBe(
+      "inbox.open",
+    );
+  });
+
+  it("prefers the current page among pages sharing a resource, then a sidebar page", () => {
+    const own = "ui://items/list.html";
+    expect(resolveMcpAppPageLink(items, own, "items.show_item", [])).toBe("items.show_item");
+    expect(resolveMcpAppPageLink(items, own, "inbox.open", [])).toBe("items.show_items");
+  });
+
+  it("refuses hidden and unknown pages", () => {
+    expect(
+      resolveMcpAppPageLink(items, "ui://inbox/index.html", "items.show_items", ["inbox"]),
+    ).toBeUndefined();
+    expect(
+      resolveMcpAppPageLink(items, "ui://nowhere/x.html", "items.show_items", []),
+    ).toBeUndefined();
+    expect(
+      resolveMcpAppPageLink({ _tag: "off" }, "ui://inbox/index.html", "inbox.open", []),
+    ).toBeUndefined();
+  });
+});
