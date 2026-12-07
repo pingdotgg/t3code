@@ -8,6 +8,7 @@ import {
   PullRequestMergeMethod,
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
+  PullRequestReviewGuideStop,
   PullRequestReviewerCandidate,
   PullRequestReviewVerdict,
   PullRequestThreadComment,
@@ -18,6 +19,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { DetailTab, PullRequestRefArgs } from "./pullRequestRef.ts";
+import { AskDraft } from "./pullRequestHandoff.ts";
 import {
   PullRequestDataCases,
   ReviewThreadId,
@@ -231,7 +233,11 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   AddedPendingComment: { comment: PendingReviewComment },
   RemovedPendingComment: { id: Schema.String },
   PressedDiscardPending: {},
-  RequestedLaunchThreadFromGuide: { prompt: Schema.String },
+  RequestedAskAboutStopFromGuide: {
+    index: Schema.Number,
+    stop: PullRequestReviewGuideStop,
+    question: Schema.String,
+  },
   PressedLinkToThread: {},
   PickedThread: { threadId: ThreadId },
   SucceededLinkThread: {},
@@ -246,8 +252,7 @@ export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
   RequestedLaunchThread: {
     project: ScopedProjectRef,
     prompt: Schema.String,
-    /** apps/web's keepGuide: the new thread opens this pull request beside it, on its Guide. */
-    keepGuide: Schema.optional(PullRequestRefArgs),
+    draft: Schema.optional(AskDraft),
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
   /** The user picked another tab, which a reopened panel starts on, as apps/web's onTabChange. */

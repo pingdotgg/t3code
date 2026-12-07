@@ -65,7 +65,7 @@ import { isElectron } from "../../lib/desktop.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
 import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
-import type { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
+import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 
 // The page's own name (index.html), as apps/web's not-found page names APP_DISPLAY_NAME.
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
@@ -336,11 +336,8 @@ export function AppView(
 
   const projectOf = (ref: ScopedProjectRef) =>
     model.projects.find((p) => sameProjectRef(projectRefOf(p), ref));
-  const launchMessage = (
-    project: ScopedProjectRef,
-    prompt: string,
-    keepGuide?: PullRequestRefArgs,
-  ) => {
+  const launchMessage = (project: ScopedProjectRef, prompt: string, draft?: AskDraft) => {
+    if (draft !== undefined) return AppMessage.RequestedOpenAskDraft({ project, prompt, draft });
     const proj = projectOf(project);
     const fallbackOpt = model.modelOptions[0];
     return AppMessage.RequestedLaunchThread({
@@ -348,7 +345,6 @@ export function AppView(
       provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
       model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
       prompt,
-      ...(keepGuide === undefined ? {} : { keepGuide }),
     });
   };
 
@@ -423,7 +419,7 @@ export function AppView(
           prompt: event.prompt,
         });
       case "RequestedLaunchThread":
-        return launchMessage(event.project, event.prompt, event.keepGuide);
+        return launchMessage(event.project, event.prompt, event.draft);
       case "HandledRequest":
         return AppMessage.HandledRequest({ seq: event.seq });
       case "RequestedToggleDiffPanel":
@@ -912,7 +908,7 @@ interface PageContext {
   readonly launchMessage: (
     project: ScopedProjectRef,
     prompt: string,
-    keepGuide?: PullRequestRefArgs,
+    draft?: AskDraft,
   ) => AppMessage;
 }
 
@@ -1124,7 +1120,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
                 prompt: event.prompt,
               });
             default:
-              return page.launchMessage(event.project, event.prompt, event.keepGuide);
+              return page.launchMessage(event.project, event.prompt, event.draft);
           }
         },
       }),

@@ -92,7 +92,14 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { isElectron } from "../lib/desktop.ts";
-import { storedJson } from "../lib/storage.ts";
+import {
+  DraftSession,
+  draftComposerKey,
+  draftSessionStore,
+  EnvironmentSelection,
+  EnvMode,
+  InteractionMode,
+} from "./newThread/draftSession.ts";
 import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
@@ -247,55 +254,7 @@ export const NewThreadProps = Schema.Struct({
 });
 export type NewThreadProps = typeof NewThreadProps.Type;
 
-/** "previous" reuses the project's most recently updated worktree, as apps/web's picker offers. */
-const EnvMode = Schema.Literals(["local", "worktree", "previous"]);
-type EnvMode = typeof EnvMode.Type;
-const InteractionMode = Schema.Literals(["default", "plan"]);
-/** apps/web's draft `environmentSelection`: load balancing picks the machine, or the user did. */
-const EnvironmentSelection = Schema.Literals(["auto", "manual"]);
-
-/** What a draft session keeps across navigation and reload. */
-const DraftSession = Schema.Struct({
-  environmentId: EnvironmentId,
-  projectId: Schema.NullOr(ProjectId),
-  /** Started without a project: the scratch project is looked up when the draft opens. */
-  scratch: Schema.Boolean,
-  pickedModel: Schema.NullOr(ModelChoice),
-  extraModels: Schema.Array(ModelChoice),
-  interactionMode: InteractionMode,
-  /** Null follows the project's default permissions. */
-  runtimeMode: Schema.NullOr(RuntimeModeValue),
-  envMode: EnvMode,
-  selectedBranch: Schema.NullOr(Schema.String),
-  startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** A branch checked out in another worktree moved the draft into that worktree. */
-  worktreePath: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
-  /** This draft's choice of tracked repositories; null follows the project's last choice. */
-  worktreeRepositories: Schema.NullOr(Schema.Array(Schema.String)).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  /** Null follows Settings → Connections' load balancing until a machine is picked. */
-  environmentSelection: Schema.NullOr(EnvironmentSelection).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  /** The machine load balancing picked; null while it hasn't. */
-  loadBalancedEnvironmentId: Schema.NullOr(EnvironmentId).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  /**
-   * The thread id the draft starts as, minted with the session as apps/web's draft thread: its
-   * terminal and right panel are kept under it, and carry over to the thread it becomes.
-   */
-  threadId: Schema.optional(ThreadId),
-});
-type DraftSession = typeof DraftSession.Type;
-
-/** Storage key prefix of draft sessions; the sidebar lists and discards drafts by it. */
-export const DRAFT_SESSION_STORAGE_PREFIX = "t3code.effect.draftSession.";
-/** The composer draft (text, attachments) of a draft session, under ComposerApi's draft store. */
-export const draftComposerKey = (draftId: DraftId) => `draft:${draftId}`;
-const draftSessionStore = (draftId: DraftId) =>
-  storedJson(`${DRAFT_SESSION_STORAGE_PREFIX}${draftId}`, DraftSession);
+export { DRAFT_SESSION_STORAGE_PREFIX, draftComposerKey } from "./newThread/draftSession.ts";
 const Picker = Schema.Literals([
   "none",
   "environment",

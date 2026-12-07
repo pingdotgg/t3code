@@ -53,7 +53,7 @@ import {
 } from "@t3tools/contracts";
 import type { ClientSettings, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import { PullRequestRefArgs } from "./pullRequest/pullRequestRef.ts";
+import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import {
@@ -509,7 +509,7 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   RequestedLaunchThread: {
     project: ScopedProjectRef,
     prompt: Schema.String,
-    keepGuide: Schema.optional(PullRequestRefArgs),
+    draft: Schema.optional(AskDraft),
   },
   RequestedOpenThreadRef: { thread: ScopedThreadRef },
   /** "Continue on another machine…" and a failed move's "Try again": App's handoff dialog. */

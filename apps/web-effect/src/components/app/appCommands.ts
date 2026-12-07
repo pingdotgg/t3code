@@ -2,6 +2,7 @@ import { Command, Component, Router, UiAtom } from "effect/ui";
 import { Toaster } from "../../ui/Toaster.ts";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import {
@@ -11,7 +12,7 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 
@@ -27,11 +28,13 @@ import * as Environments from "../../services/Environments.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
-import { AppRoute } from "../../routes.ts";
+import { AppRoute, DraftId } from "../../routes.ts";
 import { forgetThreadDetailsExpanded } from "../thread/threadDetailsExpanded.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore, type PanelStores } from "./appState.ts";
-import { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
+import { draftComposerKey, draftSessionStore } from "../newThread/draftSession.ts";
+import { savePullRequestGuidePanel } from "../panel/panelFront.ts";
+import { AskDraft, handoffDraftText } from "../pullRequest/pullRequestHandoff.ts";
 
 export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
   args: {},
@@ -69,6 +72,53 @@ export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
   );
 }
 
+/**
+ * apps/web's startAsk: a draft session whose composer holds the question and its context chips,
+ * and whose right panel opens on the pull request's Guide. Nothing is sent.
+ */
+export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDraft", {
+  args: { project: ScopedProjectRef, prompt: Schema.String, draft: AskDraft },
+  success: AppMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      return ({ project, prompt, draft }) =>
+        Effect.gen(function* () {
+          const draftId = DraftId.make(SecureRandom.uuidV4Unsafe());
+          const threadId = ThreadId.make(SecureRandom.uuidV4Unsafe());
+          yield* draftSessionStore(draftId).set({
+            environmentId: project.environmentId,
+            projectId: project.projectId,
+            scratch: false,
+            pickedModel: null,
+            extraModels: [],
+            interactionMode: "default",
+            runtimeMode: null,
+            envMode: "local",
+            selectedBranch: null,
+            startFromOrigin: false,
+            worktreePath: null,
+            worktreeRepositories: null,
+            environmentSelection: null,
+            loadBalancedEnvironmentId: null,
+            threadId,
+          });
+          yield* composer.saveDraft(draftComposerKey(draftId), {
+            text: handoffDraftText({ prompt, reviewComments: draft.reviewComments }),
+            attachments: [],
+          });
+          yield* savePullRequestGuidePanel(threadId, draft.pullRequest);
+          return AppMessage.OpenedAskDraft({
+            draftId,
+            thread: { environmentId: project.environmentId, threadId },
+            reviewComments: draft.reviewComments,
+          });
+        });
+    }),
+  );
+}
+
 export class CreateThread extends Command.Service<CreateThread>()("t3/CreateThread", {
   args: {
     environmentId: EnvironmentId,
@@ -79,7 +129,6 @@ export class CreateThread extends Command.Service<CreateThread>()("t3/CreateThre
     interactionMode: Schema.optional(Schema.Literals(["default", "plan"])),
     runtimeMode: Schema.optional(Schema.Literals(["full-access", "auto", "approval-required"])),
     initialPrompt: Schema.optional(Schema.String),
-    keepGuide: Schema.optional(PullRequestRefArgs),
   },
   success: AppMessage,
 }) {
@@ -114,7 +163,6 @@ export class CreateThread extends Command.Service<CreateThread>()("t3/CreateThre
                 onSuccess: (threadId) =>
                   AppMessage.SucceededCreateThread({
                     thread: { environmentId: args.environmentId, threadId },
-                    ...(args.keepGuide === undefined ? {} : { keepGuide: args.keepGuide }),
                   }),
                 onFailure: (error) =>
                   AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),

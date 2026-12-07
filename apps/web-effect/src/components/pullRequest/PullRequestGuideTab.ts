@@ -7,7 +7,7 @@ import {
   stopFilePaths,
   stopSubline,
 } from "@t3tools/client-runtime/review-guide-tour";
-import { PullRequestReviewGuideResult, type PullRequestReviewGuideStop } from "@t3tools/contracts";
+import { PullRequestReviewGuideResult, PullRequestReviewGuideStop } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -137,7 +137,12 @@ export const PullRequestGuideTabMessage = UiSchema.TaggedEnum({
 export type PullRequestGuideTabMessage = typeof PullRequestGuideTabMessage.Type;
 
 export const PullRequestGuideTabEvents = UiSchema.TaggedEnum({
-  RequestedAsk: { prompt: Schema.String },
+  /** apps/web's onAskAboutStop: the reader's question at a stop, or none to write one there. */
+  RequestedAskAboutStop: {
+    index: Schema.Number,
+    stop: PullRequestReviewGuideStop,
+    question: Schema.String,
+  },
   /** The tour's last stop: open the review composer, as apps/web's Finish review does. */
   RequestedFinishReview: {},
   /** An excerpt or file asked to be read in the Code tab. */
@@ -796,14 +801,11 @@ export const PullRequestGuideTab = Html.component({
           LoadGuide.make({ reference: $.props.reference, write: false, poll: false }),
         ),
       PressedAskQuestion: ($, { question }) => {
-        const stop = guideOf($.model)?.stops[positionOf($.model)];
-        const about =
-          question.length > 0 ? question : `stop ${positionOf($.model) + 1}, ${stop?.title ?? ""}`;
-        return $.emit(
-          PullRequestGuideTabEvents.RequestedAsk({
-            prompt: `About pull request #${$.props.reference.number} (${$.props.title}, ${$.props.url}): ${about}`,
-          }),
-        );
+        const index = positionOf($.model);
+        const stop = guideOf($.model)?.stops[index];
+        return stop === undefined
+          ? $
+          : $.emit(PullRequestGuideTabEvents.RequestedAskAboutStop({ index, stop, question }));
       },
       SelectedStop: ($, { index }) => {
         const current = positionOf($.model);

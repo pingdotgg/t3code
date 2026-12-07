@@ -10,12 +10,13 @@ import {
 import * as Schema from "effect/Schema";
 
 import { ThemeMode, ThemePaletteId } from "../../lib/theme.ts";
-import { AppRoute } from "../../routes.ts";
+import { AppRoute, DraftId } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { StarPromptChoice } from "../../services/GitHubStarPrompt.ts";
 import { PermissionNoticeChoice } from "../../services/PermissionUpdateNotices.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
-import { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
+import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
+import { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
@@ -179,8 +180,13 @@ export const AppMessage = UiSchema.TaggedEnum({
     interactionMode: Schema.optional(Schema.Literals(["default", "plan"])),
     runtimeMode: Schema.optional(Schema.Literals(["full-access", "auto", "approval-required"])),
     prompt: Schema.String,
-    /** apps/web's keepGuide: the new thread opens this pull request beside it, on its Guide. */
-    keepGuide: Schema.optional(PullRequestRefArgs),
+  },
+  /** apps/web's startAsk: a draft with the question and its context, the pull request beside it. */
+  RequestedOpenAskDraft: { project: ScopedProjectRef, prompt: Schema.String, draft: AskDraft },
+  OpenedAskDraft: {
+    draftId: DraftId,
+    thread: ScopedThreadRef,
+    reviewComments: Schema.Array(ReviewCommentContext),
   },
   RequestedSettleThread: {
     thread: ScopedThreadRef,
@@ -314,10 +320,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedEscapeOnPullRequests: {},
   /** The page or thread view acted on `request`. */
   HandledRequest: { seq: Schema.Number },
-  SucceededCreateThread: {
-    thread: ScopedThreadRef,
-    keepGuide: Schema.optional(PullRequestRefArgs),
-  },
+  SucceededCreateThread: { thread: ScopedThreadRef },
   FailedCommand: { message: Schema.String },
 });
 export type AppMessage = typeof AppMessage.Type;

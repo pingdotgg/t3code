@@ -10,6 +10,7 @@ import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { type DetailTab, pullRequestRefKey } from "./pullRequestRef.ts";
+import { askAboutGuideStopHandoff, type PullRequestHandoff } from "./pullRequestHandoff.ts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, select } from "gt-i18n";
@@ -126,6 +127,17 @@ const projectOf = (
   detail: { readonly projectId: ProjectId },
 ): ScopedProjectRef => ({ environmentId: reference.environmentId, projectId: detail.projectId });
 const Events = PullRequestDetailPanelEvents;
+/** apps/web's startAsk from the Guide: a draft with the handoff, the pull request beside it. */
+const askInDraft = (
+  reference: PullRequestDetailPanelProps["reference"],
+  detail: { readonly projectId: ProjectId },
+  { prompt, reviewComments }: PullRequestHandoff,
+) =>
+  Events.RequestedLaunchThread({
+    project: projectOf(reference, detail),
+    prompt,
+    draft: { pullRequest: reference, reviewComments },
+  });
 const COPY_NUMBER_SHORTCUT: ReadonlySet<string> = new Set(["pullRequest.copyNumber"]);
 
 const TABS: ReadonlyArray<{ readonly value: DetailTab; readonly label: Marked }> = [
@@ -914,15 +926,15 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
-      RequestedLaunchThreadFromGuide: ($, { prompt }) => {
+      RequestedAskAboutStopFromGuide: ($, { index, stop, question }) => {
         const detail = readOf($.queries)?.detail;
         return detail
           ? $.emit(
-              Events.RequestedLaunchThread({
-                project: projectOf($.props.reference, detail),
-                prompt,
-                keepGuide: $.props.reference,
-              }),
+              askInDraft(
+                $.props.reference,
+                detail,
+                askAboutGuideStopHandoff({ ...detail, stop, index, question }),
+              ),
             )
           : $;
       },
@@ -1349,8 +1361,8 @@ export const PullRequestDetailPanel = Html.component({
                           onEmit: (event) =>
                             event._tag === "AddedPendingComment"
                               ? Msg.AddedPendingComment({ comment: event.comment })
-                              : event._tag === "RequestedAsk"
-                                ? Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt })
+                              : event._tag === "RequestedAskAboutStop"
+                                ? Msg.RequestedAskAboutStopFromGuide(event)
                                 : event._tag === "RequestedFinishReview"
                                   ? Msg.RequestedFinishReviewFromGuide()
                                   : Msg.SelectedTab({ tab: "code" }),

@@ -148,6 +148,7 @@ import {
   toPullRequestRef,
 } from "./pullRequest/pullRequestRef.ts";
 import { PrefetchPullRequest, PullRequestDetailTag } from "./pullRequest/pullRequestWrites.ts";
+import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
 import { allowedMergeMethods } from "./pullRequest/PullRequestDetailHeader.ts";
 import {
   hostActionsOf,
@@ -314,7 +315,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   RequestedLaunchThreadFromDetail: {
     project: ScopedProjectRef,
     prompt: Schema.String,
-    keepGuide: Schema.optional(PullRequestRefArgs),
+    draft: Schema.optional(AskDraft),
   },
   RequestedOpenThreadFromDetail: { thread: ScopedThreadRef },
   RequestedStackLayerFromDetail: { number: Schema.Number },
@@ -360,7 +361,7 @@ export const PullRequestsEvents = UiSchema.TaggedEnum({
   RequestedLaunchThread: {
     project: ScopedProjectRef,
     prompt: Schema.String,
-    keepGuide: Schema.optional(PullRequestRefArgs),
+    draft: Schema.optional(AskDraft),
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
   /** The page focused its search for `findRequest`. */

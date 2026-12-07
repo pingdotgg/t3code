@@ -69,7 +69,7 @@ import { FilePreview } from "./files/FilePreview.ts";
 import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
-import { rightPanelStorageKey } from "./panel/panelFront.ts";
+import { pullRequestPath, rightPanelStorageKey } from "./panel/panelFront.ts";
 import { PanelSurface } from "./panel/panelSurface.ts";
 import {
   ClearPanelRestores,
@@ -90,7 +90,8 @@ import {
 import { AppRoute } from "../routes.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
-import { DetailTab, PullRequestRefArgs } from "./pullRequest/pullRequestRef.ts";
+import { DetailTab } from "./pullRequest/pullRequestRef.ts";
+import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
@@ -390,7 +391,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedLaunchThreadFromPullRequest: {
     project: ScopedProjectRef,
     prompt: Schema.String,
-    keepGuide: Schema.optional(PullRequestRefArgs),
+    draft: Schema.optional(AskDraft),
   },
   RequestedOpenThreadFromPullRequest: { thread: ScopedThreadRef },
   RequestedCheckoutThreadFromPullRequest: {
@@ -419,7 +420,7 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
   RequestedLaunchThread: {
     project: ScopedProjectRef,
     prompt: Schema.String,
-    keepGuide: Schema.optional(PullRequestRefArgs),
+    draft: Schema.optional(AskDraft),
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
   RequestedCheckoutThread: {
@@ -458,13 +459,6 @@ const PULL_REQUEST_SURFACE: Surface = {
   path: "",
   revealLine: 0,
 };
-const pullRequestPath = (link: {
-  readonly host: string;
-  readonly repository: string;
-  readonly number: number;
-  readonly projectId?: string | undefined;
-}) =>
-  `${link.host}\n${link.repository}\n${link.number}${link.projectId === undefined ? "" : `\n${link.projectId}`}`;
 
 /**
  * The pull request a Pull request tab shows: the one it names, else the branch's own. A named one

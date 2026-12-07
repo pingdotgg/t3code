@@ -54,6 +54,7 @@ import {
   BackInSession,
   CheckAuth,
   CreateThread,
+  OpenAskDraft,
   DeleteThread,
   ForkThread,
   LaunchCheckoutThread,
@@ -64,6 +65,8 @@ import {
   TerminalStore,
   UpdateTheme,
 } from "./app/appCommands.ts";
+import { DraftReviewComments } from "./composer/reviewComments.ts";
+import { draftComposerKey } from "./newThread/draftSession.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
 import { CloseAppModal } from "./app/appModalReturn.ts";
 import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
@@ -861,7 +864,7 @@ export const AppNoDeps = Html.component({
       },
       RequestedLaunchThread: (
         $,
-        { project, provider, model, interactionMode, runtimeMode, prompt, keepGuide },
+        { project, provider, model, interactionMode, runtimeMode, prompt },
       ) =>
         $.evolve({ error: null }).run(
           CreateThread.make({
@@ -876,8 +879,17 @@ export const AppNoDeps = Html.component({
             ...(interactionMode ? { interactionMode } : {}),
             ...(runtimeMode ? { runtimeMode } : {}),
             ...(prompt.length > 0 ? { initialPrompt: prompt } : {}),
-            ...(keepGuide === undefined ? {} : { keepGuide }),
           }),
+        ),
+      RequestedOpenAskDraft: ($, { project, prompt, draft }) =>
+        $.evolve({ error: null }).run(OpenAskDraft.make({ project, prompt, draft })),
+      OpenedAskDraft: ($, { draftId, thread, reviewComments }) =>
+        $.run(
+          DraftReviewComments.set(draftComposerKey(draftId), reviewComments),
+          RightPanelStore.set(
+            withRightPanelOpen($.reads.rightPanelStore, scopedThreadKey(thread), true),
+          ),
+          Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop),
         ),
       RequestedSettleThread: ($, { thread, nextThread }) => {
         const isCurrent = isActive($.model, thread);
@@ -1523,29 +1535,8 @@ export const AppNoDeps = Html.component({
           ).pipe(Command.asNoop),
         ),
       RequestedCloseAppModal: ($) => $.run(CloseAppModal.make({})),
-      SucceededCreateThread: ($, { thread, keepGuide }) => {
-        const open = Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop);
-        if (keepGuide === undefined) return $.run(open);
-        // apps/web's keepGuide: the asked-about pull request stays beside the thread, on Guide.
-        const key = scopedThreadKey(thread);
-        return $.evolve(
-          ask(
-            $.model,
-            PageAsk.Thread({
-              threadKey: key,
-              ask: ThreadAsk.Panel({
-                ask: PanelAsk.OpenPullRequest({
-                  host: keepGuide.host,
-                  repository: keepGuide.repository,
-                  number: keepGuide.number,
-                  projectId: keepGuide.projectId,
-                  detailTab: "guide",
-                }),
-              }),
-            }),
-          ),
-        ).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)), open);
-      },
+      SucceededCreateThread: ($, { thread }) =>
+        $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
       FailedCommand: ($, { message }) => $.evolve({ error: message }),
     },
     subscriptions: ({ model: plain, queries }) => {
@@ -1863,7 +1854,7 @@ export const AppNoDeps = Html.component({
     Component.provide(CheckAuth.layer),
     Component.provide([OpenWelcomeOnFirstRun.layer, CloseAppModal.layer]),
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
-    Component.provide([CreateThread.layer, ReopenClosedView.layer]),
+    Component.provide([CreateThread.layer, ReopenClosedView.layer, OpenAskDraft.layer]),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide(UpdateTheme.layer),

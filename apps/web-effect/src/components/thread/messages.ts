@@ -17,7 +17,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
+import { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
 
 import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
 import { ResponseSubagent } from "../../domain/thread/timeline.ts";
@@ -199,7 +199,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ForwardedLaunchThread: {
     project: ScopedProjectRef,
     prompt: Schema.String,
-    keepGuide: Schema.optional(PullRequestRefArgs),
+    draft: Schema.optional(AskDraft),
   },
   ForwardedOpenThread: { thread: ScopedThreadRef },
   ForwardedCheckoutThread: {
