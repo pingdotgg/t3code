@@ -34,6 +34,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** Resource metadata names the endpoint with the query its well-known was asked with. */
+    readonly queryScoped?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -63,8 +65,9 @@ const oauthServer = (
               const path = (request.url ?? "").split("?")[0] ?? "";
               const issuer =
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+              const query = options.queryScoped ? new URL(request.url ?? "", base).search : "";
               const resourceDocument = {
-                resource: `${base}/mcp`,
+                resource: `${base}/mcp${query}`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
@@ -414,6 +417,18 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("finds the metadata of an endpoint scoped by its query", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ queryScoped: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "scoped",
+      transport: { type: "http", url: `${mock.url}?connection=a`, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
