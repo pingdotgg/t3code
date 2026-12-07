@@ -699,6 +699,15 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const boringSidebarMultilineRows = useClientSettings(
+    (settings) => settings.boringSidebarMultilineRows,
+  );
+  const previewVariant = boringSidebarEnabled
+    ? boringSidebarMultilineRows
+      ? "folder-multiline"
+      : "folder"
+    : "card";
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
@@ -779,10 +788,10 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
           >
             {threads.map((sample) => (
               <SidebarThreadRow
-                key={sample.thread.id}
+                key={`${sample.thread.id}:${previewVariant}`}
                 preview
                 thread={sample.thread}
-                variant="card"
+                variant={previewVariant}
                 layout={layout}
                 variantAction="settle"
                 settlementSupported
@@ -839,6 +848,21 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
           />
         </div>
       </div>
+      {boringSidebarEnabled ? (
+        <p className="text-xs text-muted-foreground">
+          {boringSidebarMultilineRows ? (
+            <T>
+              Boring sidebar folder rows keep the title and time on the first line and fold the
+              remaining items onto a second line below.
+            </T>
+          ) : (
+            <T>
+              Boring sidebar folder rows stay on one line with the title and time. Turn on Two-line
+              folder rows in Labs to show the remaining items below.
+            </T>
+          )}
+        </p>
+      ) : null}
     </>
   );
 }

@@ -21470,5 +21470,7 @@
   "b04d07a7e53f477b": "用于转写你的听写内容的 OpenRouter 模型。",
   "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["正在监视拉取请求 ", ["references"]],
-  "8aa9ad39cfb09049": "中继正在限制来自此环境的智能体活动更新。"
+  "8aa9ad39cfb09049": "中继正在限制来自此环境的智能体活动更新。",
+  "c610fb3e2a828ac6": "Boring sidebar folder rows keep the title and time on the first line and fold the remaining items onto a second line below.",
+  "c16a8d3be59808fd": "Boring sidebar folder rows stay on one line with the title and time. Turn on Two-line folder rows in Labs to show the remaining items below."
 }
