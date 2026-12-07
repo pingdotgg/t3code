@@ -7,8 +7,8 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useGT } from "gt-react";
 import { m } from "~/i18n/messages";
-import { CopyIcon, TextQuoteIcon, Volume2Icon } from "lucide-react";
-import { use, useEffect, useRef, useState } from "react";
+import { CopyIcon, MessagesSquareIcon, TextQuoteIcon, Volume2Icon } from "lucide-react";
+import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -17,7 +17,12 @@ import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
-import { isSelectionRectVisible, observeSelectionActions } from "~/lib/selectionActions";
+import {
+  isSelectionRectVisible,
+  observeSelectionActions,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
+} from "~/lib/selectionActions";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -42,11 +47,14 @@ export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
+  onAskInSideChat,
   readFromHere,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  /** Starts a side chat whose unsent draft cites the selection. */
+  onAskInSideChat?: (citation: AssistantCitation) => void;
   /** Reads a reply aloud from the start of the selection. */
   readFromHere?: {
     readonly canRead: (messageId: MessageId) => boolean;
@@ -56,8 +64,10 @@ export function AssistantSelectionToolbar({
   const backgroundThread = use(BackgroundThreadContext);
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
-    /** The selection's box; the toolbar centers above it, or below when the top is clipped. */
-    anchor: { centerX: number; top: number; bottom: number };
+    placement: Pick<
+      Parameters<typeof resolveSelectionToolbarPosition>[0],
+      "bounds" | "selection" | "anchorLeft"
+    >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -65,16 +75,23 @@ export function AssistantSelectionToolbar({
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const gt = useGT();
 
-  const attachToolbar = (toolbar: HTMLDivElement | null) => {
-    toolbarRef.current = toolbar;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const rect = toolbar.getBoundingClientRect();
-    const { anchor } = selection;
-    const above = anchor.top - rect.height - 6;
-    const top = above >= 8 ? above : anchor.bottom + 6;
-    toolbar.style.left = `${Math.max(8, Math.min(anchor.centerX - rect.width / 2, window.innerWidth - rect.width - 8))}px`;
-    toolbar.style.top = `${Math.max(8, Math.min(top, window.innerHeight - rect.height - 8))}px`;
-  };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
+    // an earlier position near the right edge would wrap them sooner.
+    toolbar.style.left = "0px";
+    toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const position = resolveSelectionToolbarPosition({
+      ...selection.placement,
+      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
+      viewport,
+    });
+    toolbar.style.left = `${position.x}px`;
+    toolbar.style.top = `${position.y}px`;
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
@@ -148,10 +165,11 @@ export function AssistantSelectionToolbar({
           messageId: MessageId.make(messageId),
           ...captured.selector,
         },
-        anchor: {
-          centerX: rect.left + rect.width / 2,
-          top: Math.max(rect.top, viewportRect.top),
-          bottom: Math.min(rect.bottom, viewportRect.bottom),
+        placement: {
+          bounds: viewportRect,
+          selection: rect,
+          // The message's own edge, so every selection in it shows the actions in one column.
+          anchorLeft: captured.source.getBoundingClientRect().left,
         },
       });
     };
@@ -223,9 +241,15 @@ export function AssistantSelectionToolbar({
   }, [citable, citeStable]);
 
   if (!selection || backgroundThread) return null;
+  const askInSideChat = () => {
+    if (tooLong || !onAskInSideChat) return;
+    onAskInSideChat(selection.citation);
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+  };
   const { messageId } = selection.citation;
   const readable = readFromHere?.canRead(messageId) === true;
-  if (!onCite && !readable) return null;
+  if (!onCite && !onAskInSideChat && !readable) return null;
   const read = () => {
     const { range } = selection.sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
@@ -267,11 +291,10 @@ export function AssistantSelectionToolbar({
   });
   return createPortal(
     <div
-      ref={attachToolbar}
+      ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex h-8 max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-project-icon surface-popover p-0.75"
-      style={{ left: selection.anchor.centerX, top: selection.anchor.top }}
+      className="fixed z-50 flex min-h-8 flex-wrap items-center gap-0.5 rounded-project-icon surface-popover p-0.75"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -300,6 +323,15 @@ export function AssistantSelectionToolbar({
               {!tooLong && citeShortcut ? <Kbd>{citeShortcut}</Kbd> : null}
             </Button>
           </span>
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
+        </>
+      ) : null}
+      {onAskInSideChat ? (
+        <>
+          <Button variant="ghost" size="xs" disabled={tooLong} onClick={askInSideChat}>
+            <MessagesSquareIcon aria-hidden="true" />
+            {gt`Ask in side chat`}
+          </Button>
           <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
         </>
       ) : null}
