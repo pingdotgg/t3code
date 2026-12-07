@@ -536,6 +536,7 @@ interface ServerTab {
   desktopViewportStale: boolean;
   /** Counts page resizes, loads and dialog closes, so a caller can tell one landed during a read. */
   desktopViewportChanges: number;
+  desktopViewportMeasuredChanges: number;
   /** Settles at the desktop page's next main-frame resize. */
   desktopResize: PromiseWithResolvers<void>;
   /** The last resize failed undrawn, so the tab's setting is a size the page never took. */
@@ -1086,6 +1087,7 @@ const make = Effect.gen(function* () {
   // Desktop pages have no Playwright viewport; an isolated world keeps page script
   // from overriding the CSS size. A failed read answers null and keeps the last usable size.
   const readDesktopViewport = async (tab: ServerTab) => {
+    const changes = tab.desktopViewportChanges;
     const readSize = async () => {
       const { frameTree } = await tab.cdp.send("Page.getFrameTree");
       const { executionContextId } = await tab.cdp.send("Page.createIsolatedWorld", {
@@ -1108,8 +1110,10 @@ const make = Effect.gen(function* () {
     );
     const width = size?.width;
     const height = size?.height;
-    if (typeof width === "number" && width > 0 && typeof height === "number" && height > 0)
+    if (typeof width === "number" && width > 0 && typeof height === "number" && height > 0) {
+      tab.desktopViewportMeasuredChanges = changes;
       return (tab.desktopViewport = { width, height });
+    }
     tab.desktopViewportStale = true;
     return null;
   };
@@ -1445,6 +1449,7 @@ const make = Effect.gen(function* () {
       desktopViewportNext: null,
       desktopViewportStale: true,
       desktopViewportChanges: 0,
+      desktopViewportMeasuredChanges: -1,
       desktopResize: Promise.withResolvers<void>(),
       desktopResizeUndrawn: false,
       loading: false,
@@ -2552,11 +2557,26 @@ const make = Effect.gen(function* () {
   };
 
   // Pointer positions are page CSS pixels, so zoom shrinks the width they scale against.
-  // Desktop pages zoom themselves; their measured CSS width already accounts for it.
   const recordingCssWidth = (tab: ServerTab, fallback: number = UNATTACHED_FILL_VIEWPORT.width) => {
-    if (tab.desktop) return tab.desktopViewport?.width ?? fallback;
+    if (tab.desktop) {
+      return tab.desktopViewportMeasuredChanges === tab.desktopViewportChanges
+        ? tab.desktopViewport?.width
+        : undefined;
+    }
     const width = tab.page.viewportSize()?.width;
-    return width === undefined ? fallback : width / tab.zoomFactor;
+    return width === undefined ? fallback : Math.max(1, Math.round(width / tab.zoomFactor));
+  };
+
+  const captureRecordingFrame = async (
+    tab: ServerTab,
+    capture: () => Promise<string | undefined>,
+  ) => {
+    if (tab.desktop) await layoutSize(tab);
+    const width = recordingCssWidth(tab);
+    if (width === undefined) return;
+    const changes = tab.desktopViewportChanges;
+    const data = await capture();
+    if (data !== undefined && changes === tab.desktopViewportChanges) return [data, width] as const;
   };
 
   const startRecording = (tab: ServerTab): Promise<Recording> => {
@@ -2567,31 +2587,45 @@ const make = Effect.gen(function* () {
       try {
         await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
         // Seed idle pages before returning so an immediate stop has a frame to encode.
-        const firstFrame = await ServerBrowserPage.captureViewport(tab.cdp, {
-          format: "jpeg",
-          quality: RECORDING_SCREENCAST.quality,
-        });
-        if (tab.desktop) await layoutSize(tab);
-        await encoder.evaluate(
-          ([data, width]) =>
-            (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-          [firstFrame, recordingCssWidth(tab)] as const,
+        const firstFrame = await captureRecordingFrame(tab, () =>
+          ServerBrowserPage.captureViewport(tab.cdp, {
+            format: "jpeg",
+            quality: RECORDING_SCREENCAST.quality,
+          }),
         );
+        if (firstFrame) {
+          await encoder.evaluate(
+            ([data, width]) =>
+              (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
+            firstFrame,
+          );
+        }
         const opened = await tab.page.context().newCDPSession(tab.page);
         session = opened;
         const framesInFlight = new Set<Promise<void>>();
         // Chrome withholds frames while acks are outstanding, so ack on arrival and let a
         // slow encoder skip to the newest frame instead of throttling the capture.
-        let pendingFrame: readonly [string, number] | null = null;
+        let pendingFrame: { data: string; width: number | undefined; changes: number } | null =
+          null;
         const deliverPending = async () => {
           while (pendingFrame) {
             const next = pendingFrame;
             pendingFrame = null;
+            let width = next.width;
+            if (next.changes !== tab.desktopViewportChanges) continue;
+            if (width === undefined && !tab.dialog) {
+              await (tab.desktopViewportNext ?? tab.desktopViewportRead);
+              if (next.changes !== tab.desktopViewportChanges) continue;
+              if (tab.desktopViewportStale && !tab.dialog) await measureDesktopViewport(tab);
+              if (next.changes !== tab.desktopViewportChanges) continue;
+              width = recordingCssWidth(tab);
+            }
+            if (width === undefined) continue;
             const accepted = await encoder
               .evaluate(
                 ([data, width]) =>
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-                next,
+                [next.data, width] as const,
               )
               .catch(() => true);
             if (!accepted) {
@@ -2605,7 +2639,11 @@ const make = Effect.gen(function* () {
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);
           const delivering = framesInFlight.size > 0;
-          pendingFrame = [frame.data, recordingCssWidth(tab, frame.metadata.deviceWidth)];
+          pendingFrame = {
+            data: frame.data,
+            width: recordingCssWidth(tab, frame.metadata.deviceWidth),
+            changes: tab.desktopViewportChanges,
+          };
           if (delivering) return;
           const delivered: Promise<void> = deliverPending().finally(() =>
             framesInFlight.delete(delivered),
@@ -2704,17 +2742,15 @@ const make = Effect.gen(function* () {
         await Promise.all(recording.framesInFlight);
         // A screencast can miss the last paint when the page goes idle.
         if (!tab.closing && !tab.dialog) {
-          const finalFrame = await ServerBrowserPage.captureFinalRecordingFrame(
-            tab.cdp,
-            RECORDING_SCREENCAST.quality,
+          const finalFrame = await captureRecordingFrame(tab, () =>
+            ServerBrowserPage.captureFinalRecordingFrame(tab.cdp, RECORDING_SCREENCAST.quality),
           );
-          if (finalFrame !== undefined) {
-            if (tab.desktop) await layoutSize(tab);
+          if (finalFrame) {
             await recording.encoder
               .evaluate(
                 ([data, width]) =>
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-                [finalFrame, recordingCssWidth(tab)] as const,
+                finalFrame,
               )
               .catch(constVoid);
           }
