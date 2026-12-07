@@ -487,6 +487,40 @@ it.effect("a run's feed shows the runs it invoked that the list has dropped", ()
   ),
 );
 
+/** The release run was invoked by an older run the list has dropped. */
+const withDroppedParent = (() => {
+  if (releaseRun === undefined || releaseDetail === undefined) {
+    throw new Error("the default workflows fixture lost its release run");
+  }
+  const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+  const child = { ...releaseRun, parentRunId: "old-parent", parentStep: "release" };
+  const parent = { ...releaseRun, runId: "old-parent", title: "Quarterly release train" };
+  return WorkflowsApiFixtures.makeMemory({
+    ...state,
+    snapshot: {
+      ...state.snapshot,
+      runs: state.snapshot.runs.map((run) => (run.runId === "wf-2" ? child : run)),
+    },
+    details: {
+      ...state.details,
+      "wf-2": { ...releaseDetail, run: child },
+      "old-parent": { ...releaseDetail, run: parent, steps: [] },
+    },
+  });
+})();
+
+it.effect("a run whose parent the list has dropped still links to it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
+    yield* play.press("o");
+    yield* play.click(HtmlLocator.role("button", { name: "Part of Quarterly release train" }));
+    yield* play.expect(HtmlLocator.role("heading", { name: "Quarterly release train" })).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?run=wf-2" }, withDroppedParent)),
+  ),
+);
+
 it.effect("a link to a run the server does not have says it is not there", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

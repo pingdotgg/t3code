@@ -289,6 +289,28 @@ export const WorkflowRunFeed = Html.component({
           }),
         }),
     },
+    // apps/web reads the parent on its own when the list has dropped it, so its link still shows.
+    parent: {
+      query: GetWorkflowRun,
+      args: ({ props, queries }) =>
+        Option.match(AsyncResult.value(queries.runs), {
+          onNone: () => undefined,
+          onSome: (snapshot) => {
+            const detail = Option.getOrNull(AsyncResult.value(queries.detail));
+            const run = withWorkflowRun(snapshot, detail).runs.find(
+              (candidate) => candidate.runId === props.runId,
+            );
+            const parentId = run?.parentRunId ?? null;
+            return parentId === null || snapshot.runs.some((other) => other.runId === parentId)
+              ? undefined
+              : {
+                  environmentId: props.environmentId,
+                  runId: parentId,
+                  revision: revisionOf(snapshot, parentId),
+                };
+          },
+        }),
+    },
   },
 })
   .make({
@@ -389,7 +411,14 @@ export const WorkflowRunFeed = Html.component({
       const clockMs = model.nowMs ?? Date.now();
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;
-      const parent = all.find((candidate) => candidate.run.runId === run.parentRunId)?.run ?? null;
+      const parent =
+        all.find((candidate) => candidate.run.runId === run.parentRunId)?.run ??
+        Option.getOrNull(
+          Option.filter(
+            Option.map(AsyncResult.value(h.queries.parent), (read) => read.run),
+            (read) => read.runId === run.parentRunId,
+          ),
+        );
       const detailError = Option.getOrNull(
         Option.map(AsyncResult.error(h.queries.detail), WorkflowsApi.workflowsErrorText),
       );
