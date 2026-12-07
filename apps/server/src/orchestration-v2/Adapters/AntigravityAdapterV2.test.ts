@@ -8468,11 +8468,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             EffectAcpSchema.PromptResponse,
             EffectAcpErrors.AcpError
           >();
-          const steerBHandled = yield* Deferred.make<void>();
+          const promptCallbacks = yield* Queue.unbounded<void>();
           const steerCStarted = yield* Deferred.make<void>();
           const steerBId = MessageId.make(`message-antigravity-deferred-${stopReason}-b`);
           const steerCId = MessageId.make(`message-antigravity-deferred-${stopReason}-c`);
-          let settledCallbacks = 0;
           const opened = yield* openSessionWithRunningCommand(
             { WaitMsBeforeAsync: 10000 },
             undefined,
@@ -8481,12 +8480,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               profileDirectory,
               skipInitialReply: true,
               skipInitialUsage: true,
-              onPromptCallback: () => {
-                settledCallbacks += 1;
-                return settledCallbacks >= 1
-                  ? Deferred.succeed(steerBHandled, undefined).pipe(Effect.asVoid)
-                  : Effect.void;
-              },
+              onPromptCallback: () => Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
               onSteerPrompt: ({ attempt }) => {
                 if (attempt === 1) {
                   return Deferred.succeed(steerBStarted, undefined).pipe(
@@ -8527,6 +8521,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             message: makeSteerMessage(steerBId, `Steer B ${stopReason}`),
           });
           yield* Deferred.await(steerBStarted);
+          // Drain Prompt A's callback once holdsFirstPrompt releases on steer B.
+          yield* Queue.take(promptCallbacks);
           yield* session.steerTurn({
             threadId,
             runId,
@@ -8539,8 +8535,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             [14, 3, Buffer.from("Steer C succeeds silently")],
             [15, 3, Buffer.from("Steer C finished cleanly.")],
           ]);
+          assert.equal(yield* Queue.size(promptCallbacks), 0);
           yield* Deferred.succeed(steerBGate, { stopReason });
-          yield* Deferred.await(steerBHandled);
+          yield* Queue.take(promptCallbacks);
           yield* send({
             sessionUpdate: "tool_call_update",
             ...opened.command,
@@ -8584,10 +8581,9 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           >();
           const probeEntered = yield* Deferred.make<void>();
           const probeRelease = yield* Deferred.make<boolean>();
-          const steerBWireSettled = yield* Deferred.make<void>();
+          const wireSettled = yield* Queue.unbounded<void>();
           const steerBId = MessageId.make(`message-antigravity-permit-race-${stopReason}-b`);
           const steerCId = MessageId.make(`message-antigravity-permit-race-${stopReason}-c`);
-          let wireSettledCount = 0;
           const opened = yield* openSessionWithRunningCommand(
             {},
             undefined,
@@ -8600,12 +8596,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                 Deferred.succeed(probeEntered, undefined).pipe(
                   Effect.andThen(Deferred.await(probeRelease)),
                 ),
-              onPromptWireSettled: () => {
-                wireSettledCount += 1;
-                return wireSettledCount >= 2
-                  ? Deferred.succeed(steerBWireSettled, undefined).pipe(Effect.asVoid)
-                  : Effect.void;
-              },
+              onPromptWireSettled: () => Queue.offer(wireSettled, undefined).pipe(Effect.asVoid),
               onSteerPrompt: ({ attempt }) => {
                 if (attempt === 1) {
                   return Deferred.succeed(steerBStarted, undefined).pipe(
@@ -8642,6 +8633,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             message: makeSteerMessage(steerBId, `Steer B ${stopReason}`),
           });
           yield* Deferred.await(steerBStarted);
+          // Drain Prompt A's wire settlement once holdsFirstPrompt releases on steer B.
+          yield* Queue.take(wireSettled);
           yield* session.steerTurn({
             threadId,
             runId,
@@ -8653,9 +8646,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           // C finishes first and pauses inside hasPendingReply while holding runtimeCallbackPermit.
           yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
           yield* Deferred.await(probeEntered);
+          yield* Queue.take(wireSettled);
+          assert.equal(yield* Queue.size(wireSettled), 0);
           // While C holds the permit, B settles on the wire with refusal/error/cancelled.
           yield* Deferred.succeed(steerBGate, { stopReason });
-          yield* Deferred.await(steerBWireSettled);
+          yield* Queue.take(wireSettled);
           // Now release C's probe to finalize the turn.
           yield* Deferred.succeed(probeRelease, false);
           const finished = yield* until((event) => event.type === "turn.terminal");
@@ -8678,6 +8673,104 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect.each(["refusal", "error", "cancelled"] as const)(
+      "keeps an unsettled superseded deferred steer pending across turn completion when its RPC later resolves with %s",
+      (stopReason) =>
+        Effect.gen(function* () {
+          const steerBStarted = yield* Deferred.make<void>();
+          const steerBGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const steerCStarted = yield* Deferred.make<void>();
+          const steerCGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const promptCallbacks = yield* Queue.unbounded<void>();
+          const steerBId = MessageId.make(`message-antigravity-open-superseded-${stopReason}-b`);
+          const steerCId = MessageId.make(`message-antigravity-open-superseded-${stopReason}-c`);
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              onPromptCallback: () => Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+              onSteerPrompt: ({ attempt }) => {
+                if (attempt === 1) {
+                  return Deferred.succeed(steerBStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(steerBGate)),
+                  );
+                }
+                return Deferred.succeed(steerCStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerCGate)),
+                );
+              },
+            },
+          );
+          const { session, providerThread, send, startTurn, until } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+
+          yield* startTurn(1, false, "Prompt A");
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Prompt A thinking." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerBId, `Steer B open then ${stopReason}`),
+          });
+          yield* Deferred.await(steerBStarted);
+          yield* Queue.take(promptCallbacks);
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerCId, "Steer C finalizes first"),
+          });
+          yield* Deferred.await(steerCStarted);
+          // C finishes and publishes turn.terminal("completed") while B's RPC is still open.
+          yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+          const finished = yield* until((event) => event.type === "turn.terminal");
+          yield* Queue.take(promptCallbacks);
+          assert.equal(yield* Queue.size(promptCallbacks), 0);
+          // B rejects only after turn.terminal was published.
+          yield* Deferred.succeed(steerBGate, { stopReason });
+          yield* Queue.take(promptCallbacks);
+          const terminal = finished.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          const allSteerEvents = steerEvents([...started, ...finished]);
+          const steerBStatuses = allSteerEvents
+            .filter(([id]) => id === steerBId)
+            .map(([, status]) => status);
+          const steerCStatuses = allSteerEvents
+            .filter(([id]) => id === steerCId)
+            .map(([, status]) => status);
+          assert.notInclude(
+            steerBStatuses,
+            "completed",
+            `unsettled superseded deferred steer that later returns ${stopReason} must never emit completed`,
+          );
+          assert.equal(steerBStatuses.at(-1), "pending");
+          assert.equal(steerCStatuses.at(-1), "completed");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect(
       "restores pending status when a superseded deferred steer refuses after background settlement drained pending steers",
       () =>
@@ -8687,7 +8780,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             EffectAcpSchema.PromptResponse,
             EffectAcpErrors.AcpError
           >();
-          const steerBHandled = yield* Deferred.make<void>();
+          const promptCallbacks = yield* Queue.unbounded<void>();
           const steerCStarted = yield* Deferred.make<void>();
           const steerCGate = yield* Deferred.make<
             EffectAcpSchema.PromptResponse,
@@ -8695,7 +8788,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           >();
           const steerBId = MessageId.make("message-antigravity-bg-drain-refusal-b");
           const steerCId = MessageId.make("message-antigravity-bg-drain-refusal-c");
-          let settledCallbacks = 0;
           const opened = yield* openSessionWithRunningCommand(
             { WaitMsBeforeAsync: 10000 },
             undefined,
@@ -8703,12 +8795,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             {
               skipInitialReply: true,
               skipInitialUsage: true,
-              onPromptCallback: () => {
-                settledCallbacks += 1;
-                return settledCallbacks >= 2
-                  ? Deferred.succeed(steerBHandled, undefined).pipe(Effect.asVoid)
-                  : Effect.void;
-              },
+              onPromptCallback: () => Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
               onSteerPrompt: ({ attempt }) => {
                 if (attempt === 1) {
                   return Deferred.succeed(steerBStarted, undefined).pipe(
@@ -8745,6 +8832,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             message: makeSteerMessage(steerBId, "Steer B refuses late"),
           });
           yield* Deferred.await(steerBStarted);
+          yield* Queue.take(promptCallbacks);
           yield* session.steerTurn({
             threadId,
             runId,
@@ -8756,9 +8844,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           // C settles first while background work keeps the turn open, draining pending steers.
           yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
           yield* Queue.take(opened.promptSettledWithBackgroundWork);
+          yield* Queue.take(promptCallbacks);
+          assert.equal(yield* Queue.size(promptCallbacks), 0);
           // Now B refuses while the turn is still open.
           yield* Deferred.succeed(steerBGate, { stopReason: "refusal" });
-          yield* Deferred.await(steerBHandled);
+          yield* Queue.take(promptCallbacks);
           yield* send({
             sessionUpdate: "tool_call_update",
             ...opened.command,

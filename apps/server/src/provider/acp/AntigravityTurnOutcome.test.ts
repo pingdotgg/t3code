@@ -6648,11 +6648,17 @@ describe("watchAntigravityPromptOutcome", () => {
         [PLANNER_RESPONSE, 3, reply],
       ]);
       // C's stale watcher still captures with targetIndex=1 after B was admitted and committed.
-      yield* watchAntigravityPromptOutcome(profileDirectory, resumedEdgeSessionId, staleRaceBaseA, {
-        priorPromptCount: 1,
-        promptCountBaseline: staleRaceBaseA,
-        promptSequence: { chain: staleRaceChain, targetIndex: 1 },
-      });
+      const staleRaceStaleWatcher = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        staleRaceBaseA,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: staleRaceBaseA,
+          promptSequence: { chain: staleRaceChain, targetIndex: 1 },
+        },
+      );
+      yield* staleRaceStaleWatcher.hasUserInputSinceBaseline!();
       assert.equal(
         staleRaceChain.baseIndex,
         0,
@@ -6764,7 +6770,7 @@ describe("watchAntigravityPromptOutcome", () => {
         [PLANNER_RESPONSE, 3, reply],
       ]);
       // C captures a stale watcher with targetIndex=1 while A is already settled maybeRejected.
-      yield* watchAntigravityPromptOutcome(
+      const staleProtoStaleWatcher = yield* watchAntigravityPromptOutcome(
         profileDirectory,
         resumedEdgeSessionId,
         staleProtoBaseA,
@@ -6774,10 +6780,12 @@ describe("watchAntigravityPromptOutcome", () => {
           promptSequence: { chain: staleProtoChain, targetIndex: 1 },
         },
       );
+      yield* staleProtoStaleWatcher.hasUserInputSinceBaseline!();
+      yield* staleProtoStaleWatcher.ownUserInputIndex!();
       assert.equal(
         staleProtoChain.baseIndex,
         0,
-        "stale watcher must decode tail needles before compacting and must not assign B's mixed-field row to A",
+        "stale watcher must decode tail needles before compacting and must not corrupt the chain when read",
       );
       const staleProtoEntryC = {
         needle: "go",

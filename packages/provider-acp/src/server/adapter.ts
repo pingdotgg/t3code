@@ -1402,6 +1402,7 @@ export interface AcpAdapterV2Flavor {
       readonly promptSequence?: {
         readonly chain: AcpPromptSequenceChain;
         readonly targetIndex: number;
+        readonly preAdmission?: boolean;
       };
     },
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
@@ -2969,12 +2970,15 @@ export interface AcpPromptSteerBoundary {
 
 interface PendingPromptSteer {
   readonly messageId: MessageId;
+  readonly sequence: number;
   /** Completes once any attempt of this steer has been dispatched onto the wire. */
   readonly dispatched: Deferred.Deferred<void, never>;
   /** Dispatch signal for the current attempt; cleared when an attempt errors or rejects. */
   attemptDispatched: Deferred.Deferred<void, never> | null;
   /** Set immediately on wire rejection/error/cancellation before acquiring the callback permit. */
   wireRejected: boolean;
+  /** Set immediately on a clean wire return before acquiring the callback permit. */
+  wireSettledCleanly: boolean;
   /** Last status emitted for this deferred steer across release and settlement paths. */
   lastEmittedStatus: "pending" | "completed" | null;
 }
@@ -4734,6 +4738,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     chain: anchor.sequenceChain,
                     targetIndex:
                       anchor.sequenceChain.baseIndex + anchor.sequenceChain.entries.length,
+                    preAdmission: true,
                   },
                 }
               : {};
@@ -6638,9 +6643,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               !steer.wireRejected &&
               steer.attemptDispatched !== null &&
               (yield* Deferred.isDone(steer.attemptDispatched));
-            if (settledStatus === "completed" && inFlight) {
-              if (steer.lastEmittedStatus === "pending") {
-                steer.lastEmittedStatus = "completed";
+            const confirmedCompleted =
+              settledStatus === "completed" &&
+              inFlight &&
+              (steer.wireSettledCleanly || steer.sequence === context.promptSequence);
+            if (confirmedCompleted) {
+              const wasPending = steer.lastEmittedStatus === "pending";
+              steer.lastEmittedStatus = "completed";
+              if (wasPending) {
                 yield* emitSteerStatus(context, steer.messageId, "completed");
               }
               continue;
@@ -18873,6 +18883,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ) {
                   yield* recordWireSteerRejection(result.stopReason !== "cancelled");
                 } else {
+                  if (settle.steerTrack?.trackedSteer !== undefined) {
+                    settle.steerTrack.trackedSteer.wireSettledCleanly = true;
+                  }
                   clearBusyRetryPending();
                 }
                 if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
@@ -18925,6 +18938,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason === "cancelled"
                   ) {
                     yield* flushSerializedSteerRejection(result.stopReason !== "cancelled");
+                  } else {
+                    const cleanTrackedSteer = settle.steerTrack?.trackedSteer;
+                    if (
+                      cleanTrackedSteer !== undefined &&
+                      !context.finalized &&
+                      !context.interrupted &&
+                      cleanTrackedSteer.lastEmittedStatus === "pending" &&
+                      !context.pendingPromptSteers.includes(cleanTrackedSteer)
+                    ) {
+                      cleanTrackedSteer.lastEmittedStatus = "completed";
+                      yield* emitSteerStatus(context, cleanTrackedSteer.messageId, "completed");
+                    }
                   }
                   // Record delivery only for this runtime: a replacement can reuse the session id.
                   // Grok cancels locally, refusals discard the prompt, and errors need a retry.
@@ -24230,9 +24255,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         steerDeferred = true;
                         pendingSteer = {
                           messageId: turnInput.message.messageId,
+                          sequence: admittedSteerSequence,
                           dispatched,
                           attemptDispatched: null,
                           wireRejected: false,
+                          wireSettledCleanly: false,
                           lastEmittedStatus: null,
                         };
                         context.pendingPromptSteers.push(pendingSteer);
@@ -24315,6 +24342,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           let attemptSettled = false;
                           if (trackedSteer !== undefined) {
                             trackedSteer.wireRejected = false;
+                            trackedSteer.wireSettledCleanly = false;
                             trackedSteer.attemptDispatched = attempt;
                           }
                           const forward = yield* Deferred.await(attempt).pipe(
@@ -24519,7 +24547,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
                       return;
                     }
-                    if (!context.finalized && context.pendingPromptSteers.includes(steer)) {
+                    if (
+                      !context.finalized &&
+                      (context.pendingPromptSteers.includes(steer) ||
+                        (!steer.wireSettledCleanly && steer.lastEmittedStatus === null))
+                    ) {
                       yield* emitPendingSteer(context, steer);
                     }
                   }),
