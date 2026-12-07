@@ -45,6 +45,32 @@ Not yet seen by the owner:
   code picks Long by itself, so the likely cause is the owner's earlier choice of Long for Opus,
   which T3 Code remembers per model. 78k fits the Default window too.
 
+### Tested against a real CLI at `d256e3196a`, 2026-12-07
+
+Run on the owner's Windows machine from a checkout, driving the provider's own runtime and status
+check with a real Copilot sign-in (free plan, `auto` only) and the installed CLI 1.0.122:
+
+- A turn streams a reply and ends normally. A file write asks for approval.
+- CLI 1.0.122 starts on the 2.0.8 pin; both speak protocol 4.
+- With the SDK's Windows runtime package under `node_modules/@microsoft`, an empty Binary path
+  starts it and Settings reports 1.0.121. With Binary path set, it reports that binary's version.
+- On-demand MCP loading, with an 81-tool test server: the first request is 16k tokens with the
+  setting on and 42k with it off. The deferred tool is still found through tool search. A server
+  named `t3-code` stays loaded.
+- A thread title comes back from the free utility model in about four seconds.
+
+Known gap found there: **read-only commands still ask for approval.** `git status`, `git log`,
+`Get-ChildItem` and `Get-Content` all arrived with no request-level `readOnly` and per-command
+`readOnly: false`, so the auto-approve in `copilotSdkRuntime.ts` never applied. Copilot's own
+terminal prompted for `git status` too. It was the same on runtime 1.0.121 and CLI 1.0.122, in
+Manual and Assisted mode, and in a trusted git repository. The owner's installed build ran
+`git status` unprompted earlier the same day, so an account-side difference is the remaining
+suspect. The owner will retest on a machine whose sign-in has named models; leave the code until
+then.
+
+Not testable there: the Default / Long context choice (`auto` has no long-context tier) and the
+incompatible-CLI error (no incompatible CLI at hand). Both have unit tests only.
+
 ## Open work
 
 Nothing here is started. Items 1 to 3 are best done as one rebuild of each working branch, following
@@ -65,12 +91,10 @@ branch: ask the owner before force-pushing.
      `managedApprovalRequired` guard. Our three oldest commits (`f9d6c25d28`, `b02e4049a3`,
      `a93a197178` on stable) did the same, so most or all of each should drop out. Cherry-pick
      each and keep only what still differs.
-2. **Bump the SDK to 2.0.9** ("Bumping the SDK" in `FORK.md`). Two things to check in the typings:
-   - VS Code, on a 2.0.9 preview, reads the context sizes from `tokenPrices.contextMax` and
-     `longContext.contextMax`. We read `maxPromptTokens` in `copilotContextTiers`
-     (`copilotSdkEvents.ts`). If the field was renamed, the Context labels lose their sizes.
-   - The Windows build installs `@microsoft/copilot-sdk-win32-<arch>` at the pinned version when it
-     stages the server sidecar. A new release may have more than 123 files; the limit is 260.
+2. **Bump the SDK to 2.0.9** ("Bumping the SDK" in `FORK.md`). Checked ahead on the published 2.0.9 packages:
+   - Its typings still have `maxPromptTokens` and no `contextMax`, so `copilotContextTiers`
+     (`copilotSdkEvents.ts`) should keep its sizes. Confirm on a sign-in that lists named models.
+   - `@microsoft/copilot-sdk-win32-x64@2.0.9` has 122 files; the payload limit is 260.
 3. **Bring the nightly branch level.** Move it to the latest nightly and put the five stable-only
    commits on it. `FORK.md` on stable is the newer text; take it over nightly's and then remove the
    line "The three entries above are on the stable branch only so far."
@@ -79,9 +103,8 @@ branch: ask the owner before force-pushing.
    to reword it was refused once in a cloud session, so do it as part of a rebuild the owner has
    approved.
 5. **Update "Pull request to sensslen" in `FORK.md`.** It still describes pull request 2 as the way
-   our fixes go back. sensslen merged their own pull request 3 instead. The state of pull request 2
-   could not be read from a cloud session (see below); ask the owner or check from Windows, then
-   rewrite the section.
+   our fixes go back. sensslen merged their own pull request 3 instead (2026-12-07 10:35 UTC) and
+   closed pull request 2 without merging it twelve minutes later. Rewrite the section to say so.
 
 ### Declined or parked
 
