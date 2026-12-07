@@ -181,6 +181,8 @@ export const ThreadItem = Schema.Struct({
   runningSubagents: Schema.optional(Schema.Number),
   /** The linked environment whose agent started this thread, for the header's "From" badge. */
   linkOrigin: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The environment that delegated this thread, whose current name the "From" badge shows. */
+  delegatedFromEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type ThreadItem = typeof ThreadItem.Type;
 
@@ -540,7 +542,9 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   worktreePath: thread.worktreePath,
   ...(threadCanStartHandoff(thread.handoff) ? {} : { handoffActive: true }),
   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
-  ...(thread.delegatedFrom == null ? {} : { delegated: true }),
+  ...(thread.delegatedFrom == null
+    ? {}
+    : { delegated: true, delegatedFromEnvironmentId: thread.delegatedFrom.environmentId }),
   ...(threadAwaitsAdoption(thread) ? { awaitsAdoption: true } : {}),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,

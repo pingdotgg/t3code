@@ -336,10 +336,20 @@ export function AppView(
       ref.environmentId === primaryId
         ? undefined
         : model.environments.find((env) => env.environmentId === ref.environmentId);
+    const item = context.item;
+    // apps/web: the From badge names the delegating environment as it is called now.
+    const delegatedFromLabel =
+      item?.linkOrigin == null || item.delegatedFromEnvironmentId === undefined
+        ? undefined
+        : model.environments.find((env) => env.environmentId === item.delegatedFromEnvironmentId)
+            ?.label;
     return {
       threadId: ref.threadId,
       environmentId: ref.environmentId,
-      fallbackThread: context.item,
+      fallbackThread:
+        item === null || delegatedFromLabel === undefined
+          ? item
+          : { ...item, linkOrigin: delegatedFromLabel },
       projectTitle:
         project === null
           ? resolved
