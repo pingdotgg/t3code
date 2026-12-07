@@ -48,3 +48,18 @@ it("labels idle compaction modes and resolves the default layer", () => {
     expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual(expected);
   }
 });
+
+it("labels agent feedback modes as the Labs picker does", () => {
+  const { layers } = settingInheritance({
+    key: "agentFeedback",
+    settings: { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "on-request" } },
+    members: [],
+    environmentLabel: "Laptop",
+    projectLabel: () => null,
+    m: messagesFor(undefined),
+  });
+  expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
+    ["environment", "When I ask", true],
+    ["built-in", "Off", false],
+  ]);
+});

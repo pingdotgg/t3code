@@ -18,17 +18,11 @@ import {
 import { InlineLinks } from "./CoreSettingsUi.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { SettingsSelect } from "./DataSelect.ts";
-import { InheritanceBadge } from "./DataSettingInheritance.ts";
+import { AGENT_FEEDBACK_MODE_LABELS, InheritanceBadge } from "./DataSettingInheritance.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { Button, Input, Settings, Switch } from "../../ui/index.ts";
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
-
-const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
-  off: msg("Off"),
-  "on-request": msg("When I ask"),
-  auto: msg("Automatic"),
-};
 
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
   off: msg("Agents send no feedback to the T3 team."),
