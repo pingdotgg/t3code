@@ -159,6 +159,7 @@ export function resolveUsageLimitsAfterProbe(input: {
     probed &&
     !published.unavailable &&
     !probed.unavailable &&
+    !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
     // Reconcile overlapping windows by per-window timestamp so a partial update to one window

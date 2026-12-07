@@ -42,7 +42,7 @@ export function PromptFontPreview() {
   return (
     <div className="mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2">
       <ComposerPromptEditor
-        ariaLabel={gt("Prompt font preview")}
+        ariaLabel={gt`Prompt font preview`}
         editorRef={editorRef}
         value={prompt}
         cursor={cursor}
@@ -250,7 +250,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       // The preview fits its transcript; wheel input belongs to the Settings page.
       onWheelCapture={(event) => event.stopPropagation()}
       className="relative mt-1 mb-2 h-52 overflow-hidden rounded-lg border border-border"
-      aria-label={gt("Terminal font preview")}
+      aria-label={gt`Terminal font preview`}
     />
   );
 }

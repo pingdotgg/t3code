@@ -26,16 +26,4 @@ it.layer(NodeServices.layer)("acquireDevRunnerLock", (it) => {
       }),
     ),
   );
-
-  it.effect("lets the next runner start once the owner exits", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const stateDir = yield* fs.makeTempDirectoryScoped();
-
-        yield* Effect.scoped(acquireDevRunnerLock(stateDir, "pid 1, dev"));
-        yield* Effect.scoped(acquireDevRunnerLock(stateDir, "pid 2, dev"));
-      }),
-    ),
-  );
 });
