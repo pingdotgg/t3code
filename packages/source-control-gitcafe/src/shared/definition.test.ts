@@ -60,6 +60,11 @@ describe("GitCafe issue URLs", () => {
         definition.parseIssueUrl(new URL(`https://${host}/Acme/Web/issues/42#comment-1`)),
       ).toEqual({ host, scope: "acme/web", key: "42" });
     }
+    expect(definition.parseIssueUrl(new URL("https://git.cafe/acme/%57eb/issues/42"))).toEqual({
+      host: "git.cafe",
+      scope: "acme/web",
+      key: "42",
+    });
     for (const url of [
       "https://github.com/acme/web/issues/42",
       "https://not.git.cafe/acme/web/issues/42",
@@ -67,6 +72,7 @@ describe("GitCafe issue URLs", () => {
       "https://git.cafe/acme/web/pull/42",
       "https://git.cafe/acme/web/issues/0",
       "https://git.cafe/acme/web/issues/42suffix",
+      "https://git.cafe/acme/w%2Feb/issues/42",
       "ftp://git.cafe/acme/web/issues/42",
     ]) {
       expect(definition.parseIssueUrl(new URL(url)), url).toBeNull();

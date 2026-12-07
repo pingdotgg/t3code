@@ -87,8 +87,13 @@ export const definition = defineSourceControl({
   // `/pull/` and `/pulls/` are GitHub's and Forgejo's shapes too, so only GitCafe's own hosts
   // claim them.
   parseChangeRequestUrl,
-  parseIssueUrl: (url) =>
-    GITCAFE_HOSTS.has(url.hostname.toLowerCase()) ? parseIssuePath(url, ISSUE_PATH) : null,
+  parseIssueUrl: (url) => {
+    const link = GITCAFE_HOSTS.has(url.hostname.toLowerCase())
+      ? parseIssuePath(url, ISSUE_PATH)
+      : null;
+    const scope = link && decodeGitCafePath(link.scope)?.toLowerCase();
+    return link && scope ? { ...link, scope } : null;
+  },
   commitUrl: (input) => buildCommitUrl(input, "commit"),
   parseCommitUrl: (url) =>
     GITCAFE_HOSTS.has(url.hostname.toLowerCase()) ? parseCommitPath(url, COMMIT_PATH) : null,
