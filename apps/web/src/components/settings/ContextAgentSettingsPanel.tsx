@@ -28,21 +28,16 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { MemorySections } from "./ContextAgentMemorySettings";
 import { modelChoiceKey, modelChoiceLabel, modelSourceName } from "./contextAgentModelChoices";
+import {
+  type Controls,
+  type RunCommand,
+  SectionNotice,
+  wholeNumber,
+} from "./contextAgentSettingsControls";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-
-/** Sends one settings command; a failure is told in a toast and answers false. */
-type RunCommand = (
-  command: ContextAgentAppSettingsCommand,
-  failureTitle: string,
-) => Promise<boolean>;
-
-interface Controls {
-  readonly run: RunCommand;
-  /** A command is under way, so no other can be sent. */
-  readonly disabled: boolean;
-}
 
 /**
  * The context-agent app's own settings on one environment: how it runs Goals and the models its
@@ -113,14 +108,6 @@ function PageNotice(props: { readonly children: ReactNode }) {
   return <p className="text-sm text-muted-foreground">{props.children}</p>;
 }
 
-function SectionNotice(props: { readonly children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground sm:px-4">
-      {props.children}
-    </div>
-  );
-}
-
 function AppSettings(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
@@ -182,7 +169,8 @@ function AppSettings(props: {
     );
   }
   const accounts = accountsQuery.data?._tag === "Available" ? accountsQuery.data.accounts : null;
-  const { goals } = update.settings;
+  const { settings } = update;
+  const { goals } = settings;
   return (
     <>
       <GoalsSection goals={goals} accounts={accounts} controls={controls} />
@@ -200,6 +188,7 @@ function AppSettings(props: {
           onChange={(selection) => ({ _tag: "SetSkillRouterModel", selection })}
         />
       </SettingsSection>
+      <MemorySections settings={settings} controls={controls} />
       <SettingsSection title={gt("Improvements")}>
         <ModelRow
           searchId="context-agent-improvement-model"
@@ -267,8 +256,6 @@ function GoalsSection(props: {
     </SettingsSection>
   );
 }
-
-const wholeNumber = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : null);
 
 function ConcurrencyRow(props: {
   readonly goals: ContextAgentGoalSettings;

@@ -1,6 +1,7 @@
 import {
   type ContextAgentAccounts,
   type ContextAgentAccountsUpdate,
+  type ContextAgentAppSettings,
   type ContextAgentAppSettingsUpdate,
   type ContextAgentGoalSettings,
   ContextAgentAppSettingsError,
@@ -142,6 +143,62 @@ const goals: ContextAgentGoalSettings = {
   improvementModel: null,
 };
 
+const memory: Omit<ContextAgentAppSettings, "goals"> = {
+  conversation: { summaryStartPercent: 25 },
+  recall: { crossProjectRecall: true },
+  embedding: {
+    mode: "auto",
+    runner: { _tag: "Local", mode: "gpu", device: "cpu" },
+    nextMode: "cpu",
+    webGpu: { _tag: "Unavailable", checkedAt: "2026-11-12T10:53:25.370Z", failure: "noDevice" },
+    unindexed: 0,
+    repair: {
+      status: "completed",
+      repairedEdges: 0,
+      suppressedEdges: 0,
+      retiredTopics: 0,
+      error: null,
+    },
+  },
+  modelDownloads: [
+    {
+      _tag: "Downloading",
+      purpose: "rerank",
+      model: "rerank-model",
+      loadedBytes: 0,
+      totalBytes: 0,
+      secondsLeft: null,
+    },
+    { _tag: "Failed", purpose: "gpuCheck", model: "gpu-model" },
+  ],
+  interpretation: { failed: 3 },
+  imports: {
+    watching: true,
+    interpret: false,
+    sources: [
+      {
+        source: "claudeCode",
+        root: "/Users/me/.claude/projects",
+        transcripts: 10,
+        migrated: 9,
+        nodes: 12000,
+        failed: 1,
+      },
+    ],
+    unplaced: [{ folder: "/Users/me/gone", reason: "missing", transcripts: 2 }],
+    failures: [
+      {
+        source: "codex",
+        path: "/Users/me/.codex/a.jsonl",
+        reasons: ["permissionDenied", "badFormat"],
+      },
+    ],
+    unindexed: 0,
+    activity: null,
+    watch: { _tag: "Exhausted", error: "WatchFailed" },
+  },
+};
+
 const sent = (index = 0) => state.command.mock.calls[index]?.[0]?.input.command;
 
 const panel = () => (
@@ -150,7 +207,7 @@ const panel = () => (
 
 function setup() {
   state.scopes = new Set(["providers:manage"]);
-  state.appSettings = { _tag: "Available", settings: { goals } };
+  state.appSettings = { _tag: "Available", settings: { goals, ...memory } };
   state.accounts = { _tag: "Available", accounts };
   state.providers = [{ instanceId: "contextAgent", driver: "contextAgent" }];
   state.command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
@@ -164,7 +221,8 @@ describe("ContextAgentSettingsPanel", () => {
     const count = screen.getByRole("spinbutton", { name: "Cards at once" });
     await expect.element(count).toHaveValue(2);
     await expect.element(screen.getByText("Now 2.")).toBeVisible();
-    const save = screen.getByRole("button", { name: "Save" });
+    // The summary start below has a Save button too.
+    const save = screen.getByRole("button", { name: "Save" }).nth(0);
     // The number already set saves nothing.
     await expect.element(save).toBeDisabled();
     await count.fill("40");
@@ -231,6 +289,75 @@ describe("ContextAgentSettingsPanel", () => {
     await browserPage.getByRole("option", { name: "Off" }).click();
     expect(sent(3)).toEqual({ _tag: "SetSkillRouterModel", selection: null });
     await userEvent.keyboard("{Escape}");
+  });
+
+  it("changes when summaries start and whether memory search looks in other projects", async () => {
+    setup();
+    await using screen = await render(panel());
+    const percent = screen.getByRole("spinbutton", {
+      name: "Summary start, in percent of the context",
+    });
+    await expect.element(percent).toHaveValue(25);
+    await percent.fill("60");
+    await expect.element(screen.getByRole("button", { name: "Save" }).nth(1)).toBeDisabled();
+    await percent.fill("30");
+    await screen.getByRole("button", { name: "Save" }).nth(1).click();
+    expect(sent()).toEqual({ _tag: "SetSummaryStart", percent: 30 });
+    await screen.getByRole("switch", { name: "Search other projects' memory" }).click();
+    expect(sent(1)).toEqual({ _tag: "SetCrossProjectRecall", enabled: false });
+  });
+
+  it("chooses where embedding runs, checks WebGPU and retries what failed", async () => {
+    setup();
+    await using screen = await render(panel());
+    await expect.element(screen.getByText(/GPU mode, running on the CPU/)).toBeVisible();
+    await expect
+      .element(screen.getByText(/After the app restarts it runs in CPU mode/))
+      .toBeVisible();
+    await expect.element(screen.getByText(/No WebGPU device was found\./)).toBeVisible();
+    await expect.element(screen.getByText("Finding the download size")).toBeVisible();
+
+    await screen.getByRole("combobox", { name: "Embedding runs on" }).click();
+    await browserPage.getByRole("option", { name: "CPU" }).click();
+    expect(sent()).toEqual({ _tag: "SetEmbeddingMode", mode: "cpu" });
+    await screen.getByRole("button", { name: "Check again" }).click();
+    expect(sent(1)).toEqual({ _tag: "CheckWebGpu" });
+    // The failed download comes before the statements not interpreted.
+    await screen.getByRole("button", { name: "Try again" }).nth(0).click();
+    expect(sent(2)).toEqual({ _tag: "RetryModelDownload", purpose: "gpuCheck" });
+    await expect.element(screen.getByText("3 statements not interpreted")).toBeVisible();
+    await screen.getByRole("button", { name: "Try again" }).nth(1).click();
+    expect(sent(3)).toEqual({ _tag: "RetryInterpretation" });
+  });
+
+  it("imports conversations, restarts a stalled watch and lists what was not imported", async () => {
+    setup();
+    await using screen = await render(panel());
+    await expect.element(screen.getByText(/Stopped retrying after the same failure/)).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "Found 10 conversations on this computer. Read 9 into 12,000 memory nodes. 1 could not be read.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText(/2 conversations\. The folder is gone\./)).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          /There is no permission to read the file\. The conversation's format could not be read\./,
+        ),
+      )
+      .toBeVisible();
+
+    await screen.getByRole("button", { name: "Import now" }).click();
+    expect(sent()).toEqual({ _tag: "RunImport" });
+    await screen.getByRole("button", { name: "Restart" }).click();
+    expect(sent(1)).toEqual({ _tag: "RestartImportWatch" });
+    await screen.getByRole("switch", { name: "Keep importing" }).click();
+    expect(sent(2)).toEqual({ _tag: "SetImportWatch", enabled: false });
+    await screen.getByRole("switch", { name: "Interpret imported statements" }).click();
+    expect(sent(3)).toEqual({ _tag: "SetImportInterpret", interpret: true });
   });
 
   it("says what the app answered when it refuses a change", async () => {

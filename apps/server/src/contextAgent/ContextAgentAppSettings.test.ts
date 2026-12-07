@@ -33,6 +33,40 @@ const workInstance = {
 
 const NO_MODEL = { model: null };
 
+/** The memory settings of an app that has imported nothing. */
+const MEMORY_ANSWERS: Readonly<Record<string, object>> = {
+  "/api/settings/conversation": { summaryStartPercent: 25 },
+  "/api/settings/recall": { crossProjectRecall: false, externalAgentMemory: false },
+  "/api/settings/embedding": {
+    choice: "auto",
+    running: { _tag: "other" },
+    next: "gpu",
+    gpu: { _tag: "unchecked" },
+    unindexed: 0,
+    maintenance: {
+      version: 3,
+      status: "pending",
+      scanned: 0,
+      repairedEdges: 0,
+      suppressedEdges: 0,
+      retiredTopics: 0,
+      error: null,
+    },
+  },
+  "/api/settings/model-downloads": [],
+  "/api/settings/interpretation": { failed: 0 },
+  "/api/settings/imports": {
+    enabled: false,
+    interpret: false,
+    sources: [],
+    unplaced: [],
+    failures: [],
+    unindexed: 0,
+    activity: null,
+    watch: null,
+  },
+};
+
 /** Apps answering by their address: each runs its own number of cards at once. */
 const makeApps = Effect.sync(() => {
   const concurrency: Record<string, number> = { "127.0.0.1:5173": 2, "127.0.0.1:5190": 6 };
@@ -68,8 +102,10 @@ const makeApps = Effect.sync(() => {
           return answer(NO_MODEL);
         case "/api/projects":
           return answer([]);
-        default:
-          return answer({ error: "not_found" }, 404);
+        default: {
+          const memory = MEMORY_ANSWERS[url.pathname];
+          return memory === undefined ? answer({ error: "not_found" }, 404) : answer(memory);
+        }
       }
     }),
   );
