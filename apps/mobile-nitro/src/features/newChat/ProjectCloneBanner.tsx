@@ -82,10 +82,16 @@ export function ProjectCloneBanner(props: {
       >
         <ActivityIndicator />
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          >
             {m(msg`Cloning ${{ name }}`)}
           </Text>
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
             {projectCloneProgressSummary(clone, m)}
           </Text>
         </View>
@@ -104,7 +110,13 @@ export function ProjectCloneBanner(props: {
         cornerRadius: 16,
       }}
     >
-      <Text fontSize={14} fontWeight="medium" color={foreground} numberOfLines={1}>
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={foreground}
+        numberOfLines={1}
+        iosRenderer="core-text"
+      >
         {cancelled ? m(msg`Cancelled cloning ${{ name }}`) : m(msg`Failed to clone ${{ name }}`)}
       </Text>
       {clone.error ? (
