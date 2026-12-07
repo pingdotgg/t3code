@@ -304,7 +304,7 @@ private extension ChatCommands {
     func savePlan(_ markdown: String, in cwd: String, path: String) async throws {
         _ = try await rpc.call("projects.writeFile", [
             "cwd": .string(cwd), "relativePath": .string(path),
-            "contents": .string(markdown.hasSuffix("\n") ? markdown : markdown + "\n"),
+            "create": ["contents": .string(markdown.hasSuffix("\n") ? markdown : markdown + "\n")],
         ])
     }
 }

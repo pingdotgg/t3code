@@ -102,6 +102,7 @@
 "Allow guest links" = "ゲストリンクを許可";
 "Allow maintainer edits" = "メンテナーによる編集を許可";
 "Allow once" = "1 回だけ許可";
+"Allow Save in Place" = "上書き保存を許可";
 "Allow usage access for %@?" = "%@ の使用状況へのアクセスを許可しますか？";
 "Allowed for this session" = "このセッションで許可済み";
 "Allowed once" = "今回のみ許可済み";
@@ -217,6 +218,7 @@
 "Choose a current line" = "現在の行を選択";
 "Choose a line in the same block of changes." = "同じ変更ブロック内の行を選択してください。";
 "Choose a model" = "モデルを選択";
+"Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "ワークスペース内の既存のフォルダーに、新しいファイル名を指定してください。サーバーがファイルを作成できない場合は、「プランをコピー」または「共有」を使ってください。";
 "Choose a new name in this folder. The original file and your draft will stay unchanged." = "このフォルダー内で新しい名前を指定してください。元のファイルと下書きは変更されません。";
 "Choose a project" = "プロジェクトを選択";
 "Choose a project or thread" = "プロジェクトまたはスレッドを選択";
@@ -492,7 +494,6 @@
 "Enter a file name without a path." = "パスを含めずにファイル名を入力してください。";
 "Enter a name for this view." = "このビューの名前を入力してください。";
 "Enter a path on the host. This connection cannot list folders." = "ホスト上のパスを入力してください。この接続ではフォルダを一覧表示できません。";
-"Enter a path relative to the workspace. Saving replaces any file at that path." = "ワークスペースからの相対パスを入力してください。保存先にファイルがある場合は上書きします。";
 "Enter a reason for this answer." = "回答の理由を入力してください。";
 "Enter a T3 Code pairing link or server address." = "T3 Code のペアリングリンクまたはサーバーアドレスを入力してください。";
 "Enter an absolute folder path." = "フォルダの絶対パスを入力してください。";
@@ -659,6 +660,7 @@
 "Keep running" = "実行を続ける";
 "Keep server awake while agents work" = "エージェントの作業中はスリープしない";
 "Keep the current draft?" = "現在の下書きを残しますか？";
+"Keep the original" = "元のファイルを残す";
 "Keep threads with open pull requests" = "未処理のプルリクエストがあるスレッドを保持";
 "Labels" = "ラベル";
 "Language" = "言語";
@@ -880,6 +882,7 @@
 "Open T3 Code link" = "T3 Code リンクを開く";
 "Open T3 Native to review before sending." = "T3 Native を開いて、送信前に下書きを確認してください。";
 "Open this link outside T3 Code?" = "このリンクを T3 Code の外で開きますか？";
+"Open this project and choose Save Options from a filename." = "このプロジェクトを開き、ファイル名のメニューから「保存オプション」を選んでください。";
 "Open thread" = "スレッドを開く";
 "Opened by you" = "自分が作成";
 "Opened local draft and recovery copies." = "このデバイスの下書きとバックアップを開きました。";
@@ -1120,9 +1123,9 @@
 "Save a Copy" = "コピーを保存";
 "Save a Copy…" = "コピーを保存…";
 "Save all copies to Files" = "すべてのコピーを「ファイル」に保存";
+"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "「保存」や「修復」で、同時に行われた変更が上書きされることがあります。この設定は、このフォルダーのすべてのスレッドに適用されます。設定後に「保存」または「修復」をタップしてください。";
 "Save Anyway" = "そのまま保存";
 "Save copies only" = "コピーのみ保存";
-"Save copies only in this checkout" = "このチェックアウトではコピーのみ保存";
 "Save Copy…" = "コピーを保存…";
 "Save current view" = "現在のビューを保存";
 "Save current view…" = "現在のビューを保存…";
@@ -1138,6 +1141,7 @@
 "Save latest text backup to Files" = "テキストの最新バックアップを「ファイル」に保存";
 "Save not confirmed. Tap Save to check the file and try again." = "保存を確認できませんでした。「保存」をタップすると、ファイルを確認してから再度保存を試みます。";
 "Save on this older server?" = "古いバージョンのサーバーに保存しますか？";
+"Save Options" = "保存オプション";
 "Save or share" = "保存または共有";
 "Save original HTML to Files" = "元の HTML を「ファイル」に保存";
 "Save plan to workspace" = "プランをワークスペースに保存";
@@ -1149,6 +1153,7 @@
 "Saved address" = "保存済みのアドレス";
 "Saved on the server. Recovery copies are on this device." = "サーバーに保存しました。バックアップはこのデバイスにあります。";
 "Saved on this device" = "このデバイスに保存済み";
+"Save…" = "保存…";
 "Saving here can overwrite another edit. Save a separate copy to keep both versions." = "ここに保存すると、ほかの変更を上書きする可能性があります。両方のバージョンを残すには、コピーを保存してください。";
 "Saving…" = "保存しています…";
 "Schedule" = "スケジュール";
@@ -1354,6 +1359,7 @@
 "The agent requires approval for this action even with full access." = "フルアクセスでも、この操作には承認が必要です。";
 "The app can save previews again as you use it." = "アプリの使用中にプレビューが再び保存されることがあります。";
 "The app cannot make that request now." = "アプリは現在このリクエストを送信できません。";
+"The app cannot match this path to a project. Save a separate copy." = "このパスに対応するプロジェクトを特定できません。別のファイルにコピーを保存してください。";
 "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "サーバー上のファイルをもう一度確認します。下書きと一致する場合は、このデバイスの復元用コピーを削除します。残しておきたいコピーは先に書き出してください。";
 "The browser disconnected." = "ブラウザの接続が切れました。";
 "The browser needs setup on this host." = "このホストでブラウザを設定してください。";
@@ -1371,6 +1377,7 @@
 "The message left the queue. Your edits and new attachments are in the draft." = "メッセージは送信待ちではなくなりました。編集内容と新しい添付ファイルは下書きにあります。";
 "The model or its settings changed. Check the model before sending." = "モデルまたはその設定が変更されました。送信前にモデルを確認してください。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "元の送信先は利用できません。メッセージをコピーするか、添付ファイルを開いて保存してください。";
+"The original is protected. Open Save Options in the filename menu." = "元のファイルは保護されています。ファイル名のメニューから「保存オプション」を開いてください。";
 "The page closed its file picker. Choose the files again." = "ページがファイル選択を閉じました。もう一度選択してください。";
 "The preview closed." = "プレビューが閉じました。";
 "The previous message was sent. Check the new workspace before sending again." = "前のメッセージは送信済みです。再度送信する前に、新しいワークスペースを確認してください。";
@@ -1416,7 +1423,6 @@
 "These repositories kept their changes" = "次のリポジトリには変更が残っています";
 "Thinking" = "思考中";
 "This account cannot be changed." = "このアカウントは変更できません。";
-"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "このアプリでは、ここに新しいコピーのみ保存できます。ファイルを上書きするには、ファイル名のメニューで「コピーのみ保存」をオフにしてください。";
 "This app could not connect. Try Result or Static." = "このアプリは接続できませんでした。「結果」か「静的表示」をお試しください。";
 "This attachment is unavailable" = "添付ファイルを利用できません";
 "This can clear cached files for other tabs on the host." = "ホスト上の他のタブのキャッシュファイルも削除されることがあります。";
@@ -1448,6 +1454,7 @@
 "This file is already open for editing." = "このファイルはすでに編集中です。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "このファイルは差分に表示できません。ブラウザでプルリクエストを開いてください。";
 "This file would exceed the 1 MiB limit." = "このファイルはサイズの上限（1 MiB）を超えます。";
+"This folder protects the original." = "このフォルダーでは元のファイルが保護されています。";
 "This folder tracks separate repositories." = "このフォルダは個別のリポジトリを追跡しています。";
 "This item is no longer available." = "この項目はもう利用できません。";
 "This link has no prompt." = "このリンクにはプロンプトがありません。";
@@ -1606,6 +1613,7 @@
 "Waiting" = "待機中";
 "Waiting for approval" = "承認を待っています";
 "Waiting for sign-in…" = "サインインを待機中…";
+"Waiting for terminal output…" = "ターミナルの出力を待機中…";
 "Wake now" = "今すぐ再開";
 "Wake time" = "再開時刻";
 "Watch live" = "リアルタイムで見る";

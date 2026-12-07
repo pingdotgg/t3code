@@ -259,7 +259,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
         guard let savePlan else { return }
         let alert = UIAlertController(
             title: String(localized: "Save plan to workspace"),
-            message: String(localized: "Enter a path relative to the workspace. Saving replaces any file at that path."),
+            message: String(localized: "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share."),
             preferredStyle: .alert
         )
         alert.addTextField { field in

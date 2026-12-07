@@ -297,7 +297,15 @@ final class GitDiffViewController: UITableViewController {
                 actions.append(
                     UIAction(title: String(localized: "Open file"), image: UIImage(systemName: "doc")) { [weak self] _ in
                         guard let self else { return }
-                        workspace.open(path: file.path, line: line.number, from: self)
+                        // Git reports paths from the repository root. Files uses the chat's checkout.
+                        if let chat = (navigationController as? ThreadTools)?.activeSource,
+                           chat.rpc === workspace.rpc, chat.environment.id == workspace.environment.id,
+                           let path = CheckoutPath.relative(file.path, from: workspace.cwd, in: chat.cwd) {
+                            WorkspaceFiles(rpc: chat.rpc, environment: chat.environment, cwd: chat.cwd)
+                                .open(path: path, line: line.number, from: self)
+                        } else {
+                            workspace.open(path: file.path, line: line.number, from: self)
+                        }
                     })
             }
             actions.append(

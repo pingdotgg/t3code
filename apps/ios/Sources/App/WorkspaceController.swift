@@ -68,6 +68,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var retainedTools: [ThreadTools] {
         openChats.compactMap(\.threadTools) + recentTools.map(\.tools)
     }
+
+    func retainedProject(for tools: ThreadTools) -> String? {
+        openChats.first { $0.threadTools === tools }?.project.id
+            ?? recentTools.first { $0.tools === tools }?.project
+    }
+
     var hiddenTool: WorkspaceAction? {
         if let columns { return columns.hiddenTool }
         return parkedTool?.source === chat ? parkedTool?.selected : nil
@@ -703,7 +709,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         else { sessions?.changed(self) }
                         if let target = pendingThread { openThread(target) }
                         if projectsChanged {
-                            recentTools.removeAll { project($0.project)?.raw["archivedAt"] != .null }
+                            recentTools.removeAll { self.project($0.project)?.raw["archivedAt"] != .null }
                             chat?.updateProject()
                         }
                         restoreIfNeeded()

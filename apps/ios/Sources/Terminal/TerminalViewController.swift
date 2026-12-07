@@ -13,7 +13,7 @@ final class TerminalViewController: UIViewController {
     private var writer: TerminalWriter? {
         didSet { if oldValue != nil { command?.invalidate() } }
     }
-    private var attached: TerminalTab?
+    private var attached: (tab: TerminalTab, subscription: RPCSubscription)?
     private var command: TerminalCommandReview?
     var isReviewingCommand: Bool { command != nil }
     private var metadata: Task<Void, Never>?
@@ -81,6 +81,7 @@ final class TerminalViewController: UIViewController {
             writer?.write(text, as: reply ? .reply : .keys)
         }
         surface.onPaste = { [weak self] in self?.pasteText() }
+        surface.fileActions = { [weak self] in self?.fileActions(in: $0) ?? [] }
         surface.onSelectText = { [weak self] text in
             guard let self else { return }
             let controller = TerminalTextSelectionViewController(
@@ -172,6 +173,7 @@ final class TerminalViewController: UIViewController {
         resizing?.cancel()
         resizing = nil
         writer = nil
+        attached = nil
         surface.isWritable = false
         stopped = false
         sentGrid = nil
@@ -202,7 +204,9 @@ final class TerminalViewController: UIViewController {
         ["threadId": .string(sessions.threadID), "terminalId": .string(id)]
     }
 
-    private func attach(_ id: String, start: Bool = false) {
+    private func attach(_ id: String, start: Bool = false, requestedBy review: TerminalCommandReview? = nil) {
+        let origin = review == nil ? nil : activeChat
+        let socket = origin?.terminalSocket
         if let selection, selection != id { command?.invalidate() }
         detach()
         opened = true
@@ -223,12 +227,20 @@ final class TerminalViewController: UIViewController {
             if let grid = surface.grid { parameters = grid.applying(to: parameters) }
         }
         let method = canOperate ? "terminal.attach" : "terminal.observe"
-        attachment = Task { [weak self, rpc, parameters] in
+        attachment = Task { [weak self, weak review, weak origin, rpc, parameters] in
             do {
                 let events = try await rpc.stream(method, parameters) { ($0, $1) }
+                var first = true
                 for try await (event, subscription) in events {
                     guard !Task.isCancelled else { return }
                     self?.receive(event, id: id, subscription: subscription)
+                    // Only the first snapshot of a tab created from this review can go straight to Insert.
+                    if first, event["type"] == "snapshot", let self, let review, command === review,
+                       view.window != nil, selection == id, let (chat, writer) = refreshReview(),
+                       chat === origin, writer.subscription.socketID == socket {
+                        review.reviewed(writer, in: chat)
+                    }
+                    first = false
                 }
             } catch {
                 if !Task.isCancelled {
@@ -244,6 +256,7 @@ final class TerminalViewController: UIViewController {
         case "snapshot", "restarted":
             let snapshot = event["snapshot"]
             writer = nil
+            attached = nil
             sentGrid = nil
             resizing?.cancel()
             resizing = nil
@@ -253,6 +266,7 @@ final class TerminalViewController: UIViewController {
                 return
             }
             surface.alpha = 1
+            if let tab = TerminalTab(snapshot, threadID: sessions.threadID) { attached = (tab, subscription) }
             stopped = snapshot["status"] == "exited" || snapshot["status"] == "error"
             if stopped {
                 show(
@@ -263,11 +277,11 @@ final class TerminalViewController: UIViewController {
                 if snapshot["supportsConditionalWrites"].bool == true, snapshot["pid"].int != nil {
                     destination["expectedPid"] = snapshot["pid"]
                 }
-                attached = TerminalTab(snapshot, threadID: sessions.threadID)
                 writer = TerminalWriter(rpc: rpc, target: destination, subscription: subscription) { [weak self] error in
                     self?.show(error.localizedDescription, action: String(localized: "Retry"))
                 }
                 if command != nil { surface.showPrompt() }
+                command?.hasOutput = surface.hasOutput
                 show(nil)
                 sendSizeIfNeeded()
             } else {
@@ -275,10 +289,12 @@ final class TerminalViewController: UIViewController {
             }
         case "output":
             if let data = event["data"].string { surface.feed(data) }
+            if command?.hasOutput == false { command?.hasOutput = surface.hasOutput }
         case "activity":
             surface.updateSharedGrid(event)
         case "cleared":
             _ = surface.reset(history: event["pendingControlSequence"].string ?? "")
+            command?.hasOutput = surface.hasOutput
         case "closed":
             closed()
         case "exited", "error":
@@ -316,10 +332,10 @@ final class TerminalViewController: UIViewController {
         }
     }
 
-    private func startNewTerminal() {
+    private func startNewTerminal(requestedBy review: TerminalCommandReview? = nil) {
         // Two clients can choose the same next number before metadata catches up.
         command?.invalidate()
-        attach(sessions.nextID + "-" + UUID().uuidString, start: true)
+        attach(sessions.nextID + "-" + UUID().uuidString, start: true, requestedBy: review)
     }
 
     private func sendSizeIfNeeded() {
@@ -352,11 +368,15 @@ final class TerminalViewController: UIViewController {
         updateControls()
     }
 
+    private var tabLabel: String {
+        sessions.tabs.first(where: { $0.id == selection })?.label ?? attached?.tab.label ?? String(localized: "Terminal")
+    }
+
     private func updateControls() {
         refreshReview()
         surface.isWritable = writer != nil && command == nil
         keyboard.isEnabled = surface.isWritable
-        navigationItem.title = sessions.tabs.first(where: { $0.id == selection })?.label ?? String(localized: "Terminal")
+        navigationItem.title = tabLabel
         var choices = sessions.tabs.map { tab in
             UIAction(
                 title: tab.label, subtitle: tab.running ? tab.cwd : String(localized: "Exited"),
@@ -379,6 +399,10 @@ final class TerminalViewController: UIViewController {
         let larger = min(range.upperBound, surface.fontSize + step)
         let automatic = ReadingPreferences().terminal == nil
         var actions: [UIMenuElement] = [
+            UIDeferredMenuElement.uncached { [weak self] done in
+                guard let self else { done([]); return }
+                done(fileActions(in: surface.visibleText))
+            },
             UIMenu(
                 title: String(localized: "Text size"), options: .displayInline,
                 children: [
@@ -464,39 +488,62 @@ final class TerminalViewController: UIViewController {
         review.newTerminal.addAction(UIAction { [weak self, weak review] _ in
             guard let self, let review, command === review, view.window != nil else { return }
             refreshReview()
-            if review.newTerminal.isEnabled { startNewTerminal() }
+            if review.newTerminal.isEnabled { startNewTerminal(requestedBy: review) }
         }, for: .primaryActionTriggered)
         review.reviewAgain.addAction(UIAction { [weak self, weak review] _ in
             guard let self, let review, command === review, view.window != nil,
-                  let (chat, writer) = refreshReview() else { return }
+                  let (chat, writer) = refreshReview(), surface.hasOutput else { return }
             surface.showPrompt()
             review.reviewed(writer, in: chat)
         }, for: .primaryActionTriggered)
         review.insert.addAction(UIAction { [weak self, weak review] _ in
-            guard let self, let review, command === review, view.window != nil,
-                  let (chat, writer) = refreshReview(), let text = review.approvedLine(for: writer, in: chat) else { return }
+            guard let self, let review, command === review, view.window != nil else { return }
+            review.hasOutput = surface.hasOutput
+            guard let (chat, writer) = refreshReview(), let text = review.approvedLine(for: writer, in: chat) else { return }
             writer.write(text, as: .insertion)
             endReview()
             surface.focus()
         }, for: .primaryActionTriggered)
         surface.showPrompt()
+        review.hasOutput = surface.hasOutput
         updateControls()
     }
 
-    private var reviewChat: ChatController? {
+    private var activeChat: ChatController? {
         guard navigationController?.topViewController === self,
               let chat = (navigationController as? ThreadTools)?.activeSource,
-              chat.rpc === rpc, chat.threadID == sessions.threadID, chat.terminalSocket != nil,
+              chat.rpc === rpc, chat.threadID == sessions.threadID,
               chat.thread?.worktreePath == worktreePath, chat.cwd.utf8.elementsEqual(cwd.utf8) else { return nil }
         return chat
+    }
+
+    private var fileChat: ChatController? {
+        guard view.window != nil, let chat = activeChat, let attached, attached.tab.id == selection,
+              attached.tab.cwd.utf8.elementsEqual(cwd.utf8), attached.tab.worktreePath == worktreePath,
+              let workspace = chat.workspace, workspace.socketID == attached.subscription.socketID,
+              workspace.availableActions(for: chat).contains(.files) else { return nil }
+        return chat
+    }
+
+    private func fileActions(in text: String) -> [UIAction] {
+        guard let chat = fileChat, let subscription = attached?.subscription else { return [] }
+        let checkout = cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? cwd
+        return TerminalLocation.visible(in: text, cwd: cwd).map { location in
+            UIAction(title: "\(location.path):\(location.line)",
+                     subtitle: visibleApprovalText("\(String(localized: "Open file")) · \(chat.machineName) · \(checkout)"),
+                     image: UIImage(systemName: "doc")) { [weak self, weak chat] _ in
+                guard let self, let chat, fileChat === chat, attached?.subscription == subscription else { return }
+                chat.files(path: location.path, line: location.line)
+            }
+        }
     }
 
     @discardableResult
     func refreshReview() -> (ChatController, TerminalWriter)? {
         guard let command else { return nil }
         let machine = (navigationController as? ThreadTools)?.source?.machineName ?? ""
-        guard let chat = reviewChat, let writer, writer.subscription.socketID == chat.terminalSocket,
-              let attached, attached.running, attached.id == selection else {
+        guard let chat = activeChat, let writer, writer.subscription.socketID == chat.terminalSocket,
+              let attached = attached?.tab, attached.running, attached.id == selection else {
             command.newTerminal.isEnabled = false
             command.wait(machine: machine, folder: cwd, noticeVisible: !notice.isHidden)
             return nil
@@ -510,7 +557,7 @@ final class TerminalViewController: UIViewController {
         } else {
             problem = nil
         }
-        command.show(machine: machine, tab: attached, chat: chat, writer: writer, problem: problem)
+        command.show(machine: machine, folder: attached.cwd, label: tabLabel, chat: chat, writer: writer, problem: problem)
         return problem == nil ? (chat, writer) : nil
     }
 

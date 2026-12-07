@@ -100,8 +100,17 @@ extension WorkspaceController {
         return UIMenu(children: groups)
     }
 
+    private func isOtherThread(_ id: MachineInbox.ID) -> Bool {
+        id.machine != environment.id || id.thread != chat?.threadID
+    }
+
+    // The header lays out during streaming. Check the shell and tag filters only on demand.
+    var hasThreadHistory: Bool {
+        sessions?.recentThreads.contains(where: isOtherThread) == true
+    }
+
     private var otherThreads: [MachineInbox.ID] {
-        sessions?.recentThreads.filter { $0.machine != environment.id || $0.thread != chat?.threadID } ?? []
+        sessions?.recentThreads.filter(isOtherThread) ?? []
     }
 
     private struct RecentThread {
@@ -140,8 +149,11 @@ extension WorkspaceController {
             let tools = machine.retainedTools.first { $0.context == row.context }
             let file = tools?.viewControllers.last { $0 is SourceFileViewController || $0 is FilesViewController }
             let path = (file as? SourceFileViewController)?.recentFilePath
-            let offline = machine.sidebar.displayedShell.isCached ? String(localized: "Offline") : nil
-            let detail = [name, folder, path, offline].compactMap { $0 }.joined(separator: " · ")
+            let status = machine.sidebar.displayedShell.isCached ? String(localized: "Offline")
+                : row.thread.sidebarState(at: Date()).appearance.label
+            let draft = machine.sidebar.hasReplyDraft(row.id.thread) || tools?.hasFileDraft == true
+            let detail = [name, status, draft ? String(localized: "Draft") : nil, folder, path]
+                .compactMap { $0 }.joined(separator: " · ")
             let title = row.thread.title.isEmpty ? String(localized: "Untitled thread") : row.thread.title
             let image = UIImage.workspaceIcon(tools?.selected?.label.symbol ?? "bubble.left")
             return UIAction(title: title, subtitle: detail, image: image) { [weak self] _ in
@@ -153,13 +165,14 @@ extension WorkspaceController {
     }
 
     var previousThreadKey: UIKeyCommand? {
-        guard !otherThreads.isEmpty else { return nil }
+        guard hasThreadHistory else { return nil }
         return UIKeyCommand(title: String(localized: "Previous thread"), action: #selector(previousThread),
                             input: "p", modifierFlags: [.command, .shift])
     }
 
-    @objc private func previousThread() {
-        if let first = recentThreads(otherThreads).first { openRecent(first) }
+    @objc func previousThread() {
+        guard let first = recentThreads(otherThreads).first else { showThreadList(); return }
+        openRecent(first)
     }
 
     private func openRecent(_ row: RecentThread) {
@@ -185,6 +198,46 @@ extension WorkspaceController {
 
     func showPalette() {
         presentPalette(from: chat)
+    }
+
+    // A parent checkout can see a nested project's draft. Leave the editor, its
+    // comparison and its save destination together in the conversation that owns it.
+    func offerEditorThread(_ editor: SourceFileViewController, from reader: SourceFileViewController) -> Bool {
+        guard let source = reader.navigationController as? ThreadTools,
+              let owner = retainedTools.first(where: { $0 !== source && $0.tool(containing: editor) != nil }),
+              let context = owner.context, let thread = context.thread,
+              let project = retainedProject(for: owner), reader.presentedViewController == nil else { return false }
+        let id = MachineInbox.ID(machine: environment.id, thread: thread)
+        func destination() -> RecentThread? {
+            guard sessions?.active?.visibleWorkspace === self, source.activeSource != nil,
+                  source.topViewController === reader, reader.viewIfLoaded?.window != nil,
+                  editor.editingFileID != nil, owner.tool(containing: editor) != nil,
+                  owner.viewIfLoaded?.window == nil, owner.presentedViewController == nil,
+                  owner.context == context, retainedProject(for: owner) == project,
+                  let row = recentThreads([id]).first, row.project.id == project, row.context == context else { return nil }
+            return row
+        }
+        guard let row = destination() else { return false }
+        let title = row.thread.title.isEmpty ? String(localized: "Untitled thread") : row.thread.title
+        let folder = row.directory.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? row.project.title
+        let detail = "\(title)\n\(source.machineName(for: environment)) · \(folder)\n\(editor.recentFilePath)"
+        let alert = UIAlertController(title: String(localized: "This file is already open for editing."),
+                                      message: detail, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Open thread"), style: .default) { [weak alert] _ in
+            let resume = {
+                guard let row = destination(), let chat = self.open(row.thread), chat.threadTools === owner,
+                      owner.revealEditor(editor, from: chat) else {
+                    self.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
+                    return
+                }
+            }
+            if let transition = alert?.transitionCoordinator,
+               transition.animate(alongsideTransition: nil, completion: { _ in resume() }) { return }
+            DispatchQueue.main.async(execute: resume)
+        })
+        reader.present(alert, animated: true)
+        return true
     }
 
     private func presentPalette(from source: ChatController?, restoring: (query: String, error: Error)? = nil) {

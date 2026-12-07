@@ -13,10 +13,37 @@ struct TerminalTab: Equatable {
             let cwd = value["cwd"].string
         else { return nil }
         self.id = id
-        label = value["label"].string ?? id
+        label = value["label"].string ?? String(localized: "Terminal")
         self.cwd = cwd
         worktreePath = value["worktreePath"].string
         running = value["status"] == "running" || value["status"] == "starting"
+    }
+}
+
+struct TerminalLocation: Equatable {
+    let path: String
+    let line: Int
+
+    // Resolve a complete path:line: or path:line:column: on one visible row against the start folder.
+    static func visible(in text: String, cwd: String) -> [Self] {
+        let root = cwd.hasSuffix("/") ? cwd : cwd + "/"
+        var result: [Self] = []
+        for row in text.split(separator: "\n") {
+            var source = row.drop(while: { $0 == " " })
+            if source.utf8.starts(with: root.utf8) { source = source.dropFirst(root.count) }
+            if source.hasPrefix("./") { source = source.dropFirst(2) }
+            guard let match = source.prefixMatch(of: #/([^:\s]+):([0-9]+):(?:[0-9]+:)?(?:\s|$)/#),
+                  let line = Int32(match.2), line > 0 else { continue }
+            let file = String(match.1)
+            let parts = file.split(separator: "/", omittingEmptySubsequences: false)
+            guard !file.hasPrefix("~"), !file.contains("\\"), TerminalInput.canInsert(file),
+                  parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+                  !(file as NSString).pathExtension.isEmpty else { continue }
+            let location = Self(path: file, line: Int(line))
+            if !result.contains(location) { result.append(location) }
+            if result.count == 6 { break }
+        }
+        return result
     }
 }
 

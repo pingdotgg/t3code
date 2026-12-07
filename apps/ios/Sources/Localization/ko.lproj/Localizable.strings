@@ -102,6 +102,7 @@
 "Allow guest links" = "게스트 링크 허용";
 "Allow maintainer edits" = "관리자의 편집 허용";
 "Allow once" = "한 번 허용";
+"Allow Save in Place" = "덮어쓰기 허용";
 "Allow usage access for %@?" = "%@의 사용량 정보에 접근하도록 허용할까요?";
 "Allowed for this session" = "이번 세션에 허용됨";
 "Allowed once" = "한 번 허용됨";
@@ -217,6 +218,7 @@
 "Choose a current line" = "현재 줄 선택";
 "Choose a line in the same block of changes." = "같은 변경 블록에서 줄을 선택하세요.";
 "Choose a model" = "모델 선택";
+"Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "작업 영역에 있는 폴더에 새 파일 이름을 지정하세요. 서버에서 파일을 만들 수 없으면 ‘계획 복사’ 또는 ‘공유’를 사용하세요.";
 "Choose a new name in this folder. The original file and your draft will stay unchanged." = "이 폴더에서 새 이름을 선택하세요. 원본 파일과 초안은 그대로 유지됩니다.";
 "Choose a project" = "프로젝트 선택";
 "Choose a project or thread" = "프로젝트 또는 스레드 선택";
@@ -492,7 +494,6 @@
 "Enter a file name without a path." = "경로를 제외한 파일 이름을 입력하세요.";
 "Enter a name for this view." = "이 보기의 이름을 입력하세요.";
 "Enter a path on the host. This connection cannot list folders." = "호스트의 경로를 입력하세요. 이 연결에서는 폴더 목록을 볼 수 없습니다.";
-"Enter a path relative to the workspace. Saving replaces any file at that path." = "작업 영역 기준 상대 경로를 입력하세요. 저장하면 해당 경로의 파일을 덮어씁니다.";
 "Enter a reason for this answer." = "이 답변의 이유를 입력하세요.";
 "Enter a T3 Code pairing link or server address." = "T3 Code 페어링 링크 또는 서버 주소를 입력하세요.";
 "Enter an absolute folder path." = "폴더의 절대 경로를 입력하세요.";
@@ -659,6 +660,7 @@
 "Keep running" = "계속 실행";
 "Keep server awake while agents work" = "에이전트 작업 중 절전 방지";
 "Keep the current draft?" = "현재 초안을 유지할까요?";
+"Keep the original" = "원본 유지";
 "Keep threads with open pull requests" = "열린 풀 리퀘스트가 있는 스레드 유지";
 "Labels" = "레이블";
 "Language" = "언어";
@@ -880,6 +882,7 @@
 "Open T3 Code link" = "T3 Code 링크 열기";
 "Open T3 Native to review before sending." = "T3 Native를 열어 보내기 전에 초안을 확인하세요.";
 "Open this link outside T3 Code?" = "이 링크를 T3 Code 외부에서 열까요?";
+"Open this project and choose Save Options from a filename." = "이 프로젝트를 열고 파일 이름 메뉴에서 ‘저장 옵션’을 선택하세요.";
 "Open thread" = "스레드 열기";
 "Opened by you" = "내가 작성";
 "Opened local draft and recovery copies." = "이 기기의 초안과 복구용 사본을 열었습니다.";
@@ -1120,9 +1123,9 @@
 "Save a Copy" = "사본 저장";
 "Save a Copy…" = "사본 저장…";
 "Save all copies to Files" = "모든 사본을 파일 앱에 저장";
+"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "‘저장’과 ‘복구’는 동시에 이루어진 다른 변경 사항을 덮어쓸 수 있습니다. 이 설정은 이 폴더의 모든 스레드에 적용됩니다. 설정한 뒤 ‘저장’ 또는 ‘복구’를 누르세요.";
 "Save Anyway" = "그래도 저장";
 "Save copies only" = "사본만 저장";
-"Save copies only in this checkout" = "이 체크아웃에서는 사본만 저장";
 "Save Copy…" = "사본 저장…";
 "Save current view" = "현재 보기 저장";
 "Save current view…" = "현재 보기 저장…";
@@ -1138,6 +1141,7 @@
 "Save latest text backup to Files" = "최신 텍스트 백업을 파일 앱에 저장";
 "Save not confirmed. Tap Save to check the file and try again." = "저장 여부를 확인하지 못했습니다. ‘저장’을 탭해 파일을 확인하고 다시 시도하세요.";
 "Save on this older server?" = "이전 버전의 서버에 저장할까요?";
+"Save Options" = "저장 옵션";
 "Save or share" = "저장 또는 공유";
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
@@ -1149,6 +1153,7 @@
 "Saved address" = "저장된 주소";
 "Saved on the server. Recovery copies are on this device." = "서버에 저장했습니다. 복구용 사본은 이 기기에 있습니다.";
 "Saved on this device" = "이 기기에 저장됨";
+"Save…" = "저장…";
 "Saving here can overwrite another edit. Save a separate copy to keep both versions." = "여기에 저장하면 다른 변경 사항을 덮어쓸 수 있습니다. 두 버전을 모두 유지하려면 사본을 따로 저장하세요.";
 "Saving…" = "저장하는 중…";
 "Schedule" = "일정";
@@ -1354,6 +1359,7 @@
 "The agent requires approval for this action even with full access." = "전체 액세스 권한이 있어도 이 작업에는 에이전트의 승인 요청이 필요합니다.";
 "The app can save previews again as you use it." = "앱을 사용하다 보면 미리 보기가 다시 저장될 수 있습니다.";
 "The app cannot make that request now." = "지금은 앱에서 이 요청을 보낼 수 없습니다.";
+"The app cannot match this path to a project. Save a separate copy." = "이 경로에 해당하는 프로젝트를 확인할 수 없습니다. 사본을 따로 저장하세요.";
 "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "앱이 서버의 파일을 다시 확인합니다. 파일이 여전히 초안과 일치하면 이 기기의 복구용 사본을 삭제합니다. 보관할 사본은 먼저 내보내세요.";
 "The browser disconnected." = "브라우저 연결이 끊겼습니다.";
 "The browser needs setup on this host." = "이 호스트에서 브라우저를 설정하세요.";
@@ -1371,6 +1377,7 @@
 "The message left the queue. Your edits and new attachments are in the draft." = "메시지가 대기열에서 빠졌습니다. 변경 사항과 새 첨부 파일은 초안에 있습니다.";
 "The model or its settings changed. Check the model before sending." = "모델이나 모델 설정이 변경되었습니다. 보내기 전에 모델을 확인하세요.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "원래 전송 대상을 사용할 수 없습니다. 메시지를 복사하거나 첨부 파일을 열어 저장하세요.";
+"The original is protected. Open Save Options in the filename menu." = "원본이 보호되어 있습니다. 파일 이름 메뉴에서 ‘저장 옵션’을 여세요.";
 "The page closed its file picker. Choose the files again." = "페이지에서 파일 선택 창을 닫았습니다. 파일을 다시 선택하세요.";
 "The preview closed." = "미리 보기가 닫혔습니다.";
 "The previous message was sent. Check the new workspace before sending again." = "이전 메시지가 전송되었습니다. 다시 보내기 전에 새 작업 영역을 확인하세요.";
@@ -1416,7 +1423,6 @@
 "These repositories kept their changes" = "다음 저장소의 변경 사항은 유지되었습니다";
 "Thinking" = "생각 중";
 "This account cannot be changed." = "이 계정은 변경할 수 없습니다.";
-"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "여기에서는 앱으로 새 사본만 저장할 수 있습니다. 파일을 덮어쓰려면 파일 이름 메뉴에서 ‘사본만 저장’을 끄세요.";
 "This app could not connect. Try Result or Static." = "앱에서 연결하지 못했습니다. ‘결과’ 또는 ‘정적’을 선택해 보세요.";
 "This attachment is unavailable" = "첨부 파일을 사용할 수 없습니다";
 "This can clear cached files for other tabs on the host." = "호스트의 다른 탭에 캐시된 파일도 삭제될 수 있습니다.";
@@ -1448,6 +1454,7 @@
 "This file is already open for editing." = "이 파일은 이미 편집 중입니다.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "변경 사항에서 이 파일을 볼 수 없습니다. 브라우저에서 풀 리퀘스트를 여세요.";
 "This file would exceed the 1 MiB limit." = "이 파일은 1MiB 제한을 초과하게 됩니다.";
+"This folder protects the original." = "이 폴더에서는 원본이 보호됩니다.";
 "This folder tracks separate repositories." = "이 폴더는 별도의 저장소들을 추적합니다.";
 "This item is no longer available." = "이 항목은 더 이상 사용할 수 없습니다.";
 "This link has no prompt." = "이 링크에는 프롬프트가 없습니다.";
@@ -1606,6 +1613,7 @@
 "Waiting" = "대기 중";
 "Waiting for approval" = "승인 대기 중";
 "Waiting for sign-in…" = "로그인 대기 중…";
+"Waiting for terminal output…" = "터미널 출력 대기 중…";
 "Wake now" = "지금 깨우기";
 "Wake time" = "다시 시작할 시간";
 "Watch live" = "실시간으로 보기";

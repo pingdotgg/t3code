@@ -100,6 +100,7 @@ final class WorkspaceSessions {
             return controller
         }
         recentThreads.removeAll { machine($0.machine) == nil }
+        active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
         for machine in machines {
             machine.start()
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
@@ -126,6 +127,7 @@ final class WorkspaceSessions {
         recentThreads.removeAll { $0 == id }
         recentThreads.insert(id, at: 0)
         if recentThreads.count > 8 { recentThreads.removeLast() }
+        workspace.chat?.viewIfLoaded?.setNeedsLayout()
     }
 
     func display(_ controller: WorkspaceController?) {

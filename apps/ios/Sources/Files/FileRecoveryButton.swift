@@ -1,6 +1,6 @@
 import UIKit
 
-final class FileRecoveryButton: UIButton {
+final class FileRecoveryButton: UIStackView {
     static let editorChanged = Notification.Name("FileRecoveryButton.editorChanged")
 
     private weak var chat: ChatController?
@@ -8,17 +8,38 @@ final class FileRecoveryButton: UIButton {
     private var paths: [String] = []
     private var path: String?
     private var request: Task<Void, Never>?
+    private let primary = UIButton(type: .system)
+    private let choices = UIButton(type: .system)
 
     init(chat: ChatController) {
         self.chat = chat
         super.init(frame: .zero)
         isHidden = true
-        accessibilityIdentifier = "files.resume"
-        contentHorizontalAlignment = .leading
+        addArrangedSubview(primary)
+        addArrangedSubview(choices)
+        primary.accessibilityIdentifier = "files.resume"
+        primary.contentHorizontalAlignment = .leading
+        primary.addAction(UIAction { [weak self] _ in
+            guard let self, let path, let directory else { return }
+            resume(path, in: directory)
+        }, for: .primaryActionTriggered)
+        choices.accessibilityIdentifier = "files.drafts"
+        choices.accessibilityLabel = String(localized: "Drafts")
+        choices.setContentHuggingPriority(.required, for: .horizontal)
+        choices.setContentCompressionResistancePriority(.init(999), for: .horizontal)
+        let width = choices.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        width.priority = .defaultHigh
+        width.isActive = true
+        choices.showsMenuAsPrimaryAction = true
+        choices.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self, let directory else { done([]); return }
+            done(resumablePaths.map { path in
+                UIAction(title: path) { [weak self] _ in self?.resume(path, in: directory) }
+            })
+        }])
         let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         height.priority = .defaultHigh
         height.isActive = true
-        addAction(UIAction { [weak self] _ in self?.resume() }, for: .touchUpInside)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(updateButton), name: Self.editorChanged, object: nil)
         for name in [FileEdits.didChange, UIApplication.protectedDataDidBecomeAvailableNotification] {
@@ -27,7 +48,7 @@ final class FileRecoveryButton: UIButton {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init(coder: NSCoder) { fatalError() }
 
     func update() {
         guard let chat, chat.environment.permissions.contains("filesystem:read") else { return }
@@ -56,40 +77,60 @@ final class FileRecoveryButton: UIButton {
         }
     }
 
-    private var resumablePath: String? {
-        guard let chat, let directory else { return nil }
-        guard let editing = chat.threadTools?.visibleEditorID else { return paths.first }
-        return paths.first {
-            FileEdits.Key(environment: chat.environment.id, cwd: directory, path: $0).file != editing
+    private var resumablePaths: [String] {
+        guard let chat, let directory else { return [] }
+        guard let editing = chat.threadTools?.visibleEditorID else { return paths }
+        return paths.filter {
+            FileEdits.Key(environment: chat.environment.id, cwd: directory, path: $0).identity != editing
         }
     }
 
     @objc private func updateButton() {
-        let next = resumablePath
-        if let path, let next, path.utf8.elementsEqual(next.utf8) { return }
-        path = next
-        guard let path else {
+        let available = resumablePaths
+        guard let next = available.first else {
+            path = nil
             isHidden = true
             return
         }
+        let count = available.count.formatted()
+        if choices.configuration?.title != count {
+            var menu = UIButton.Configuration.plain()
+            menu.title = count
+            menu.image = UIImage(systemName: "chevron.down")
+            menu.imagePlacement = .trailing
+            menu.imagePadding = 4
+            choices.configuration = menu
+            choices.accessibilityValue = count
+            choices.isHidden = available.count < 2
+            primary.menu = choices.isHidden ? nil : choices.menu
+        }
+        if let path, path.utf8.elementsEqual(next.utf8) { return }
+        path = next
         var config = UIButton.Configuration.plain()
-        config.title = String(localized: "Resume editing \(path)")
+        config.title = String(localized: "Resume editing \(next)")
         config.image = UIImage(systemName: "square.and.pencil")
         config.imagePadding = 6
         config.titleLineBreakMode = .byTruncatingMiddle
-        configuration = config
+        primary.configuration = config
         accessibilityLabel = config.title
         isHidden = false
     }
 
-    private func resume() {
-        guard let chat, let workspace = chat.workspace, let path, let directory,
-              directory.utf8.elementsEqual(chat.cwd.utf8) else { return }
-        if chat.threadTools?.resumeEditor(path: path, from: chat) == true { return }
-        workspace.showTool(.files, from: chat, replacing: true) {
-            let files = FilesViewController(rpc: chat.rpc, environment: chat.environment, cwd: directory)
-            files.open(path: path, resumeEdit: true)
-            return files
+    private func resume(_ path: String, in directory: String) {
+        guard let chat else { return }
+        let key = FileEdits.Key(environment: chat.environment.id, cwd: directory, path: path)
+        Task { [weak self] in
+            guard await FileEdits.shared.contains(key), let self, window != nil, !isHidden,
+                  let workspace = chat.workspace, workspace.chat === chat,
+                  directory.utf8.elementsEqual(chat.cwd.utf8),
+                  resumablePaths.contains(where: { $0.utf8.elementsEqual(path.utf8) }) else { return }
+            if let sessions = workspace.sessions, sessions.active?.visibleWorkspace !== workspace { return }
+            if chat.threadTools?.resumeEditor(path: path, from: chat) == true { return }
+            workspace.showTool(.files, from: chat, replacing: true) {
+                let files = FilesViewController(rpc: chat.rpc, environment: chat.environment, cwd: directory)
+                files.open(path: path, resumeEdit: true)
+                return files
+            }
         }
     }
 }

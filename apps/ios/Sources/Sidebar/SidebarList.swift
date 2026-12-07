@@ -128,7 +128,17 @@ extension ThreadSummary {
             (raw["pendingGuestMessageCount"].int ?? 0) == 0
     }
 
-    fileprivate func activeSnooze(at now: Date) -> Date? {
+    func sidebarState(at now: Date) -> SidebarList.State {
+        if activeSnooze(at: now) != nil { return .snoozed }
+        if needsAttention { return .attention }
+        if isSettled { return .settled }
+        if isRunning { return .working }
+        if status == "failed" { return .failed }
+        if isUnread { return .unread }
+        return isPinned ? .pinned : .idle
+    }
+
+    private func activeSnooze(at now: Date) -> Date? {
         guard let wake = snoozedUntil, wake > now, canSnooze else { return nil }
         // Snoozing a question hides that question. A later request must be visible.
         if needsAttention {
@@ -289,28 +299,17 @@ struct SidebarList: Sendable {
             }
 
             let group: Group
-            let state: State
-            if filter.archived {
-                group = .active
-                state = .archived
-            } else if let wake = thread.activeSnooze(at: now) {
+            let state: State = filter.archived ? .archived : thread.sidebarState(at: now)
+            switch state {
+            case .archived: group = .active
+            case .snoozed:
                 group = .snoozed
-                state = .snoozed
-                list.nextWake = min(wake, list.nextWake ?? .distantFuture)
-            } else if thread.needsAttention {
-                group = .attention
-                state = .attention
-            } else if thread.isSettled {
-                group = .settled
-                state = .settled
-            } else {
-                let working = thread.isRunning && filter.showsWorkingSection
+                if let wake = thread.snoozedUntil { list.nextWake = min(wake, list.nextWake ?? .distantFuture) }
+            case .attention: group = .attention
+            case .settled: group = .settled
+            default:
+                let working = state == .working && filter.showsWorkingSection
                 group = thread.isPinned ? .pinned : working ? .working : .active
-                if thread.isRunning { state = .working }
-                else if thread.status == "failed" { state = .failed }
-                else if thread.isUnread { state = .unread }
-                else if thread.isPinned { state = .pinned }
-                else { state = .idle }
             }
 
             guard filter.includes(thread, state: state) else { continue }

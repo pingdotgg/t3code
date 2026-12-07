@@ -4,19 +4,58 @@ import XCTest
 
 final class FilesTests: XCTestCase {
     @MainActor
-    func testCopiesOnlyBlocksReplacementAndRepairInTheSelectedCheckout() throws {
+    func testReplacementNeedsConsentAndRespectsProtectedSubfolders() throws {
         let machine = UUID().uuidString
-        let write: JSON = ["cwd": "/shared", "relativePath": "a", "contents": "replacement"]
-        let repair: JSON = ["cwd": "/shared", "relativePath": "a", "repair": ["contents": "repair"]]
+        let id = FileEdits.Key(environment: machine, cwd: "/shared", path: "a").machine
+        defer { UserDefaults.standard.removeObject(forKey: "fileReplacement/" + id) }
+        let write: JSON = ["cwd": "/shared", "relativePath": "app/a", "contents": "replacement", "expectedContentSha256": "hash"]
+        let repair: JSON = ["cwd": "/shared", "relativePath": "app/a", "repair": ["contents": "repair", "expectedBytesSha256": "hash"]]
         let copy: JSON = ["cwd": "/shared", "relativePath": "b", "create": ["contents": "copy"]]
-        FileEdits.setCopiesOnly(true, environment: machine, cwd: "/shared")
+        XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: machine))
+        XCTAssertNoThrow(try FileEdits.checkWrite(copy, environment: machine))
+        FileEdits.allowReplacement(true, environment: machine, cwd: "/shared")
+        XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: machine))
+        XCTAssertNoThrow(try FileEdits.checkWrite(repair, environment: machine))
+        XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: UUID().uuidString))
+        FileEdits.allowReplacement(false, environment: machine, cwd: "/shared/app/")
         XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(repair, environment: machine))
         XCTAssertNoThrow(try FileEdits.checkWrite(copy, environment: machine))
-        XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: UUID().uuidString))
-        XCTAssertNoThrow(try FileEdits.checkWrite(["cwd": "/other", "contents": "edit"], environment: machine))
-        FileEdits.setCopiesOnly(false, environment: machine, cwd: "/shared")
-        XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: machine))
+    }
+
+    func testNestedProjectRecoversTheGitDraftAndKeepsBothOlderVersions() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = FileEdits.Key(environment: "studio", cwd: "/repo", path: "app/main.swift")
+        let path = try XCTUnwrap(CheckoutPath.relative("app/main.swift", from: "/repo", in: "/repo/app"))
+        let files = FileEdits.Key(environment: "studio", cwd: "/repo/app", path: path)
+        XCTAssertEqual(git.identity, files.identity)
+
+        // Old builds could leave a separate draft in each folder's slot.
+        let folder = root.appending(path: git.machine)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = FileEdits.Draft(original: "base", text: "Git edit")
+        var record = try JSON(data: JSONEncoder().encode(old))
+        record["path"] = "app/main.swift"
+        try JSONEncoder().encode(record).write(to: folder.appending(path: git.file))
+        let edits = FileEdits(root: root)
+        let paths = await edits.paths(environment: "studio", cwd: "/repo/app")
+        XCTAssertEqual(paths, ["main.swift"])
+        let (_, recovered) = try await edits.open(files)
+        XCTAssertEqual(recovered?.text, "Git edit")
+
+        try JSONEncoder().encode(FileEdits.Draft(original: "base", text: "Files edit"))
+            .write(to: folder.appending(path: files.file))
+        let reopened = FileEdits(root: root)
+        let (active, draft) = try await reopened.open(files)
+        XCTAssertEqual(draft?.text, "Files edit")
+        let versions = await reopened.versions(files)
+        let alternate = try XCTUnwrap(versions.first { $0.cwd == "/repo" })
+        let export = try await reopened.read(alternate.key)
+        XCTAssertEqual(export?.text, "Git edit")
+        try await reopened.save(nil, for: active)
+        let remaining = try await reopened.read(files)
+        XCTAssertEqual(remaining?.text, "Git edit")
     }
 
     func testRecentEditsSurviveRelaunchAndStayInTheirCheckout() async throws {

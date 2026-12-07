@@ -102,6 +102,7 @@
 "Allow guest links" = "Разрешить гостевые ссылки";
 "Allow maintainer edits" = "Разрешить правки мейнтейнерам";
 "Allow once" = "Разрешить один раз";
+"Allow Save in Place" = "Разрешить перезапись оригинала";
 "Allow usage access for %@?" = "Разрешить доступ к данным об использовании %@?";
 "Allowed for this session" = "Разрешено на этот сеанс";
 "Allowed once" = "Разрешено один раз";
@@ -217,6 +218,7 @@
 "Choose a current line" = "Выберите актуальную строку";
 "Choose a line in the same block of changes." = "Выберите строку в том же блоке изменений.";
 "Choose a model" = "Выберите модель";
+"Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Укажите новое имя файла в существующей папке рабочей области. Если сервер не сможет создать файл, выберите «Копировать план» или «Поделиться».";
 "Choose a new name in this folder. The original file and your draft will stay unchanged." = "Выберите новое имя в этой папке. Исходный файл и черновик останутся без изменений.";
 "Choose a project" = "Выберите проект";
 "Choose a project or thread" = "Выберите проект или тред";
@@ -492,7 +494,6 @@
 "Enter a file name without a path." = "Введите имя файла без пути.";
 "Enter a name for this view." = "Введите название представления.";
 "Enter a path on the host. This connection cannot list folders." = "Введите путь на хосте. Это подключение не позволяет просматривать список папок.";
-"Enter a path relative to the workspace. Saving replaces any file at that path." = "Введите путь относительно рабочей области. При сохранении файл по этому пути будет заменён.";
 "Enter a reason for this answer." = "Укажите причину такого ответа.";
 "Enter a T3 Code pairing link or server address." = "Введите ссылку для сопряжения T3 Code или адрес сервера.";
 "Enter an absolute folder path." = "Введите абсолютный путь к папке.";
@@ -659,6 +660,7 @@
 "Keep running" = "Продолжить выполнение";
 "Keep server awake while agents work" = "Не давать уснуть, пока работают агенты";
 "Keep the current draft?" = "Сохранить текущий черновик?";
+"Keep the original" = "Сохранить оригинал без изменений";
 "Keep threads with open pull requests" = "Сохранять треды с открытыми пул-реквестами";
 "Labels" = "Метки";
 "Language" = "Язык";
@@ -880,6 +882,7 @@
 "Open T3 Code link" = "Открыть ссылку T3 Code";
 "Open T3 Native to review before sending." = "Откройте T3 Native и проверьте черновик перед отправкой.";
 "Open this link outside T3 Code?" = "Открыть эту ссылку вне T3 Code?";
+"Open this project and choose Save Options from a filename." = "Откройте этот проект и выберите «Параметры сохранения» в меню имени файла.";
 "Open thread" = "Открыть тред";
 "Opened by you" = "Созданы вами";
 "Opened local draft and recovery copies." = "Открыты локальный черновик и резервные копии.";
@@ -1120,9 +1123,9 @@
 "Save a Copy" = "Сохранить копию";
 "Save a Copy…" = "Сохранить копию…";
 "Save all copies to Files" = "Сохранить все копии в «Файлы»";
+"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "Команды «Сохранить» и «Исправить» могут перезаписать одновременные изменения. Настройка действует для всех тредов в этой папке. После выбора настройки нажмите «Сохранить» или «Исправить».";
 "Save Anyway" = "Всё равно сохранить";
 "Save copies only" = "Сохранять только копии";
-"Save copies only in this checkout" = "Сохранять только копии в этом рабочем каталоге";
 "Save Copy…" = "Сохранить копию…";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
@@ -1138,6 +1141,7 @@
 "Save latest text backup to Files" = "Сохранить последнюю копию текста в «Файлы»";
 "Save not confirmed. Tap Save to check the file and try again." = "Не удалось подтвердить сохранение. Нажмите «Сохранить», чтобы проверить файл и повторить попытку.";
 "Save on this older server?" = "Сохранить на сервере со старой версией ПО?";
+"Save Options" = "Параметры сохранения";
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
 "Save plan to workspace" = "Сохранить план в рабочую область";
@@ -1149,6 +1153,7 @@
 "Saved address" = "Сохранённый адрес";
 "Saved on the server. Recovery copies are on this device." = "Файл сохранён на сервере. Резервные копии находятся на этом устройстве.";
 "Saved on this device" = "Сохранено на этом устройстве";
+"Save…" = "Сохранить…";
 "Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Если сохранить файл здесь, можно затереть другие изменения. Чтобы оставить обе версии, сохраните отдельную копию.";
 "Saving…" = "Сохранение…";
 "Schedule" = "Расписание";
@@ -1354,6 +1359,7 @@
 "The agent requires approval for this action even with full access." = "Агент требует подтверждения этого действия даже при полном доступе.";
 "The app can save previews again as you use it." = "При дальнейшем использовании приложение может снова сохранить превью.";
 "The app cannot make that request now." = "Сейчас приложение не может отправить этот запрос.";
+"The app cannot match this path to a project. Save a separate copy." = "Приложение не может определить проект по этому пути. Сохраните отдельную копию.";
 "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "Приложение ещё раз проверит файл на сервере. Если он по-прежнему совпадает с черновиком, приложение удалит копии для восстановления с этого устройства. Сначала экспортируйте копии, которые хотите сохранить.";
 "The browser disconnected." = "Браузер отключён.";
 "The browser needs setup on this host." = "Настройте браузер на этом хосте.";
@@ -1371,6 +1377,7 @@
 "The message left the queue. Your edits and new attachments are in the draft." = "Сообщение вышло из очереди. Правки и новые вложения сохранены в черновике.";
 "The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Исходное место назначения недоступно. Скопируйте сообщение или откройте вложение, чтобы сохранить его.";
+"The original is protected. Open Save Options in the filename menu." = "Оригинал защищён. Откройте «Параметры сохранения» в меню имени файла.";
 "The page closed its file picker. Choose the files again." = "Страница закрыла окно выбора файлов. Выберите файлы снова.";
 "The preview closed." = "Предпросмотр закрыт.";
 "The previous message was sent. Check the new workspace before sending again." = "Предыдущее сообщение отправлено. Перед следующей отправкой проверьте новую рабочую область.";
@@ -1416,7 +1423,6 @@
 "These repositories kept their changes" = "В этих репозиториях изменения сохранились";
 "Thinking" = "Думает";
 "This account cannot be changed." = "Этот аккаунт нельзя изменить.";
-"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Здесь приложение может сохранять только новые копии. Чтобы заменять файлы, отключите «Сохранять только копии» в меню имени файла.";
 "This app could not connect. Try Result or Static." = "Приложению не удалось подключиться. Выберите «Результат» или «Статика».";
 "This attachment is unavailable" = "Вложение недоступно";
 "This can clear cached files for other tabs on the host." = "При этом могут удалиться и кешированные файлы других вкладок на хосте.";
@@ -1448,6 +1454,7 @@
 "This file is already open for editing." = "Этот файл уже открыт для редактирования.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Этот файл недоступен в диффе. Откройте пул-реквест в браузере.";
 "This file would exceed the 1 MiB limit." = "Размер файла превысит ограничение в 1 МиБ.";
+"This folder protects the original." = "В этой папке оригинал защищён.";
 "This folder tracks separate repositories." = "Эта папка отслеживает отдельные репозитории.";
 "This item is no longer available." = "Этот элемент больше недоступен.";
 "This link has no prompt." = "В этой ссылке нет промпта.";
@@ -1606,6 +1613,7 @@
 "Waiting" = "Ожидает";
 "Waiting for approval" = "Ожидание подтверждения";
 "Waiting for sign-in…" = "Ожидание входа…";
+"Waiting for terminal output…" = "Ожидание вывода терминала…";
 "Wake now" = "Разбудить сейчас";
 "Wake time" = "Время возобновления";
 "Watch live" = "Следить в реальном времени";

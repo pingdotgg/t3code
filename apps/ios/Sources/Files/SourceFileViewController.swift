@@ -176,7 +176,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var connection: Task<Void, Never>?
     private var refresh: Task<Void, Never>?
     private var refreshNotice = false
-    private var protectedCheckout = false
+    private var offlineNotice = false
+    private var policy: FileEdits.SavePolicy = .ask
     private var appeared = false
     private var render: Task<Void, Never>?
 
@@ -205,6 +206,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var operation = Operation.idle
     private var saving: Bool { operation != .idle }
     private lazy var saveButton = UIBarButtonItem(title: String(localized: "Save"), style: .done, target: self, action: #selector(save))
+    private lazy var savingStatus: UIBarButtonItem = {
+        let label = UILabel()
+        label.text = String(localized: "Saving…")
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.accessibilityIdentifier = "file.saving"
+        return UIBarButtonItem(customView: label)
+    }()
     private lazy var doneButton = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.done() })
     private lazy var undoButton = UIBarButtonItem(barButtonSystemItem: .undo, target: self, action: #selector(undoEdit))
     private lazy var redoButton = UIBarButtonItem(barButtonSystemItem: .redo, target: self, action: #selector(redoEdit))
@@ -212,7 +222,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private lazy var copyButton = UIBarButtonItem(primaryAction: copyAll)
     var editingFilePath: String? { edit == nil ? nil : path }
     var recentFilePath: String { displayPath }
-    var editingFileID: String? { edit == nil ? nil : editKey.file }
+    var hasFileDraft: Bool { needsRecovery }
+    var editingFileID: String? { edit == nil ? nil : editKey.identity }
     weak var visibleKeys: SourceKeys? {
         didSet {
             updateHistoryButtons()
@@ -358,6 +369,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             for await status in await rpc.statusUpdates(connect: false) {
                 guard !Task.isCancelled, let self else { return }
                 if status == .connected {
+                    if offlineNotice { hideNotice() }
                     if check { checkForChanges() }
                 } else if case .disconnected(let reason, _) = status {
                     showUnavailableFile(reason)
@@ -407,6 +419,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             showNotice(reason)
         } else {
             showNotice(offlineMessage)
+            offlineNotice = true
         }
         refreshNotice = true
     }
@@ -570,17 +583,52 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var fileIdentity: String { "\(machine) · \(checkoutName)/\(displayPath)" }
 
-    private var copiesOnly: Bool {
-        FileEdits.copiesOnly(environment: files.environment.id, cwd: files.cwd)
+    private var savePolicy: FileEdits.SavePolicy {
+        FileEdits.savePolicy(environment: files.environment.id, cwd: files.cwd, path: path)
     }
 
     @objc private func updateProtection() {
-        protectedCheckout = copiesOnly
+        policy = savePolicy
         updateControls()
     }
 
-    private func protectOriginals(_ protect: Bool) {
-        FileEdits.setCopiesOnly(protect, environment: files.environment.id, cwd: files.cwd)
+    private func saveOptions(on page: SettingsList) -> SettingsList.Section {
+        let current = savePolicy
+        let heading = String(localized: "Save Options")
+        if current == .unsupported {
+            return .init(heading, [.init(String(localized: "The app cannot match this path to a project. Save a separate copy."), symbol: "lock")])
+        }
+        if case .protectedFolder(let folder) = current {
+            return .init(heading, [.init(String(localized: "This folder protects the original."), detail: folder, symbol: "lock")],
+                         footer: String(localized: "Open this project and choose Save Options from a filename."))
+        }
+        let choose: (Bool) -> Void = { [weak self, weak page] replace in
+            guard let self, let page, page.viewIfLoaded?.window != nil, let navigation = page.navigationController,
+                  navigation.topViewController === page else { return }
+            guard savePolicy == current else {
+                page.sections = [saveOptions(on: page)]
+                return
+            }
+            FileEdits.allowReplacement(replace, environment: files.environment.id, cwd: files.cwd)
+            navigation.popViewController(animated: true)
+        }
+        let scope = "\(machine) · \(checkoutName)\n\(files.cwd)"
+        let copies = SettingsList.Row(String(localized: "Save copies only"), symbol: current == .copies ? "checkmark" : "lock",
+                                      color: .systemBlue) { choose(false) }
+        let warning = SettingsList.Row(String(localized: "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately."),
+                                       symbol: "exclamationmark.triangle")
+        let replace = SettingsList.Row(String(localized: "Allow Save in Place"),
+                                       symbol: current == .replace ? "checkmark" : "lock.open",
+                                       color: .systemBlue) { choose(true) }
+        return .init(heading, [.init(scope), copies, warning, replace])
+    }
+
+    private func showSaveOptions() {
+        guard let navigationController, navigationController.topViewController === self else { return }
+        let page = SettingsList(style: .plain)
+        page.title = title
+        page.sections = [saveOptions(on: page)]
+        navigationController.pushViewController(page, animated: true)
     }
 
     private var findAction: UIAction {
@@ -599,11 +647,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                 image: UIImage(systemName: "folder")) { _ in UIPasteboard.general.string = checkout }
         var items = [copy] + actions + [copyRoot]
         if files.environment.permissions.contains("filesystem:write") {
-            let protect = !copiesOnly
-            items.insert(UIAction(title: String(localized: "Save copies only"), subtitle: checkoutName,
-                                  image: UIImage(systemName: "lock"), state: protect ? .off : .on) {
-                [weak self] _ in self?.protectOriginals(protect)
-            }, at: 1)
+            let allowed = savePolicy == .replace
+            items.insert(UIAction(title: String(localized: "Save Options"), subtitle: checkoutName,
+                                  image: UIImage(systemName: allowed ? "lock.open" : "lock")) {
+                [weak self] _ in self?.showSaveOptions()
+            }, at: 0)
         }
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             items.insert(action, at: 0)
@@ -729,7 +777,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var otherEditor: SourceFileViewController? {
         Self.editors.allObjects.first {
-            $0 !== self && $0.editKey.machine == editKey.machine && $0.editKey.file == editKey.file
+            $0 !== self && $0.editKey.machine == editKey.machine && $0.editKey.identity == editKey.identity
         }
     }
 
@@ -748,6 +796,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     return
                 }
                 if document == nil { read() }
+                if let tools = navigationController as? ThreadTools,
+                   tools.activeSource?.workspace?.offerEditorThread(other, from: self) == true { return }
                 throw RPCError(String(localized: "This file is already open for editing."))
             }
             // Reserve the file before reading so two panes cannot claim one draft.
@@ -1241,16 +1291,20 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func updateControls() {
         guard edit != nil else { return }
-        let saveTitle = operation == .sending ? String(localized: "Saving…")
-            : protectedCheckout ? String(localized: "Save Copy…") : String(localized: "Save")
+        let saveTitle: String
+        switch policy {
+        case .ask: saveTitle = String(localized: "Save…")
+        case .replace: saveTitle = String(localized: "Save")
+        case .copies, .protectedFolder, .unsupported: saveTitle = String(localized: "Save Copy…")
+        }
         if saveButton.title != saveTitle { saveButton.title = saveTitle }
         let button: UIBarButtonItem
-        if operation == .sending { button = saveButton }
+        if operation == .sending { button = savingStatus }
         else if hasSavedCopies { button = copiesButton }
         else if !canEditDraft { button = copyButton }
         else { button = needsRecovery ? saveButton : doneButton }
         if navigationItem.pinnedTrailingGroup?.barButtonItems.first !== button { setFileAction(button) }
-        button.isEnabled = !saving
+        button.isEnabled = button === savingStatus || !saving
         let enabled = canEditDraft && operation != .local
         if text.isEditable != enabled {
             text.isEditable = enabled
@@ -1354,7 +1408,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: FileComparisonViewController) {
-        if copiesOnly {
+        if savePolicy != .replace {
             offerCopies(draft, from: page, damage: damage)
             return
         }
@@ -1450,8 +1504,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private enum ConfirmationIntent { case write, discard, deleteCopies }
 
     private func offerCopies(_ draft: FileEdits.Draft, from page: UIViewController, damage: DamagedFile? = nil) {
-        confirm(draft, from: page, question: String(localized: "Save copies only"),
-                warning: FileEdits.OriginalProtected().localizedDescription,
+        confirm(draft, from: page, question: String(localized: "Keep the original"),
+                warning: nil,
                 action: nil, damage: damage, offerCopy: true)
     }
 
@@ -1464,11 +1518,20 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
               source.viewIfLoaded?.window != nil, stillEditing(draft) else { return }
         let page = SettingsList(style: .plain)
         page.title = title
-        var heading = [SettingsList.Row(question, detail: destination, symbol: "exclamationmark.triangle")]
+        var heading = [SettingsList.Row(question, detail: fileIdentity, symbol: action == nil ? "lock" : "exclamationmark.triangle")]
         if let warning { heading.append(.init(warning)) }
         var rows: [SettingsList.Row] = []
         let writes = damage?.writes ?? document?.writes
         let deferWrite = intent == .write && source === self
+        if offerCopy, let writes, writes.createOnly {
+            rows.append(.init(String(localized: "Save a Copy…"), symbol: "plus.square.on.square",
+                              color: .systemBlue, accessory: .disclosure) { [weak self, weak page, weak source] in
+                guard let self, let page, let source, let navigation = self.navigationController,
+                      navigation.topViewController === page, stillEditing(draft) else { return }
+                navigation.popToViewController(source, animated: false)
+                saveCopy(draft, from: source, writes: writes)
+            })
+        }
         if deferWrite {
             rows.append(.init(String(localized: "Keep on iPhone"), symbol: "iphone", color: .systemBlue) {
                 [weak self, weak page] in
@@ -1477,15 +1540,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 persist(immediate: true)
                 offerComparison(String(localized: "Local draft. Compare before saving."))
                 navigation.popViewController(animated: true)
-            })
-        }
-        if offerCopy, let writes, writes.createOnly {
-            rows.append(.init(String(localized: "Save a Copy…"), symbol: "plus.square.on.square",
-                              color: .systemBlue, accessory: .disclosure) { [weak self, weak page, weak source] in
-                guard let self, let page, let source, let navigation = self.navigationController,
-                      navigation.topViewController === page, stillEditing(draft) else { return }
-                navigation.popToViewController(source, animated: false)
-                saveCopy(draft, from: source, writes: writes)
             })
         }
         let cancel = intent == .discard ? String(localized: "Keep Editing") : String(localized: "Cancel")
@@ -1516,26 +1570,22 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
             draft.exportDraft(path: path, using: writes, from: page, recovering: damage != nil)
         })
-        if intent == .write, !copiesOnly {
-            let protectedRows = [
-                SettingsList.Row(String(localized: "Save copies only"), detail: destination, symbol: "lock"),
-                SettingsList.Row(FileEdits.OriginalProtected().localizedDescription),
-            ] + rows
-            rows.append(.init(String(localized: "Save copies only in this checkout"), symbol: "lock",
-                              color: .systemBlue) { [weak self, weak page] in
-                guard let self, let page, let navigation = page.navigationController,
-                      navigation.topViewController === page, stillEditing(draft) else { return }
-                protectOriginals(true)
-                page.sections = [.init(nil, protectedRows)]
-                page.tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
-            })
-        }
         if let action, let proceed {
-            rows.append(.init(action, color: .systemRed) { [weak self, weak page] in
+            rows.append(.init(action, detail: destination, color: .systemRed) { [weak self, weak page] in
                 guard let self, let page, let navigation = self.navigationController, navigation.topViewController === page,
                       page.viewIfLoaded?.window != nil, stillEditing(draft) else { return }
                 navigation.popToViewController(self, animated: false)
                 proceed(self)
+            })
+        }
+        if intent == .write {
+            let detail = savePolicy == .ask ? String(localized: "Allow Save in Place") : checkoutName
+            rows.append(.init(String(localized: "Save Options"), detail: detail, symbol: "gearshape",
+                              color: .systemBlue, accessory: .disclosure) { [weak self, weak page] in
+                guard let self, let page, page.navigationController?.topViewController === page else { return }
+                page.tableView.tableHeaderView = nil
+                page.sections = [saveOptions(on: page)]
+                page.tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
             })
         }
         page.sections = [.init(nil, heading + rows)]
@@ -1576,8 +1626,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             operation = .local
         } else {
             guard canEditDraft else { return }
-            if copiesOnly {
-                if repair == nil, document?.writes.createOnly == true { saveCopy(draft) }
+            let policy = savePolicy
+            if policy != .replace {
+                if policy != .ask, repair == nil, document?.writes.createOnly == true { saveCopy(draft) }
                 else { offerCopies(draft, from: self, damage: repair) }
                 return
             }
@@ -1684,6 +1735,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let message = WorkspaceDocument.saveFailure(error, attemptedWrite: uncertain)
         if !uncertain, let rpc = error as? RPCError, rpc.detail == .null, rpc.message == String(localized: "Reconnecting…") {
             showError(message)
+            offlineNotice = true
             refreshNotice = true
             return
         }
@@ -1709,6 +1761,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func hideNotice() {
+        offlineNotice = false
         refreshNotice = false
         dismissNoticeOnEdit = false
         notice.isHidden = true
@@ -1716,6 +1769,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func showNotice(_ message: String, recovery: Bool = false, action: UIAction? = nil) {
+        offlineNotice = false
         refreshNotice = false
         dismissNoticeOnEdit = recovery
         var config = UIButton.Configuration.plain()

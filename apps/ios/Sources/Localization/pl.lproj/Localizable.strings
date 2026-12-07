@@ -102,6 +102,7 @@
 "Allow guest links" = "Zezwól na linki dla gości";
 "Allow maintainer edits" = "Zezwól maintainerom na edycję";
 "Allow once" = "Zezwól raz";
+"Allow Save in Place" = "Zezwól na nadpisywanie oryginału";
 "Allow usage access for %@?" = "Zezwolić na dostęp do danych o użyciu %@?";
 "Allowed for this session" = "Zezwolono w tej sesji";
 "Allowed once" = "Zezwolono raz";
@@ -217,6 +218,7 @@
 "Choose a current line" = "Wybierz aktualny wiersz";
 "Choose a line in the same block of changes." = "Wybierz wiersz w tym samym bloku zmian.";
 "Choose a model" = "Wybierz model";
+"Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Podaj nową nazwę pliku w istniejącym folderze obszaru roboczego. Jeśli serwer nie może utworzyć pliku, wybierz „Kopiuj plan” lub „Udostępnij”.";
 "Choose a new name in this folder. The original file and your draft will stay unchanged." = "Wybierz nową nazwę w tym folderze. Oryginalny plik i wersja robocza pozostaną bez zmian.";
 "Choose a project" = "Wybierz projekt";
 "Choose a project or thread" = "Wybierz projekt lub wątek";
@@ -492,7 +494,6 @@
 "Enter a file name without a path." = "Wpisz nazwę pliku bez ścieżki.";
 "Enter a name for this view." = "Podaj nazwę tego widoku.";
 "Enter a path on the host. This connection cannot list folders." = "Podaj ścieżkę na hoście. To połączenie nie może wyświetlić listy folderów.";
-"Enter a path relative to the workspace. Saving replaces any file at that path." = "Wpisz ścieżkę względem obszaru roboczego. Zapisanie zastąpi istniejący plik pod tą ścieżką.";
 "Enter a reason for this answer." = "Podaj powód tej odpowiedzi.";
 "Enter a T3 Code pairing link or server address." = "Wpisz link parowania T3 Code lub adres serwera.";
 "Enter an absolute folder path." = "Podaj bezwzględną ścieżkę do folderu.";
@@ -659,6 +660,7 @@
 "Keep running" = "Kontynuuj działanie";
 "Keep server awake while agents work" = "Nie usypiaj, gdy pracują agenci";
 "Keep the current draft?" = "Zachować bieżącą wersję roboczą?";
+"Keep the original" = "Zachowaj oryginał";
 "Keep threads with open pull requests" = "Zachowaj wątki z otwartymi pull requestami";
 "Labels" = "Etykiety";
 "Language" = "Język";
@@ -880,6 +882,7 @@
 "Open T3 Code link" = "Otwórz link T3 Code";
 "Open T3 Native to review before sending." = "Otwórz T3 Native i sprawdź wersję roboczą przed wysłaniem.";
 "Open this link outside T3 Code?" = "Otworzyć ten link poza T3 Code?";
+"Open this project and choose Save Options from a filename." = "Otwórz ten projekt i wybierz „Opcje zapisu” w menu nazwy pliku.";
 "Open thread" = "Otwórz wątek";
 "Opened by you" = "Otwarte przez Ciebie";
 "Opened local draft and recovery copies." = "Otwarto lokalny szkic i kopie zapasowe.";
@@ -1120,9 +1123,9 @@
 "Save a Copy" = "Zapisz kopię";
 "Save a Copy…" = "Zapisz kopię…";
 "Save all copies to Files" = "Zachowaj wszystkie kopie w aplikacji Pliki";
+"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "Opcje „Zapisz” i „Napraw” mogą nadpisać równoczesne zmiany. Ustawienie dotyczy wszystkich wątków w tym folderze. Następnie stuknij „Zapisz” lub „Napraw”.";
 "Save Anyway" = "Zapisz mimo to";
 "Save copies only" = "Zapisuj tylko kopie";
-"Save copies only in this checkout" = "Zapisuj tylko kopie w tym checkoucie";
 "Save Copy…" = "Zapisz kopię…";
 "Save current view" = "Zapisz bieżący widok";
 "Save current view…" = "Zapisz bieżący widok…";
@@ -1138,6 +1141,7 @@
 "Save latest text backup to Files" = "Zachowaj ostatnią kopię tekstu w aplikacji Pliki";
 "Save not confirmed. Tap Save to check the file and try again." = "Nie udało się potwierdzić zapisu. Stuknij „Zapisz”, aby sprawdzić plik i spróbować ponownie.";
 "Save on this older server?" = "Zapisać mimo starszej wersji serwera?";
+"Save Options" = "Opcje zapisu";
 "Save or share" = "Zapisz lub udostępnij";
 "Save original HTML to Files" = "Zachowaj oryginalny HTML w aplikacji Pliki";
 "Save plan to workspace" = "Zapisz plan w obszarze roboczym";
@@ -1149,6 +1153,7 @@
 "Saved address" = "Zapisany adres";
 "Saved on the server. Recovery copies are on this device." = "Zapisano na serwerze. Kopie zapasowe są na tym urządzeniu.";
 "Saved on this device" = "Zapisano na tym urządzeniu";
+"Save…" = "Zapisz…";
 "Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Zapisanie pliku w tym miejscu może nadpisać inne zmiany. Zapisz osobną kopię, aby zachować obie wersje.";
 "Saving…" = "Zapisywanie…";
 "Schedule" = "Harmonogram";
@@ -1354,6 +1359,7 @@
 "The agent requires approval for this action even with full access." = "Agent wymaga zatwierdzenia tego działania nawet przy pełnym dostępie.";
 "The app can save previews again as you use it." = "Podczas korzystania z aplikacji podglądy mogą zostać ponownie zapisane.";
 "The app cannot make that request now." = "Aplikacja nie może teraz wysłać tego żądania.";
+"The app cannot match this path to a project. Save a separate copy." = "Aplikacja nie może przypisać tej ścieżki do projektu. Zapisz osobną kopię.";
 "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "Aplikacja ponownie sprawdzi plik na serwerze. Jeśli nadal jest zgodny z wersją roboczą, aplikacja usunie kopie do odzyskiwania z tego urządzenia. Najpierw wyeksportuj kopie, które chcesz zachować.";
 "The browser disconnected." = "Przeglądarka się rozłączyła.";
 "The browser needs setup on this host." = "Skonfiguruj przeglądarkę na tym hoście.";
@@ -1371,6 +1377,7 @@
 "The message left the queue. Your edits and new attachments are in the draft." = "Wiadomość opuściła kolejkę. Zmiany i nowe załączniki są w wersji roboczej.";
 "The model or its settings changed. Check the model before sending." = "Model lub jego ustawienia uległy zmianie. Sprawdź model przed wysłaniem.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Pierwotne miejsce docelowe jest niedostępne. Skopiuj wiadomość lub otwórz załącznik, aby go zapisać.";
+"The original is protected. Open Save Options in the filename menu." = "Oryginał jest chroniony. W menu nazwy pliku otwórz „Opcje zapisu”.";
 "The page closed its file picker. Choose the files again." = "Strona zamknęła okno wyboru plików. Wybierz je ponownie.";
 "The preview closed." = "Podgląd został zamknięty.";
 "The previous message was sent. Check the new workspace before sending again." = "Poprzednia wiadomość została wysłana. Przed kolejną wysyłką sprawdź nowy obszar roboczy.";
@@ -1416,7 +1423,6 @@
 "These repositories kept their changes" = "W tych repozytoriach zachowano zmiany";
 "Thinking" = "Myślenie";
 "This account cannot be changed." = "Nie można zmienić tego konta.";
-"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Tutaj aplikacja może zapisywać tylko nowe kopie. Aby zastępować pliki, wyłącz „Zapisuj tylko kopie” w menu nazwy pliku.";
 "This app could not connect. Try Result or Static." = "Aplikacja nie mogła się połączyć. Wybierz „Wynik” lub „Statyczny”.";
 "This attachment is unavailable" = "Załącznik jest niedostępny";
 "This can clear cached files for other tabs on the host." = "Może to również usunąć pliki z pamięci podręcznej innych kart na hoście.";
@@ -1448,6 +1454,7 @@
 "This file is already open for editing." = "Ten plik jest już otwarty do edycji.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Ten plik jest niedostępny w diffie. Otwórz pull request w przeglądarce.";
 "This file would exceed the 1 MiB limit." = "Ten plik przekroczyłby limit 1 MiB.";
+"This folder protects the original." = "Ten folder chroni oryginał.";
 "This folder tracks separate repositories." = "Ten folder śledzi oddzielne repozytoria.";
 "This item is no longer available." = "Ten element nie jest już dostępny.";
 "This link has no prompt." = "Ten link nie ma promptu.";
@@ -1606,6 +1613,7 @@
 "Waiting" = "Czeka";
 "Waiting for approval" = "Oczekiwanie na zatwierdzenie";
 "Waiting for sign-in…" = "Oczekiwanie na zalogowanie…";
+"Waiting for terminal output…" = "Oczekiwanie na dane wyjściowe terminala…";
 "Wake now" = "Obudź teraz";
 "Wake time" = "Czas wznowienia";
 "Watch live" = "Śledź na żywo";

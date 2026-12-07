@@ -88,6 +88,12 @@ final class ChatController: UIViewController {
     private lazy var showList = UIBarButtonItem(primaryAction: UIAction(
         title: String(localized: "Threads"), image: UIImage(systemName: "sidebar.left")
     ) { [weak self] _ in self?.workspace?.showThreadList() })
+    private lazy var previousThread = UIBarButtonItem(primaryAction: UIAction(
+        title: String(localized: "Previous thread"), image: UIImage(systemName: "clock.arrow.circlepath")
+    ) { [weak self] _ in
+        guard let self, workspace?.chat === self else { return }
+        workspace?.previousThread()
+    })
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
     private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, start, missingProject, fileRecovery, composer.view])
@@ -148,6 +154,9 @@ final class ChatController: UIViewController {
         showList.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.workspace?.recentThreadsMenu()?.children ?? [])
         }])
+        previousThread.accessibilityIdentifier = "thread.previous"
+        previousThread.accessibilityLabel = String(localized: "Previous thread")
+        previousThread.menu = showList.menu
         filesButton.accessibilityLabel = String(localized: "Files")
         filesButton.accessibilityIdentifier = "thread.files"
         filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
@@ -294,10 +303,11 @@ final class ChatController: UIViewController {
         let open = active != nil
         if filesButton.isSelected != open { filesButton.isSelected = open }
         let closeVisit = workspace?.isMainRoot(self) == true ? visitReturnButton : nil
-        let leading = closeVisit ?? (workspace?.hasInspector == true ? showList : nil)
-        if navigationItem.leftBarButtonItem !== leading {
+        var leading = [closeVisit ?? (workspace?.hasInspector == true ? showList : nil)].compactMap { $0 }
+        if workspace?.hasThreadHistory == true { leading.append(previousThread) }
+        if (navigationItem.leftBarButtonItems ?? []) != leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
-            navigationItem.leftBarButtonItem = leading
+            navigationItem.leftBarButtonItems = leading
         }
     }
 

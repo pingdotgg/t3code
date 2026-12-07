@@ -111,6 +111,12 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         action == selected ? viewControllers : saved[action] ?? []
     }
 
+    var hasFileDraft: Bool {
+        [WorkspaceAction.files, .changes].contains { action in
+            stack(action).contains { ($0 as? SourceFileViewController)?.hasFileDraft == true }
+        }
+    }
+
     private static func startsVisit(_ page: UIViewController) -> Bool {
         page is FilesViewController || (page as? SourceFileViewController)?.startsFileVisit == true
     }
@@ -161,6 +167,18 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         return false
     }
 
+    func tool(containing editor: SourceFileViewController) -> WorkspaceAction? {
+        Self.tools.first { stack($0).contains(editor) }
+    }
+
+    func revealEditor(_ editor: SourceFileViewController, from chat: ChatController) -> Bool {
+        guard source === chat, let workspace, workspace.chat === chat,
+              context == Context(thread: chat.threadID, directory: chat.cwd),
+              let action = tool(containing: editor) else { return false }
+        workspace.showTool(action, from: chat) { editor }
+        return takeEditor(editor, from: self, action: action, replacingReader: false)
+    }
+
     func resumeEditor(path: String, from chat: ChatController) -> Bool {
         guard source === chat, let workspace, workspace.chat === chat,
               context == Context(thread: chat.threadID, directory: chat.cwd) else { return false }
@@ -168,8 +186,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         for action in Self.tools {
             guard let editor = stack(action).compactMap({ $0 as? SourceFileViewController })
                 .first(where: { $0.resumeIfEditing(path: path, cwd: chat.cwd) }) else { continue }
-            workspace.showTool(action, from: chat) { editor }
-            return takeEditor(editor, from: self, action: action, replacingReader: false)
+            return revealEditor(editor, from: chat)
         }
         return false
     }

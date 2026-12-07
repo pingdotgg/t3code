@@ -133,20 +133,22 @@ final class SourceKeys: UIScrollView {
         let nav = file?.navigationController as? ThreadTools
         let showTools = nav?.activeSource != nil
         let showThread = file?.threadPane != nil
-        // Reserve Undo, the edit menu, both arrows and Hide. Indent is also
-        // in the edit menu and Redo is always in the filename menu.
-        var free = Int(width / 44) - 5 - (showTools ? 1 : 0) - (showThread ? 1 : 0)
-        for (tool, button) in shortcuts {
-            let show = free > 0 && showTools && nav?.availableTools.contains(tool) == true
-            if button.isHidden == show { button.isHidden = !show }
-            if show { free -= 1 }
-        }
-        let grouped = free < pairs.count + 1
-        let hideRedo = free < 1
+        // Reserve Undo, the edit menu, both arrows and Hide. Fit Redo and
+        // Indent before tool shortcuts. An outage must not move the edit keys.
+        let free = Int(width / 44) - 5 - (showTools ? 1 : 0) - (showThread ? 1 : 0)
+        if redo.isHidden != (free < 1) { redo.isHidden = free < 1 }
         if indent.isHidden != (free < 2) { indent.isHidden = free < 2 }
+        var extra = free - 2
+        for (tool, button) in shortcuts {
+            let show = showTools && extra > 0
+            if button.isHidden == show { button.isHidden = !show }
+            let enabled = nav?.availableTools.contains(tool) == true
+            if button.isEnabled != enabled { button.isEnabled = enabled }
+            if show { extra -= 1 }
+        }
+        let grouped = extra < pairs.count - 1
         if tools.isHidden == showTools { tools.isHidden = !showTools }
         if thread.isHidden == showThread { thread.isHidden = !showThread }
-        if redo.isHidden != hideRedo { redo.isHidden = hideRedo }
         if brackets.isHidden == grouped { brackets.isHidden = !grouped }
         for pair in pairs where pair.isHidden != grouped { pair.isHidden = grouped }
     }

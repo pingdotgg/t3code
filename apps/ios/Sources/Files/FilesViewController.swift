@@ -58,7 +58,7 @@ struct WorkspaceFiles {
     }
 
     static func isAbsolute(_ path: String) -> Bool {
-        path.hasPrefix("/") || path.hasPrefix("~/") || path.hasPrefix("~\\") || path.hasPrefix("\\\\")
+        path.unicodeScalars.first == "/" || path.hasPrefix("~/") || path.hasPrefix("~\\") || path.hasPrefix("\\\\")
             || path.dropFirst().hasPrefix(":/") || path.dropFirst().hasPrefix(":\\")
     }
 
@@ -69,7 +69,8 @@ struct WorkspaceFiles {
 
     @MainActor fileprivate func destination(path: String, line: Int?, resumeEdit: Bool) -> Destination {
         let prefix = cwd + (cwd.hasSuffix("/") ? "" : "/")
-        let relative = path.utf8.starts(with: prefix.utf8) ? String(path.dropFirst(prefix.count)) : path
+        let relative = path.utf8.starts(with: prefix.utf8)
+            ? String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self) : path
         let ext = (relative as NSString).pathExtension.lowercased()
         if !resumeEdit, !LocalAsset.typeScriptExtensions.contains(ext), let type = UTType(filenameExtension: ext),
             [.image, .audiovisualContent, .pdf, .archive].contains(where: type.conforms(to:))
@@ -239,7 +240,8 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         }
         editsRequest = Task { [weak self, files] in
             let paths = await FileEdits.shared.paths(environment: files.environment.id, cwd: files.cwd)
-            guard let self, !Task.isCancelled, unsaved != paths else { return }
+            guard let self, !Task.isCancelled,
+                  !unsaved.elementsEqual(paths, by: { $0.utf8.elementsEqual($1.utf8) }) else { return }
             unsaved = paths
             reload()
         }
@@ -370,12 +372,40 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
         let path = showsEdits(indexPath.section) ? unsaved[indexPath.row] : entries[indexPath.row].path
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+        let key = FileEdits.Key(environment: files.environment.id, cwd: files.cwd, path: path)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
                 UIAction(title: String(localized: "Copy Path"), image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = path
+                },
+                UIDeferredMenuElement.uncached { [weak self] finish in
+                    Task { @MainActor in
+                        let versions = await FileEdits.shared.versions(key)
+                        finish(versions.map { version in
+                            UIAction(title: String(localized: "Save all copies to Files"),
+                                     subtitle: version.path + " · " + version.cwd,
+                                     image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                                self?.export(version.key, path: path)
+                            }
+                        })
+                    }
                 }
             ])
+        }
+    }
+
+    private func export(_ key: FileEdits.Key, path: String) {
+        performAction { [weak self] in
+            guard let draft = try await FileEdits.shared.read(key) else { throw CocoaError(.fileReadNoSuchFile) }
+            guard let self, viewIfLoaded?.window != nil else { return }
+            let current = draft.draftExport(using: nil)
+            let copies = [current] + draft.backupExports.filter { $0.bytes != current.bytes }
+            try await OutputActions(self).save(copies.map { ($0.filename(for: path), $0.bytes) }) { message in
+                guard self.viewIfLoaded?.window != nil else { return }
+                let alert = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+                self.present(alert, animated: true)
+            }
         }
     }
 

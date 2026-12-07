@@ -102,6 +102,7 @@
 "Allow guest links" = "Tillåt gästlänkar";
 "Allow maintainer edits" = "Tillåt ändringar från projektansvariga";
 "Allow once" = "Tillåt en gång";
+"Allow Save in Place" = "Tillåt att originalet skrivs över";
 "Allow usage access for %@?" = "Tillåta åtkomst till användningsdata för %@?";
 "Allowed for this session" = "Tillåtet för den här sessionen";
 "Allowed once" = "Tillåtet en gång";
@@ -217,6 +218,7 @@
 "Choose a current line" = "Välj en aktuell rad";
 "Choose a line in the same block of changes." = "Välj en rad i samma ändringsblock.";
 "Choose a model" = "Välj en modell";
+"Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Ange ett nytt filnamn i en befintlig mapp i arbetsytan. Om servern inte kan skapa filen väljer du ”Kopiera plan” eller ”Dela”.";
 "Choose a new name in this folder. The original file and your draft will stay unchanged." = "Välj ett nytt namn i den här mappen. Originalfilen och utkastet ändras inte.";
 "Choose a project" = "Välj ett projekt";
 "Choose a project or thread" = "Välj ett projekt eller en tråd";
@@ -492,7 +494,6 @@
 "Enter a file name without a path." = "Ange ett filnamn utan sökväg.";
 "Enter a name for this view." = "Ange ett namn för den här vyn.";
 "Enter a path on the host. This connection cannot list folders." = "Ange en sökväg på värddatorn. Den här anslutningen kan inte lista mappar.";
-"Enter a path relative to the workspace. Saving replaces any file at that path." = "Ange en sökväg relativt arbetsytan. Om det finns en fil där ersätts den när du sparar.";
 "Enter a reason for this answer." = "Ange en anledning till svaret.";
 "Enter a T3 Code pairing link or server address." = "Ange en parkopplingslänk för T3 Code eller en serveradress.";
 "Enter an absolute folder path." = "Ange en absolut sökväg till mappen.";
@@ -659,6 +660,7 @@
 "Keep running" = "Fortsätt köra";
 "Keep server awake while agents work" = "Håll vaken medan agenter arbetar";
 "Keep the current draft?" = "Behåll det aktuella utkastet?";
+"Keep the original" = "Behåll originalet";
 "Keep threads with open pull requests" = "Behåll trådar med öppna pull requests";
 "Labels" = "Etiketter";
 "Language" = "Språk";
@@ -880,6 +882,7 @@
 "Open T3 Code link" = "Öppna T3 Code-länk";
 "Open T3 Native to review before sending." = "Öppna T3 Native och granska utkastet innan du skickar det.";
 "Open this link outside T3 Code?" = "Öppna länken utanför T3 Code?";
+"Open this project and choose Save Options from a filename." = "Öppna det här projektet och välj ”Sparalternativ” i menyn för ett filnamn.";
 "Open thread" = "Öppna tråd";
 "Opened by you" = "Öppnade av dig";
 "Opened local draft and recovery copies." = "Lokalt utkast och säkerhetskopior har öppnats.";
@@ -1120,9 +1123,9 @@
 "Save a Copy" = "Spara en kopia";
 "Save a Copy…" = "Spara en kopia…";
 "Save all copies to Files" = "Spara alla kopior i Filer";
+"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "”Spara” och ”Reparera” kan skriva över ändringar som görs samtidigt. Inställningen gäller alla trådar i den här mappen. Tryck sedan på ”Spara” eller ”Reparera”.";
 "Save Anyway" = "Spara ändå";
 "Save copies only" = "Spara bara kopior";
-"Save copies only in this checkout" = "Spara bara kopior i den här utcheckningen";
 "Save Copy…" = "Spara kopia…";
 "Save current view" = "Spara aktuell vy";
 "Save current view…" = "Spara aktuell vy…";
@@ -1138,6 +1141,7 @@
 "Save latest text backup to Files" = "Spara senaste textkopian i Filer";
 "Save not confirmed. Tap Save to check the file and try again." = "Det gick inte att bekräfta att filen sparades. Tryck på ”Spara” för att kontrollera filen och försöka igen.";
 "Save on this older server?" = "Spara trots att servern kör en äldre version?";
+"Save Options" = "Sparalternativ";
 "Save or share" = "Spara eller dela";
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
 "Save plan to workspace" = "Spara planen i arbetsytan";
@@ -1149,6 +1153,7 @@
 "Saved address" = "Sparad adress";
 "Saved on the server. Recovery copies are on this device." = "Sparat på servern. Säkerhetskopiorna finns på den här enheten.";
 "Saved on this device" = "Sparat på den här enheten";
+"Save…" = "Spara…";
 "Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Om du sparar här kan du skriva över andra ändringar. Spara en separat kopia för att behålla båda versionerna.";
 "Saving…" = "Sparar…";
 "Schedule" = "Schema";
@@ -1354,6 +1359,7 @@
 "The agent requires approval for this action even with full access." = "Agenten kräver godkännande för åtgärden även med full åtkomst.";
 "The app can save previews again as you use it." = "Appen kan spara förhandsvisningar igen när du använder den.";
 "The app cannot make that request now." = "Appen kan inte skicka den begäran just nu.";
+"The app cannot match this path to a project. Save a separate copy." = "Appen kan inte koppla den här sökvägen till ett projekt. Spara en separat kopia.";
 "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "Appen kontrollerar filen på servern igen. Om den fortfarande stämmer överens med ditt utkast tar appen bort återställningskopiorna på enheten. Exportera först de kopior du vill behålla.";
 "The browser disconnected." = "Webbläsaren kopplades från.";
 "The browser needs setup on this host." = "Ställ in webbläsaren på värddatorn.";
@@ -1371,6 +1377,7 @@
 "The message left the queue. Your edits and new attachments are in the draft." = "Meddelandet lämnade kön. Dina ändringar och nya bilagor finns i utkastet.";
 "The model or its settings changed. Check the model before sending." = "Modellen eller dess inställningar har ändrats. Kontrollera modellen innan du skickar.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Det ursprungliga målet är inte tillgängligt. Kopiera meddelandet eller öppna en bilaga för att spara den.";
+"The original is protected. Open Save Options in the filename menu." = "Originalet är skyddat. Öppna ”Sparalternativ” i menyn för filnamnet.";
 "The page closed its file picker. Choose the files again." = "Sidan stängde filväljaren. Välj filerna igen.";
 "The preview closed." = "Förhandsvisningen stängdes.";
 "The previous message was sent. Check the new workspace before sending again." = "Det förra meddelandet skickades. Kontrollera den nya arbetsytan innan du skickar igen.";
@@ -1416,7 +1423,6 @@
 "These repositories kept their changes" = "Ändringarna finns kvar i de här arkiven";
 "Thinking" = "Tänker";
 "This account cannot be changed." = "Det går inte att ändra det här kontot.";
-"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Här kan appen bara spara nya kopior. Om du vill ersätta filer stänger du av ”Spara bara kopior” i menyn för filnamnet.";
 "This app could not connect. Try Result or Static." = "Appen kunde inte ansluta. Prova ”Resultat” eller ”Statisk”.";
 "This attachment is unavailable" = "Bilagan är inte tillgänglig";
 "This can clear cached files for other tabs on the host." = "Det här kan även radera cachade filer för andra flikar på värddatorn.";
@@ -1448,6 +1454,7 @@
 "This file is already open for editing." = "Filen är redan öppen för redigering.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Filen finns inte i diffen. Öppna pull requesten i webbläsaren.";
 "This file would exceed the 1 MiB limit." = "Filen skulle överskrida gränsen på 1 MiB.";
+"This folder protects the original." = "Originalet är skyddat i den här mappen.";
 "This folder tracks separate repositories." = "Mappen följer separata arkiv.";
 "This item is no longer available." = "Det här objektet är inte längre tillgängligt.";
 "This link has no prompt." = "Den här länken har ingen prompt.";
@@ -1606,6 +1613,7 @@
 "Waiting" = "Väntar";
 "Waiting for approval" = "Väntar på godkännande";
 "Waiting for sign-in…" = "Väntar på inloggning…";
+"Waiting for terminal output…" = "Väntar på utdata från terminalen…";
 "Wake now" = "Väck nu";
 "Wake time" = "Tid för återupptagning";
 "Watch live" = "Följ live";

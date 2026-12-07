@@ -102,6 +102,7 @@
 "Allow guest links" = "Autoriser les liens invités";
 "Allow maintainer edits" = "Autoriser les modifications des mainteneurs";
 "Allow once" = "Autoriser une fois";
+"Allow Save in Place" = "Autoriser la modification de l’original";
 "Allow usage access for %@?" = "Autoriser l’accès aux données d’utilisation de %@ ?";
 "Allowed for this session" = "Autorisé pour cette session";
 "Allowed once" = "Autorisé une fois";
@@ -217,6 +218,7 @@
 "Choose a current line" = "Choisir une ligne actuelle";
 "Choose a line in the same block of changes." = "Choisissez une ligne dans le même bloc de modifications.";
 "Choose a model" = "Choisir un modèle";
+"Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Choisissez un nouveau nom de fichier dans un dossier existant de l’espace de travail. Si le serveur ne peut pas créer le fichier, utilisez « Copier le plan » ou « Partager ».";
 "Choose a new name in this folder. The original file and your draft will stay unchanged." = "Choisissez un autre nom dans ce dossier. Le fichier d’origine et votre brouillon resteront inchangés.";
 "Choose a project" = "Choisir un projet";
 "Choose a project or thread" = "Choisir un projet ou un fil";
@@ -492,7 +494,6 @@
 "Enter a file name without a path." = "Saisissez un nom de fichier sans chemin.";
 "Enter a name for this view." = "Saisissez un nom pour cette vue.";
 "Enter a path on the host. This connection cannot list folders." = "Saisissez un chemin sur l’hôte. Cette connexion ne peut pas afficher les dossiers.";
-"Enter a path relative to the workspace. Saving replaces any file at that path." = "Saisissez un chemin relatif à l’espace de travail. L’enregistrement remplace tout fichier à cet emplacement.";
 "Enter a reason for this answer." = "Indiquez la raison de cette réponse.";
 "Enter a T3 Code pairing link or server address." = "Saisissez un lien d’appairage T3 Code ou une adresse de serveur.";
 "Enter an absolute folder path." = "Saisissez le chemin absolu d’un dossier.";
@@ -659,6 +660,7 @@
 "Keep running" = "Poursuivre l’exécution";
 "Keep server awake while agents work" = "Empêcher la mise en veille pendant que les agents travaillent";
 "Keep the current draft?" = "Conserver le brouillon actuel ?";
+"Keep the original" = "Conserver l’original";
 "Keep threads with open pull requests" = "Conserver les fils avec des pull requests ouvertes";
 "Labels" = "Libellés";
 "Language" = "Langue";
@@ -880,6 +882,7 @@
 "Open T3 Code link" = "Ouvrir un lien T3 Code";
 "Open T3 Native to review before sending." = "Ouvrez T3 Native pour vérifier le brouillon avant l’envoi.";
 "Open this link outside T3 Code?" = "Ouvrir ce lien en dehors de T3 Code ?";
+"Open this project and choose Save Options from a filename." = "Ouvrez ce projet et choisissez « Options d’enregistrement » dans le menu d’un nom de fichier.";
 "Open thread" = "Ouvrir le fil";
 "Opened by you" = "Dont vous êtes l’auteur";
 "Opened local draft and recovery copies." = "Le brouillon local et les sauvegardes sont ouverts.";
@@ -1120,9 +1123,9 @@
 "Save a Copy" = "Enregistrer une copie";
 "Save a Copy…" = "Enregistrer une copie…";
 "Save all copies to Files" = "Enregistrer toutes les copies dans Fichiers";
+"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "« Enregistrer » et « Réparer » peuvent écraser des modifications simultanées. Ce réglage vaut pour tous les fils de ce dossier. Touchez ensuite « Enregistrer » ou « Réparer ».";
 "Save Anyway" = "Enregistrer quand même";
 "Save copies only" = "Enregistrer uniquement des copies";
-"Save copies only in this checkout" = "Enregistrer uniquement des copies dans ce checkout";
 "Save Copy…" = "Enregistrer la copie…";
 "Save current view" = "Enregistrer la vue actuelle";
 "Save current view…" = "Enregistrer la vue actuelle…";
@@ -1138,6 +1141,7 @@
 "Save latest text backup to Files" = "Enregistrer la dernière sauvegarde du texte dans Fichiers";
 "Save not confirmed. Tap Save to check the file and try again." = "L’enregistrement n’a pas été confirmé. Touchez « Enregistrer » pour vérifier le fichier et réessayer.";
 "Save on this older server?" = "Enregistrer malgré l’ancienne version du serveur ?";
+"Save Options" = "Options d’enregistrement";
 "Save or share" = "Enregistrer ou partager";
 "Save original HTML to Files" = "Enregistrer le HTML d’origine dans Fichiers";
 "Save plan to workspace" = "Enregistrer le plan dans l’espace de travail";
@@ -1149,6 +1153,7 @@
 "Saved address" = "Adresse enregistrée";
 "Saved on the server. Recovery copies are on this device." = "Enregistré sur le serveur. Les sauvegardes se trouvent sur cet appareil.";
 "Saved on this device" = "Enregistré sur cet appareil";
+"Save…" = "Enregistrer…";
 "Saving here can overwrite another edit. Save a separate copy to keep both versions." = "En enregistrant ici, vous risquez d’écraser d’autres modifications. Enregistrez une copie pour conserver les deux versions.";
 "Saving…" = "Enregistrement…";
 "Schedule" = "Planification";
@@ -1354,6 +1359,7 @@
 "The agent requires approval for this action even with full access." = "L’agent exige une approbation pour cette action même avec un accès complet.";
 "The app can save previews again as you use it." = "L’app peut à nouveau enregistrer des aperçus lorsque vous l’utilisez.";
 "The app cannot make that request now." = "L’app ne peut pas effectuer cette requête pour le moment.";
+"The app cannot match this path to a project. Save a separate copy." = "L’app ne peut pas associer ce chemin à un projet. Enregistrez une copie séparée.";
 "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "L’app vérifie à nouveau le fichier sur le serveur. S’il contient toujours votre brouillon, l’app supprime les sauvegardes sur cet appareil. Exportez d’abord celles que vous souhaitez conserver.";
 "The browser disconnected." = "Le navigateur s’est déconnecté.";
 "The browser needs setup on this host." = "Configurez le navigateur sur cet hôte.";
@@ -1371,6 +1377,7 @@
 "The message left the queue. Your edits and new attachments are in the draft." = "Le message a quitté la file. Vos modifications et nouvelles pièces jointes sont dans le brouillon.";
 "The model or its settings changed. Check the model before sending." = "Le modèle ou ses paramètres ont changé. Vérifiez le modèle avant l’envoi.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "La destination d’origine est indisponible. Copiez le message ou ouvrez une pièce jointe pour l’enregistrer.";
+"The original is protected. Open Save Options in the filename menu." = "L’original est protégé. Ouvrez « Options d’enregistrement » dans le menu du nom du fichier.";
 "The page closed its file picker. Choose the files again." = "La page a fermé le sélecteur. Choisissez à nouveau les fichiers.";
 "The preview closed." = "L’aperçu a été fermé.";
 "The previous message was sent. Check the new workspace before sending again." = "Le message précédent a été envoyé. Vérifiez le nouvel espace de travail avant tout nouvel envoi.";
@@ -1416,7 +1423,6 @@
 "These repositories kept their changes" = "Ces dépôts ont conservé leurs modifications";
 "Thinking" = "Réflexion";
 "This account cannot be changed." = "Ce compte ne peut pas être modifié.";
-"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "Ici, cette app peut uniquement enregistrer de nouvelles copies. Pour remplacer des fichiers, désactivez « Enregistrer uniquement des copies » dans le menu du nom du fichier.";
 "This app could not connect. Try Result or Static." = "L’app n’a pas pu se connecter. Essayez « Résultat » ou « Statique ».";
 "This attachment is unavailable" = "La pièce jointe est indisponible";
 "This can clear cached files for other tabs on the host." = "Cela peut aussi effacer les fichiers en cache d’autres onglets de l’hôte.";
@@ -1448,6 +1454,7 @@
 "This file is already open for editing." = "Ce fichier est déjà ouvert dans l’éditeur.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Ce fichier n’est pas disponible dans le diff. Ouvrez la pull request dans le navigateur.";
 "This file would exceed the 1 MiB limit." = "Ce fichier dépasserait la limite de 1 Mio.";
+"This folder protects the original." = "L’original est protégé dans ce dossier.";
 "This folder tracks separate repositories." = "Ce dossier suit plusieurs dépôts distincts.";
 "This item is no longer available." = "Cet élément n’est plus disponible.";
 "This link has no prompt." = "Ce lien ne contient aucun prompt.";
@@ -1606,6 +1613,7 @@
 "Waiting" = "En attente";
 "Waiting for approval" = "En attente d’approbation";
 "Waiting for sign-in…" = "En attente de connexion…";
+"Waiting for terminal output…" = "En attente de la sortie du terminal…";
 "Wake now" = "Réveiller maintenant";
 "Wake time" = "Heure de reprise";
 "Watch live" = "Suivre en direct";

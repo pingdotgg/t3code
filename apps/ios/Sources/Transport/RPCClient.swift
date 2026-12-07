@@ -24,7 +24,8 @@ actor RPCClient {
     private var workers: [Task<Void, Never>] = []
     private var connectionAttempt: Task<Void, Never>?
     private var backoff = 0.5
-    private var openedAt = ContinuousClock.now
+    private var retryQuicklyUntil = ContinuousClock.now
+    private var connectedAt = ContinuousClock.now
     private var lastFrame = ContinuousClock.now
     private var probe: Task<Void, Never>?
 
@@ -220,7 +221,6 @@ actor RPCClient {
         let socket = session.webSocketTask(with: request)
         socket.maximumMessageSize = RPCFrames.maximumSize
         self.socket = socket
-        openedAt = .now
         lastFrame = .now
         status = .connecting
 
@@ -277,7 +277,10 @@ actor RPCClient {
         lastFrame = .now
         probe?.cancel()
         probe = nil
-        if status != .connected { status = .connected }
+        if status != .connected {
+            connectedAt = lastFrame
+            status = .connected
+        }
 
         for message in batch {
             switch message["_tag"] {
@@ -314,7 +317,11 @@ actor RPCClient {
 
     private func failed(_ source: URLSessionWebSocketTask, _ error: Error) {
         guard socket === source else { return }
-        if status == .connected, openedAt.duration(to: .now) >= .seconds(15) { backoff = 0.5 }
+        // Give a stable host time to restart. Short-lived sockets must not renew this window.
+        if status == .connected, connectedAt.duration(to: .now) >= .seconds(15) {
+            backoff = 0.5
+            retryQuicklyUntil = .now + .seconds(15)
+        }
         stopSocket()
         disconnected(error)
     }
@@ -363,6 +370,6 @@ actor RPCClient {
             }
         }
         connectIfNeeded(after: .random(in: (backoff / 2)...backoff))
-        backoff = min(30, backoff * 2)
+        backoff = min(.now < retryQuicklyUntil ? 2 : 30, backoff * 2)
     }
 }

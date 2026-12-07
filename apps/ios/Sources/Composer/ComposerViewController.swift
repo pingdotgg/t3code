@@ -155,6 +155,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         destination.text = [destination.text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
         destination.attachments += draft.attachments
         if destination.choice == nil {
+            if draft.choice != nil || destination.modelHint == nil { destination.modelHint = draft.modelHint }
             destination.choice = draft.choice
             destination.choiceSubmitted = draft.choiceSubmitted
         }
@@ -305,7 +306,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         if !catalogReady || self.catalog?.synchronizedSocketID != catalog?.synchronizedSocketID {
             confirmedDuringDiscovery = false
         }
-        if threadID == nil, draft.choice == nil, let resolvedModel { lastDefault = resolvedModel }
+        if threadID == nil, draft.choice == nil, provider?.checkingModels != true, let resolvedModel {
+            lastDefault = resolvedModel
+        }
         self.catalog = catalog
         self.catalogReady = catalogReady
         catalogProblem = problem
@@ -313,8 +316,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         running = isRunning
         enabled = canSend
         if provider?.checkingModels != true { confirmedDuringDiscovery = false }
-        if let target, canFollowThread || (threadID == nil && draft.modelHint != modelHint),
-           ComposerDrafts.read(target.id) == draft {
+        if let draftKey, canFollowThread || draft.modelHint != modelHint, ComposerDrafts.read(draftKey) == draft {
             save()
         }
         modelPicker?.update(catalog: catalogReady ? catalog : nil, selection: displayedModel, problem: problem)
@@ -587,7 +589,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     @objc private func persist() { ComposerDrafts.persist() }
 
     private var resolvedModel: DraftModel? {
-        guard let provider, !provider.checkingModels, let model else { return nil }
+        guard let provider, let model else { return nil }
         return DraftModel(instanceId: provider.id, model: model.id, name: model.name, providerName: provider.name)
     }
 
@@ -596,7 +598,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             draft.pendingSend == nil && draft.text.isEmpty && draft.attachments.isEmpty
     }
 
-    // An empty draft has no stored hint. If typing starts during discovery, remember
+    // An untouched draft has no stored hint. If typing starts during discovery, remember
     // the displayed destination so a different default still needs confirmation.
     private var pendingHint: DraftModel? {
         guard threadID == nil, draft.choice == nil, let pending = catalog?.checkingDefault,
@@ -606,10 +608,18 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
 
     private var modelHint: DraftModel? {
-        guard threadID == nil, !draft.text.isEmpty || !draft.attachments.isEmpty || draft.pendingSend != nil else { return nil }
+        guard draft.choice != nil || !draft.text.isEmpty || !draft.attachments.isEmpty || draft.pendingSend != nil else { return nil }
+        if let choice = selection, draft.modelHint?.matches(choice) == false { return resolvedModel }
+        if provider?.checkingModels == true { return draft.modelHint ?? resolvedModel }
         if let resolvedModel { return resolvedModel }
-        if let choice = draft.choice, draft.modelHint?.matches(choice) == false { return nil }
+        // A cached thread can omit its selection. Keep its last label offline
+        // without using that label to select a model or enable Send.
+        if threadID != nil, enabled, catalogReady { return nil }
         return draft.modelHint ?? pendingHint
+    }
+
+    private var draftKey: String? {
+        target.map { $0.id + (draft.edit == nil ? "" : "/edit") }
     }
 
     private func save() {
@@ -621,7 +631,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
         let hadHint = draft.modelHint != nil
         draft.modelHint = modelHint
-        if let target { ComposerDrafts.save(draft, for: target.id + (draft.edit == nil ? "" : "/edit")) }
+        if let draftKey { ComposerDrafts.save(draft, for: draftKey) }
         if hadHint && draft.modelHint == nil { renderControls() }
     }
 
@@ -713,7 +723,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private var displayedModel: ModelPickerController.Display {
         if let choice = selection {
             let checking = threadID == nil && catalogReady && provider?.checkingModels == true && !confirmedDuringDiscovery
-            let name = model?.name ?? draft.modelHint?.name ?? choice.model
+            let name = modelHint?.name ?? model?.name ?? choice.model
             return .init(key: ComposerModelKey(choice.instanceId, choice.model),
                          name: name == "default" ? String(localized: "Default") : name, checking: checking)
         }
@@ -721,7 +731,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             return .init(key: ComposerModelKey(prior.instanceId, prior.model), name: prior.name, checking: catalogReady)
         }
         let checking = threadID == nil && catalogReady && draft.modelHint == nil && catalog?.checkingDefault != nil
-        return .init(name: draft.modelHint?.name, checking: checking)
+        return .init(name: modelHint?.name, checking: checking)
     }
 
     @objc private func showModels() {
@@ -770,7 +780,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
                     workspace.retry()
                 }
             }
-            workspace.placeSheet(nav, leading: workspace.hasInspector)
+            workspace.placeSheet(nav)
             if workspace.hasHinge {
                 nav.preferredContentSize.height = 520
                 nav.sheetPresentationController?.selectedDetentIdentifier = .large
@@ -797,13 +807,14 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         let detail = display.checking ? (display.name == nil ? nil : checking) : (needsChoice ? nil : effort)
         // Some hosts never finish discovery. Keep explicit selection one tap away.
         models.showsMenuAsPrimaryAction = !needsChoice && !display.checking
-        models.configuration = modelLabel(name, detail: detail, plan: plan, fullAccess: access == "full-access")
+        let account = provider?.name ?? (modelHint ?? pendingHint)?.providerName
+        let offlineAccount = !enabled && provider == nil ? account : nil
+        models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
+        models.configuration = modelLabel(name, detail: detail ?? offlineAccount, plan: plan, fullAccess: access == "full-access")
         models.accessibilityLabel = needsChoice || name == String(localized: "Model") ? name : String(localized: "Model, \(name)")
-        let account = provider?.name ?? (draft.modelHint ?? pendingHint)?.providerName
         models.accessibilityValue = [account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
         stop.isHidden = !running || draft.edit != nil
         stop.isEnabled = enabled && !stopping
         stop.accessibilityValue = destination
@@ -844,7 +855,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             title.append(NSAttributedString(string: String(localized: "Plan") + "  ", attributes: [.foregroundColor: UIColor.systemBlue]))
         }
         if let mark = provider?.mark { icon(mark) }
-        title.append(NSAttributedString(string: name))
+        let color = models.isEnabled ? UIColor.label : UIColor.secondaryLabel
+        title.append(NSAttributedString(string: name, attributes: [.foregroundColor: color]))
         if let detail {
             title.append(NSAttributedString(string: "  " + detail, attributes: [.foregroundColor: UIColor.secondaryLabel]))
         }
@@ -852,7 +864,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(title)
         config.titleLineBreakMode = .byTruncatingTail
-        config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        if models.isEnabled {
+            config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        }
         config.imagePlacement = .trailing
         config.imagePadding = 6
         config.baseForegroundColor = .label
@@ -1291,7 +1305,10 @@ extension ComposerViewController {
         var original = ComposerDrafts.read(target.id)
         let editedFiles = draft.attachments
         if keepChanges {
-            if !original.hasContent && original.choice == nil { original.choice = draft.choice }
+            if !original.hasContent && original.choice == nil {
+                original.choice = draft.choice
+                original.modelHint = draft.modelHint
+            }
             original.text = [original.text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
             original.attachments += draft.attachments
         }

@@ -277,6 +277,10 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         return owner.canWrite && owner.environment.permissions.contains("orchestration:read")
     }
 
+    func hasReplyDraft(_ id: String) -> Bool {
+        canDraft && savedDrafts[environmentID + "/thread/" + id] != nil
+    }
+
     func canOpenCachedThread(_ id: String, in snapshot: ShellSnapshot) -> Bool {
         if snapshot.cachedThreadIDs.contains(id) { return true }
         guard canDraft, let draft = savedDrafts[environmentID + "/thread/" + id],

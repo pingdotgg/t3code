@@ -15,7 +15,7 @@ extension SidebarList {
     }
 }
 
-private extension SidebarList.State {
+extension SidebarList.State {
     var appearance: (symbol: String?, color: UIColor, label: String?) {
         switch self {
         case .attention: ("exclamationmark.bubble.fill", .systemOrange, String(localized: "Needs attention"))

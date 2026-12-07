@@ -9,9 +9,13 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
     let newTerminal = UIButton(configuration: .plain())
     let reviewAgain = UIButton(configuration: .plain())
     let insert = UIButton(configuration: .plain())
-    private let target = UILabel()
+    private let target = UIButton(configuration: .plain())
+    private let directory = UILabel()
     private let hint = UILabel()
     private var ready = false
+    var hasOutput = false {
+        didSet { if hasOutput != oldValue { update() } }
+    }
 
     private var line: String? {
         guard field.markedTextRange == nil, TerminalInput.canInsert(field.text) else { return nil }
@@ -27,14 +31,30 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         isLayoutMarginsRelativeArrangement = true
         directionalLayoutMargins = .init(top: 8, leading: 6, bottom: 0, trailing: 6)
 
-        target.text = visibleApprovalText("\(chat.machineName)\n\(chat.cwd)")
-        target.lineBreakMode = .byCharWrapping
-        for label in [target, hint] {
+        target.contentHorizontalAlignment = .leading
+        target.configuration?.baseForegroundColor = .label
+        target.configuration?.imagePlacement = .trailing
+        target.configuration?.imagePadding = 6
+        target.configuration?.contentInsets = .zero
+        target.configuration?.titleLineBreakMode = .byWordWrapping
+        target.accessibilityIdentifier = "terminal.destination"
+        target.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        target.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            directory.isHidden.toggle()
+            updateDisclosure()
+        }, for: .primaryActionTriggered)
+        directory.isHidden = true
+        directory.lineBreakMode = .byCharWrapping
+        for label in [directory, hint] {
             label.font = .preferredFont(forTextStyle: .footnote)
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
         }
+        updateDisclosure()
+        destination(machine: chat.machineName, folder: chat.cwd)
         addArrangedSubview(target)
+        addArrangedSubview(directory)
 
         field.accessibilityLabel = String(localized: "Insert in Terminal…")
         field.accessibilityIdentifier = "terminal.review"
@@ -76,8 +96,20 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
 
     func textViewDidChange(_ textView: UITextView) { update() }
 
+    private func updateDisclosure() {
+        target.configuration?.image = UIImage(systemName: directory.isHidden ? "chevron.down" : "chevron.up")
+    }
+
+    private func destination(machine: String, folder: String, label: String? = nil) {
+        let checkout = folder.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? folder
+        let title = [machine, checkout, label].compactMap { $0 }.joined(separator: " · ")
+        target.configuration?.title = visibleApprovalText(title)
+        directory.text = visibleApprovalText(String(localized: "Started in \(folder)"))
+        target.accessibilityValue = directory.text
+    }
+
     func wait(machine: String, folder: String, noticeVisible: Bool) {
-        target.text = visibleApprovalText("\(machine)\n\(folder)")
+        destination(machine: machine, folder: folder)
         ready = false
         if hint.isHidden != noticeVisible { hint.isHidden = noticeVisible }
         hint.textColor = .secondaryLabel
@@ -85,9 +117,8 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
         update()
     }
 
-    func show(machine: String, tab: TerminalTab, chat: ChatController, writer: TerminalWriter, problem: String?) {
-        let folder = String(localized: "Started in \(tab.cwd)")
-        target.text = visibleApprovalText("\(machine) · \(tab.id)\n\(folder)")
+    func show(machine: String, folder: String, label: String, chat: ChatController, writer: TerminalWriter, problem: String?) {
+        destination(machine: machine, folder: folder, label: label)
         ready = problem == nil
         if hint.isHidden { hint.isHidden = false }
         if let problem {
@@ -111,7 +142,7 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
     }
 
     func approvedLine(for writer: TerminalWriter, in chat: ChatController) -> String? {
-        guard ready, self.chat === chat, self.writer === writer, socket == writer.subscription.socketID else { return nil }
+        guard ready, hasOutput, self.chat === chat, self.writer === writer, socket == writer.subscription.socketID else { return nil }
         return line
     }
 
@@ -124,11 +155,14 @@ final class TerminalCommandReview: UIStackView, UITextViewDelegate {
     private func update() {
         let needsReview = ready && chat == nil
         if reviewAgain.isHidden == needsReview { reviewAgain.isHidden = !needsReview }
+        reviewAgain.isEnabled = needsReview && hasOutput
         if insert.isHidden != needsReview { insert.isHidden = needsReview }
-        insert.isEnabled = ready && writer != nil && chat != nil && line != nil
+        insert.isEnabled = ready && hasOutput && writer != nil && chat != nil && line != nil
         guard ready else { return }
         hint.textColor = .secondaryLabel
-        if needsReview {
+        if !hasOutput {
+            hint.text = String(localized: "Waiting for terminal output…")
+        } else if needsReview {
             hint.text = String(localized: "Check this terminal before inserting.")
         } else if insert.isEnabled {
             hint.text = String(localized: "Check the prompt. Insert sends text without Return. A program can still act immediately.")

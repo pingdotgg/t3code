@@ -240,7 +240,8 @@ final class ComposerTests: XCTestCase {
         let rpc = RPCClient(environmentID: environment)
         composer.configure(draftID: environment + "/new", rpc: rpc)
         let catalog = ProviderCatalog(config: ["providers": [
-            ["instanceId": "devReplay", "models": [["slug": "multi-turn"]]]
+            ["instanceId": "devReplay", "displayName": "Replay",
+             "models": [["slug": "multi-turn", "name": "Multi-turn"]]]
         ]])
         // A deliberate pick stays with the draft even when it happens to match today's default.
         composer.update(catalog: catalog, selection: catalog.defaultSelection, isRunning: false, canSend: true)
@@ -253,7 +254,9 @@ final class ComposerTests: XCTestCase {
         ComposerDrafts.persist()
         XCTAssertEqual(reopened.selection, draft.choice)
         XCTAssertNil(reopened.selectedWorkspace)
-        XCTAssertEqual(ComposerDrafts.read(environment + "/thread"), draft)
+        var promoted = draft
+        promoted.modelHint = DraftModel(instanceId: "devReplay", model: "multi-turn", name: "Multi-turn", providerName: "Replay")
+        XCTAssertEqual(ComposerDrafts.read(environment + "/thread"), promoted)
         XCTAssertEqual(ComposerDrafts.read(environment + "/new"), ComposerDraft())
         ComposerDrafts.remove(environmentID: environment)
         XCTAssertEqual(ComposerDrafts.read(environment + "/thread"), ComposerDraft())

@@ -102,6 +102,7 @@
 "Allow guest links" = "允许访客链接";
 "Allow maintainer edits" = "允许维护者编辑";
 "Allow once" = "允许一次";
+"Allow Save in Place" = "允许覆盖原文件";
 "Allow usage access for %@?" = "允许访问 %@ 的用量数据？";
 "Allowed for this session" = "本次会话已允许";
 "Allowed once" = "已允许一次";
@@ -217,6 +218,7 @@
 "Choose a current line" = "选择现有行";
 "Choose a line in the same block of changes." = "请选择同一差异块中的一行。";
 "Choose a model" = "选择模型";
+"Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "请在工作区已有的文件夹中指定新的文件名。如果服务器无法创建文件，请使用“复制计划”或“分享”。";
 "Choose a new name in this folder. The original file and your draft will stay unchanged." = "请在此文件夹中选择新名称。原文件和草稿将保持不变。";
 "Choose a project" = "选择项目";
 "Choose a project or thread" = "选择项目或会话";
@@ -492,7 +494,6 @@
 "Enter a file name without a path." = "请输入不含路径的文件名。";
 "Enter a name for this view." = "请输入此视图的名称。";
 "Enter a path on the host. This connection cannot list folders." = "输入主机上的路径。此连接无法列出文件夹。";
-"Enter a path relative to the workspace. Saving replaces any file at that path." = "请输入相对于工作区的路径。保存时将覆盖该路径下的现有文件。";
 "Enter a reason for this answer." = "请输入选择此答案的原因。";
 "Enter a T3 Code pairing link or server address." = "请输入 T3 Code 配对链接或服务器地址。";
 "Enter an absolute folder path." = "请输入文件夹的绝对路径。";
@@ -659,6 +660,7 @@
 "Keep running" = "继续运行";
 "Keep server awake while agents work" = "智能体工作时保持唤醒";
 "Keep the current draft?" = "保留当前草稿？";
+"Keep the original" = "保留原文件";
 "Keep threads with open pull requests" = "保留有未关闭拉取请求的会话";
 "Labels" = "标签";
 "Language" = "语言";
@@ -880,6 +882,7 @@
 "Open T3 Code link" = "打开 T3 Code 链接";
 "Open T3 Native to review before sending." = "请打开 T3 Native，在发送前检查草稿。";
 "Open this link outside T3 Code?" = "在 T3 Code 外打开此链接？";
+"Open this project and choose Save Options from a filename." = "打开此项目，在文件名菜单中选择“保存选项”。";
 "Open thread" = "打开会话";
 "Opened by you" = "由你创建";
 "Opened local draft and recovery copies." = "已打开本地草稿和恢复副本。";
@@ -1120,9 +1123,9 @@
 "Save a Copy" = "保存副本";
 "Save a Copy…" = "保存副本…";
 "Save all copies to Files" = "将所有副本保存到“文件”";
+"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "“保存”和“修复”可能会覆盖同时进行的其他修改。此设置适用于此文件夹中的所有会话。设置后仍需轻点“保存”或“修复”。";
 "Save Anyway" = "仍然保存";
 "Save copies only" = "仅保存副本";
-"Save copies only in this checkout" = "在此工作副本中只另存为新文件";
 "Save Copy…" = "保存副本…";
 "Save current view" = "保存当前视图";
 "Save current view…" = "保存当前视图…";
@@ -1138,6 +1141,7 @@
 "Save latest text backup to Files" = "将最新的文本备份保存到“文件”";
 "Save not confirmed. Tap Save to check the file and try again." = "无法确认是否已保存。请点按“保存”以检查文件并重试。";
 "Save on this older server?" = "要保存到此旧版本服务器吗？";
+"Save Options" = "保存选项";
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
@@ -1149,6 +1153,7 @@
 "Saved address" = "已保存的地址";
 "Saved on the server. Recovery copies are on this device." = "已保存到服务器。恢复副本保存在此设备上。";
 "Saved on this device" = "已保存在此设备上";
+"Save…" = "保存…";
 "Saving here can overwrite another edit. Save a separate copy to keep both versions." = "保存在此处可能会覆盖其他更改。如需保留两个版本，请另存一份副本。";
 "Saving…" = "正在保存…";
 "Schedule" = "定时规则";
@@ -1354,6 +1359,7 @@
 "The agent requires approval for this action even with full access." = "即使拥有完全访问权限，智能体仍需获得批准才能执行此操作。";
 "The app can save previews again as you use it." = "继续使用 App 时，可能会再次保存预览。";
 "The app cannot make that request now." = "应用暂时无法发出此请求。";
+"The app cannot match this path to a project. Save a separate copy." = "App 无法确定此路径所属的项目。请另存一份副本。";
 "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first." = "应用会再次检查服务器上的文件。如果文件仍与草稿一致，应用将删除此设备上的恢复副本。请先导出要保留的副本。";
 "The browser disconnected." = "浏览器已断开连接。";
 "The browser needs setup on this host." = "请在此主机上设置浏览器。";
@@ -1371,6 +1377,7 @@
 "The message left the queue. Your edits and new attachments are in the draft." = "消息已离开队列。你的更改和新附件已保存在草稿中。";
 "The model or its settings changed. Check the model before sending." = "模型或其设置已更改。请在发送前检查模型。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "原发送目标不可用。你可以复制消息，或打开附件进行保存。";
+"The original is protected. Open Save Options in the filename menu." = "原文件受保护。请在文件名菜单中打开“保存选项”。";
 "The page closed its file picker. Choose the files again." = "页面已关闭文件选择器。请重新选择文件。";
 "The preview closed." = "预览已关闭。";
 "The previous message was sent. Check the new workspace before sending again." = "上一条消息已发送。再次发送前，请检查新工作区。";
@@ -1416,7 +1423,6 @@
 "These repositories kept their changes" = "以下仓库保留了更改";
 "Thinking" = "正在思考";
 "This account cannot be changed." = "无法更改此账户。";
-"This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu." = "此 App 在这里仅可另存新副本。要覆盖文件，请在文件名菜单中关闭“仅保存副本”。";
 "This app could not connect. Try Result or Static." = "此应用无法连接。请尝试切换到“结果”或“静态”。";
 "This attachment is unavailable" = "附件不可用";
 "This can clear cached files for other tabs on the host." = "这也可能清除主机上其他标签页的缓存文件。";
@@ -1448,6 +1454,7 @@
 "This file is already open for editing." = "此文件已在编辑中。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "无法在差异中查看此文件。请在浏览器中打开拉取请求。";
 "This file would exceed the 1 MiB limit." = "此文件将超出 1 MiB 的大小限制。";
+"This folder protects the original." = "此文件夹中的原文件受保护。";
 "This folder tracks separate repositories." = "此文件夹跟踪多个独立仓库。";
 "This item is no longer available." = "此项已不可用。";
 "This link has no prompt." = "此链接不包含提示词。";
@@ -1606,6 +1613,7 @@
 "Waiting" = "等待中";
 "Waiting for approval" = "等待批准";
 "Waiting for sign-in…" = "正在等待登录…";
+"Waiting for terminal output…" = "正在等待终端输出…";
 "Wake now" = "立即唤醒";
 "Wake time" = "唤醒时间";
 "Watch live" = "实时查看";

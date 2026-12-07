@@ -10,27 +10,60 @@ actor FileEdits {
 
     struct OriginalProtected: LocalizedError {
         var errorDescription: String? {
-            String(localized: "This app can only save new copies here. To allow replacements, turn off Save copies only in the filename menu.")
+            String(localized: "The original is protected. Open Save Options in the filename menu.")
         }
     }
 
-    // The same checkout can appear in several conversations on one machine.
-    static func copiesOnly(environment: String, cwd: String) -> Bool {
-        UserDefaults.standard.stringArray(forKey: "copyOnly/" + digest(environment))?.contains(digest(cwd)) == true
+    enum SavePolicy: Equatable {
+        case ask, copies, replace, protectedFolder(String), unsupported
+    }
+
+    private static func choices(_ machine: String) -> [String: Bool] {
+        if let saved = UserDefaults.standard.dictionary(forKey: "fileReplacement/" + machine) as? [String: Bool] {
+            return saved
+        }
+        // Earlier versions stored only explicit protection. Absence never grants replacement.
+        let protected = UserDefaults.standard.stringArray(forKey: "copyOnly/" + machine) ?? []
+        return Dictionary(uniqueKeysWithValues: Set(protected).map { ($0, false) })
+    }
+
+    static func savePolicy(environment: String, cwd: String, path: String) -> SavePolicy {
+        let choices = choices(digest(environment))
+        guard let root = CheckoutPath.root(cwd), let folders = CheckoutPath.folders(for: path, in: cwd) else {
+            return .unsupported
+        }
+        guard !choices.isEmpty else { return .ask }
+        func protected(_ folder: String) -> Bool {
+            CheckoutPath.spellings(folder).contains { choices[digest($0)] == false }
+        }
+        if choices[digest(cwd)] == false || protected(root) { return .copies }
+        // A parent project can also reach a protected subfolder from Changes.
+        if let folder = folders.first(where: protected) { return .protectedFolder(folder) }
+        return choices[digest(cwd)] == true ? .replace : .ask
     }
 
     static func checkWrite(_ payload: JSON, environment: String) throws {
-        guard let cwd = payload["cwd"].string else { throw WorkspaceError.unavailable }
-        guard copiesOnly(environment: environment, cwd: cwd) else { return }
-        guard payload["create"]["contents"].string != nil, payload.object?["contents"] == nil,
-              payload.object?["repair"] == nil else { throw OriginalProtected() }
+        guard let cwd = payload["cwd"].string, let path = payload["relativePath"].string else {
+            throw WorkspaceError.unavailable
+        }
+        if payload.object?["create"] != nil {
+            guard payload["create"]["contents"].string != nil, payload.object?["contents"] == nil,
+                  payload.object?["repair"] == nil else { throw OriginalProtected() }
+            return
+        }
+        guard payload["expectedContentSha256"].string != nil || payload["repair"]["expectedBytesSha256"].string != nil,
+              savePolicy(environment: environment, cwd: cwd, path: path) == .replace else { throw OriginalProtected() }
     }
 
-    @MainActor static func setCopiesOnly(_ enabled: Bool, environment: String, cwd: String) {
-        let key = "copyOnly/" + digest(environment)
-        var folders = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
-        if enabled { folders.insert(digest(cwd)) } else { folders.remove(digest(cwd)) }
-        UserDefaults.standard.set(Array(folders), forKey: key)
+    @MainActor static func allowReplacement(_ allow: Bool, environment: String, cwd: String) {
+        let machine = digest(environment)
+        var saved = choices(machine)
+        let root = CheckoutPath.root(cwd) ?? cwd
+        saved[digest(cwd)] = nil
+        for spelling in CheckoutPath.spellings(root) { saved[digest(spelling)] = nil }
+        saved[digest(allow ? cwd : root)] = allow
+        UserDefaults.standard.set(saved, forKey: "fileReplacement/" + machine)
+        UserDefaults.standard.removeObject(forKey: "copyOnly/" + machine)
         NotificationCenter.default.post(name: protectionChanged, object: nil)
     }
 
@@ -39,6 +72,7 @@ actor FileEdits {
     struct Key: Sendable {
         let machine: String
         var file: String { canonical.file }
+        let identity: String
         fileprivate let cwd: String
         fileprivate let requested: Entry
         fileprivate let canonical: Entry
@@ -51,18 +85,18 @@ actor FileEdits {
             // Older drafts removed "." but kept ".." in their names.
             let relative = path.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
             let spelling = WorkspaceFiles.isAbsolute(path) || WorkspaceFiles.isAbsolute(relative) ? path : relative
-            requested = Entry(file: digest(cwd + "\0" + spelling), path: spelling)
+            requested = Entry(cwd: cwd, path: spelling)
             if let resolved = requested.resolved, !resolved.utf8.elementsEqual(spelling.utf8) {
-                canonical = Entry(file: digest(cwd + "\0" + resolved), path: resolved)
+                canonical = Entry(cwd: cwd, path: resolved)
             } else {
                 canonical = requested
             }
+            identity = CheckoutPath(cwd, path: canonical.path).map { digest($0.name) } ?? canonical.file
         }
 
         func path(in environment: String, cwd: String) -> String? {
-            let entry = stored ?? canonical
-            guard machine == digest(environment), entry.resolved(in: cwd) != nil else { return nil }
-            return entry.path
+            guard machine == digest(environment) else { return nil }
+            return (stored ?? canonical).path(in: cwd)
         }
     }
 
@@ -77,11 +111,12 @@ actor FileEdits {
         private(set) var repairBackup: Data?
         private(set) var previousBackups: [Data]?
         fileprivate var path: String?
+        fileprivate var cwd: String?
 
         // Value copies share a revision until one changes its recovery bytes.
         fileprivate var revision = UUID()
         private enum CodingKeys: String, CodingKey {
-            case baseline, text, hasBOM, position, backup, textBackup, repairBackup, previousBackups, path
+            case baseline, text, hasBOM, position, backup, textBackup, repairBackup, previousBackups, path, cwd
         }
 
         fileprivate mutating func takeCopies() -> Copies {
@@ -169,13 +204,24 @@ actor FileEdits {
     fileprivate struct Entry: Sendable {
         let file: String
         let path: String
+        let cwd: String?
+
+        init(cwd: String, path: String) {
+            self.init(cwd: cwd, path: path, file: digest(cwd + "\0" + path))
+        }
+
+        init(cwd: String?, path: String, file: String) {
+            self.cwd = cwd
+            self.path = path
+            self.file = file
+        }
 
         // The host resolves relative paths before it follows links. A backslash
         // can be a separator or part of a name, so keep mixed paths distinct.
         var resolved: String? {
             guard !WorkspaceFiles.isAbsolute(path) else { return nil }
-            var parts: [Substring] = []
-            for part in path.split(separator: "/") {
+            var parts: [String] = []
+            for part in path.unicodeScalars.split(separator: "/").map(String.init) {
                 if part == ".." {
                     guard parts.popLast() != nil else { return nil }
                 } else if part != "." {
@@ -187,8 +233,16 @@ actor FileEdits {
             return path.contains("\\") || WorkspaceFiles.isAbsolute(result) ? path : result
         }
 
-        func resolved(in cwd: String) -> String? {
-            digest(cwd + "\0" + path) == file ? resolved : nil
+        func located(in roots: [String]) -> Entry? {
+            if cwd != nil { return self }
+            guard let root = roots.first(where: { digest($0 + "\0" + path) == file }) else { return nil }
+            return Entry(cwd: root, path: path, file: file)
+        }
+
+        func path(in checkout: String) -> String? {
+            guard let cwd, resolved != nil else { return nil }
+            if cwd.utf8.elementsEqual(checkout.utf8) { return path }
+            return CheckoutPath.relative(path, from: cwd, in: checkout)
         }
     }
 
@@ -225,8 +279,39 @@ actor FileEdits {
             return key.requested
         }
         if FileManager.default.fileExists(atPath: folder.appending(path: key.file).path) { return key.canonical }
-        return entries(key.machine).first {
-            $0.path.contains("..") && $0.resolved(in: key.cwd)?.utf8.elementsEqual(key.canonical.path.utf8) == true
+        return matches(key, in: folder).first
+    }
+
+    private func matches(_ key: Key, in folder: URL) -> [Entry] {
+        let target = CheckoutPath(key.cwd, path: key.canonical.path)
+        let splits = target?.splits ?? []
+        let roots = [key.cwd] + splits.map(\.cwd)
+        var matches = [key.requested, key.canonical]
+        matches += splits.map { Entry(cwd: $0.cwd, path: $0.path) }
+        // Also include drafts that kept a ".." spelling or a nonstandard root.
+        for entry in entries(key.machine) {
+            guard let entry = entry.located(in: roots), let cwd = entry.cwd else { continue }
+            if cwd.utf8.elementsEqual(key.cwd.utf8) {
+                guard entry.resolved?.utf8.elementsEqual(key.canonical.path.utf8) == true else { continue }
+            } else {
+                guard let target, let other = CheckoutPath(cwd, path: entry.path),
+                      target.name.utf8.elementsEqual(other.name.utf8) else { continue }
+            }
+            matches.append(entry)
+        }
+        var seen = Set<String>()
+        return matches.filter {
+            seen.insert($0.file).inserted && FileManager.default.fileExists(atPath: folder.appending(path: $0.file).path)
+        }
+    }
+
+    func versions(_ key: Key) -> [(cwd: String, path: String, key: Key)] {
+        guard let folder = folder(key) else { return [] }
+        return matches(key, in: folder).compactMap { entry in
+            guard let cwd = entry.cwd else { return nil }
+            var pinned = key
+            pinned.stored = entry
+            return (cwd, entry.path, pinned)
         }
     }
 
@@ -250,14 +335,23 @@ actor FileEdits {
         let file = folder.appending(path: entry.file)
         do {
             let draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
-            // Older drafts only stored a hash. Opening the file gives us its path again.
-            if draft.path == nil { try? await save(draft, for: key) }
+            // Opening an old draft identifies its root for future listings from either checkout.
+            if draft.path == nil || draft.cwd == nil {
+                var pinned = key
+                pinned.stored = entry
+                try? await save(draft, for: pinned)
+            }
             return draft
         } catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
     func paths(environment: String, cwd: String) -> [String] {
-        entries(Self.digest(environment)).compactMap { $0.resolved(in: cwd) != nil ? $0.path : nil }
+        let roots = [cwd] + (CheckoutPath(cwd)?.roots ?? [])
+        var seen = Set<Data>()
+        return entries(Self.digest(environment)).compactMap { entry in
+            guard let path = entry.located(in: roots)?.path(in: cwd), seen.insert(Data(path.utf8)).inserted else { return nil }
+            return path
+        }
     }
 
     // Only the protected drafts contain paths on disk. Keep their names in memory
@@ -280,8 +374,10 @@ actor FileEdits {
             guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
                   values.isRegularFile == true else { continue }
             guard let data = try? Data(contentsOf: file) else { readable = false; continue }
-            guard let path = (try? JSONDecoder().decode(Draft.self, from: data))?.path else { continue }
-            found.append((values.contentModificationDate ?? .distantPast, Entry(file: file.lastPathComponent, path: path)))
+            guard let draft = try? JSONDecoder().decode(Draft.self, from: data), let path = draft.path else { continue }
+            if let cwd = draft.cwd, Entry(cwd: cwd, path: path).file != file.lastPathComponent { continue }
+            let entry = Entry(cwd: draft.cwd, path: path, file: file.lastPathComponent)
+            found.append((values.contentModificationDate ?? .distantPast, entry))
         }
         let entries = found.sorted { $0.date > $1.date }.map(\.entry)
         if readable { recent[machine] = entries }
@@ -315,8 +411,9 @@ actor FileEdits {
             prepared.insert(key.machine)
         }
         draft.path = entry.path
+        draft.cwd = entry.cwd
         try write(draft, to: file, staging: staging)
-        guard recent[key.machine]?.first?.file != entry.file else { return }
+        guard recent[key.machine]?.first?.file != entry.file || recent[key.machine]?.first?.cwd == nil else { return }
         recent[key.machine]?.removeAll { $0.file == entry.file }
         recent[key.machine]?.insert(entry, at: 0)
         await Self.changed()
@@ -386,6 +483,7 @@ actor FileEdits {
     func remove(environment: String) async throws {
         let machine = Self.digest(environment)
         UserDefaults.standard.removeObject(forKey: "copyOnly/" + machine)
+        UserDefaults.standard.removeObject(forKey: "fileReplacement/" + machine)
         // An editor can outlive its account while a write is in flight.
         removed[machine] = .now
         prepared.remove(machine)
@@ -406,5 +504,99 @@ actor FileEdits {
 
     private static func digest(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// These are host paths. The phone's filesystem rules and Unicode equivalence
+// cannot tell us whether two names refer to the same file on the host.
+struct CheckoutPath {
+    private let volume: String
+    private var parts: [String] = []
+
+    fileprivate init?(_ cwd: String, path: String? = nil) {
+        let share = cwd.hasPrefix("\\\\") || cwd.hasPrefix("//")
+        let drive = cwd.first?.isASCII == true && cwd.first?.isLetter == true &&
+            (cwd.dropFirst().hasPrefix(":/") || cwd.dropFirst().hasPrefix(":\\"))
+        let windows = share || drive
+        func components(_ value: String) -> [String] {
+            let name = windows ? value.replacingOccurrences(of: "\\", with: "/") : value
+            return name.unicodeScalars.split(separator: "/").map(String.init)
+        }
+        var folders = components(cwd)
+        if share {
+            guard folders.count >= 2, folders.prefix(2).allSatisfy({ $0 != "." && $0 != ".." && $0 != "?" }) else { return nil }
+            volume = "//" + folders.prefix(2).joined(separator: "/")
+            folders.removeFirst(2)
+        } else if drive {
+            volume = folders.removeFirst() + "/"
+        } else {
+            guard cwd.unicodeScalars.first == "/", !cwd.unicodeScalars.contains("\\") else { return nil }
+            volume = "/"
+        }
+        func append(_ names: [String], to parts: inout [String]) -> Bool {
+            let floor = parts.count
+            for name in names where name != "." {
+                if name == ".." {
+                    guard parts.count > floor else { return false }
+                    parts.removeLast()
+                } else {
+                    guard !name.utf8.contains(0), !windows || !name.contains(":") else { return false }
+                    parts.append(name)
+                }
+            }
+            return true
+        }
+        guard append(folders, to: &parts) else { return nil }
+        if let path {
+            let count = parts.count
+            guard !WorkspaceFiles.isAbsolute(path), path.unicodeScalars.first != "\\",
+                  windows || !path.unicodeScalars.contains("\\"),
+                  append(components(path), to: &parts), parts.count > count else { return nil }
+        }
+    }
+
+    private func prefix(_ count: Int) -> String {
+        if count == 0 { return volume }
+        return volume + (volume.hasSuffix("/") ? "" : "/") + parts.prefix(count).joined(separator: "/")
+    }
+
+    fileprivate var name: String { prefix(parts.count) }
+
+    static func root(_ cwd: String) -> String? { CheckoutPath(cwd)?.name }
+
+    static func spellings(_ normalized: String) -> [String] {
+        var names = [normalized]
+        if !normalized.hasSuffix("/") { names.append(normalized + "/") }
+        if !normalized.hasPrefix("/") || normalized.hasPrefix("//") {
+            names += names.map { $0.replacingOccurrences(of: "/", with: "\\") }
+        }
+        return names
+    }
+
+    static func folders(for path: String, in cwd: String) -> [String]? {
+        guard let file = CheckoutPath(cwd, path: path) else { return nil }
+        return file.parts.indices.map(file.prefix)
+    }
+
+    static func relative(_ path: String, from root: String, in checkout: String) -> String? {
+        guard let file = CheckoutPath(root, path: path), let base = CheckoutPath(checkout),
+              file.parts.count > base.parts.count,
+              file.prefix(base.parts.count).utf8.elementsEqual(base.name.utf8) else { return nil }
+        let result = file.parts.dropFirst(base.parts.count).joined(separator: "/")
+        return WorkspaceFiles.isAbsolute(result) ? nil : result
+    }
+
+    // An older draft's filename hashes its checkout and relative path separately.
+    // Try each possible split, including native Windows checkout spellings.
+    fileprivate var roots: [String] {
+        (0...parts.count).flatMap { Self.spellings(prefix($0)) }
+    }
+
+    fileprivate var splits: [(cwd: String, path: String)] {
+        parts.indices.flatMap { index -> [(String, String)] in
+            let path = parts.dropFirst(index).joined(separator: "/")
+            guard !WorkspaceFiles.isAbsolute(path) else { return [] }
+            return Self.spellings(prefix(index)).map { ($0, path) }
+        }
     }
 }

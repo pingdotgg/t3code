@@ -41,7 +41,7 @@ private final class ExportHeader: UIView {
 
 @MainActor private func exportCopies(_ files: [(String, Data)], from page: UIViewController) {
     let editor = page as? SourceFileViewController
-    let table = (page as? UITableViewController)?.tableView
+    let table = (page as? FileComparisonViewController)?.tableView ?? (page as? UITableViewController)?.tableView
     editor?.exportResult.text = nil
     table?.tableHeaderView = nil
     page.performAction {
@@ -141,7 +141,7 @@ extension FileEdits.Draft {
     }
 }
 
-final class FileComparisonViewController: UITableViewController {
+final class FileComparisonViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private typealias Choice = FileComparison.Choice
 
     private enum Row: Sendable, Equatable {
@@ -175,7 +175,8 @@ final class FileComparisonViewController: UITableViewController {
     private var resultOffsets: [Int] = []
     private var choiceRevision = 0
     private var task: Task<Void, Never>?
-    private lazy var action = UIBarButtonItem(title: nil, style: .plain, target: self, action: #selector(advance))
+    fileprivate let tableView = UITableView()
+    private let action = UIButton(configuration: .plain())
     private lazy var codeFont = currentFont()
 
     init(path: String, folder: String, checkout: String, server: String, draft: String, writes: FileWriteOptions, mode: Mode) {
@@ -184,7 +185,7 @@ final class FileComparisonViewController: UITableViewController {
         self.draft = draft
         self.writes = writes
         self.mode = mode
-        super.init(style: .plain)
+        super.init(nibName: nil, bundle: nil)
         title = (path as NSString).lastPathComponent
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.titleMenuProvider = { [weak self] _ in
@@ -216,6 +217,30 @@ final class FileComparisonViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .black
+        // Keep the draft action visible while reading a long result. Leave the
+        // navigation bar enough space for the filename and Export on Duo.
+        action.isHidden = true
+        action.configuration?.buttonSize = .large
+        action.configuration?.titleLineBreakMode = .byWordWrapping
+        action.accessibilityIdentifier = "comparison.advance"
+        action.addTarget(self, action: #selector(advance), for: .primaryActionTriggered)
+        let minimum = action.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimum.priority = .defaultHigh
+        let stack = UIStackView(arrangedSubviews: [tableView, action])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            minimum,
+            stack.topAnchor.constraint(equalTo: safe.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+        ])
+        tableView.dataSource = self
+        tableView.delegate = self
         tableView.backgroundColor = .black
         tableView.separatorStyle = .none
         tableView.sectionHeaderTopPadding = 0
@@ -290,13 +315,9 @@ final class FileComparisonViewController: UITableViewController {
         let export = UIBarButtonItem(title: String(localized: "Export"), image: UIImage(systemName: "square.and.arrow.up"),
                                      menu: menu)
         export.accessibilityIdentifier = "comparison.export"
-        // UIKit can fold the title and its menu into More beside the Duo clock.
-        // Keep Export reachable alongside the decision on either display.
         var buttons = [export]
         if case .repair = mode {
-            action.title = String(localized: "Repair")
-            action.style = .done
-            buttons.append(action)
+            buttons.append(UIBarButtonItem(title: String(localized: "Repair"), style: .done, target: self, action: #selector(advance)))
             if let previewChanges {
                 let menu = UIMenu(title: previewChanges, children: [
                     UIDeferredMenuElement.uncached { [weak self] finish in finish(self?.changeActions() ?? []) }
@@ -310,7 +331,6 @@ final class FileComparisonViewController: UITableViewController {
             empty.text = String(localized: "No changes")
             contentUnavailableConfiguration = empty
         } else if canResolve {
-            buttons.append(action)
             updateChoices()
         }
         navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: buttons, representativeItem: nil)
@@ -390,8 +410,9 @@ final class FileComparisonViewController: UITableViewController {
             return start
         }
         let pending = choices.contains(nil)
-        action.title = pending && choices.count > 1 ? String(localized: "Next") : String(localized: "Update Draft")
-        action.isEnabled = !pending || choices.count > 1
+        action.configuration?.title = pending ? String(localized: "Next") : String(localized: "Update Draft")
+        action.isHidden = pending && choices.count == 1
+        action.isEnabled = true
     }
 
     @objc private func advance() {
@@ -422,17 +443,17 @@ final class FileComparisonViewController: UITableViewController {
         comparison.merge(choices)
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
+    func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         let title = section == 0 ? folder : nil
         guard comparison.changes.count > 1, comparison.changes.indices.contains(section - firstChangeSection) else { return title }
         let count = "\(section - firstChangeSection + 1) / \(comparison.changes.count)"
         return title.map { "\($0) · \(count)" } ?? count
     }
 
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let identifier: String
         if case .line = sections[indexPath.section][indexPath.row] { identifier = "line" }
         else { identifier = "label" }
@@ -441,7 +462,7 @@ final class FileComparisonViewController: UITableViewController {
         return cell
     }
 
-    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         // A choice can shift result numbers after UIKit has prepared an offscreen cell.
         if cell.tag != choiceRevision { configure(cell, at: indexPath) }
     }
@@ -511,31 +532,34 @@ final class FileComparisonViewController: UITableViewController {
         cell.contentConfiguration = content
     }
 
-    override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+    func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
         guard canResolve, case .choice = sections[indexPath.section][indexPath.row] else { return nil }
         return indexPath
     }
 
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
         tableView.deselectRow(at: indexPath, animated: false)
         guard canResolve, task == nil, case let .choice(choice) = sections[index][indexPath.row],
               choices[index] != choice else { return }
-        select(choice, in: index)
+        select(choice, at: indexPath)
     }
 
-    private func select(_ choice: Choice, in index: Int) {
+    private func select(_ choice: Choice, at indexPath: IndexPath) {
+        let index = indexPath.section
         tableView.tableHeaderView = nil
         if choices[index] != .both, choice != .both {
             let previousOffsets = resultOffsets
             choices[index] = choice
             updateChoices()
+            view.layoutIfNeeded()
             let visible = tableView.indexPathsForVisibleRows ?? []
             tableView.reconfigureRows(at: visible.filter { path in
                 let section = path.section
                 return section == index
                     || (choices[section] == .both && previousOffsets[section] != resultOffsets[section])
             })
+            tableView.scrollToRow(at: indexPath, at: .none, animated: false)
             return
         }
         action.isEnabled = false
@@ -549,6 +573,7 @@ final class FileComparisonViewController: UITableViewController {
             updateChoices()
             tableView.isUserInteractionEnabled = true
             tableView.reloadData()
+            view.layoutIfNeeded()
             if let row = sections[index].firstIndex(of: .choice(choice)) {
                 let selected = IndexPath(row: row, section: index)
                 tableView.scrollToRow(at: selected, at: .none, animated: false)
@@ -583,8 +608,8 @@ final class FileComparisonViewController: UITableViewController {
         return selected
     }
 
-    override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
-                            point: CGPoint) -> UIContextMenuConfiguration? {
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
+                   point: CGPoint) -> UIContextMenuConfiguration? {
         guard case let .line(_, _, source, _) = sections[indexPath.section][indexPath.row] else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             UIMenu(children: [
