@@ -290,7 +290,22 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
   }));
-  const urlMatches = collectMatches(line, "url", line.matchAll(URL_PATTERN), promptMatches);
+  let urlSource = line;
+  if (line.includes("](")) {
+    const labelOpeners: boolean[] = [];
+    let inUrl = false;
+    urlSource = line.replace(/\\[\\[\]]|\[|\]\(?|https?:\/\/|[\s"'`<>]+/giu, (token) => {
+      if (token === "[") labelOpeners.push(!inUrl);
+      else if (token.startsWith("]")) {
+        if (labelOpeners.pop() && token === "](") {
+          inUrl = false;
+          return "  ";
+        }
+      } else if (!token.startsWith("\\")) inUrl = isTerminalUrl(token);
+      return token;
+    });
+  }
+  const urlMatches = collectMatches(line, "url", urlSource.matchAll(URL_PATTERN), promptMatches);
   const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
     ...promptMatches,
     ...urlMatches,
