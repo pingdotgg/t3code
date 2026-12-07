@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
   CommandId,
   ContextTransferId,
@@ -1565,6 +1566,58 @@ it.effect.each(["missing session", "completed", "failed", "cancelled"] as const)
         "running",
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("Force stop succeeds when its target finishes before the interrupt", () =>
+  Effect.gen(function* () {
+    const preflightFinished = yield* Deferred.make<void>();
+    const resumeForceStop = yield* Deferred.make<void>();
+    const layerRace = layerTest.pipe(
+      Layer.provide(
+        Layer.succeed(AgentScope, {
+          ...AgentScope.defaultValue(),
+          kill: () =>
+            Deferred.succeed(preflightFinished, undefined).pipe(
+              Effect.andThen(Deferred.await(resumeForceStop)),
+              Effect.as(false),
+            ),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const threadId = ThreadId.make("thread:force-stop-finished-target");
+      yield* createWatchingThread(threadId, 1);
+      yield* send(threadId, "finishes during Force stop", "start_immediately");
+      const {
+        runs: [run],
+      } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      assert.isDefined(run);
+
+      const stopping = yield* threads
+        .forceStopThread({ threadId, runId: run.id })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(preflightFinished);
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:force-stop-finished-target:completed"),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* Deferred.succeed(resumeForceStop, undefined);
+
+      assert.equal((yield* Fiber.join(stopping)).outcome, "released");
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+        "completed",
+      );
+    }).pipe(Effect.provide(layerRace));
+  }),
 );
 
 it.effect("an unanswered Stop is flagged until Force stop ends the run with its own reason", () =>

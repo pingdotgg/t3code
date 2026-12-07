@@ -67,9 +67,10 @@ export function updateNewTaskFlowState(flowKey: string, patch: Partial<NewTaskFl
 }
 
 /**
- * What a draft route's `draftId` means for a flow that has not bound a draft
- * yet. Drafts hydrate from disk and projects arrive with the shell snapshot,
- * so on a cold launch or deep link the answer can be "pending" for a while.
+ * What a draft route's `draftId` means for its flow: whether to open it, or,
+ * once bound, whether its project is still there. Drafts hydrate from disk and
+ * projects arrive with the shell snapshot, so on a cold launch or deep link the
+ * answer can be "pending" for a while.
  */
 export type RouteDraftResolution =
   | { readonly kind: "none" }
@@ -94,9 +95,16 @@ export function resolveRouteDraft(input: {
   readonly stampedEnvironmentLoading: boolean;
 }): RouteDraftResolution {
   const { routeDraftId, stamp } = input;
-  if (routeDraftId === undefined || input.flow.draftKey !== null) return { kind: "none" };
+  // A flow bound to the route's draft keeps checking its project: the project
+  // can be removed while the draft is open.
+  const bound = input.flow.draftKey !== null;
+  if (routeDraftId === undefined || (bound && input.flow.draftKey !== routeDraftId)) {
+    return { kind: "none" };
+  }
   if (!input.draftsLoaded) return { kind: "pending" };
-  if (!isNewTaskDraftKey(routeDraftId) || stamp === undefined) return { kind: "missing" };
+  if (!isNewTaskDraftKey(routeDraftId) || stamp === undefined) {
+    return bound ? { kind: "none" } : { kind: "missing" };
+  }
   // The stamped project must be loaded: the composer falls back to the
   // environment's first project otherwise, and the draft would be sent
   // somewhere the user never chose.
@@ -105,6 +113,7 @@ export function resolveRouteDraft(input: {
   );
   if (!loaded)
     return input.stampedEnvironmentLoading ? { kind: "pending" } : { kind: "pickProject" };
+  if (bound) return { kind: "none" };
   return {
     kind: "open",
     flow: {
