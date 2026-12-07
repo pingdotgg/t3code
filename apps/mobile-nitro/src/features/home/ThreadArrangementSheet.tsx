@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import {
   getThreadListV2OrderedSection,
-  THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  THREAD_LIST_V2_SETTLED_PAGE_COUNT,
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -200,11 +203,10 @@ export function ThreadArrangementSheet() {
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
+  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
-  const [settledVisibleCount, setSettledVisibleCount] = useState(
-    THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  );
+  const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
 
   const sections = useMemo(() => {
     const shared = {
@@ -222,16 +224,19 @@ export function ThreadArrangementSheet() {
     );
     return {
       pinned,
-      active: workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt)
-        : active,
+      active: boringSidebarEnabled
+        ? sortWorkingThreadsBySend(active)
+        : workingShelfEnabled
+          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt)
+          : active,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, configs, now, pendingOrder, workingShelfEnabled]);
+  }, [threads, configs, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
   const visibleSettled = sections.settled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length;
+  const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
 
   const planners = useMemo(() => {
     const planner = (section: "pinned" | "active") =>
@@ -242,12 +247,12 @@ export function ThreadArrangementSheet() {
         reorderableEnvironmentIds:
           section === "pinned"
             ? listEnvironments.pinReorderEnvironmentIds
-            : workingShelfEnabled
+            : activeAutoSorted
               ? new Set()
               : listEnvironments.activeReorderEnvironmentIds,
       });
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, workingShelfEnabled]);
+  }, [sections, threads, listEnvironments, activeAutoSorted]);
 
   const rows = useMemo(() => {
     const result: Row[] = [];
@@ -274,7 +279,7 @@ export function ThreadArrangementSheet() {
   const previewRef = useRef<ViewRef | null>(null);
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
-  const latest = useRef({ rows, planners, configs });
+  const latest = useRef({ rows, planners, configs, activeAutoSorted });
   const orderVersion = rows
     .map(
       (row) => `${row.key}:${row.height}:${row.thread?.pinOrderKey}:${row.thread?.activeOrderKey}`,
@@ -282,7 +287,7 @@ export function ThreadArrangementSheet() {
     .join("|");
 
   useLayoutEffect(() => {
-    latest.current = { rows, planners, configs };
+    latest.current = { rows, planners, configs, activeAutoSorted };
     if (drag.current !== null && drag.current.orderVersion !== orderVersion) {
       drag.current = null;
     }
@@ -328,12 +333,15 @@ export function ThreadArrangementSheet() {
         placement:
           !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
       };
-      if (target.section === "settled") {
+      if (
+        target.section === "settled" ||
+        (target.section === "active" && latest.current.activeAutoSorted)
+      ) {
         if (
-          current.sourceSection !== "settled" &&
+          current.sourceSection !== target.section &&
           latest.current.configs.has(current.thread.environmentId)
         ) {
-          destination = { section: "settled", targetId: null, placement: "before" };
+          destination = { section: target.section, targetId: null, placement: "before" };
         }
       } else if (
         latest.current.planners[target.section](keyOf(current.thread), candidate) !== null
@@ -457,12 +465,12 @@ export function ThreadArrangementSheet() {
                   if (section === item.section) continue;
                   const label = threadDragAction(item.section, section, m);
                   if (!label) continue;
-                  if (section === "settled") {
+                  if (section === "settled" || (section === "active" && activeAutoSorted)) {
                     if (configLoaded) {
                       menuItems.push({
                         id: `section:${section}`,
                         title: label,
-                        systemImage: "checkmark",
+                        systemImage: section === "settled" ? "checkmark" : "arrow.uturn.backward",
                       });
                     }
                     continue;
@@ -552,7 +560,7 @@ export function ThreadArrangementSheet() {
                   ) : item.more ? (
                     <Pressable
                       onPress={() =>
-                        setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT)
+                        setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT)
                       }
                       layout={{ flex: 1, height: item.height, justifyContent: "center" }}
                     >

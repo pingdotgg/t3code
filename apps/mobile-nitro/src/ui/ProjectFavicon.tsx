@@ -15,6 +15,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { projectFaviconUrlAtom } from "../state/assets.ts";
+import { Icon } from "./Icon.tsx";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
@@ -24,6 +25,9 @@ const IDLE_TTL_MS = 60 * 60_000;
 const SVG_PIXEL_SIZE = 144;
 
 type ProjectIcon = NonNullable<EnvironmentProject["projectIcon"]>;
+
+// apps/mobile's resolveProjectIconSymbol: the lucide icons it draws as a symbol, not a monogram.
+const SYMBOL_BY_LUCIDE_NAME = new Map([["message-square-dashed", "text.bubble"]]);
 
 class FaviconLoadError extends Schema.TaggedError<FaviconLoadError>()("FaviconLoadError", {
   cause: Schema.Defect(),
@@ -57,27 +61,33 @@ interface FaviconTarget {
   readonly scheme: FaviconColorScheme;
 }
 
+/** The project has no favicon to load, so a row may show another checkout's. */
+const NO_FAVICON = "none";
+/** A loaded favicon, `NO_FAVICON`, or null while one loads or after it failed. */
+type FaviconImage = ImageLoader | typeof NO_FAVICON | null;
+
 const projectFaviconImage = Atom.family(({ scheme, ...target }: FaviconTarget) => {
   const urlAtom = projectFaviconUrlAtom(target);
-  return Atom.make((get): ImageLoader | null => {
+  return Atom.make((get): FaviconImage => {
     const url = get(urlAtom);
-    if (url === null || isProjectFaviconFallbackUrl(url)) return null;
+    if (url === null || isProjectFaviconFallbackUrl(url)) return NO_FAVICON;
     const result = get(faviconLoader({ url, scheme }));
     if (AsyncResult.isSuccess(result)) return result.value;
     if (AsyncResult.isFailure(result)) return null;
     // A re-minted URL keeps showing the icon it replaces while it loads.
-    return Option.getOrNull(get.self<ImageLoader | null>());
+    const previous = Option.getOrNull(get.self<FaviconImage>());
+    return previous === NO_FAVICON ? null : previous;
   }).pipe(Atom.setIdleTTL(IDLE_TTL_MS), Atom.withLabel("project-favicon-image"));
 });
 
 interface FaviconStore {
   readonly subscribe: (listener: () => void) => () => void;
-  readonly getSnapshot: () => ImageLoader | null;
+  readonly getSnapshot: () => FaviconImage;
 }
 
 const NO_FAVICON_STORE: FaviconStore = {
   subscribe: () => () => {},
-  getSnapshot: () => null,
+  getSnapshot: () => NO_FAVICON,
 };
 
 // Keep one registry subscription per project+scheme so cell recycling never churns Atom.family
@@ -168,9 +178,15 @@ function scaleHexAlpha(color: string, opacity?: number): string {
   return `${color.slice(0, 7)}${scaled.toString(16).padStart(2, "0")}`;
 }
 
+export type ProjectFaviconSource = Pick<
+  EnvironmentProject,
+  "environmentId" | "workspaceRoot" | "faviconPath" | "projectIcon"
+>;
+
 /**
  * apps/mobile's ProjectFavicon: the project's emoji or monogram override, else its favicon,
- * with the automatic monogram while the favicon loads or when it has none.
+ * else the first of `fallbackProjects` that has an icon, with the automatic monogram while a
+ * favicon loads or when none of them has one.
  */
 function ProjectFaviconView(props: {
   readonly environmentId: EnvironmentId;
@@ -180,6 +196,8 @@ function ProjectFaviconView(props: {
   readonly projectIcon?: ProjectIcon | null;
   readonly size: number;
   readonly opacity?: number;
+  /** Projects whose icon to show, in order, when this project has none. */
+  readonly fallbackProjects?: ReadonlyArray<ProjectFaviconSource>;
 }) {
   const scheme = useTheme().appearance;
   const icon = props.projectIcon ?? null;
@@ -194,7 +212,22 @@ function ProjectFaviconView(props: {
         });
   const loader = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const { imageLayout, imageStyle, glyphLayout } = sizeMetrics(props.size, props.opacity);
-  if (loader === null) {
+  const fallback = icon === null && loader === NO_FAVICON ? props.fallbackProjects?.[0] : undefined;
+  if (fallback !== undefined) {
+    return (
+      <ProjectFavicon
+        environmentId={fallback.environmentId}
+        projectTitle={props.projectTitle}
+        workspaceRoot={fallback.workspaceRoot}
+        faviconPath={fallback.faviconPath}
+        projectIcon={fallback.projectIcon}
+        size={props.size}
+        {...(props.opacity === undefined ? {} : { opacity: props.opacity })}
+        fallbackProjects={restOf(props.fallbackProjects ?? NO_FALLBACKS)}
+      />
+    );
+  }
+  if (loader === null || loader === NO_FAVICON) {
     return (
       <ProjectGlyph
         title={props.projectTitle}
@@ -209,6 +242,23 @@ function ProjectFaviconView(props: {
 }
 
 export const ProjectFavicon = memo(ProjectFaviconView);
+
+const NO_FALLBACKS: ReadonlyArray<ProjectFaviconSource> = [];
+const fallbackTails = new WeakMap<
+  ReadonlyArray<ProjectFaviconSource>,
+  ReadonlyArray<ProjectFaviconSource>
+>();
+
+/** The fallbacks after the first, with one identity per list so the memo above holds. */
+function restOf(fallbacks: ReadonlyArray<ProjectFaviconSource>) {
+  if (fallbacks.length <= 1) return NO_FALLBACKS;
+  let rest = fallbackTails.get(fallbacks);
+  if (rest === undefined) {
+    rest = fallbacks.slice(1);
+    fallbackTails.set(fallbacks, rest);
+  }
+  return rest;
+}
 
 const monogramStyleCache = new Map<
   string,
@@ -244,6 +294,17 @@ function ProjectGlyph(props: {
     props.title,
     icon !== null && "color" in icon ? icon.color : undefined,
   );
+  const symbol = icon?.kind === "lucide" ? SYMBOL_BY_LUCIDE_NAME.get(icon.name) : undefined;
+  if (symbol !== undefined) {
+    return (
+      <Icon
+        name={symbol}
+        size={size}
+        color={colors.foreground}
+        {...(opacity === undefined ? {} : { opacity })}
+      />
+    );
+  }
   if (icon?.kind === "emoji") {
     return (
       <View layout={layout}>
