@@ -384,7 +384,7 @@ export function insertComposerDraftContext(
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const draft = normalizeDraft(current[draftKey]);
-    const attachments = content.attachments ?? [];
+    const { attachments, context, duplicates } = reuseUnreferencedDraftImages(draft, content);
     const retained = draftWithoutInsertionSelection(draftKey, draft, target);
     if (
       attachments.length > 0 &&
@@ -394,16 +394,72 @@ export function insertComposerDraftContext(
     const nextDraft = draftWithInsertedContext(
       draftKey,
       { ...draft, attachments: [...draft.attachments, ...attachments] },
-      content,
+      { text: content.text, context },
       target,
     );
     if (!nextDraft) return current;
     inserted = true;
-    removed = draft.attachments.filter((attachment) => !nextDraft.attachments.includes(attachment));
+    removed = [
+      ...draft.attachments.filter((attachment) => !nextDraft.attachments.includes(attachment)),
+      ...duplicates,
+    ];
     return { ...current, [draftKey]: nextDraft };
   });
   scheduleUnusedComposerAttachmentCleanup(inserted ? removed : (content.attachments ?? []));
   return inserted;
+}
+
+// Cutting a photo chip keeps the photo in the draft, so pasting the chip back must point at it
+// instead of adding the clipboard's copy of the same photo.
+function reuseUnreferencedDraftImages(
+  draft: ComposerDraft,
+  content: {
+    context: OrchestrationMessageContext;
+    attachments?: ReadonlyArray<DraftComposerAttachment>;
+  },
+) {
+  const referencedIds = new Set(
+    draft.context?.records.flatMap((record) =>
+      "attachmentId" in record ? [record.attachmentId] : [],
+    ),
+  );
+  const available = draft.attachments.flatMap((attachment) =>
+    attachment.type === "image" && !referencedIds.has(attachment.id) ? [attachment] : [],
+  );
+  const reused = new Map<string, string>();
+  const attachments: DraftComposerAttachment[] = [];
+  const duplicates: DraftComposerAttachment[] = [];
+  for (const attachment of content.attachments ?? []) {
+    const index =
+      attachment.type === "image"
+        ? available.findIndex(
+            (existing) =>
+              existing.name === attachment.name &&
+              existing.mimeType === attachment.mimeType &&
+              existing.sizeBytes === attachment.sizeBytes &&
+              (existing.contentDigest === undefined ||
+                attachment.contentDigest === undefined ||
+                existing.contentDigest === attachment.contentDigest),
+          )
+        : -1;
+    if (index === -1) {
+      attachments.push(attachment);
+      continue;
+    }
+    reused.set(attachment.id, available[index]!.id);
+    available.splice(index, 1);
+    duplicates.push(attachment);
+  }
+  if (reused.size === 0) return { attachments, context: content.context, duplicates };
+  const context = {
+    ...content.context,
+    records: content.context.records.map((record) =>
+      "attachmentId" in record && reused.has(record.attachmentId)
+        ? { ...record, attachmentId: reused.get(record.attachmentId)! }
+        : record,
+    ),
+  };
+  return { attachments, context, duplicates };
 }
 
 function draftWithInsertedContext(
