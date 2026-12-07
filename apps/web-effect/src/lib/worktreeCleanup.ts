@@ -21,6 +21,36 @@ export function getOrphanedWorktreePathForThread(
   return isShared ? null : targetWorktreePath;
 }
 
+/**
+ * The threads deleting `threadId` removes, with `deleted` (already gone in the same batch): as the
+ * server's delete cascade, side chats and subagents go with their parent, all the way down.
+ */
+export function threadDeletionCascade(
+  threads: ReadonlyArray<{
+    readonly id: ThreadId;
+    readonly lineage: {
+      readonly parentThreadId: ThreadId | null;
+      readonly sideChat?: boolean | undefined;
+      readonly relationshipToParent: "fork" | "subagent" | null;
+    };
+  }>,
+  threadId: ThreadId,
+  deleted: ReadonlyArray<ThreadId>,
+): Set<ThreadId> {
+  const removed = new Set<ThreadId>(deleted);
+  const visited = new Set<ThreadId>([threadId, ...removed]);
+  for (const parentId of visited) {
+    for (const { id, lineage } of threads) {
+      if (lineage.parentThreadId !== parentId) continue;
+      if (lineage.sideChat === true || lineage.relationshipToParent === "subagent") {
+        visited.add(id);
+        removed.add(id);
+      }
+    }
+  }
+  return removed;
+}
+
 /** The worktree's folder name, as apps/web shows it. */
 export function formatWorktreePathForDisplay(worktreePath: string): string {
   const trimmed = worktreePath.trim();

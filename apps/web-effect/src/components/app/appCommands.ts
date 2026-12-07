@@ -267,6 +267,15 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
           }),
         );
         if (failure !== null || !removeWorktree || worktree === null) return failure;
+        // Another thread may have joined the worktree while the confirmation was open.
+        const stillOrphaned = yield* withSidebar(environmentId, (api) =>
+          api.worktreeStillOrphaned({
+            threadId,
+            path: worktree.path,
+            removedThreadIds: worktree.removedThreadIds,
+          }),
+        );
+        if (!stillOrphaned) return null;
         const path = formatWorktreePathForDisplay(worktree.path);
         const toastFailure = (title: string, description: string) =>
           toaster.add({

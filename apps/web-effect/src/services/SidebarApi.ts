@@ -31,7 +31,7 @@ import * as Schema from "effect/Schema";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { getOrphanedWorktreePathForThread } from "../lib/worktreeCleanup.ts";
+import { getOrphanedWorktreePathForThread, threadDeletionCascade } from "../lib/worktreeCleanup.ts";
 import { projectShellSnapshot, ThreadItem } from "../model.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 
@@ -113,6 +113,8 @@ export interface OrphanedWorktree {
   readonly projectCwd: string;
   /** The project's cleanup policy has the server remove it with the thread. */
   readonly removedByServer: boolean;
+  /** The threads deleting this one deletes with it: its side chats and subagents. */
+  readonly removedThreadIds: ReadonlyArray<ThreadId>;
 }
 
 export const ThreadMessageMatch = Schema.Struct({
@@ -354,6 +356,15 @@ export class SidebarApi extends Context.Service<
       threadId: ThreadId,
       deleted?: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<OrphanedWorktree | null>;
+    /**
+     * Whether no thread but the deleted ones uses the worktree now; another can join it while the
+     * delete is confirmed. A failed read keeps the worktree.
+     */
+    readonly worktreeStillOrphaned: (input: {
+      readonly threadId: ThreadId;
+      readonly path: string;
+      readonly removedThreadIds: ReadonlyArray<ThreadId>;
+    }) => Effect.Effect<boolean>;
     /** Stops the thread's agent session when it has one; a failed stop does not block a delete. */
     readonly stopSessionBeforeDelete: (threadId: ThreadId) => Effect.Effect<void>;
     readonly removeWorktree: (input: {
@@ -418,6 +429,31 @@ const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const queue = yield* ThreadCommandQueue.ThreadCommandQueue;
+  const currentConfig = Stream.runHead(serverConfig.config).pipe(
+    Effect.timeoutOption("2 seconds"),
+    Effect.map((config) => Option.getOrNull(Option.flatten(config))),
+  );
+  /** The thread's worktree when no thread outside `removed` uses it, by the shell and the server. */
+  const unoccupiedWorktree = Effect.fn("SidebarApi.unoccupiedWorktree")(function* (
+    threads: ReadonlyArray<{ readonly id: ThreadId; readonly worktreePath?: string | null }>,
+    threadId: ThreadId,
+    removed: ReadonlySet<ThreadId>,
+    config: { readonly shellThreadFamilies?: boolean | undefined } | null,
+  ) {
+    const path = getOrphanedWorktreePathForThread(threads, threadId);
+    // A shell that leaves idle subagents out cannot prove nobody else uses the worktree.
+    if (path === null || config?.shellThreadFamilies !== true) return path;
+    const occupants = yield* rpc.client.pipe(
+      Effect.flatMap((client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]({ worktreePath: path }),
+      ),
+      Effect.option,
+    );
+    return Option.isSome(occupants) &&
+      !occupants.value.threadIds.some((id) => id !== threadId && !removed.has(id))
+      ? path
+      : null;
+  });
   // A thread's changes run in order after its earlier ones and show on its row at once, as in
   // apps/web; the operation mints the command id.
   const threadCommand = <E>(
@@ -765,50 +801,62 @@ const make = Effect.gen(function* () {
       const { threads, projects } = snapshot.value;
       const thread = threads.find((entry) => entry.id === threadId);
       if (thread === undefined) return null;
-      // Deleting a thread also deletes its side chats, which share its worktree.
-      const removed = new Set([
-        ...deleted,
-        ...threads
-          .filter(
-            (entry) => entry.lineage.sideChat === true && entry.lineage.parentThreadId === threadId,
-          )
-          .map((entry) => entry.id),
-      ]);
-      const path = getOrphanedWorktreePathForThread(
+      const config = yield* currentConfig;
+      // A shell that leaves idle subagents out cannot list what the delete cascades to.
+      const family =
+        config?.shellThreadFamilies === true && thread.worktreePath !== null
+          ? yield* rpc.client.pipe(
+              Effect.flatMap((client) =>
+                client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({ threadId }),
+              ),
+              Effect.option,
+            )
+          : Option.none();
+      const entries = Option.match(family, {
+        onNone: () => threads,
+        onSome: (value) => [...threads, ...value.threads],
+      });
+      const removed = threadDeletionCascade(entries, threadId, deleted);
+      const project = projects.find((entry) => entry.id === thread.projectId);
+      if (project === undefined || isScratchProject(project, config?.scratchWorkspaceRoot)) {
+        return null;
+      }
+      const path = yield* unoccupiedWorktree(
         threads.filter((entry) => entry.id === threadId || !removed.has(entry.id)),
         threadId,
+        removed,
+        config,
       );
-      const project = projects.find((entry) => entry.id === thread.projectId);
-      if (path === null || project === undefined) return null;
-      const config = Option.getOrNull(
-        yield* Stream.runHead(serverConfig.config).pipe(
-          Effect.timeoutOption("2 seconds"),
-          Effect.map(Option.flatten),
-        ),
-      );
-      if (isScratchProject(project, config?.scratchWorkspaceRoot)) return null;
-      // A shell that leaves idle subagents out cannot prove nobody else uses the worktree.
-      if (config?.shellThreadFamilies === true) {
-        const occupants = yield* rpc.client.pipe(
-          Effect.flatMap((client) =>
-            client[ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]({ worktreePath: path }),
-          ),
-          Effect.option,
-        );
-        if (
-          Option.isNone(occupants) ||
-          occupants.value.threadIds.some((id) => id !== threadId && !removed.has(id))
-        ) {
-          return null;
-        }
-      }
+      if (path === null) return null;
       return {
         path,
         projectCwd: project.workspaceRoot,
         removedByServer:
           config !== null &&
           resolveWorktreeCleanup(config.settings, thread.projectId).worktreeOnDelete,
+        removedThreadIds: [...removed],
       };
+    }),
+    worktreeStillOrphaned: Effect.fn("SidebarApi.worktreeStillOrphaned")(function* ({
+      threadId,
+      path,
+      removedThreadIds,
+    }) {
+      const environmentId = yield* rpc.environmentId;
+      const snapshot = Option.flatten(yield* Stream.runHead(queue.snapshots(environmentId)));
+      const removed = new Set(removedThreadIds);
+      const others = Option.match(snapshot, {
+        onNone: () => [],
+        onSome: ({ threads }) =>
+          threads.filter((entry) => entry.id !== threadId && !removed.has(entry.id)),
+      });
+      const still = yield* unoccupiedWorktree(
+        [{ id: threadId, worktreePath: path }, ...others],
+        threadId,
+        removed,
+        yield* currentConfig,
+      );
+      return still !== null;
     }),
     stopSessionBeforeDelete: Effect.fn("SidebarApi.stopSessionBeforeDelete")(function* (
       threadId: ThreadId,
