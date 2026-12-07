@@ -59,7 +59,9 @@ import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "./panel/chrome.ts";
 import { ResizeHandle } from "./panel/resize.ts";
 import { resolveHandledCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
-import { storedJson } from "../lib/storage.ts";
+import { readStoredText, storedJson } from "../lib/storage.ts";
+import { appsWebPersistedState } from "./panel/appsWebPanels.ts";
+import { APPS_WEB_TERMINAL_KEY, terminalFromAppsWeb } from "./terminal/appsWebTerminal.ts";
 import {
   GhosttyTerminalEvent,
   MountGhosttyTerminal,
@@ -539,7 +541,25 @@ export const TerminalDrawer = Html.component({
 })
   .make({
     init: ($) => {
-      const stored = Option.getOrNull(storedGroups($.props.threadId).read());
+      // On a thread's first drawer here, the terminals and height apps/web kept for it.
+      const savedGroups = Option.getOrNull(storedGroups($.props.threadId).read());
+      const savedHeight = Option.getOrNull(storedHeight($.props.threadId).read());
+      const environmentId = $.props.environmentId;
+      const appsWeb =
+        (savedGroups === null || savedHeight === null) &&
+        $.props.placement !== "panel" &&
+        environmentId !== undefined
+          ? terminalFromAppsWeb(
+              appsWebPersistedState(readStoredText(APPS_WEB_TERMINAL_KEY)),
+              scopedThreadKey({ environmentId, threadId: $.props.threadId }),
+            )
+          : null;
+      const stored =
+        savedGroups ??
+        (appsWeb === null || appsWeb.groups.length === 0
+          ? null
+          : { groups: appsWeb.groups, activeId: appsWeb.activeId });
+      const height = savedHeight ?? appsWeb?.height ?? DEFAULT_HEIGHT;
       const kept = (stored?.groups ?? []).filter((group) => group.terminalIds.length > 0);
       const reveal = $.props.revealTerminalId ?? null;
       const base = kept.length > 0 ? kept : [single(DEFAULT_TERMINAL_ID)];
@@ -548,12 +568,12 @@ export const TerminalDrawer = Html.component({
       const activeId =
         reveal ??
         (terminalIds.includes(stored?.activeId ?? "") ? stored!.activeId : terminalIds[0]!);
-      return {
+      const model = $.set({
         shortcutContext: {},
         groups,
         activeId,
         sessions: Object.fromEntries(terminalIds.map((id) => [id, fresh])),
-        height: storedHeight($.props.threadId).readOr(DEFAULT_HEIGHT),
+        height,
         error: null,
         tooltip: null,
         menu: null,
@@ -562,7 +582,17 @@ export const TerminalDrawer = Html.component({
         confirmingClose: null,
         observed: null,
         closing: [],
-      };
+      });
+      return appsWeb === null
+        ? model
+        : model.run(
+            ...(savedGroups === null && stored !== null
+              ? [storedGroups($.props.threadId).save(stored)]
+              : []),
+            ...(savedHeight === null && appsWeb.height !== null
+              ? [storedHeight($.props.threadId).save(appsWeb.height)]
+              : []),
+          );
     },
     update: {
       ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),

@@ -1,8 +1,15 @@
-import { DEFAULT_CLIENT_SETTINGS, DEFAULT_TERMINAL_ID, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_TERMINAL_ID,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
+import { vi } from "vite-plus/test";
 
 import { DEFAULT_CORE_DEVICE_PREFERENCES } from "../domain/settings/CoreSettingsDomain.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../lib/keybindings.ts";
@@ -143,5 +150,67 @@ it.effect("without the operate grant, nothing closes", () =>
       .send(TerminalDrawerMessage.PressedCloseTerminal({ terminalId: DEFAULT_TERMINAL_ID }));
     assert.isNull(s.model.confirmingClose);
     s.expectNone();
+  }),
+);
+
+it.effect("a thread's first drawer here has the terminals and height apps/web kept for it", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("local");
+    // As apps/web's terminalUiStateStore saves it (version 4).
+    const values = new Map([
+      [
+        "t3code:terminal-state:v1",
+        JSON.stringify({
+          state: {
+            terminalUiStateByThreadKey: {
+              [scopedThreadKey({ environmentId, threadId: props.threadId })]: {
+                terminalOpen: true,
+                terminalHeight: 412,
+                terminalIds: ["default", "term-2", "term-3"],
+                activeTerminalId: "term-3",
+                terminalGroups: [
+                  { id: "group-default", terminalIds: ["default", "term-2"] },
+                  { id: "group-term-3", terminalIds: ["term-3"], splitDirection: "vertical" },
+                ],
+                activeTerminalGroupId: "group-term-3",
+              },
+            },
+          },
+          version: 4,
+        }),
+      ],
+    ]);
+    vi.stubGlobal("window", {
+      localStorage: { getItem: (key: string) => values.get(key) ?? null },
+    });
+    const s = yield* Story.make(TerminalDrawer, { ...props, environmentId }).pipe(
+      Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())),
+    );
+    assert.strictEqual(s.model.height, 412);
+    assert.strictEqual(s.model.activeId, "term-3");
+    assert.deepStrictEqual(s.model.groups, [
+      { terminalIds: ["default", "term-2"], splitDirection: "horizontal" },
+      { terminalIds: ["term-3"], splitDirection: "vertical" },
+    ]);
+    // Saved as this app's, so later changes here are kept here.
+    assert.deepStrictEqual(
+      s.pending.flatMap(({ command }) =>
+        command.name === "PersistStoredValue" ? [command.args] : [],
+      ),
+      [
+        {
+          key: "t3code.effect.terminal.groups.thread-1",
+          value: JSON.stringify({ groups: s.model.groups, activeId: "term-3" }),
+        },
+        { key: "t3code.effect.terminal.height.thread-1", value: "412" },
+      ],
+    );
+    s.loaded("client", DEFAULT_CLIENT_SETTINGS)
+      .loaded("device", DEFAULT_CORE_DEVICE_PREFERENCES)
+      .keepPending("access")
+      .keepPending("terminals")
+      .keepPending("config")
+      .resolve(PersistStoredValue, Component.noop)
+      .resolve(PersistStoredValue, Component.noop);
   }),
 );
