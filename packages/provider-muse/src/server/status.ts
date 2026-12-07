@@ -154,7 +154,8 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     {
       installed: true,
       version,
-      auth: { status: "unknown" },
+      // @muse-code/sdk 1.4.6 exposes no account identity, so no email either.
+      auth: { status: "unknown", emailUnavailable: "Muse Code reports no signed-in account." },
       ...(models.length > 0
         ? { status: "ready" }
         : {
