@@ -24,6 +24,7 @@ export const savedMachine = (environmentId: EnvironmentId) =>
           machine: resolveEnvironmentMachineKind(config),
           detected: config.environment.platform.machine ?? null,
           version: config.environment.serverVersion,
+          renamable: config.environment.capabilities.environmentName === true,
         })),
         Stream.catch(() => Stream.empty),
       ),

@@ -114,8 +114,6 @@ export interface SavedRowState {
   readonly grants: SessionGrantsResult | null | undefined;
   readonly busy: boolean;
   readonly now: number;
-  /** A T3 Connect machine takes its name from the account, so it has no Rename. */
-  readonly relayManaged: boolean;
 }
 
 export interface SavedRowActions<M> {
@@ -184,7 +182,7 @@ export const SavedRow = <M>(
   const menuItems = [
     { value: "pin", label: pinLabel },
     { value: "icon", label: m(msg("Icon")) },
-    ...(state.relayManaged ? [] : [{ value: "rename", label: m(msg("Rename…")) }]),
+    { value: "rename", label: m(msg("Rename…")) },
     { value: "routes", label: state.routesOpen ? m(msg("Hide routes")) : m(msg("Routes")) },
     ...(env.mcpUrl ? [{ value: "mcp", label: m(msg("Copy MCP URL")) }] : []),
     ...(env.traceId ? [{ value: "trace", label: m(msg("Copy trace ID")) }] : []),

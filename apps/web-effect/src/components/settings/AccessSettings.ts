@@ -22,7 +22,16 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
-import { ChevronRight, Ellipsis, Pin, PinOff, Plug, Plus, QrCode as QrCodeIcon } from "lucide";
+import {
+  ChevronRight,
+  Ellipsis,
+  Pencil,
+  Pin,
+  PinOff,
+  Plug,
+  Plus,
+  QrCode as QrCodeIcon,
+} from "lucide";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -33,6 +42,12 @@ import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { GetCloudLinkState } from "../cloud/t3ConnectCommands.ts";
 import { accessMcpUrl, togglePairingScope } from "./connections/accessLogic.ts";
+import {
+  canSaveRename,
+  RenameEnvironmentDialog,
+  type RenameTarget,
+  renameValue,
+} from "./connections/renameEnvironment.ts";
 import {
   environmentPinFailedToast,
   SetEnvironmentPinned,
@@ -114,6 +129,8 @@ const AccessEnvironment = Schema.Struct({
   /** Saved on this device, so it can be pinned; and whether it is. */
   registered: Schema.Boolean,
   pinned: Schema.Boolean,
+  /** The server accepts a new `environmentName`. */
+  renamable: Schema.Boolean,
   label: Schema.String,
   machine: EnvironmentMachineKind,
   /** What the server detected, or null when it reports none ("server" is then the default). */
@@ -249,6 +266,11 @@ class SaveServerSettings extends Command.Service<SaveServerSettings>()(
 const AccessSettingsMessage = UiSchema.TaggedEnum({
   ReceivedEnvironment: { environment: AccessEnvironment },
   PressedPinMachine: { pinned: Schema.Boolean },
+  PressedRenameMachine: {},
+  ChangedRenameMachine: { value: Schema.String },
+  PressedSaveRenameMachine: {},
+  RequestedCloseRenameMachine: {},
+  CompletedRenameMachine: { error: Schema.NullOr(Schema.String) },
   CompletedPinMachine: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   ToggledPermissions: {},
   RequestedOpenMachineMenu: {},
@@ -418,6 +440,17 @@ const networkDescription = (environment: AccessEnvironment, m: Messages) => {
       : m(msg("Network exposure information is unavailable."));
 };
 
+/** The rename dialog's view of the environment this page reads, which is connected. */
+const renameTargetOfAccess = (
+  environment: AccessEnvironment,
+  grants: SessionGrantsResult | null,
+): RenameTarget => ({
+  label: environment.label,
+  connected: true,
+  renamable: environment.renamable,
+  grants,
+});
+
 const MachineMenuState = Schema.Literals(["closed", "root", "icon"]);
 type MachineMenu = typeof MachineMenuState.Type;
 
@@ -433,6 +466,7 @@ const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m:
       items: [
         ...(environment.registered ? [{ value: "pin", label: pinLabel }] : []),
         { value: "icon", label: m(msg("Icon")) },
+        { value: "rename", label: m(msg("Rename…")) },
       ],
       side: "bottom",
       align: "end",
@@ -443,7 +477,9 @@ const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m:
       onPick: (value) =>
         value === "pin"
           ? AccessSettingsMessage.PressedPinMachine({ pinned: !environment.pinned })
-          : undefined,
+          : value === "rename"
+            ? AccessSettingsMessage.PressedRenameMachine()
+            : undefined,
     }),
     view: (menu) =>
       h.div.class("contents").children(
@@ -522,6 +558,9 @@ const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m:
                 ),
               ),
           }),
+          Menu.Item(h, menu, { value: "rename" })
+            .key("rename")
+            .children(LucideIcon(h, Pencil, { size: 16 }), m(msg("Rename…"))),
         ),
       ),
   });
@@ -1663,6 +1702,10 @@ const AccessSettingsModel = Schema.Struct({
   environment: Schema.NullOr(AccessEnvironment),
   permissionsOpen: Schema.Boolean,
   machineMenu: MachineMenuState,
+  /** apps/web's RenameEnvironmentDialog; its draft is null until edited, so it follows the name. */
+  renaming: Schema.NullOr(
+    Schema.Struct({ draft: Schema.NullOr(Schema.String), saving: Schema.Boolean }),
+  ),
   clientsOpen: Schema.Boolean,
   useInAnotherApp: Schema.Boolean,
   /** The clock "Expires in" and "Connected for" read, ticked while the clients list shows. */
@@ -1721,6 +1764,7 @@ export const AccessSettings = Html.component({
   restore: (model) => ({
     ...model,
     machineMenu: "closed" as const,
+    renaming: null,
     created: null,
     sharing: null,
     shareEndpoint: null,
@@ -1735,6 +1779,7 @@ export const AccessSettings = Html.component({
       environment: null,
       permissionsOpen: false,
       machineMenu: "closed",
+      renaming: null,
       clientsOpen: false,
       useInAnotherApp: false,
       nowMs: Date.now(),
@@ -1783,6 +1828,7 @@ export const AccessSettings = Html.component({
                         ),
                       ),
                       label: config.environment.label,
+                      renamable: config.environment.capabilities.environmentName === true,
                       machine: resolveEnvironmentMachineKind(config),
                       detectedMachine: config.environment.platform.machine ?? null,
                       serverVersion: config.environment.serverVersion,
@@ -1824,6 +1870,49 @@ export const AccessSettings = Html.component({
               Toast.Owner,
               environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
             ),
+      PressedRenameMachine: ($) =>
+        $.evolve({ machineMenu: "closed", renaming: { draft: null, saving: false } }),
+      ChangedRenameMachine: ($, { value }) =>
+        $.evolve({
+          renaming: (renaming) =>
+            renaming === null
+              ? null
+              : { ...renaming, draft: value === $.model.environment?.label ? null : value },
+        }),
+      RequestedCloseRenameMachine: ($) => $.evolve({ renaming: null }),
+      PressedSaveRenameMachine: ($) => {
+        const renaming = $.model.renaming;
+        const environment = $.model.environment;
+        if (renaming === null || renaming.saving || environment === null) return $.model;
+        const target = renameTargetOfAccess(
+          environment,
+          Option.getOrNull(AsyncResult.value($.queries.grants)),
+        );
+        if (!canSaveRename(renaming.draft, target, messagesFor($.reads.i18n.locale))) {
+          return $.model;
+        }
+        // An empty name gives the environment its machine's name.
+        return $.evolve({ renaming: { ...renaming, saving: true } }).run(
+          SaveServerSettings.make({
+            patch: { environmentName: renameValue(renaming.draft, target).trim() },
+          }).pipe(agentsResult((error) => AccessSettingsMessage.CompletedRenameMachine({ error }))),
+        );
+      },
+      CompletedRenameMachine: ($, { error }) => {
+        if (error === null) return $.evolve({ renaming: null });
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
+          renaming: (renaming) => (renaming === null ? null : { ...renaming, saving: false }),
+        }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "access-rename",
+            variant: "warning",
+            title: m(msg("Setting not saved")),
+            description: error,
+          }),
+        );
+      },
       RequestedOpenMachineMenu: ($) => $.evolve({ machineMenu: "root" }),
       RequestedCloseMachineMenu: ($) => $.evolve({ machineMenu: "closed" }),
       RequestedOpenIconMenu: ($) => $.evolve({ machineMenu: "icon" }),
@@ -2056,6 +2145,20 @@ export const AccessSettings = Html.component({
       const access = h.queries.access;
       const grants = Option.getOrNull(AsyncResult.value(h.queries.grants));
       return Settings.Page(h).children(
+        model.renaming !== null && model.environment !== null
+          ? RenameEnvironmentDialog(
+              h,
+              {
+                target: renameTargetOfAccess(model.environment, grants),
+                draft: model.renaming.draft,
+                saving: model.renaming.saving,
+                onChange: (value) => AccessSettingsMessage.ChangedRenameMachine({ value }),
+                onSave: AccessSettingsMessage.PressedSaveRenameMachine(),
+                onClose: AccessSettingsMessage.RequestedCloseRenameMachine(),
+              },
+              m,
+            )
+          : null,
         model.environment
           ? EnvironmentSection(
               h,
