@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  connectedEnvironmentsFirst,
   latestThreadEnvironmentIds,
   linkedThreadDraftAction,
   promptLinkNotice,
@@ -52,6 +53,21 @@ describe("prompt-link-model", () => {
     expect(order).toEqual(["env-b", "env-a"]);
     expect(promptLinkScratchEnvironmentId(order, ["env-a", "env-c"])).toBe("env-a");
     expect(promptLinkScratchEnvironmentId([], ["env-c"])).toBe("env-c");
+  });
+
+  it("puts connected environments first and keeps the given order otherwise", () => {
+    const projects = [
+      { id: "recent-offline", environmentId: "env-off" },
+      { id: "recent", environmentId: "env-on" },
+      { id: "older", environmentId: "env-on" },
+    ];
+    expect(connectedEnvironmentsFirst(projects, ["env-on"]).map((project) => project.id)).toEqual([
+      "recent",
+      "older",
+      "recent-offline",
+    ]);
+    expect(promptLinkScratchEnvironmentId(["env-off", "env-on"], ["env-on"])).toBe("env-on");
+    expect(promptLinkScratchEnvironmentId(["env-off"], [])).toBeNull();
   });
 
   it("advances pending prompt links only while the target screen stays on stack", () => {

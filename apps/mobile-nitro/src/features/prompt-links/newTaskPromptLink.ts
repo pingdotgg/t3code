@@ -39,7 +39,11 @@ import {
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { workspaceConnections, workspaceStateAtom } from "../../state/threadList.ts";
+import {
+  connectedEnvironmentIdsAtom,
+  workspaceConnections,
+  workspaceStateAtom,
+} from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -49,6 +53,7 @@ import { alert, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-link-actions.ts";
 import {
+  connectedEnvironmentsFirst,
   latestThreadEnvironmentIds,
   promptLinkNotice,
   promptLinkScratchEnvironmentId,
@@ -300,10 +305,10 @@ function cloneRepository(
   repository: PromptLinkRepository,
   request: LinkedDraftRequest,
 ) {
-  const environmentId =
-    appAtomRegistry.get(environmentProjects.projectsAtom)[0]?.environmentId ??
-    appAtomRegistry.get(workspaceConnections.environmentsAtom)[0]?.environmentId ??
-    null;
+  const environmentId = promptLinkScratchEnvironmentId(
+    appAtomRegistry.get(environmentProjects.projectsAtom).map((project) => project.environmentId),
+    appAtomRegistry.get(connectedEnvironmentIdsAtom),
+  );
   if (environmentId === null) {
     alert(m(msg("Could not clone")), m(msg("Connect an environment first.")));
     return;
@@ -364,11 +369,15 @@ function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
   }
   const activityOf = (project: EnvironmentProject) =>
     lastActivity.get(`${project.environmentId}:${project.id}`) ?? "";
-  const projects = findPromptLinkProjects(
+  const matches = findPromptLinkProjects(
     [...appAtomRegistry.get(environmentProjects.projectsAtom)].sort((left, right) =>
       activityOf(right).localeCompare(activityOf(left)),
     ),
     repository,
+  );
+  const projects = connectedEnvironmentsFirst(
+    matches,
+    appAtomRegistry.get(connectedEnvironmentIdsAtom),
   );
   const project = projects[0];
   if (project) {

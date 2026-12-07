@@ -84,6 +84,14 @@ export function promptLinkScratchEnvironmentId<Id extends string>(
   );
 }
 
+export function connectedEnvironmentsFirst<Item extends { readonly environmentId: string }>(
+  items: ReadonlyArray<Item>,
+  connectedEnvironmentIds: ReadonlyArray<string>,
+) {
+  const rank = (item: Item) => Number(connectedEnvironmentIds.includes(item.environmentId));
+  return [...items].sort((left, right) => rank(right) - rank(left));
+}
+
 export function latestThreadEnvironmentIds<Id extends string>(
   threads: ReadonlyArray<{ readonly environmentId: Id; readonly updatedAt: string }>,
 ): ReadonlyArray<Id> {
