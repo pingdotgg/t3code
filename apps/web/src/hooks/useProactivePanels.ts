@@ -37,6 +37,7 @@ export function useProactivePanels(input: {
   readonly latestRunSettled: boolean;
   readonly turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   readonly isGitRepo: boolean | undefined;
+  readonly awaitingBackgroundWork: boolean;
   readonly linkedPullRequest: ThreadLinkedPullRequest | null;
   readonly hasLinkedPullRequestDetail: boolean;
   readonly pullRequestsKey: string | null;
@@ -56,6 +57,7 @@ export function useProactivePanels(input: {
     latestRunSettled,
     turnDiffSummaries,
     isGitRepo,
+    awaitingBackgroundWork,
     linkedPullRequest: linkedThreadPullRequest,
     hasLinkedPullRequestDetail,
     pullRequestsKey: proactivePullRequestsKey,
@@ -168,11 +170,12 @@ export function useProactivePanels(input: {
       ? resolveProactiveTurnDiffAction({
           checkpoint: completedCheckpoint,
           isGitRepo,
+          awaitingBackgroundWork,
         })
       : "ignore";
     proactivePanelObservationRef.current = {
       ...proactivePanelObservationRef.current,
-      // Preserve first-entry eligibility while capabilities, checkpoint or repository load.
+      // Preserve eligibility while capabilities, checkpoint or repository load, or awaited work runs.
       runningTurnId:
         diffAction === "defer" || shouldDeferLink ? previousRunningTurnId : activeRunningTurnId,
     };
@@ -192,6 +195,7 @@ export function useProactivePanels(input: {
     activeLatestRun?.runId,
     activeLatestRun?.status,
     activeRunningTurnId,
+    awaitingBackgroundWork,
     clientSettingsHydrated,
     hasLinkedPullRequestDetail,
     isGitRepo,
