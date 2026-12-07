@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EditorId,
   ORCHESTRATION_V2_WS_METHODS,
   type ProjectId,
@@ -8,6 +9,7 @@ import {
   WS_METHODS,
   WorkspaceFolder,
   type TerminalMetadataStreamEvent,
+  type TerminalSessionSnapshot,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -619,6 +621,8 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // apps/web's terminal attach: each new session or dropped stream attaches again from the last
+  // output this viewer drew, so the server sends only what came after it.
   const terminalAttach: FilesApi["Service"]["terminalAttach"] = ({
     threadId,
     terminalId,
@@ -626,36 +630,75 @@ const make = Effect.gen(function* () {
     cols,
     rows,
   }) =>
-    Stream.unwrap(
-      Effect.map(client, (c) =>
-        c[WS_METHODS.terminalAttach]({
-          threadId,
-          terminalId,
-          cwd,
-          cols,
-          rows,
-          restartIfNotRunning: true,
-        }).pipe(
+    Stream.suspend(() => {
+      let cursor: { readonly sessionGeneration: string; afterSequence: number } | null = null;
+      let running = false;
+      const advance = (sequence: number | undefined) => {
+        if (cursor !== null && sequence !== undefined) cursor.afterSequence = sequence;
+      };
+      const fromSnapshot = (snapshot: TerminalSessionSnapshot): TerminalStreamEvent => {
+        const live = snapshot.status === "running" || snapshot.status === "starting";
+        const resumed =
+          snapshot.incremental === true &&
+          cursor !== null &&
+          snapshot.sessionGeneration === cursor.sessionGeneration;
+        const seen =
+          resumed &&
+          cursor !== null &&
+          snapshot.sequence !== undefined &&
+          snapshot.sequence <= cursor.afterSequence;
+        running = live;
+        cursor =
+          snapshot.sessionGeneration !== undefined && snapshot.sequence !== undefined
+            ? { sessionGeneration: snapshot.sessionGeneration, afterSequence: snapshot.sequence }
+            : null;
+        return resumed
+          ? TerminalStreamEvent.Output({ data: seen ? "" : snapshot.history })
+          : TerminalStreamEvent.Reset({ history: snapshot.history, running: live });
+      };
+      return rpc.follow((c) =>
+        Stream.suspend(() =>
+          c[WS_METHODS.terminalAttach]({
+            threadId,
+            terminalId,
+            cwd,
+            cols,
+            rows,
+            restartIfNotRunning: true,
+            maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+            ...(cursor === null
+              ? {}
+              : {
+                  ...(running ? { resume: true } : {}),
+                  sessionGeneration: cursor.sessionGeneration,
+                  afterSequence: cursor.afterSequence,
+                }),
+          }),
+        ).pipe(
           Stream.map((event): TerminalStreamEvent => {
             switch (event.type) {
               case "snapshot":
               case "restarted":
-                return TerminalStreamEvent.Reset({
-                  history: event.snapshot.history,
-                  running:
-                    event.snapshot.status === "running" || event.snapshot.status === "starting",
-                });
+                return fromSnapshot(event.snapshot);
               case "output":
+                advance(event.sequence);
                 return TerminalStreamEvent.Output({ data: event.data });
               case "exited":
+                advance(event.sequence);
+                running = false;
                 return TerminalStreamEvent.Exited({ exitCode: event.exitCode });
               case "closed":
+                advance(event.sequence);
+                running = false;
                 return TerminalStreamEvent.Closed();
               case "error":
+                advance(event.sequence);
                 return TerminalStreamEvent.Failed({ message: event.message });
               case "cleared":
+                advance(event.sequence);
                 return TerminalStreamEvent.Cleared();
               case "activity":
+                advance(event.sequence);
                 return TerminalStreamEvent.Activity({
                   label: event.label,
                   running: event.hasRunningSubprocess,
@@ -663,8 +706,8 @@ const make = Effect.gen(function* () {
             }
           }),
         ),
-      ),
-    ).pipe(
+      );
+    }).pipe(
       Stream.mapError(
         (cause) =>
           new FilesRequestError({ operation: "terminalAttach", target: terminalId, cause }),

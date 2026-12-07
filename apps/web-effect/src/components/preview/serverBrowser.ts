@@ -171,6 +171,16 @@ export const StreamServerBrowser = Mount.makeStream(
               height: Math.max(1, Math.round(window.screen.height * ratio)),
             };
 
+            // A hidden tab streams no frames but keeps its viewer attached, as apps/web pauses it.
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const sync = () => client?.setPaused(document.hidden);
+                document.addEventListener("visibilitychange", sync);
+                return sync;
+              }),
+              (sync) => Effect.sync(() => document.removeEventListener("visibilitychange", sync)),
+            );
+
             // One connection: its painter and client are released when its scope closes, so a
             // reconnect never leaves the previous client running.
             const connect = Effect.gen(function* () {
@@ -195,6 +205,7 @@ export const StreamServerBrowser = Mount.makeStream(
                       tabId: initial.tabId,
                       maxWidth: cap.width,
                       maxHeight: cap.height,
+                      paused: document.hidden,
                     },
                     {
                       onFrame: (jpeg) => {
@@ -247,6 +258,8 @@ export const StreamServerBrowser = Mount.makeStream(
                   }),
               );
               client = next;
+              // A tab opened while hidden can have become visible before the client connected.
+              next.setPaused(document.hidden);
               const paintedBeforeRefusal = yield* Deferred.await(refused);
               if (!paintedBeforeRefusal) return yield* new StreamRefused();
             });
