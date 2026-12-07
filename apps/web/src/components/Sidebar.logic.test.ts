@@ -21,6 +21,7 @@ import {
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
+  planSidebarGroupMove,
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
@@ -586,12 +587,121 @@ describe("Working shelf (beta)", () => {
 
     it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
       expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();
-      expect(resolveSidebarDropTarget(items, "p1", "a2")).toEqual({
+      expect(resolveSidebarDropTarget(items, "p1", "a2")).toMatchObject({
         section: "active",
         pinnedOrder: [],
         activeOrder: ["a1", "a2", "p1"],
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
+    });
+
+    describe("thread groups", () => {
+      const member = (key: string, group: string, hidden = false): SidebarListItem => ({
+        kind: "thread",
+        key,
+        section: "active",
+        group,
+        ...(hidden ? { hidden: true } : {}),
+      });
+      const heading = (group: string): SidebarListItem => ({
+        kind: "group",
+        key: `heading:${group}`,
+        section: "active",
+        group,
+      });
+      // G is open. H is collapsed, so its member draws no row.
+      const grouped: readonly SidebarListItem[] = [
+        marker("pinned-header"),
+        marker("pinned-divider"),
+        row("a", "active"),
+        heading("G"),
+        member("g1", "G"),
+        member("g2", "G"),
+        row("b", "active"),
+        heading("H"),
+        member("h1", "H", true),
+        row("c", "active"),
+        marker("settled-header"),
+        row("s1", "settled"),
+      ];
+      // Groups sit at their first member, so the row order does not follow the keys.
+      const keysById = new Map([
+        ["a", "b"],
+        ["g1", "d"],
+        ["g2", "p"],
+        ["b", "h"],
+        ["h1", "m"],
+        ["c", "t"],
+      ]);
+      const writable = new Set(keysById.keys());
+
+      it.each([
+        { name: "under a heading", drag: "a", over: "heading:G", group: "G", order: "a g1 g2" },
+        { name: "between members", drag: "a", over: "g1", group: "G", order: "g1 a g2" },
+        { name: "below the last member", drag: "a", over: "g2", group: null, order: "g1 g2 a" },
+        { name: "out of its group", drag: "g2", over: "b", group: null, order: "g1 b g2" },
+        { name: "last in its own group", drag: "g1", over: "g2", group: "G", order: "g2 g1 b" },
+        { name: "above its own group", drag: "g1", over: "heading:G", group: null, order: "g1 g2" },
+        { name: "on a collapsed heading", drag: "c", over: "heading:H", group: "H", order: "c h1" },
+      ])("a thread dropped $name ends in group $group", ({ drag, over, group, order }) => {
+        const target = resolveSidebarDropTarget(grouped, drag, over)!;
+        expect(target.group).toBe(group);
+        expect(target.activeOrder.join(" ")).toContain(order);
+        const plan = planSidebarThreadDrop({
+          activeKey: drag,
+          activeSection: "active",
+          target,
+          pinnedOrder: [],
+          activeOrder: ["a", "g1", "g2", "b", "h1", "c"],
+          pinnedKeysById: new Map(),
+          activeKeysById: keysById,
+          reorderableKeys: writable,
+        });
+        // The neighbor rows can hold keys out of order. Only the thread is written, plus the
+        // member that takes over as first in the group it led.
+        const assignments = plan.kind === "move-active" ? plan.assignments : [];
+        expect(assignments.map(({ id }) => id)).toEqual(
+          drag === "g1" ? ["g1", "g2"] : drag === "a" && over === "heading:G" ? [] : [drag],
+        );
+        const keys = new Map([...keysById, ...assignments.map((a) => [a.id, a.orderKey] as const)]);
+        const groups = new Map([
+          ["g1", "G"],
+          ["g2", "G"],
+          ["h1", "H"],
+        ]);
+        if (group === null) groups.delete(drag);
+        else groups.set(drag, group);
+        const sorted = [...keys.keys()].sort((x, y) => (keys.get(x)! < keys.get(y)! ? -1 : 1));
+        const listed = sorted.flatMap((key) => {
+          const id = groups.get(key);
+          if (id === undefined) return [key];
+          const members = sorted.filter((other) => groups.get(other) === id);
+          return members[0] === key ? members : [];
+        });
+        expect(listed).toEqual(target.activeOrder);
+      });
+
+      it("moves a group as one block, past another group and never into it", () => {
+        expect(resolveSidebarDropTarget(grouped, "heading:G", "s1")).toBeNull();
+        const target = resolveSidebarDropTarget(grouped, "heading:G", "heading:H")!;
+        expect(target.activeOrder).toEqual(["a", "b", "h1", "g1", "g2", "c"]);
+        const assignments = planSidebarGroupMove({
+          members: ["g1", "g2"],
+          target,
+          keysById,
+          reorderableKeys: writable,
+        })!;
+        const [first, second] = assignments.map(({ orderKey }) => orderKey);
+        expect("m" < first! && first! < second! && second! < "t").toBe(true);
+        expect(
+          planSidebarGroupMove({
+            members: ["g1", "g2"],
+            target,
+            keysById,
+            reorderableKeys: new Set(["g1"]),
+          }),
+        ).toBeNull();
+      });
     });
 
     describe("reordering with cached offline configuration", () => {

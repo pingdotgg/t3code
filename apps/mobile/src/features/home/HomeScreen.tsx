@@ -450,6 +450,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    threadGroupsEnabled,
     collapsedProjectFolderKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
@@ -516,6 +517,7 @@ export function HomeScreen(props: HomeScreenProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
+    threadGroupsEnabled,
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -722,6 +724,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        outline={item.item.outline}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}

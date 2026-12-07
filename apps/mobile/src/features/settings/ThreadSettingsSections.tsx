@@ -41,6 +41,8 @@ export function SettingsLabsRouteScreen() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const boringSidebarEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
+  const threadGroupsEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.threadGroupsEnabled === true;
 
   return (
     <SettingsScreen title={gt`Labs`}>
@@ -64,6 +66,21 @@ export function SettingsLabsRouteScreen() {
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+          </Text>
+        </View>
+        <View className="gap-3">
+          <SettingsSection>
+            <SettingsSwitchRow
+              icon="square.grid.2x2"
+              label={gt`Thread groups`}
+              value={threadGroupsEnabled}
+              onValueChange={(value) => {
+                void savePreferences({ threadGroupsEnabled: value });
+              }}
+            />
+          </SettingsSection>
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Keep related threads together in the thread list, across projects and machines. Create and edit groups on web or desktop.`}
           </Text>
         </View>
         <MachineBetaSection

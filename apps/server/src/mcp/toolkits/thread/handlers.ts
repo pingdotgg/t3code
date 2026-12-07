@@ -425,6 +425,32 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       let command: OrchestrationV2Command;
       switch (input.action) {
+        case "group": {
+          const current = projection.thread.group ?? null;
+          if (!input.group) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "group requires `group` with an id and name.",
+            });
+          }
+          // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
+          if (current !== null && current.id !== input.group.id) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
+            });
+          }
+          command = {
+            ...common,
+            type: "thread.group.set",
+            group: input.group,
+            expectedGroup: current,
+          };
+          break;
+        }
+        case "ungroup":
+          command = { ...common, type: "thread.group.set", group: null };
+          break;
         case "snooze":
           if (input.snoozedUntil === undefined) {
             return yield* new OrchestratorMcpFailure({

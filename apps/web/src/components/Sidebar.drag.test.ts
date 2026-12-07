@@ -39,11 +39,13 @@ function layout(
       item.kind === "marker" &&
       (item.marker === "pinned-header" || item.marker === "pinned-divider");
     const height =
-      item.kind === "thread"
-        ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-        : boundary
-          ? 24 * scale
-          : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+      item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
+        ? 36 * scale
+        : item.kind === "thread"
+          ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
+          : boundary
+            ? 24 * scale
+            : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + (boundary || height === 0 ? 0 : 1);
     return rect;
@@ -319,6 +321,26 @@ describe("sidebar drag projection", () => {
     expect(strategy({ ...args, index: 2, overIndex: 4 })?.y).toBe(-83);
     const smaller = layout(pinned, "p1", "a1", 0.75);
     expect(strategy({ ...smaller, index: 2 })?.y).toBe(-62.5);
+  });
+
+  it("keeps a group heading with its members while a thread or the group moves", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      { kind: "thread", key: "g1", section: "active", group: "G" },
+      { kind: "thread", key: "g2", section: "active", group: "G" },
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const input = { items, settledOrder: [], settledExpanded: true };
+    // The card drops between the members: the heading and the first member close its gap.
+    const joined = preview(input, "a", "g1");
+    expect(["heading", "g1", "g2"].map((id) => joined.get(id)?.y)).toEqual([-83, -83, 0]);
+    // The heading drags both members above the card.
+    const lifted = preview(input, "heading", "a");
+    expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);
   });
 });
 
