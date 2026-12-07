@@ -931,6 +931,35 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.live("stops a connector whose startup request was interrupted", () =>
+    Effect.gen(function* () {
+      const node = yield* HostProcess.ExecutablePath;
+      const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
+      const finishSpawn = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make(() =>
+        nodeSpawner.spawn(ChildProcess.make(node, ["-e", "setInterval(() => {}, 1000)"])).pipe(
+          Effect.tap((child) => Deferred.succeed(spawned, child)),
+          Effect.tap(() => Deferred.await(finishSpawn)),
+        ),
+      );
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+      const starting = yield* runtime
+        .applyConfig({ providerKind: "cloudflare_tunnel", connectorToken: "test-token" })
+        .pipe(Effect.forkChild);
+      const child = yield* Deferred.await(spawned);
+      yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
+      const cancelling = yield* Effect.forkChild(Fiber.interrupt(starting), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(finishSpawn, undefined);
+      yield* Fiber.join(cancelling);
+
+      yield* runtime.applyConfig(null);
+      expect(yield* child.isRunning).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "runs an older relay client while the pinned one installs, then hands off to it and prunes",
     () =>
