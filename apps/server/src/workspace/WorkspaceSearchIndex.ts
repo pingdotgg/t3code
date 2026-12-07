@@ -389,13 +389,12 @@ function buildWholeWordRegex(searchQuery: string): string {
   return `(?:(?u:\\b)|${WORD_START})(?:${searchQuery})(?:(?u:\\b)|${WORD_END})`;
 }
 
-// The same edges for the search itself, so lines that hold the regex only inside longer words do
-// not use up a file's 100 matches. Only a character Rust takes for a word character and the JS
-// check does not, or bytes that are not UTF-8, are matched as part of the hit; the rest is
-// zero-width, so the ranges fff reports stay the regex's own.
-const RUST_ONLY_WORD = String.raw`[\w&&[^\p{L}\p{M}\p{N}_]]`;
-const REGEX_WORD_START = String.raw`(?:(?u:\b{start-half}|\b|${RUST_ONLY_WORD})|${ILL_FORMED_BEFORE})`;
-const REGEX_WORD_END = String.raw`(?:(?u:\b{end-half}|\b|${RUST_ONLY_WORD})|${ILL_FORMED_AFTER})`;
+// Edges for the search itself, so lines that hold the regex only inside longer words do not use up
+// a file's 100 matches. They are zero-width, so the ranges fff reports stay the regex's own, and
+// they fail only between two ASCII word characters: every edge the JS word check takes passes, and
+// that check still decides on a neighbour that is not ASCII.
+const REGEX_WORD_START = String.raw`(?-u:\b{start-half}|\b)`;
+const REGEX_WORD_END = String.raw`(?-u:\b{end-half}|\b)`;
 
 // fff takes filter words (`*.ts`, `!dist`, `src/`, `{a,b}.ts`, `type:rust`) out of a query word by
 // word before it compiles the rest. Wrapping changes the first and last word, so a query is wrapped
