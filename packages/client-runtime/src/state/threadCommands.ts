@@ -113,6 +113,7 @@ function applySettle(
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: null,
         activeOrderKey: null,
+        activeOrderAt: null,
         pinnedAt: null,
         pinOrderKey: null,
         snoozedAt: null,
@@ -779,9 +780,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       pinOrderKey: input.orderKey,
     })),
-    reorderActive: optimistic.wrap(commands.reorderActive, (thread, input) => ({
+    reorderActive: optimistic.wrap(commands.reorderActive, (thread, input, now) => ({
       ...thread,
       activeOrderKey: input.orderKey,
+      activeOrderAt: now,
     })),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({
