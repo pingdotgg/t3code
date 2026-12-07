@@ -383,6 +383,14 @@ const threadCostAtom = Atom.family((key: string) => {
       return answered;
     }
     if (summary === null) return answered;
+    // Persisted summaries have no refreshing sources; keep them hidden until a live read answers.
+    if (
+      answered === null &&
+      result.waiting &&
+      !summary.sources.some((source) => source.refreshing === true)
+    ) {
+      return null;
+    }
     const merged = mergeUsage([{ environmentId, label: "", summary }], USAGE_CONTRACT_VERSION);
     const resolved =
       merged.contractMismatches.length === 0
