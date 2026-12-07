@@ -61,6 +61,18 @@ it("lifts standalone media and keeps code URLs literal", () => {
   assert.isTrue(code?.kind === "markdown" && code.text.includes("in-span.mp4"));
 });
 
+it("a backtick in a triple-backtick line no longer hides the media below it (#50623)", () => {
+  const segments = pullRequestBodySegments(
+    ["``` and ` are handled differently now.", "", attachment].join("\n"),
+  );
+  assert.deepStrictEqual(
+    segments.map((segment) =>
+      segment.kind === "attachment" ? `${segment.media}:${segment.url}` : segment.kind,
+    ),
+    ["markdown", `unknown:${attachment}`],
+  );
+});
+
 const Body = Html.component({
   name: "PullRequestMarkdownHarness",
   props: Schema.Struct({ markdown: Schema.String }),
