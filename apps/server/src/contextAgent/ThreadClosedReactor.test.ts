@@ -9,7 +9,6 @@ import {
   ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts";
-import type { OrchestrationV2ProviderGoal } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -34,6 +33,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as GoalStopStore from "./GoalStopStore.ts";
 import * as ThreadClosedReactor from "./ThreadClosedReactor.ts";
 
 const codex = ProviderInstanceId.make("codex");
@@ -49,14 +49,7 @@ const adapter = {
 
 interface Sent {
   readonly url: string;
-  /** Null for a read. */
   readonly body: unknown;
-}
-
-/** A conversation's Goal as the app tells it. */
-interface EngineGoal {
-  readonly statement: string;
-  readonly status: "active" | "completed";
 }
 
 /** How the app answers a request: its status and JSON body. */
@@ -66,14 +59,12 @@ interface Answer {
 }
 
 /**
- * The context-agent app. While `up` it answers every request and `sent` receives each one; a read
- * of a conversation answers with its Goal from `goals`, and a Goal stop with `stopAnswer`. While
- * down, nothing answers.
+ * The context-agent app. While `up` it answers every request and `sent` receives each one; a Goal
+ * stop answers with `stopAnswer`. While down, nothing answers.
  */
 const engine = Effect.gen(function* () {
   const sent = yield* Queue.unbounded<Sent>();
   const up = yield* Ref.make(true);
-  const goals = yield* Ref.make<Readonly<Record<string, EngineGoal>>>({});
   const stopAnswer = yield* Ref.make<Answer>({ status: 200, body: {} });
   const client = HttpClient.make((request) =>
     Effect.gen(function* () {
@@ -85,17 +76,13 @@ const engine = Effect.gen(function* () {
           }),
         });
       }
-      const read = request.method === "GET";
       const body: unknown =
-        read || request.body._tag !== "Uint8Array"
-          ? null
-          : JSON.parse(new TextDecoder().decode(request.body.body));
-      const sessionId = decodeURIComponent(request.url.split("/").at(-1) ?? "");
-      const goal = (yield* Ref.get(goals))[sessionId] ?? null;
+        request.body._tag === "Uint8Array"
+          ? JSON.parse(new TextDecoder().decode(request.body.body))
+          : null;
       // Chosen before the request is seen: a test that changes it on seeing one changes the next.
-      const answer: Answer = read
-        ? { status: 200, body: { workflow: { phase: "goal", goal } } }
-        : Predicate.hasProperty(body, "_tag") && body._tag === "Control"
+      const answer: Answer =
+        Predicate.hasProperty(body, "_tag") && body._tag === "Control"
           ? yield* Ref.get(stopAnswer)
           : { status: 200, body: {} };
       yield* Queue.offer(sent, { url: request.url, body });
@@ -105,7 +92,7 @@ const engine = Effect.gen(function* () {
       );
     }),
   );
-  return { sent, up, goals, stopAnswer, layer: Layer.succeed(HttpClient.HttpClient, client) };
+  return { sent, up, stopAnswer, layer: Layer.succeed(HttpClient.HttpClient, client) };
 });
 
 const layerDatabase = SqlitePersistence.layerMemory;
@@ -119,36 +106,40 @@ const layerRuntime = Layer.mergeAll(
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
 );
-const layerTest = Effect.map(engine, ({ layer, ...app }) => ({
-  ...app,
-  layer: ThreadClosedReactor.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        layerRuntime,
-        CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
-        ServerSettings.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("contextAgent")]: {
-              driver: contextAgent,
-              config: { appUrl: "http://engine.test/" },
-            },
-          },
-        }),
-        layer,
-      ),
-    ),
-  ),
-}));
-
 /**
- * A thread that has run as engine conversation `nativeId` on context-agent, or never has, showing
- * `goal` as its Goal.
+ * The reactor over the server's services and the app. `layerReactor` is one server's reactor: each
+ * provide starts another, which finds the stops the last one left in `saved`.
  */
-const makeThread = (
-  name: string,
-  nativeId: string | null,
-  goal: OrchestrationV2ProviderGoal | null = null,
-) =>
+const layerTest = Effect.gen(function* () {
+  const { layer, ...app } = yield* engine;
+  const saved = yield* Ref.make<ReadonlyArray<GoalStopStore.GoalStop>>([]);
+  const layerServices = Layer.mergeAll(
+    layerRuntime,
+    CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
+    ServerSettings.layerTest({
+      providerInstances: {
+        [ProviderInstanceId.make("contextAgent")]: {
+          driver: contextAgent,
+          config: { appUrl: "http://engine.test/" },
+        },
+      },
+    }),
+    layer,
+  );
+  const layerReactor = ThreadClosedReactor.layer.pipe(
+    Layer.provide(GoalStopStore.layerMemory(saved)),
+  );
+  return {
+    ...app,
+    saved,
+    layerServices,
+    layerReactor,
+    layer: layerReactor.pipe(Layer.provideMerge(layerServices)),
+  };
+});
+
+/** A thread that has run as engine conversation `nativeId` on context-agent, or never has. */
+const makeThread = (name: string, nativeId: string | null) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -190,7 +181,7 @@ const makeThread = (
             lastRunOrdinal: 1,
             handoffIds: [],
             forkedFrom: null,
-            goal,
+            goal: null,
             createdAt: now,
             updatedAt: now,
           },
@@ -254,7 +245,7 @@ const stopped = (sessionId: string): ReadonlyArray<Sent> => [
 describe("ThreadClosedReactor", () => {
   it.effect("stops the Goal when a person puts the thread away, with no session open", () =>
     Effect.gen(function* () {
-      const { sent, layer } = yield* layerTest;
+      const { sent, saved, layer } = yield* layerTest;
       yield* Effect.gen(function* () {
         const reactor = yield* ThreadClosedReactor.ThreadClosedReactor;
         const closedBy = (closing: Closing, nativeId: string | null) =>
@@ -272,6 +263,8 @@ describe("ThreadClosedReactor", () => {
         assert.deepEqual(yield* closedBy("auto-settle", "engine-auto"), []);
         // A thread that never ran on context-agent has no Goal there.
         assert.deepEqual(yield* closedBy("archive", null), []);
+        // Every stop the app took is forgotten.
+        assert.deepEqual(yield* Ref.get(saved), []);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -338,47 +331,57 @@ describe("ThreadClosedReactor", () => {
     }),
   );
 
-  it.effect("on start, stops the Goals of archived threads that the app still runs", () =>
+  it.effect("on start, tries again only the stops the last server left", () =>
     Effect.gen(function* () {
-      const { sent, up, goals, layer } = yield* layerTest;
+      const { sent, up, saved, layerServices, layerReactor } = yield* layerTest;
       yield* Effect.gen(function* () {
-        const reactor = yield* ThreadClosedReactor.ThreadClosedReactor;
-        // Archived while nothing stopped their Goals, as when the server stopped first.
-        const archived = (name: string, goal: OrchestrationV2ProviderGoal) =>
-          Effect.flatMap(makeThread(name, `engine-${name}`, goal), (threadId) =>
-            close(threadId, "archive"),
-          );
-        const shown = { objective: "Ship it", status: "active" } as const;
-        yield* archived("running", shown);
-        yield* archived("ended", shown);
-        yield* archived("finished", { ...shown, status: "complete" });
-        yield* Ref.set(goals, {
-          "engine-running": { statement: "Ship it", status: "active" },
-          "engine-ended": { statement: "Ship it", status: "completed" },
-          "engine-finished": { statement: "Ship it", status: "active" },
-        });
-        yield* Ref.set(up, false);
-        yield* reactor.start();
-
+        // The first server: the app takes one stop and is down for the rest.
+        const brought = yield* Effect.gen(function* () {
+          const reactor = yield* ThreadClosedReactor.ThreadClosedReactor;
+          const closed = (name: string, closing: Closing) =>
+            Effect.gen(function* () {
+              const threadId = yield* makeThread(name, `engine-${name}`);
+              const { storedEvents } = yield* close(threadId, closing);
+              yield* Effect.forEach(storedEvents, reactor.handle, { discard: true });
+              return threadId;
+            });
+          yield* closed("taken", "archive");
+          assert.deepEqual(yield* Queue.clear(sent), stopped("engine-taken"));
+          yield* Ref.set(up, false);
+          yield* closed("archived", "archive");
+          yield* closed("settled", "settle");
+          yield* closed("deleted", "delete");
+          return yield* closed("brought", "archive");
+        }).pipe(Effect.provide(layerReactor));
+        assert.deepEqual(
+          (yield* Ref.get(saved)).map((stop) => [stop.sessionId, stop.closing]),
+          [
+            ["engine-archived", "archived"],
+            ["engine-settled", "settled"],
+            ["engine-deleted", "deleted"],
+            ["engine-brought", "archived"],
+          ],
+        );
+        // While no server runs, a person brings a thread back.
+        yield* restore(brought, "archive");
         yield* Ref.set(up, true);
-        const drained = yield* Effect.forkChild(reactor.drain);
-        yield* TestClock.adjust("1 second");
-        yield* Fiber.join(drained);
-        const requests = yield* Queue.clear(sent);
-        const to = (sessionId: string) =>
-          requests.filter((request) => request.url.endsWith(`/${sessionId}`));
-        const read = (sessionId: string): Sent => ({
-          url: `http://engine.test/api/sessions/${sessionId}`,
-          body: null,
-        });
-        assert.deepEqual(to("engine-running"), [
-          read("engine-running"),
-          ...stopped("engine-running"),
-        ]);
-        // The Goal ended in the app meanwhile; one the thread last showed finished is not read.
-        assert.deepEqual(to("engine-ended"), [read("engine-ended")]);
-        assert.deepEqual(to("engine-finished"), []);
-      }).pipe(Effect.scoped, Effect.provide(layer));
+
+        // The next server: a settled or deleted thread's stop goes on as an archived one's does, and
+        // the Goal whose stop the app took is not stopped again, though the app may run it again.
+        yield* Effect.gen(function* () {
+          const reactor = yield* ThreadClosedReactor.ThreadClosedReactor;
+          yield* reactor.start();
+          yield* reactor.drain;
+          const requests = yield* Queue.clear(sent);
+          const to = (sessionId: string) =>
+            requests.filter((request) => request.url.endsWith(`/${sessionId}`));
+          assert.deepEqual(to("engine-archived"), stopped("engine-archived"));
+          assert.deepEqual(to("engine-settled"), stopped("engine-settled"));
+          assert.deepEqual(to("engine-deleted"), stopped("engine-deleted"));
+          assert.strictEqual(requests.length, 6);
+          assert.deepEqual(yield* Ref.get(saved), []);
+        }).pipe(Effect.scoped, Effect.provide(layerReactor));
+      }).pipe(Effect.provide(layerServices));
     }),
   );
 

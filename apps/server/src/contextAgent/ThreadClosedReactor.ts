@@ -4,11 +4,7 @@ import type {
   OrchestrationV2ThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
-import {
-  postContextAgentSessionClosed,
-  readGoal,
-  type ContextAgentBoardTarget,
-} from "@t3tools/provider-context-agent/server";
+import { postContextAgentSessionClosed } from "@t3tools/provider-context-agent/server";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -17,7 +13,6 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -28,12 +23,12 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked, ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { contextAgentBoardTarget } from "./ContextAgentBoard.ts";
+import * as GoalStopStore from "./GoalStopStore.ts";
 
 /**
- * Stops a context-agent thread's Goal when a person archives, settles or deletes the thread, and
- * archives its engine conversation. The provider session does the same when it is still open; this
- * covers a thread whose session already closed, so putting the thread away always stops the Goal.
- * An automatic settle only tidies the thread list and leaves the Goal running.
+ * Stops a context-agent thread's Goal and archives its engine conversation when a person archives,
+ * settles or deletes the thread, even with its session closed. An automatic settle leaves the Goal
+ * running. A stop the app has not taken stays in the `GoalStopStore` across server restarts.
  */
 export class ThreadClosedReactor extends Context.Service<
   ThreadClosedReactor,
@@ -45,8 +40,7 @@ export class ThreadClosedReactor extends Context.Service<
   }
 >()("t3/contextAgent/ThreadClosedReactor") {}
 
-/** How a person put a thread away. */
-type Closing = "archived" | "settled" | "deleted";
+type Closing = GoalStopStore.GoalStopClosing;
 
 const closingOf = (stored: OrchestrationV2StoredEvent): Closing | null =>
   stored.event.type === "thread.archived"
@@ -74,22 +68,7 @@ const RETRY = Schedule.exponential(RETRY_FIRST).pipe(
   ),
 );
 
-/** A Goal to stop: the thread, how it was put away, and its engine conversation. */
-interface PendingStop {
-  readonly threadId: ThreadId;
-  readonly closing: Closing;
-  readonly target: ContextAgentBoardTarget;
-  /** Found on start rather than seen closing: stopped only if the app still runs the Goal. */
-  readonly found: boolean;
-}
-
-const pendingKey = (stop: PendingStop) => `${stop.threadId}:${stop.closing}`;
-
-class EngineGoalUnread extends Schema.TaggedError<EngineGoalUnread>()("EngineGoalUnread", {}) {
-  override get message(): string {
-    return "The context-agent app did not say how the conversation's Goal stands.";
-  }
-}
+const pendingKey = (stop: GoalStopStore.GoalStopKey) => `${stop.threadId}:${stop.closing}`;
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -97,6 +76,7 @@ const make = Effect.gen(function* () {
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
+  const store = yield* GoalStopStore.GoalStopStore;
   /** The stops still being tried, one for each way a thread was put away, and the start's look. */
   const trying = yield* FiberMap.make<string, void, never>();
 
@@ -115,30 +95,19 @@ const make = Effect.gen(function* () {
     return contextAgentBoardTarget(providerThreads, settings.providerInstances);
   });
 
-  /** One try: nothing once the thread is back, or for a found stop, once the Goal ended. */
-  const attempt = Effect.fnUntraced(function* (stop: PendingStop) {
+  /** One try: nothing once the thread is back. */
+  const attempt = Effect.fnUntraced(function* (stop: GoalStopStore.GoalStop) {
     if (!stillClosed(stop.closing, yield* orchestrator.getThreadShell(stop.threadId))) return;
-    if (stop.found) {
-      const goal = yield* readGoal(httpClient, stop.target.appUrl, stop.target.sessionId);
-      if (goal._tag === "unread") return yield* new EngineGoalUnread();
-      if (
-        goal._tag === "unknownSession" ||
-        goal.value === null ||
-        goal.value.status === "completed" ||
-        goal.value.status === "failed"
-      ) {
-        return;
-      }
-    }
     // Safe to repeat: the open session's own close may have stopped the Goal already.
-    yield* postContextAgentSessionClosed(httpClient, stop.target.appUrl, stop.target.sessionId);
+    yield* postContextAgentSessionClosed(httpClient, stop.appUrl, stop.sessionId);
   });
 
   /**
-   * Tries the stop in the background, again with backoff, until it is sent or not wanted. A stop
-   * seen closing has just failed, so it waits first; a found one has not been tried yet.
+   * Tries the stop in the background, again with backoff, until it is sent or not wanted, and then
+   * forgets it. A stop seen closing has just failed, so it waits first; one kept from before the
+   * server started has not been tried yet.
    */
-  const keepTrying = (stop: PendingStop) => {
+  const keepTrying = (stop: GoalStopStore.GoalStop, waitFirst: boolean) => {
     const tries = attempt(stop).pipe(
       Effect.tapError((error) =>
         Effect.logDebug("the context-agent app did not take a Goal stop yet", {
@@ -151,7 +120,8 @@ const make = Effect.gen(function* () {
     return FiberMap.run(
       trying,
       pendingKey(stop),
-      (stop.found ? tries : Effect.delay(tries, RETRY_FIRST)).pipe(
+      (waitFirst ? Effect.delay(tries, RETRY_FIRST) : tries).pipe(
+        Effect.andThen(store.remove(stop)),
         Effect.catchCause((cause) =>
           Effect.logWarning("trying to stop the Goal of a closed context-agent thread stopped", {
             threadId: stop.threadId,
@@ -170,15 +140,18 @@ const make = Effect.gen(function* () {
       const threadId = stored.event.threadId;
       const target = yield* engineConversation(threadId);
       if (Option.isNone(target)) return;
-      const stop: PendingStop = { threadId, closing, target: target.value, found: false };
+      const stop: GoalStopStore.GoalStop = { threadId, closing, ...target.value };
       // The same close seen again takes over from its earlier tries.
       yield* FiberMap.remove(trying, pendingKey(stop));
+      // Kept before the first try, so a server that stops during it tries again on start.
+      yield* store.add(stop);
       yield* attempt(stop).pipe(
+        Effect.andThen(store.remove(stop)),
         Effect.catch((error) =>
           Effect.logWarning(
             "stopping the Goal of a closed context-agent thread failed; trying again until the app takes it",
             { threadId, eventType: stored.event.type, error },
-          ).pipe(Effect.andThen(keepTrying(stop))),
+          ).pipe(Effect.andThen(keepTrying(stop, true))),
         ),
       );
     },
@@ -195,32 +168,11 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Finds the stops that were still being tried when the server last stopped: archived threads
-   * whose Goal, as the thread last showed it, had not ended. Each is checked against the app and
-   * stopped only if that Goal still runs there. Settled and deleted threads are not found here:
-   * a settled thread does not say whether a person settled it, and a deleted one is not listed.
+   * Tries again the stops that were still being tried when the server last stopped. A stop the app
+   * took was forgotten then, so a Goal brought back in the app after its thread closed runs on.
    */
-  const catchUp = Effect.gen(function* () {
-    const { archivedThreads } = yield* orchestrator.getShellSnapshot({ location: "archive" });
-    yield* Effect.forEach(
-      archivedThreads.filter((shell) => shell.goal != null && shell.goal.status !== "complete"),
-      (shell) =>
-        Effect.flatMap(engineConversation(shell.id), (target) =>
-          Option.isNone(target)
-            ? Effect.void
-            : keepTrying({
-                threadId: shell.id,
-                closing: "archived",
-                target: target.value,
-                found: true,
-              }),
-        ),
-      { discard: true },
-    );
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("closed context-agent threads were not checked on start", { cause }),
-    ),
+  const catchUp = Effect.flatMap(store.list, (stops) =>
+    Effect.forEach(stops, (stop) => keepTrying(stop, false), { discard: true }),
   );
 
   const start: ThreadClosedReactor["Service"]["start"] = Effect.fn("ThreadClosedReactor.start")(
