@@ -247,6 +247,49 @@ describe("desktop SSH pairing", () => {
       }),
   );
 
+  it.effect("tells the desktop which environment a reconnect must reach", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      const ensure = vi.spyOn(bridge, "ensureSshEnvironment");
+
+      yield* provisionDesktopSshEnvironment(
+        bridge,
+        TARGET,
+        EnvironmentId.make("environment-ssh"),
+        true,
+      );
+
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, {
+        issuePairingToken: true,
+        claimTunnel: true,
+        expectedEnvironmentId: "environment-ssh",
+      });
+    }),
+  );
+
+  it.effect("does not adopt an abandoned setup that expected another environment", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      const abandoned = pendingSetup();
+      const ensure = vi
+        .spyOn(bridge, "ensureSshEnvironment")
+        .mockReturnValueOnce(abandoned.promise);
+      const interrupted = yield* Effect.forkChild(
+        provisionDesktopSshEnvironment(bridge, TARGET, EnvironmentId.make("environment-a")),
+        { startImmediately: true },
+      );
+      yield* Fiber.interrupt(interrupted);
+
+      yield* provisionDesktopSshEnvironment(bridge, TARGET, EnvironmentId.make("environment-ssh"));
+
+      expect(ensure).toHaveBeenCalledTimes(2);
+      expect(ensure).toHaveBeenLastCalledWith(TARGET, {
+        issuePairingToken: true,
+        expectedEnvironmentId: "environment-ssh",
+      });
+    }),
+  );
+
   it.effect("releases a tunnel returned after onboarding was interrupted", () =>
     Effect.gen(function* () {
       const bridge = makeBridge([]);
@@ -376,6 +419,30 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
+  it.effect("disconnect invalidates unfinished setup that expected an environment", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      const expected = EnvironmentId.make("environment-ssh");
+      const setup = pendingSetup();
+      const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
+      vi.stubGlobal("window", { desktopBridge: bridge });
+      const ssh = yield* ClientCapabilities.SshEnvironmentGateway.pipe(Effect.provide(layer));
+      const interrupted = yield* Effect.forkChild(ssh.provision(TARGET, expected), {
+        startImmediately: true,
+      });
+      yield* ssh.disconnect(TARGET);
+      yield* Fiber.interrupt(interrupted);
+
+      const retry = yield* Effect.forkChild(ssh.provision(TARGET, expected), {
+        startImmediately: true,
+      });
+      setup.resolve(SSH_BOOTSTRAP);
+      yield* Fiber.join(retry);
+
+      expect(ensure).toHaveBeenCalledTimes(2);
+    }),
+  );
+
   const failPairing = (serverVersion: string, message: string) => {
     const bridge = makeBridge([]);
     const fetchDescriptor = bridge.fetchSshEnvironmentDescriptor;
@@ -424,7 +491,10 @@ describe("desktop SSH pairing", () => {
       });
 
       expect(prepared.bearerToken).toBe("saved-token");
-      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: false });
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, {
+        issuePairingToken: false,
+        expectedEnvironmentId: "environment-ssh",
+      });
       expect(calls).toEqual(["ensure", "descriptor", "session"]);
     }),
   );

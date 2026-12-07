@@ -31,7 +31,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as SshAuth from "./auth.ts";
@@ -1700,6 +1700,25 @@ const waitForHttpReady = (input: {
     },
   });
 
+const EnvironmentIdentity = Schema.Struct({ environmentId: Schema.String });
+
+// null when the server does not answer: a forward that cannot say who is behind it is kept.
+const fetchAnsweringEnvironmentId = Effect.fn("ssh/tunnel.fetchAnsweringEnvironmentId")(
+  function* (baseUrl: string) {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(new URL("/.well-known/t3/environment", baseUrl).toString());
+    const body = yield* HttpClientResponse.schemaBodyJson(EnvironmentIdentity)(
+      yield* HttpClientResponse.filterStatusOk(response),
+    );
+    return body.environmentId;
+  },
+  Effect.timeoutOrElse({
+    duration: Duration.millis(SSH_TUNNEL_READY_PROBE_TIMEOUT_MS),
+    orElse: () => Effect.succeed(null),
+  }),
+  Effect.orElseSucceed(() => null),
+);
+
 function isLoopbackHostname(hostname: string): boolean {
   const normalized = hostname
     .trim()
@@ -2440,6 +2459,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
     runner?: RemoteT3RunnerOptions,
+    expectedEnvironmentId?: string,
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const entry = tunnels.get(key) ?? null;
 
@@ -2490,21 +2510,36 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         return entry;
       }
       if (Exit.isSuccess(readinessExit)) {
-        yield* Effect.logDebug("ssh.environment.tunnel.reused", {
+        const answering =
+          expectedEnvironmentId === undefined
+            ? null
+            : yield* fetchAnsweringEnvironmentId(entry.httpBaseUrl);
+        if (answering === null || answering === expectedEnvironmentId) {
+          yield* Effect.logDebug("ssh.environment.tunnel.reused", {
+            ...sshTargetLogFields(resolvedTarget),
+            key,
+            localPort: entry.localPort,
+            remotePort: entry.remotePort,
+          });
+          return entry;
+        }
+        yield* Effect.logWarning("ssh.environment.tunnel.existing.foreign", {
           ...sshTargetLogFields(resolvedTarget),
           key,
           localPort: entry.localPort,
           remotePort: entry.remotePort,
+          expectedEnvironmentId,
+          answeringEnvironmentId: answering,
         });
-        return entry;
+      } else {
+        yield* Effect.logWarning("ssh.environment.tunnel.existing.stale", {
+          ...sshTargetLogFields(resolvedTarget),
+          key,
+          localPort: entry.localPort,
+          remotePort: entry.remotePort,
+          cause: readinessExit.cause,
+        });
       }
-      yield* Effect.logWarning("ssh.environment.tunnel.existing.stale", {
-        ...sshTargetLogFields(resolvedTarget),
-        key,
-        localPort: entry.localPort,
-        remotePort: entry.remotePort,
-        cause: readinessExit.cause,
-      });
       // Closing a stale forward must not run the manager-owned remote stop.
       tunnels.delete(key);
       yield* closeTunnelEntry(entry);
@@ -2563,7 +2598,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        const entry = yield* ensureTunnelEntry(
+          key,
+          resolvedTarget,
+          runner,
+          requestOptions?.expectedEnvironmentId,
+        );
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {

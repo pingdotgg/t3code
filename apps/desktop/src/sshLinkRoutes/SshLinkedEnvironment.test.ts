@@ -1,8 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
-import type {
-  DesktopSshEnvironmentBootstrap,
-  DesktopSshEnvironmentTarget,
+import {
+  EnvironmentId,
+  type DesktopSshEnvironmentBootstrap,
+  type DesktopSshEnvironmentEnsureOptions,
+  type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import { SshCommandError } from "@t3tools/ssh/errors";
@@ -57,6 +59,7 @@ interface InnerBehaviour {
 const makeHarness = Effect.fn("makeHarness")(function* (behaviour: InnerBehaviour = {}) {
   const spawns = yield* Queue.unbounded<Deferred.Deferred<void>>();
   let spawned = 0;
+  const ensureOptions: Array<DesktopSshEnvironmentEnsureOptions | undefined> = [];
   const spawner = ChildProcessSpawner.make(() =>
     Effect.gen(function* () {
       spawned += 1;
@@ -84,8 +87,10 @@ const makeHarness = Effect.fn("makeHarness")(function* (behaviour: InnerBehaviou
   );
 
   const inner = Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
-    ensureEnvironment: () =>
-      behaviour.ensure === "fails" ? Effect.fail(sshFailure) : Effect.succeed(BOOTSTRAP),
+    ensureEnvironment: (_target, options) => {
+      ensureOptions.push(options);
+      return behaviour.ensure === "fails" ? Effect.fail(sshFailure) : Effect.succeed(BOOTSTRAP);
+    },
     disconnectEnvironment: () =>
       behaviour.disconnect === "fails" ? Effect.fail(sshFailure) : Effect.void,
     closeAllTunnels:
@@ -157,6 +162,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (behaviour: InnerBehaviou
       Layer.provide(Layer.mergeAll(inner, routeDependencies)),
     ),
     spawns,
+    ensureOptions,
     spawnedCount: () => spawned,
   };
 });
@@ -185,6 +191,19 @@ describe("SshLinkedEnvironment", () => {
         assert.deepEqual(yield* ssh.ensureEnvironment(TARGET), BOOTSTRAP);
         const killed = yield* Queue.take(harness.spawns);
         assert.isFalse(yield* Deferred.isDone(killed));
+      }),
+    ),
+  );
+
+  it.effect("passes the expected environment id on to the tunnel service", () =>
+    withDecorated({}, ({ ssh, harness }) =>
+      Effect.gen(function* () {
+        yield* ssh.ensureEnvironment(TARGET, {
+          expectedEnvironmentId: EnvironmentId.make("environment-of-this-home"),
+        });
+        assert.deepEqual(harness.ensureOptions, [
+          { expectedEnvironmentId: EnvironmentId.make("environment-of-this-home") },
+        ]);
       }),
     ),
   );

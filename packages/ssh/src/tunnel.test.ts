@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1552,8 +1553,11 @@ describe("SSH tunnel revalidation", () => {
     const forwarded: string[] = [];
     const closed: string[] = [];
     const remoteShellCommands: string[][] = [];
+    const launches: string[][] = [];
     const probes: string[] = [];
+    const descriptorRequests: string[] = [];
     const responses = new Map<string, Effect.Effect<number>>();
+    const descriptors = new Map<string, Effect.Effect<{ status: number; body: string }>>();
     const closeDefects = new Map<string, Error>();
     const unlistenedPorts = new Set<number>();
     const logs: Array<{ event: unknown; alias: unknown; cause: unknown }> = [];
@@ -1575,10 +1579,18 @@ describe("SSH tunnel revalidation", () => {
         );
       }
       if (args.at(-1) === "-s") remoteShellCommands.push([...args]);
+      else launches.push([...args]);
       return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773,"serverKind":"managed"}\n'));
     });
     const httpClient = HttpClient.make((request) =>
       Effect.gen(function* () {
+        if (request.url.endsWith("/.well-known/t3/environment")) {
+          descriptorRequests.push(request.url);
+          const { status, body } = yield* (
+            descriptors.get(request.url) ?? Effect.succeed({ status: 404, body: "" })
+          );
+          return HttpClientResponse.fromWeb(request, new Response(body, { status }));
+        }
         probes.push(request.url);
         const status = yield* responses.get(request.url) ?? Effect.succeed(200);
         return HttpClientResponse.fromWeb(request, new Response("", { status }));
@@ -1619,10 +1631,113 @@ describe("SSH tunnel revalidation", () => {
       forwarded,
       closed,
       remoteShellCommands,
+      launches,
       probes,
+      descriptorRequests,
+      descriptors,
       logs,
     };
   }
+
+  const ENVIRONMENT = "environment-of-this-home";
+  const descriptorUrl = (httpBaseUrl: string) => `${httpBaseUrl}.well-known/t3/environment`;
+  const answeringAs = (environmentId: string) =>
+    Effect.succeed({ status: 200, body: JSON.stringify({ environmentId }) });
+
+  it.effect("runs the launcher again when the cached tunnel reaches another environment", () => {
+    const { layer, descriptors, forwarded, closed, launches, remoteShellCommands } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const first = yield* manager.ensureEnvironment(target("shared"));
+      assert.equal(launches.length, 1);
+      descriptors.set(descriptorUrl(first.httpBaseUrl), answeringAs("another-users-environment"));
+
+      const second = yield* manager.ensureEnvironment(target("shared"), {
+        expectedEnvironmentId: EnvironmentId.make(ENVIRONMENT),
+      });
+
+      assert.equal(launches.length, 2);
+      assert.notEqual(second.httpBaseUrl, first.httpBaseUrl);
+      assert.deepEqual(forwarded, [first.httpBaseUrl, second.httpBaseUrl]);
+      assert.deepEqual(closed, [first.httpBaseUrl]);
+      assert.deepEqual(remoteShellCommands, []);
+
+      const third = yield* manager.ensureEnvironment(target("shared"));
+      assert.equal(third.httpBaseUrl, second.httpBaseUrl);
+      assert.equal(launches.length, 2);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reuses the cached tunnel when it reaches the expected environment", () => {
+    const { layer, descriptors, descriptorRequests, forwarded, closed, launches } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const first = yield* manager.ensureEnvironment(target("shared"));
+      descriptors.set(descriptorUrl(first.httpBaseUrl), answeringAs(ENVIRONMENT));
+
+      const second = yield* manager.ensureEnvironment(target("shared"), {
+        expectedEnvironmentId: EnvironmentId.make(ENVIRONMENT),
+      });
+
+      assert.equal(second.httpBaseUrl, first.httpBaseUrl);
+      assert.deepEqual(descriptorRequests, [descriptorUrl(first.httpBaseUrl)]);
+      assert.equal(launches.length, 1);
+      assert.deepEqual(forwarded, [first.httpBaseUrl]);
+      assert.deepEqual(closed, []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not ask who answers when no environment is expected", () => {
+    const { layer, descriptors, descriptorRequests, launches } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const first = yield* manager.ensureEnvironment(target("shared"));
+      descriptors.set(descriptorUrl(first.httpBaseUrl), answeringAs("another-users-environment"));
+
+      const second = yield* manager.ensureEnvironment(target("shared"));
+
+      assert.equal(second.httpBaseUrl, first.httpBaseUrl);
+      assert.deepEqual(descriptorRequests, []);
+      assert.equal(launches.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { name: "answers 404", answer: Effect.succeed({ status: 404, body: "" }), advance: 0 },
+    { name: "answers 500", answer: Effect.succeed({ status: 500, body: "" }), advance: 0 },
+    {
+      name: "answers a body without an id",
+      answer: Effect.succeed({ status: 200, body: "{}" }),
+      advance: 0,
+    },
+    {
+      name: "answers a body that is not JSON",
+      answer: Effect.succeed({ status: 200, body: "<html>" }),
+      advance: 0,
+    },
+    { name: "never answers", answer: Effect.never, advance: 5_000 },
+  ])("keeps the cached tunnel when the descriptor request $name", ({ answer, advance }) => {
+    const { layer, descriptors, descriptorRequests, forwarded, closed, launches } = setup();
+    return Effect.gen(function* () {
+      const manager = yield* SshTunnel.SshEnvironmentManager;
+      const first = yield* manager.ensureEnvironment(target("shared"));
+      descriptors.set(descriptorUrl(first.httpBaseUrl), answer);
+
+      const second = yield* Effect.forkChild(
+        manager.ensureEnvironment(target("shared"), {
+          expectedEnvironmentId: EnvironmentId.make(ENVIRONMENT),
+        }),
+      );
+      yield* TestClock.adjust(advance);
+      const reused = yield* Fiber.join(second);
+
+      assert.equal(reused.httpBaseUrl, first.httpBaseUrl);
+      assert.deepEqual(descriptorRequests, [descriptorUrl(first.httpBaseUrl)]);
+      assert.equal(launches.length, 1);
+      assert.deepEqual(forwarded, [first.httpBaseUrl]);
+      assert.deepEqual(closed, []);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("finishes repeated revalidation with no forwards to probe", () => {
     const { layer, probes, forwarded, closed, remoteShellCommands } = setup();
