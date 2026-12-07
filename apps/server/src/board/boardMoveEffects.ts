@@ -27,6 +27,7 @@ import {
   refuseAgentModePick,
   resolveInteractionMode,
   resolveRuntimeMode,
+  withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { assertTargetWithinLimits } from "../mcp/threadAccess.ts";
 import { DispatchModeLimit, type DispatchModes } from "../orchestration-v2/DispatchModeLimit.ts";
@@ -160,16 +161,26 @@ export const make = Effect.gen(function* () {
     }
     const limits = input.actor.limits;
     const refused = failed("Could not start the session");
+    const descriptors = providerOptionDescriptors(
+      providerList.find((provider) => provider.instanceId === modelSelection.instanceId),
+    );
     if (limits !== undefined && column.modelSelection !== null) {
       yield* refuseAgentModePick({
         callerRuntimeMode: limits.runtimeMode,
         picked: column.modelSelection.options,
-        descriptors: providerOptionDescriptors(
-          providerList.find((provider) => provider.instanceId === modelSelection.instanceId),
-        ),
+        descriptors,
         held: undefined,
       }).pipe(Effect.mapError(refused));
     }
+    // The project default is not the caller's pick, so its agent mode is dropped rather than refused.
+    const defaultOptions = withoutAgentModePicks(modelSelection.options, descriptors);
+    const launchSelection =
+      limits === undefined ||
+      limits.runtimeMode === "full-access" ||
+      column.modelSelection !== null ||
+      defaultOptions === undefined
+        ? modelSelection
+        : { ...modelSelection, options: defaultOptions };
     const runtimeMode = yield* callerBound(
       resolveRuntimeMode,
       limits?.runtimeMode,
@@ -210,7 +221,7 @@ export const make = Effect.gen(function* () {
         projectId,
         title: `${card.displayKey} ${column.name}: ${card.title}`,
         titleRenamed: true,
-        modelSelection,
+        modelSelection: launchSelection,
         runtimeMode,
         interactionMode,
         workspaceStrategy,

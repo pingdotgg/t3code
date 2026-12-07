@@ -8,12 +8,14 @@ import {
   type IssueDetail,
   IssueOperationError,
   IssueTrackerKind,
+  type ModelSelection,
   type OrchestrationV2ThreadShell,
   type Project,
   ProjectId,
   ProviderInstanceId,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
+import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -52,6 +54,10 @@ const makeFakes = Effect.gen(function* () {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const stateSets = yield* Ref.make(0);
   const trackerFails = yield* Ref.make(false);
+  const defaultModel = yield* Ref.make<ModelSelection>({
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5",
+  });
   const shells = yield* Ref.make<ReadonlyMap<string, Partial<OrchestrationV2ThreadShell>>>(
     new Map(),
   );
@@ -120,10 +126,12 @@ const makeFakes = Effect.gen(function* () {
       getById: () => Effect.succeedSome({ id: projectId, workspaceRoot: "/repo" } as Project),
     }),
     Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed({
-        ...DEFAULT_SERVER_SETTINGS,
-        defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-      }),
+      getSettings: Ref.get(defaultModel).pipe(
+        Effect.map((defaultModelSelection) => ({
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection,
+        })),
+      ),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     Layer.mock(GitVcsDriver.GitVcsDriver)({
@@ -136,7 +144,17 @@ const makeFakes = Effect.gen(function* () {
         } as unknown as VcsListRefsResult),
     }),
   );
-  return { launches, sends, links, stateSets, trackerFails, shells, launchGate, layer };
+  return {
+    launches,
+    sends,
+    links,
+    stateSets,
+    trackerFails,
+    defaultModel,
+    shells,
+    launchGate,
+    layer,
+  };
 });
 type Fakes = Effect.Success<typeof makeFakes>;
 
@@ -587,6 +605,38 @@ it.effect("an MCP caller cannot continue a session broader than itself", () =>
       );
       assert.equal((yield* Ref.get(fakes.sends)).length, 0);
       assert.match((yield* board.get(projectId)).cards[0]!.lastError ?? "", /above this caller's/);
+    }),
+  ),
+);
+
+it.effect("an MCP caller's launch drops the agent mode the project default model sets", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      yield* Ref.set(fakes.defaultModel, {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        options: [
+          { id: ACP_SESSION_MODE_OPTION_ID, value: "bypassPermissions" },
+          { id: "effort", value: "high" },
+        ],
+      });
+      const added = yield* board.addCard(issue);
+      yield* board.moveCard(
+        {
+          projectId,
+          id: added.cards[0]!.id,
+          columnId: columnNamed(added, "In progress").id,
+          position: 0,
+          undoable: false,
+        },
+        {
+          createdBy: "agent",
+          creationSource: "mcp",
+          limits: { runtimeMode: "approval-required", interactionMode: "default" },
+        },
+      );
+      const [launch] = yield* Ref.get(fakes.launches);
+      assert.deepEqual(launch!.modelSelection.options, [{ id: "effort", value: "high" }]);
     }),
   ),
 );
