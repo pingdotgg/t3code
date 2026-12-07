@@ -17,7 +17,13 @@ import { Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
-import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import {
+  delegatedChildIsWorking,
+  presentThreadShell,
+  shellRuntime,
+  threadRuntimeIsActive,
+  threadShowsConnectionPhase,
+} from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -432,7 +438,15 @@ export function createEnvironmentThreadShellAtoms(input: {
     }
     const request = subagentRequests.get(thread.id) ?? null;
     const remote = remoteWork?.has(threadKey({ environmentId, threadId: thread.id })) === true;
-    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}:${remote}`;
+    // Only threads whose status shows the phase carry it, so a connection change
+    // leaves every other shell, and the lists holding it, unchanged.
+    const phase = threadShowsConnectionPhase({
+      runtime: shellRuntime(thread),
+      pendingBackgroundTasks: thread.pendingBackgroundTasks,
+    })
+      ? connectionPhase
+      : undefined;
+    const key = `${environmentId}:${request ?? ""}:${phase ?? ""}:${remote}`;
     let value = byEnvironment.get(key);
     if (value === undefined) {
       const shell = presentThreadShell(environmentId, thread, request);
@@ -441,7 +455,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         threadRuntimeIsActive(shell.runtime) ||
         shell.runtime?.status === "idle" ||
         shell.runtime?.status === "failed";
-      value = { ...shell, connectionPhase, remoteWorking: remote && !ownState };
+      value = { ...shell, connectionPhase: phase, remoteWorking: remote && !ownState };
       byEnvironment.set(key, value);
     }
     return value;

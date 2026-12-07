@@ -874,10 +874,18 @@ describe("runningSubagentCount", () => {
       environmentId,
       remoteEnvironmentId,
     ]);
+    // Even-indexed local threads run, so the phase reaches them; the idle ones ignore it.
     const localThreads: OrchestrationV2ThreadShell[] = Array.from({ length: 20 }, (_, index) => ({
       ...v2ThreadShell,
       id: ThreadId.make(`local-thread-${index}`),
       title: `Local ${index}`,
+      ...(index % 2 === 0
+        ? {
+            latestRunId: RunId.make(`local-run-${index}`),
+            activeRunId: RunId.make(`local-run-${index}`),
+            status: "running" as const,
+          }
+        : {}),
     }));
     const runId = RunId.make("remote-streaming-run");
     const remoteRunning: OrchestrationV2ThreadShell = {
@@ -914,16 +922,20 @@ describe("runningSubagentCount", () => {
       expect(initialQuiet).toHaveLength(25);
       expect(initialRemoteRunning).toBeDefined();
 
-      // A single environment phase flip must notify once, not once per thread in that environment.
+      // A single environment phase flip must notify once, not once per thread in that environment,
+      // and must leave threads whose status ignores the phase as they were.
       notifications = 0;
       registry.set(connectionPhaseAtom(environmentId), "connecting");
       expect(notifications).toBe(1);
       const afterDisconnect = registry.get(threads.quietThreadShellsAtom);
-      expect(
-        afterDisconnect
-          .filter((thread) => thread.environmentId === environmentId)
-          .every((thread) => thread.connectionPhase === "connecting"),
-      ).toBe(true);
+      afterDisconnect.forEach((thread, index) => {
+        if (thread.environmentId !== environmentId) return;
+        if (thread.runtime?.status === "running") {
+          expect(thread.connectionPhase).toBe("connecting");
+        } else {
+          expect(thread).toBe(initialQuiet[index]);
+        }
+      });
       expect(
         afterDisconnect.find(
           (thread) =>
