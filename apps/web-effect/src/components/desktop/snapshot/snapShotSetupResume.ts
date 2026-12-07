@@ -38,7 +38,9 @@ export const makeReopenInterruptedSnapShotSetup = Effect.gen(function* () {
   return Effect.gen(function* () {
     if (Option.isNone(snapShots) || !snapShots.value.available) return;
     if (readSnapShotSetupResume() === null) return;
-    const { route } = router.location();
+    const route = yield* Router.currentRoute(AppRoute).pipe(
+      Effect.provideService(Router.Router, router),
+    );
     if (route._tag === "SettingsSection" && route.params.section === "snap-shot") return;
     yield* router.replace(
       AppRoute.SettingsSection({ params: { section: "snap-shot" }, search: {} }),

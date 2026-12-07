@@ -1,6 +1,8 @@
 import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Component } from "effect/ui";
+// oxlint-disable-next-line no-restricted-imports -- a scene stands in for the sound menu's kit child
+import { Menu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -18,6 +20,7 @@ import {
   SnapShotDesktopSettings,
 } from "./SnapShotDesktopSettings.ts";
 import { Message, type Model, type SetupWizard } from "./snapShotModel.ts";
+import { PlaySnapShotSound } from "./snapShotSound.ts";
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
 const text = (value: string) => Locator.text(value);
@@ -579,6 +582,64 @@ describe("Opening and closing SnapShot setup", () => {
         .resolve(PersistStoredValue, Component.noop)
         .expect(button("Save shortcut"))
         .toBeAbsent();
+    }),
+  );
+});
+
+describe("SnapShot sound and flash", () => {
+  const ready = { ...mac, shortcutRegistered: true, macPermissions: undefined, windows: true };
+
+  it.effect("the sound menu picks Off or a sound, and its play buttons play without saving", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(ready, null);
+      s.expect(button("Snapshot sound: Whoosh (Default)"))
+        .toExist()
+        .childEmit(Menu, "snap-shot-sound", MenuEvents.Picked({ value: "play:camera-shutter" }))
+        .expectExact(PlaySnapShotSound);
+      assert.deepStrictEqual(s.pending[0]?.command.args, { sound: "camera-shutter" });
+      s.resolve(PlaySnapShotSound, Component.noop)
+        .childEmit(Menu, "snap-shot-sound", MenuEvents.Picked({ value: "camera-shutter" }))
+        .expectExact(SaveSettings);
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        playSound: true,
+        sound: "camera-shutter",
+        requestPermissions: false,
+      });
+      s.resolve(SaveSettings, Message.Settled({ state: null }))
+        .childEmit(Menu, "snap-shot-sound", MenuEvents.Picked({ value: "off" }))
+        .expectExact(SaveSettings);
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        playSound: false,
+        requestPermissions: false,
+      });
+      s.resolve(SaveSettings, Message.Settled({ state: null }));
+
+      const silent = yield* scene(ready, null, { playSound: false, sound: "camera-shutter" });
+      silent.expect(button("Snapshot sound: Off")).toExist();
+    }),
+  );
+
+  it.effect("Flash turns off, and is unavailable where the desktop draws no capture overlay", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(ready, null);
+      s.click(HtmlLocator.role("switch", { name: "Flash captured window" })).expectExact(
+        SaveSettings,
+      );
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        flash: false,
+        requestPermissions: false,
+      });
+      s.resolve(SaveSettings, Message.Settled({ state: null }));
+
+      const niri = yield* scene(
+        linux({ linuxDesktop: "niri", linuxBackend: "niri", shortcutRegistered: true }),
+        null,
+      );
+      niri
+        .expect(HtmlLocator.role("switch", { name: "Flash captured window" }))
+        .toHaveAttributes({ "aria-checked": "false", disabled: "" })
+        .expect(Locator.text("Capture effects aren't available on Niri."))
+        .toHaveCount(2);
     }),
   );
 });

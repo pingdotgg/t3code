@@ -9,6 +9,7 @@ import {
   isModifierPairShortcut,
   KeybindingShortcut,
   SnapShotShortcut,
+  SnapShotSound,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -68,6 +69,9 @@ export const Message = UiSchema.TaggedEnum({
     enabled: Schema.Boolean,
     includeAccessibility: Schema.Boolean,
     animations: Schema.Boolean,
+    flash: Schema.Boolean,
+    playSound: Schema.Boolean,
+    sound: SnapShotSound,
     shortcut: SnapShotShortcut,
   },
   ReceivedKeybindings: {
@@ -79,6 +83,10 @@ export const Message = UiSchema.TaggedEnum({
   ToggledEnabled: {},
   ToggledAccessibility: {},
   ToggledAnimations: {},
+  ToggledFlash: {},
+  ChangedSoundMenu: { open: Schema.Boolean },
+  /** A sound menu item: `off`, a sound, or `play:<sound>` to hear it. */
+  PickedSoundMenuItem: { value: Schema.String },
   PressedSetup: { action: DesktopSnapShotSetupAction },
   Settled: { state: Schema.NullOr(DesktopSnapShotState) },
   Failed: { message: Schema.String },
@@ -142,6 +150,10 @@ export const Model = Schema.Struct({
   enabled: Schema.Boolean,
   includeAccessibility: Schema.Boolean,
   animations: Schema.Boolean,
+  flash: Schema.Boolean,
+  playSound: Schema.Boolean,
+  sound: SnapShotSound,
+  soundMenuOpen: Schema.Boolean,
   savedShortcut: Schema.NullOr(SnapShotShortcut),
   keybindings: Schema.Array(
     Schema.Struct({ command: Schema.String, shortcut: KeybindingShortcut }),

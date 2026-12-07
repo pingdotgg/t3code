@@ -61,6 +61,10 @@ const TRIGGER_SIZES: Record<InputSize, string> = {
   lg: "min-h-10 px-[calc(--spacing(3)-1px)] sm:min-h-9",
 };
 
+/** apps/web's SelectButton: a plain button (a menu's trigger) drawn as a select trigger. */
+export const selectButtonClass = (size: InputSize = "default") =>
+  mergeClasses(TRIGGER, TRIGGER_VARIANTS.default, TRIGGER_SIZES[size]);
+
 /**
  * The trigger, showing the selected label and a chevron. Chain `aria-label` and width classes.
  * The trigger shows the `items` label, so an `Item` can carry a longer menu-only label. `icon`

@@ -6,6 +6,7 @@ import {
   type DesktopSnapShotState,
   isModifierPairShortcut,
   SnapShotShortcut,
+  SnapShotSound,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,7 +18,10 @@ import { msg } from "gt-i18n";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
-import { Button, Settings, Switch, Toast } from "../../../ui/index.ts";
+import { Button, Menu, Settings, Switch, Toast } from "../../../ui/index.ts";
+import { selectButtonClass } from "../../../ui/Select.ts";
+import { Icons } from "../../Icons.ts";
+import { PlaySnapShotSound } from "./snapShotSound.ts";
 import { currentPlatform, shortcutToKeybindingInput } from "../../settings/CoreKeybindingsLogic.ts";
 import * as SnapShots from "../../../services/desktop/SnapShots.ts";
 import {
@@ -61,6 +65,9 @@ export class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/S
     enabled: Schema.optional(Schema.Boolean),
     includeAccessibility: Schema.optional(Schema.Boolean),
     animations: Schema.optional(Schema.Boolean),
+    flash: Schema.optional(Schema.Boolean),
+    playSound: Schema.optional(Schema.Boolean),
+    sound: Schema.optional(SnapShotSound),
     shortcut: Schema.optional(SnapShotShortcut),
     /** Asks the OS for the permissions the capture needs before turning it on. */
     requestPermissions: Schema.Boolean,
@@ -73,7 +80,17 @@ export class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/S
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const snapShots = yield* SnapShots.SnapShots;
-      return ({ enabled, includeAccessibility, animations, shortcut, requestPermissions, after }) =>
+      return ({
+        enabled,
+        includeAccessibility,
+        animations,
+        flash,
+        playSound,
+        sound,
+        shortcut,
+        requestPermissions,
+        after,
+      }) =>
         Effect.gen(function* () {
           if (requestPermissions) {
             yield* snapShots.requestPermissions(includeAccessibility === true);
@@ -84,6 +101,9 @@ export class SaveSettings extends Command.Service<SaveSettings>()("t3/snapShot/S
               ? {}
               : { snapShotIncludeAccessibility: includeAccessibility }),
             ...(animations === undefined ? {} : { snapShotAnimations: animations }),
+            ...(flash === undefined ? {} : { snapShotFlash: flash }),
+            ...(playSound === undefined ? {} : { snapShotPlaySound: playSound }),
+            ...(sound === undefined ? {} : { snapShotSound: sound }),
             ...(shortcut === undefined ? {} : { snapShotShortcut: shortcut }),
           };
           yield* core.updateClientSettings(patch);
@@ -365,6 +385,8 @@ const holdShortcut = Stream.unwrap(
   ),
 );
 
+const isSnapShotSound = Schema.is(SnapShotSound);
+
 const PERMISSION_POLL = "1500 millis";
 
 /**
@@ -442,6 +464,10 @@ export const SnapShotDesktopSettings = Html.component({
       enabled: false,
       includeAccessibility: false,
       animations: true,
+      flash: true,
+      playSound: true,
+      sound: "soft-pop",
+      soundMenuOpen: false,
       savedShortcut: null,
       keybindings: [],
       state: null,
@@ -456,7 +482,10 @@ export const SnapShotDesktopSettings = Html.component({
       resume: readSnapShotSetupResume(),
     }),
     update: {
-      ReceivedSettings: ($, { enabled, includeAccessibility, animations, shortcut }) => {
+      ReceivedSettings: (
+        $,
+        { enabled, includeAccessibility, animations, flash, playSound, sound, shortcut },
+      ) => {
         const saved = $.model.savedShortcut;
         // Hydration can hand back an equal shortcut; only a different one resets the edit.
         const moved = saved === null || !sameSnapShotShortcut(saved, shortcut, currentPlatform());
@@ -464,6 +493,9 @@ export const SnapShotDesktopSettings = Html.component({
           enabled,
           includeAccessibility,
           animations,
+          flash,
+          playSound,
+          sound,
           savedShortcut: shortcut,
           ...(moved ? { candidate: null, check: null } : {}),
         });
@@ -507,6 +539,29 @@ export const SnapShotDesktopSettings = Html.component({
         $.evolve({ busy: true, error: null }).run(
           SaveSettings.make({ animations: !$.model.animations, requestPermissions: false }),
         ),
+      ToggledFlash: ($) =>
+        $.evolve({ busy: true, error: null }).run(
+          SaveSettings.make({ flash: !$.model.flash, requestPermissions: false }),
+        ),
+      ChangedSoundMenu: ($, { open }) => $.evolve({ soundMenuOpen: open }),
+      // apps/web's snapShotSoundPatch; a play item sounds without closing the menu.
+      PickedSoundMenuItem: ($, { value }) => {
+        const played = value.startsWith("play:") ? value.slice("play:".length) : null;
+        if (played !== null) {
+          return isSnapShotSound(played)
+            ? $.run(PlaySnapShotSound.make({ sound: played }))
+            : $.model;
+        }
+        const closed = $.evolve({ soundMenuOpen: false });
+        if (value === "off") {
+          return closed.run(SaveSettings.make({ playSound: false, requestPermissions: false }));
+        }
+        return isSnapShotSound(value)
+          ? closed.run(
+              SaveSettings.make({ playSound: true, sound: value, requestPermissions: false }),
+            )
+          : closed;
+      },
       PressedSetup: ($, { action }) => {
         const { busy, wizard, state } = $.model;
         if (busy) return $.model;
@@ -807,6 +862,9 @@ export const SnapShotDesktopSettings = Html.component({
                   enabled: settings.snapShotEnabled,
                   includeAccessibility: settings.snapShotIncludeAccessibility,
                   animations: settings.snapShotAnimations,
+                  flash: settings.snapShotFlash,
+                  playSound: settings.snapShotPlaySound,
+                  sound: settings.snapShotSound,
                   shortcut: settings.snapShotShortcut,
                 }),
               ),
@@ -910,6 +968,80 @@ export const SnapShotDesktopSettings = Html.component({
         });
       };
 
+      // apps/web's sound menu: Off, or a sound with a button beside it that plays it.
+      const soundRow = () => {
+        const selection = model.playSound ? model.sound : "off";
+        const off = m(msg({ context: "snapshot sound turned off" })`Off`);
+        const click = m(msg({ context: "name of a camera-shutter sound" })`Click`);
+        const whoosh = m(msg("Whoosh (Default)"));
+        const label = selection === "off" ? off : selection === "soft-pop" ? whoosh : click;
+        const sounds = [
+          { value: "soft-pop", name: whoosh, play: m(msg("Play Whoosh")) },
+          { value: "camera-shutter", name: click, play: m(msg("Play Click")) },
+        ] as const;
+        return Settings.Row(h, {
+          id: "snap-shot-sound",
+          title: m(msg("Capture sound")),
+          description: m(msg("Choose the sound played when capture starts.")),
+          control: Menu.Root(h, {
+            key: "snap-shot-sound",
+            props: {
+              open: model.soundMenuOpen,
+              align: "end",
+              items: [
+                { value: "off", label: off, checked: selection === "off" },
+                ...sounds.flatMap((sound) => [
+                  { value: sound.value, label: sound.name, checked: selection === sound.value },
+                  { value: `play:${sound.value}`, label: sound.play },
+                ]),
+              ],
+            },
+            onEmit: Menu.events(h, {
+              onOpen: () => Message.ChangedSoundMenu({ open: true }),
+              onClose: () => Message.ChangedSoundMenu({ open: false }),
+              onPick: (value) => Message.PickedSoundMenuItem({ value }),
+            }),
+            view: (menu) =>
+              h.div.class("contents").children(
+                menu
+                  .trigger({ element: h.button.attr("type", "button") })
+                  .attr("data-slot", "select-trigger")
+                  .attr("aria-label", m(msg`Snapshot sound: ${{ sound: label }}`))
+                  .disabled(!available)
+                  .class(selectButtonClass("sm"), "w-auto min-w-0")
+                  .children(
+                    h.span.class("min-w-0 flex-1 truncate text-left").children(label),
+                    Icons.chevronDown(h, 14).class("-me-1 opacity-70"),
+                  ),
+                Menu.Popup(h, menu).children(
+                  menu.radioGroup(h.div).children(
+                    Menu.RadioItem(h, menu, { value: "off", closeOnClick: true })
+                      .key("off")
+                      .children(off),
+                    sounds.map((sound) =>
+                      h.div
+                        .key(sound.value)
+                        .class("grid grid-cols-[1fr_auto]")
+                        .children(
+                          Menu.RadioItem(h, menu, {
+                            value: sound.value,
+                            closeOnClick: true,
+                          }).children(sound.name),
+                          Menu.Item(h, menu, {
+                            value: `play:${sound.value}`,
+                            closeOnClick: false,
+                          })
+                            .attr("aria-label", sound.play)
+                            .children(Icons.play(h, 16)),
+                        ),
+                    ),
+                  ),
+                ),
+              ),
+          }),
+        });
+      };
+
       return Settings.Page(h).children(
         Settings.Section(h, {
           id: "snap-shot",
@@ -960,6 +1092,21 @@ export const SnapShotDesktopSettings = Html.component({
                 })
               : null,
             model.enabled && available && state ? shortcutRow(state) : null,
+            model.enabled && available ? soundRow() : null,
+            model.enabled && available
+              ? Settings.Row(h, {
+                  id: "snap-shot-flash",
+                  title: m(msg("Flash captured window")),
+                  description: m(msg("Show a gentle cue on the captured window.")),
+                  status: feedbackUnavailable,
+                  control: Switch(h, {
+                    checked: model.flash && feedbackUnavailable === undefined,
+                    disabled: feedbackUnavailable !== undefined,
+                    label: m(msg("Flash captured window")),
+                    onToggle: Message.ToggledFlash(),
+                  }),
+                })
+              : null,
             model.enabled && available
               ? Settings.Row(h, {
                   id: "snap-shot-animations",
