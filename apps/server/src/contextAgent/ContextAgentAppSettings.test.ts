@@ -33,8 +33,8 @@ const workInstance = {
 
 const NO_MODEL = { model: null };
 
-/** The memory settings of an app that has imported nothing. */
-const MEMORY_ANSWERS: Readonly<Record<string, object>> = {
+/** The memory and tool settings of an app that has imported nothing and has no Kagi key. */
+const PART_ANSWERS: Readonly<Record<string, object>> = {
   "/api/settings/conversation": { summaryStartPercent: 25 },
   "/api/settings/recall": { crossProjectRecall: false, externalAgentMemory: false },
   "/api/settings/embedding": {
@@ -65,6 +65,7 @@ const MEMORY_ANSWERS: Readonly<Record<string, object>> = {
     activity: null,
     watch: null,
   },
+  "/api/settings/kagi": { keyRegistered: false, enabled: false },
 };
 
 /** Apps answering by their address: each runs its own number of cards at once. */
@@ -103,8 +104,8 @@ const makeApps = Effect.sync(() => {
         case "/api/projects":
           return answer([]);
         default: {
-          const memory = MEMORY_ANSWERS[url.pathname];
-          return memory === undefined ? answer({ error: "not_found" }, 404) : answer(memory);
+          const part = PART_ANSWERS[url.pathname];
+          return part === undefined ? answer({ error: "not_found" }, 404) : answer(part);
         }
       }
     }),

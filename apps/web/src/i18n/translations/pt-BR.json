@@ -13678,5 +13678,21 @@
   "8a85a935c99b7e88": "Continuar importando",
   "f494f74de4776fed": "context-agent memória importar observar a cada cinco minutos",
   "22308a34f6a0e300": "Interpretar mensagens importadas",
-  "0fd508c3996a93cf": "context-agent memória importar interpretar tópicos correções"
+  "0fd508c3996a93cf": "context-agent memória importar interpretar tópicos correções",
+  "8fc4188dce13d936": "Ferramentas",
+  "7049d9cd1d95b278": "Os modelos pesquisam na web e leem páginas com o Kagi quando precisam, em todos os projetos. O Kagi cobra cada chamada. Uma chamada que falha não é tentada de novo, e desligar bloqueia já a próxima chamada.",
+  "934a0d248a412b5d": "Registre primeiro uma chave de API abaixo para ligar.",
+  "fd6d4b1c1a409a0d": "O app context-agent não conseguiu ler o chaveiro deste computador, então não sabe se há uma chave salva.",
+  "23407b9d3a4ca0ae": "Não foi possível ligar a pesquisa na web",
+  "ba46de1e79d84801": "Não foi possível desligar a pesquisa na web",
+  "526f5afeb4ad8f70": "Não foi possível salvar a chave do Kagi",
+  "b9c1dbcfac692e2c": "Chave de kagi.com/api/keys",
+  "de849367ea3faf48": "Remover a chave de API do Kagi? O app context-agent a apaga do chaveiro e desliga a pesquisa na web. Para usar o Kagi de novo, insira uma chave nova.",
+  "894c42ca538e91e5": "Não foi possível remover a chave do Kagi",
+  "66ad26bbf89a5e48": "Salva no chaveiro do app context-agent. Ela não é mostrada de novo.",
+  "6877dea7905e49ef": "Modelos, conversas e logs nunca a veem. Salvar não liga a pesquisa.",
+  "1597f0650e7da509": "Pesquisa na web do Kagi",
+  "85a8633ca5dc5c05": "context-agent ferramentas kagi web pesquisa internet ler páginas",
+  "84188902bc513abf": "Chave de API do Kagi",
+  "e752483e6d46d544": "context-agent ferramentas kagi api chave chaveiro segredo"
 }

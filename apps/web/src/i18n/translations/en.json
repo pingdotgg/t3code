@@ -13686,5 +13686,21 @@
   "8a85a935c99b7e88": "Keep importing",
   "f494f74de4776fed": "context-agent memory import watch every five minutes",
   "22308a34f6a0e300": "Interpret imported statements",
-  "0fd508c3996a93cf": "context-agent memory import interpret topics corrections"
+  "0fd508c3996a93cf": "context-agent memory import interpret topics corrections",
+  "8fc4188dce13d936": "Tools",
+  "7049d9cd1d95b278": "Models search the web and read pages with Kagi when they need to, in every project. Kagi charges for every call. A failed call is not tried again, and turning this off stops the very next call.",
+  "934a0d248a412b5d": "Register an API key below to turn it on.",
+  "fd6d4b1c1a409a0d": "The context-agent app could not read this computer's keychain, so it cannot tell whether a key is saved.",
+  "23407b9d3a4ca0ae": "Could not turn web search on",
+  "ba46de1e79d84801": "Could not turn web search off",
+  "526f5afeb4ad8f70": "Could not save the Kagi key",
+  "b9c1dbcfac692e2c": "Key from kagi.com/api/keys",
+  "de849367ea3faf48": "Remove the Kagi API key? The context-agent app deletes it from the keychain and turns web search off. To use Kagi again, enter a new key.",
+  "894c42ca538e91e5": "Could not remove the Kagi key",
+  "66ad26bbf89a5e48": "Saved in the context-agent app's keychain. It is not shown again.",
+  "6877dea7905e49ef": "Models, conversations and logs never see it. Saving it does not turn search on.",
+  "1597f0650e7da509": "Kagi web search",
+  "85a8633ca5dc5c05": "context-agent tools kagi web search internet fetch read pages",
+  "84188902bc513abf": "Kagi API key",
+  "e752483e6d46d544": "context-agent tools kagi api key keychain secret"
 }

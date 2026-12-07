@@ -36,6 +36,7 @@ import {
   SectionNotice,
   wholeNumber,
 } from "./contextAgentSettingsControls";
+import { ToolSections } from "./ContextAgentToolSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -189,6 +190,7 @@ function AppSettings(props: {
         />
       </SettingsSection>
       <MemorySections settings={settings} controls={controls} />
+      <ToolSections kagi={settings.kagi} controls={controls} />
       <SettingsSection title={gt("Improvements")}>
         <ModelRow
           searchId="context-agent-improvement-model"

@@ -13673,5 +13673,21 @@
   "8a85a935c99b7e88": "Seguir importando",
   "f494f74de4776fed": "context-agent memoria importar vigilar cada cinco minutos",
   "22308a34f6a0e300": "Interpretar los mensajes importados",
-  "0fd508c3996a93cf": "context-agent memoria importar interpretar temas correcciones"
+  "0fd508c3996a93cf": "context-agent memoria importar interpretar temas correcciones",
+  "8fc4188dce13d936": "Herramientas",
+  "7049d9cd1d95b278": "Los modelos buscan en la web y leen páginas con Kagi cuando lo necesitan, en todos los proyectos. Kagi cobra cada llamada. Una llamada fallida no se reintenta, y al desactivarlo se detiene la siguiente llamada.",
+  "934a0d248a412b5d": "Registra primero una clave de API abajo para activarlo.",
+  "fd6d4b1c1a409a0d": "La app context-agent no pudo leer el llavero de este equipo, así que no sabe si hay una clave guardada.",
+  "23407b9d3a4ca0ae": "No se pudo activar la búsqueda web",
+  "ba46de1e79d84801": "No se pudo desactivar la búsqueda web",
+  "526f5afeb4ad8f70": "No se pudo guardar la clave de Kagi",
+  "b9c1dbcfac692e2c": "Clave de kagi.com/api/keys",
+  "de849367ea3faf48": "¿Quitar la clave de API de Kagi? La app context-agent la borra del llavero y desactiva la búsqueda web. Para volver a usar Kagi, introduce una clave nueva.",
+  "894c42ca538e91e5": "No se pudo quitar la clave de Kagi",
+  "66ad26bbf89a5e48": "Guardada en el llavero de la app context-agent. No se vuelve a mostrar.",
+  "6877dea7905e49ef": "Ni los modelos, ni las conversaciones, ni los registros la ven. Guardarla no activa la búsqueda.",
+  "1597f0650e7da509": "Búsqueda web de Kagi",
+  "85a8633ca5dc5c05": "context-agent herramientas kagi web búsqueda internet leer páginas",
+  "84188902bc513abf": "Clave de API de Kagi",
+  "e752483e6d46d544": "context-agent herramientas kagi api clave llavero secreto"
 }

@@ -1646,6 +1646,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     contextAgentOnly: true,
   },
   {
+    id: "context-agent-kagi",
+    title: msg("Kagi web search"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent tools kagi web search internet fetch read pages")],
+    contextAgentOnly: true,
+  },
+  {
+    id: "context-agent-kagi-key",
+    title: msg("Kagi API key"),
+    to: "/settings/context-agent",
+    searchTerms: [msg("context-agent tools kagi api key keychain secret")],
+    contextAgentOnly: true,
+  },
+  {
     id: "context-agent-improvement-model",
     title: msg("Improvement scan model"),
     to: "/settings/context-agent",

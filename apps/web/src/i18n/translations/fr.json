@@ -13678,5 +13678,21 @@
   "8a85a935c99b7e88": "Continuer à importer",
   "f494f74de4776fed": "context-agent mémoire import surveiller toutes les cinq minutes",
   "22308a34f6a0e300": "Interpréter les messages importés",
-  "0fd508c3996a93cf": "context-agent mémoire import interpréter sujets corrections"
+  "0fd508c3996a93cf": "context-agent mémoire import interpréter sujets corrections",
+  "8fc4188dce13d936": "Outils",
+  "7049d9cd1d95b278": "Les modèles cherchent sur le web et lisent des pages avec Kagi quand ils en ont besoin, dans tous les projets. Kagi facture chaque appel. Un appel échoué n’est pas retenté, et désactiver arrête dès l’appel suivant.",
+  "934a0d248a412b5d": "Enregistrez d’abord une clé API ci-dessous pour l’activer.",
+  "fd6d4b1c1a409a0d": "L’app context-agent n’a pas pu lire le trousseau de cet ordinateur ; elle ne sait donc pas si une clé est enregistrée.",
+  "23407b9d3a4ca0ae": "Impossible d’activer la recherche web",
+  "ba46de1e79d84801": "Impossible de désactiver la recherche web",
+  "526f5afeb4ad8f70": "Impossible d’enregistrer la clé Kagi",
+  "b9c1dbcfac692e2c": "Clé obtenue sur kagi.com/api/keys",
+  "de849367ea3faf48": "Supprimer la clé API Kagi ? L’app context-agent l’efface du trousseau et désactive la recherche web. Pour réutiliser Kagi, saisissez une nouvelle clé.",
+  "894c42ca538e91e5": "Impossible de supprimer la clé Kagi",
+  "66ad26bbf89a5e48": "Enregistrée dans le trousseau de l’app context-agent. Elle n’est plus affichée.",
+  "6877dea7905e49ef": "Les modèles, les conversations et les journaux ne la voient jamais. L’enregistrer n’active pas la recherche.",
+  "1597f0650e7da509": "Recherche web Kagi",
+  "85a8633ca5dc5c05": "context-agent outils kagi web recherche internet lire pages",
+  "84188902bc513abf": "Clé API Kagi",
+  "e752483e6d46d544": "context-agent outils kagi api clé trousseau secret"
 }

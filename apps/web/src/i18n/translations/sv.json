@@ -13685,5 +13685,21 @@
   "8a85a935c99b7e88": "Fortsätt importera",
   "f494f74de4776fed": "context-agent minne import bevakning var femte minut",
   "22308a34f6a0e300": "Tolka importerade yttranden",
-  "0fd508c3996a93cf": "context-agent minne import tolka ämnen rättelser"
+  "0fd508c3996a93cf": "context-agent minne import tolka ämnen rättelser",
+  "8fc4188dce13d936": "Verktyg",
+  "7049d9cd1d95b278": "Modeller söker på webben och läser sidor med Kagi när de behöver, i alla projekt. Kagi tar betalt för varje anrop. Ett misslyckat anrop görs inte om, och att stänga av stoppar redan nästa anrop.",
+  "934a0d248a412b5d": "Registrera först en API-nyckel nedan för att slå på det.",
+  "fd6d4b1c1a409a0d": "context-agent-appen kunde inte läsa den här datorns nyckelring, så den vet inte om en nyckel är sparad.",
+  "23407b9d3a4ca0ae": "Det gick inte att slå på webbsökning",
+  "ba46de1e79d84801": "Det gick inte att stänga av webbsökning",
+  "526f5afeb4ad8f70": "Det gick inte att spara Kagi-nyckeln",
+  "b9c1dbcfac692e2c": "Nyckel från kagi.com/api/keys",
+  "de849367ea3faf48": "Ta bort Kagi-API-nyckeln? context-agent-appen raderar den från nyckelringen och stänger av webbsökningen. För att använda Kagi igen anger du en ny nyckel.",
+  "894c42ca538e91e5": "Det gick inte att ta bort Kagi-nyckeln",
+  "66ad26bbf89a5e48": "Sparad i context-agent-appens nyckelring. Den visas inte igen.",
+  "6877dea7905e49ef": "Modeller, konversationer och loggar ser den aldrig. Att spara den slår inte på sökningen.",
+  "1597f0650e7da509": "Kagi-webbsökning",
+  "85a8633ca5dc5c05": "context-agent verktyg kagi webb sökning internet läsa sidor",
+  "84188902bc513abf": "Kagi-API-nyckel",
+  "e752483e6d46d544": "context-agent verktyg kagi api nyckel nyckelring hemlighet"
 }

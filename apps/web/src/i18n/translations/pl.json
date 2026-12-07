@@ -13686,5 +13686,21 @@
   "8a85a935c99b7e88": "Importuj na bieżąco",
   "f494f74de4776fed": "context-agent pamięć import obserwacja co pięć minut",
   "22308a34f6a0e300": "Interpretuj zaimportowane wypowiedzi",
-  "0fd508c3996a93cf": "context-agent pamięć import interpretacja tematy korekty"
+  "0fd508c3996a93cf": "context-agent pamięć import interpretacja tematy korekty",
+  "8fc4188dce13d936": "Narzędzia",
+  "7049d9cd1d95b278": "Modele przeszukują sieć i czytają strony przez Kagi, gdy tego potrzebują, w każdym projekcie. Kagi pobiera opłatę za każde wywołanie. Nieudane wywołanie nie jest ponawiane, a wyłączenie blokuje już następne wywołanie.",
+  "934a0d248a412b5d": "Aby to włączyć, najpierw zarejestruj poniżej klucz API.",
+  "fd6d4b1c1a409a0d": "Aplikacja context-agent nie mogła odczytać pęku kluczy tego komputera, więc nie wie, czy klucz jest zapisany.",
+  "23407b9d3a4ca0ae": "Nie udało się włączyć wyszukiwania w sieci",
+  "ba46de1e79d84801": "Nie udało się wyłączyć wyszukiwania w sieci",
+  "526f5afeb4ad8f70": "Nie udało się zapisać klucza Kagi",
+  "b9c1dbcfac692e2c": "Klucz z kagi.com/api/keys",
+  "de849367ea3faf48": "Usunąć klucz API Kagi? Aplikacja context-agent usunie go z pęku kluczy i wyłączy wyszukiwanie w sieci. Aby znów używać Kagi, wpisz nowy klucz.",
+  "894c42ca538e91e5": "Nie udało się usunąć klucza Kagi",
+  "66ad26bbf89a5e48": "Zapisany w pęku kluczy aplikacji context-agent. Nie jest ponownie wyświetlany.",
+  "6877dea7905e49ef": "Modele, rozmowy i logi nigdy go nie widzą. Zapisanie nie włącza wyszukiwania.",
+  "1597f0650e7da509": "Wyszukiwanie w sieci Kagi",
+  "85a8633ca5dc5c05": "context-agent narzędzia kagi sieć wyszukiwanie internet czytanie stron",
+  "84188902bc513abf": "Klucz API Kagi",
+  "e752483e6d46d544": "context-agent narzędzia kagi api klucz pęk kluczy sekret"
 }

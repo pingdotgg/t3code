@@ -28,6 +28,11 @@ import {
   readModelDownloads,
   readRecallSettings,
 } from "./engineMemorySettings.ts";
+import {
+  KAGI_SETTINGS_PATH,
+  keyGoesToThisMachine,
+  readKagiSettings,
+} from "./engineToolSettings.ts";
 
 /** The parts of the app's settings, each read on its own when the app announces its change. */
 export type ContextAgentAppSettingsPart = keyof ContextAgentAppSettings;
@@ -134,6 +139,7 @@ export const contextAgentAppSettingsReaders: {
   modelDownloads: readModelDownloads,
   interpretation: readInterpretationSettings,
   imports: readImportSettings,
+  kagi: readKagiSettings,
 };
 
 /**
@@ -153,6 +159,7 @@ export const runContextAgentAppSettingsCommand = (
       post("goals", path, { model: engine }),
     );
   const imports = (body: object) => post("imports", "/api/settings/imports", body);
+  const kagi = (body: object) => post("kagi", KAGI_SETTINGS_PATH, body);
   return Match.valueTags(command, {
     SetConcurrency: ({ concurrency }) => kanban({ _tag: "SetConcurrency", concurrency }),
     MoveProject: ({ projectId, before }) => kanban({ _tag: "MoveProject", projectId, before }),
@@ -178,5 +185,9 @@ export const runContextAgentAppSettingsCommand = (
     SetImportWatch: ({ enabled }) => imports({ _tag: enabled ? "enable" : "disable" }),
     RestartImportWatch: () => imports({ _tag: "restart_watch" }),
     SetImportInterpret: ({ interpret }) => imports({ _tag: "interpret", interpret }),
+    RegisterKagiKey: ({ key }) =>
+      Effect.andThen(keyGoesToThisMachine(appUrl), kagi({ _tag: "register", key })),
+    RemoveKagiKey: () => kagi({ _tag: "remove" }),
+    SetKagiEnabled: ({ enabled }) => kagi({ _tag: enabled ? "enable" : "disable" }),
   });
 };
