@@ -1156,7 +1156,7 @@ const compactOverflowUniqueAnchor = (
     let activePos = 0;
     for (let i = 0; i < anchorK; i += 1) {
       const entry = chain.entries[i]!;
-      if (entry.confirmedAbsent) continue;
+      if (willBeAbsent[i]) continue;
       if (entry.maybeRejected || !entry.settled) break;
       if (activePos >= anchorMatchPos) break;
       const row = rows[activePos]!;

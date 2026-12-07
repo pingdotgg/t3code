@@ -6102,10 +6102,10 @@ describe("watchAntigravityPromptOutcome", () => {
         maybeRejected: true,
         confirmedAbsent: false,
       };
-      const overflowDupEntries = Array.from({ length: 127 }, () => ({
+      const overflowDupEntries = Array.from({ length: 127 }, (_, index) => ({
         needle: "continue",
         settled: true,
-        maybeRejected: false,
+        maybeRejected: index === 0,
         confirmedAbsent: false,
       }));
       const overflowEntryFinish = {
@@ -6233,10 +6233,10 @@ describe("watchAntigravityPromptOutcome", () => {
         maybeRejected: true,
         confirmedAbsent: false,
       };
-      const largeOverflowDupEntries = Array.from({ length: 127 }, () => ({
+      const largeOverflowDupEntries = Array.from({ length: 127 }, (_, index) => ({
         needle: "continue",
         settled: true,
-        maybeRejected: false,
+        maybeRejected: index === 0,
         confirmedAbsent: false,
       }));
       const largeOverflowEntryFinish = {
@@ -8161,6 +8161,160 @@ describe("watchAntigravityPromptOutcome", () => {
         overflowPrefixOutcomeA?.failure.code,
         "503 Service Unavailable",
         "strict upper-bound check on A must accept proven compacted B (idx 2) and catch A's 503",
+      );
+
+      // P2: Overflow compaction must also preserve exact resolvedRowIndex for B when a newly
+      // proven absent entry X precedes B ([A, X maybeRejected, B, unique D, 127 x "continue"]),
+      // and must give X a proven resolvedAbsentSuccessor pointing to B (idx 2).
+      const overflowAbsentBeforeBSessionId = "session-overflow-compact-absent-before-b";
+      const overflowAbsentBeforeBDbPath = path.join(
+        conversations,
+        `${overflowAbsentBeforeBSessionId}.db`,
+      );
+      const resetOverflowAbsentBeforeBSteps = (
+        rows: ReadonlyArray<readonly [number, number, Buffer]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(overflowAbsentBeforeBDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB NOT NULL); DELETE FROM steps;",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          rows.forEach(([type, status, payload], idx) => {
+            insert.run(idx, type, status, payload);
+          });
+        } finally {
+          database.close();
+        }
+      };
+      resetOverflowAbsentBeforeBSteps([]);
+      const overflowAbsentEntryA = {
+        needle: "overflow-absent-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const overflowAbsentEntryX = {
+        needle: "overflow-absent-x-missing",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const overflowAbsentEntryB = {
+        needle: "overflow-absent-b",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const overflowAbsentEntryD = {
+        needle: "overflow-absent-unique-d",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const overflowAbsentTailEntries = Array.from({ length: 127 }, () => ({
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      }));
+      const overflowAbsentBeforeBChain = {
+        anchorStartIndex: -1 as number | undefined,
+        baseIndex: 0,
+        entries: [
+          overflowAbsentEntryA,
+          overflowAbsentEntryX,
+          overflowAbsentEntryB,
+          overflowAbsentEntryD,
+          ...overflowAbsentTailEntries,
+        ],
+      };
+      const overflowAbsentCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        overflowAbsentBeforeBSessionId,
+      );
+      overflowAbsentCheckA.attachPromptSequence!({
+        chain: overflowAbsentBeforeBChain,
+        targetEntry: overflowAbsentEntryA,
+        targetIndex: 0,
+      });
+      const overflowAbsentCheckX = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        overflowAbsentBeforeBSessionId,
+        overflowAbsentCheckA,
+        { priorPromptCount: 1, promptCountBaseline: overflowAbsentCheckA },
+      );
+      overflowAbsentCheckX.attachPromptSequence!({
+        chain: overflowAbsentBeforeBChain,
+        targetEntry: overflowAbsentEntryX,
+        targetIndex: 1,
+      });
+      const overflowAbsentCheckB = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        overflowAbsentBeforeBSessionId,
+        overflowAbsentCheckA,
+        { priorPromptCount: 2, promptCountBaseline: overflowAbsentCheckA },
+      );
+      overflowAbsentCheckB.attachPromptSequence!({
+        chain: overflowAbsentBeforeBChain,
+        targetEntry: overflowAbsentEntryB,
+        targetIndex: 2,
+      });
+      resetOverflowAbsentBeforeBSteps([
+        [USER_INPUT, 3, Buffer.from("overflow-absent-a")],
+        [ERROR_MESSAGE, 3, upper503],
+        [USER_INPUT, 3, Buffer.from("overflow-absent-b")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("overflow-absent-unique-d")],
+        ...Array.from({ length: 127 }, () => [USER_INPUT, 3, Buffer.from("continue")] as const),
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const overflowAbsentOutcomeByB = failureOf(
+        yield* overflowAbsentCheckA(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputUpperBound: true,
+            stopBeforeUserInputAfter: () => overflowAbsentCheckB,
+          },
+        ),
+      );
+      assert.isAtLeast(
+        overflowAbsentBeforeBChain.baseIndex,
+        3,
+        "overflow unique anchor D must compact past A, absent X, and B",
+      );
+      assert.equal(
+        overflowAbsentEntryX.confirmedAbsent,
+        true,
+        "missing settled maybeRejected X before B must be marked confirmedAbsent",
+      );
+      assert.equal(
+        yield* overflowAbsentCheckB.ownUserInputIndex!(),
+        2,
+        "B after newly proven absent X must preserve its exact row index (2)",
+      );
+      assert.equal(
+        overflowAbsentOutcomeByB?.failure.code,
+        "503 Service Unavailable",
+        "strict upper-bound check on A using B after newly absent X must catch A's 503",
+      );
+      const overflowAbsentOutcomeByX = failureOf(
+        yield* overflowAbsentCheckA(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputUpperBound: true,
+            stopBeforeUserInputAfter: () => overflowAbsentCheckX,
+          },
+        ),
+      );
+      assert.equal(
+        overflowAbsentOutcomeByX?.failure.code,
+        "503 Service Unavailable",
+        "strict upper-bound check on A using newly absent X must resolve X's successor to B (idx 2) and catch A's 503",
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

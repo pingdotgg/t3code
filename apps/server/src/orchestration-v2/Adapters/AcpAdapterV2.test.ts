@@ -25100,7 +25100,7 @@ describe("AcpAdapterV2", () => {
         yield* Deferred.await(turn2SettledWithBg);
 
         // Release Turn 1's stale request: it cancels and releases its token while Turn 2 is active.
-        // Turn 2 must schedule the normal 2s debounce (not 120s replyOpen quiet limit).
+        // Turn 2 must schedule the normal 3s debounce (not 120s replyOpen quiet limit).
         yield* Deferred.succeed(requestTurnReadyRelease, undefined);
         const staleOutcome = yield* Fiber.join(staleRequestFiber);
         assert.equal(staleOutcome, mode === "permission request" ? "cancelled" : "cancel");
@@ -25123,6 +25123,958 @@ describe("AcpAdapterV2", () => {
             break;
           }
         }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["permission request", "user-input elicitation"] as const)(
+    "cancels requests queued during a stalled ambiguous wake drain instead of attaching to Turn 2 (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let requestPermissionHandler:
+          | Parameters<RuntimeService["handleRequestPermission"]>[0]
+          | undefined;
+        let elicitationHandler: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
+        let promptCalls = 0;
+        let userInputCommitted = true;
+        let stallSqliteDrain = false;
+        let pausePreInterruptAtPermit = false;
+        let keepSubagentRunning = true;
+        const turn2SettledWithBg = yield* Deferred.make<void>();
+        const sqliteDrainEntered = yield* Deferred.make<void>();
+        const sqliteDrainRelease = yield* Deferred.make<void>();
+        const preInterruptAtPermitEntered = yield* Deferred.make<void>();
+        const preInterruptAtPermitRelease = yield* Deferred.make<void>();
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            enablePostSettleContinuation: true,
+            deferFinalizeForBackgroundWork: true,
+            preserveRuntimeOnSettledInterrupt: true,
+            wakeOnDetachedRequest: true,
+            replyEndsWithUsageUpdate: true,
+            toolOutlivesPrompt: (tool) => tool.toolCallId === "bg-sub-drain-req-race",
+            extractSubagentUpdate: (toolCall) =>
+              toolCall.toolCallId !== "bg-sub-drain-req-race"
+                ? undefined
+                : {
+                    nativeTaskId: "task-sub-drain-req-race",
+                    prompt: "Worker",
+                    title: "Worker",
+                    model: null,
+                    status:
+                      toolCall.status === "completed"
+                        ? ("completed" as const)
+                        : ("running" as const),
+                    childSessionId: "child-sub-drain-req-race",
+                    result: null,
+                  },
+            readSubagentTranscript: () => Effect.succeed({ entries: [] }),
+            subagentsOutlivingPrompt: () =>
+              Effect.succeed(keepSubagentRunning ? ["task-sub-drain-req-race"] : []),
+            watchPromptOutcome: () =>
+              Effect.succeed(
+                Object.assign(() => Effect.succeed("completed" as const), {
+                  hasUserInputSinceBaseline: () =>
+                    stallSqliteDrain
+                      ? Deferred.succeed(sqliteDrainEntered, undefined).pipe(
+                          Effect.andThen(Deferred.await(sqliteDrainRelease)),
+                          Effect.as(false),
+                        )
+                      : Effect.sync(() => userInputCommitted),
+                }),
+              ),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    requestPermissionHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                handleElicitation: (handler) =>
+                  Effect.sync(() => {
+                    elicitationHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleElicitation(handler))),
+                prompt: (_payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    promptCalls += 1;
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (promptCalls === 3) {
+                      yield* sessionUpdateHandler!({
+                        sessionId: "mock-session-1",
+                        update: {
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: "Turn 3 done" },
+                        },
+                      });
+                      yield* sessionUpdateHandler!({
+                        sessionId: "mock-session-1",
+                        update: {
+                          sessionUpdate: "usage_update",
+                          used: 5,
+                          size: 100,
+                        },
+                      });
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+          selfInvocation,
+          continuationRequests: { offer: () => Effect.void },
+          testHooks: {
+            afterPromptSettledWithBackgroundWork: () =>
+              promptCalls === 2
+                ? Deferred.succeed(turn2SettledWithBg, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            beforePermissionAdmissionPermit: () =>
+              pausePreInterruptAtPermit
+                ? Effect.suspend(() => {
+                    pausePreInterruptAtPermit = false;
+                    return Deferred.succeed(preInterruptAtPermitEntered, undefined).pipe(
+                      Effect.andThen(Deferred.await(preInterruptAtPermitRelease)),
+                    );
+                  })
+                : Effect.void,
+          },
+        });
+        const threadId = ThreadId.make(`thread-acp-stalled-drain-req-race-${mode}`);
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(`provider-session-drain-req-race-${mode}`),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const awaitTerminal = (ordinal: number) =>
+          Effect.gen(function* () {
+            const turnId = idAllocator.derive.providerTurn({
+              driver: ACP_TEST_DRIVER,
+              nativeTurnId: acpScopedNativeId(instanceId, `mock-session-1:turn:${ordinal}`),
+            });
+            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            while (true) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (event.type === "turn.terminal" && event.providerTurnId === turnId) {
+                return { terminal: event, seen };
+              }
+            }
+          });
+        const fireRequest = (suffix: string) =>
+          mode === "permission request"
+            ? requestPermissionHandler!(
+                {
+                  sessionId: "mock-session-1",
+                  toolCall: {
+                    toolCallId: `call_drain_race_${suffix}`,
+                    title: "Run command",
+                    kind: "execute",
+                    status: "pending",
+                  },
+                  options: [
+                    { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+                    { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+                  ],
+                },
+                { requestId: `req-drain-perm-${suffix}`, method: "session/request_permission" },
+              ).pipe(Effect.map((response) => response.outcome.outcome))
+            : elicitationHandler!(
+                {
+                  sessionId: "mock-session-1",
+                  mode: "form",
+                  message: "Pick a target",
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      target: { type: "string", title: "Target", enum: ["a", "b"] },
+                    },
+                    required: ["target"],
+                  },
+                },
+                { requestId: `req-drain-elicit-${suffix}`, method: "elicitation/create" },
+              ).pipe(Effect.map((response) => response.action));
+
+        // Turn 1 registers an outliving subagent and soft-interrupts so carryover stays alive.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "bg-sub-drain-req-race",
+            title: "Worker",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        const turn1Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        yield* runtime.interruptTurn({ providerThread, providerTurnId: turn1Id });
+        assert.equal((yield* awaitTerminal(1)).terminal.status, "interrupted");
+
+        // Open a pre-attach wake while idle, then start Turn 2 with uncommitted user input so
+        // incoming updates queue into pendingAmbiguousPreAttachWake on the settled turn.
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Open pre-attach wake" },
+          },
+        });
+        userInputCommitted = false;
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        yield* Deferred.await(turn2SettledWithBg);
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Ambiguous wake chunk" },
+          },
+        });
+
+        // Ordering A: Request arrives just before interruptTurn (captures unfinalized Turn 2) and
+        // waits before acquiring runtimeCallbackPermit until after Turn 2 finalizes and Turn 3 starts.
+        pausePreInterruptAtPermit = true;
+        const preInterruptRequestFiber = yield* fireRequest("pre").pipe(Effect.forkScoped);
+        yield* Deferred.await(preInterruptAtPermitEntered);
+
+        // Start interruptTurn: sets Turn 2 interrupted and stalls holding runtimeCallbackPermit
+        // inside resolvePendingAmbiguousPreAttachWake's SQLite read.
+        const turn2Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:2"),
+        });
+        stallSqliteDrain = true;
+        const interruptFiber = yield* runtime
+          .interruptTurn({ providerThread, providerTurnId: turn2Id })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(sqliteDrainEntered);
+
+        // Ordering B: Request arrives while runtimeCallbackPermit is held by the stalled SQLite drain.
+        // It must capture unfinalized interrupted Turn 2 and cancel immediately instead of waiting
+        // past finalization and attaching to Turn 3.
+        const duringDrainOutcome = yield* fireRequest("during-drain");
+        assert.equal(duringDrainOutcome, mode === "permission request" ? "cancelled" : "cancel");
+
+        // Release the stalled drain so Turn 2 finalizes as interrupted.
+        keepSubagentRunning = false;
+        yield* Deferred.succeed(sqliteDrainRelease, undefined);
+        yield* Fiber.join(interruptFiber);
+        assert.equal((yield* awaitTerminal(2)).terminal.status, "interrupted");
+
+        // Start Turn 3, then release the pre-interrupt queued request: it must cancel instead of
+        // attaching to Turn 3.
+        userInputCommitted = true;
+        stallSqliteDrain = false;
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 3,
+          }),
+        );
+        yield* Deferred.succeed(preInterruptAtPermitRelease, undefined);
+        const preInterruptOutcome = yield* Fiber.join(preInterruptRequestFiber);
+        assert.equal(preInterruptOutcome, mode === "permission request" ? "cancelled" : "cancel");
+
+        yield* TestClock.adjust("5 seconds");
+        const turn3Result = yield* awaitTerminal(3);
+        assert.equal(turn3Result.terminal.status, "completed");
+        assert.equal(
+          turn3Result.seen.filter((event) => event.type === "runtime_request.updated").length,
+          0,
+          "cancelled Turn 2 requests must never attach to Turn 3",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "URL elicitation waits outside runtimeCallbackPermit, cancels on Stop without blocking, rejects late consent, and preserves startup auth",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let elicitationHandler: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
+        let capturedRuntimeInput: AcpAdapterV2RuntimeInput | undefined;
+        let promptCalls = 0;
+        let urlCallCount = 0;
+        let stopUrlInterrupted = false;
+        const turn1SettledWithBg = yield* Deferred.make<void>();
+        const turn2SettledWithBg = yield* Deferred.make<void>();
+        const prompt1Gate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const prompt2Gate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const startupUrlEntered = yield* Deferred.make<void>();
+        const startupUrlConsent = yield* Deferred.make<boolean>();
+        const stopUrlEntered = yield* Deferred.make<void>();
+        const lateConsentEntered = yield* Deferred.make<void>();
+        const lateConsentRelease = yield* Deferred.make<void>();
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            deferFinalizeForBackgroundWork: true,
+            preserveRuntimeOnSettledInterrupt: true,
+            toolOutlivesPrompt: (tool) => tool.toolCallId.startsWith("cmd-bg-url-"),
+            onUrlElicitation: ({ elicitationId }) => {
+              urlCallCount += 1;
+              if (elicitationId === "startup-auth") {
+                return Deferred.succeed(startupUrlEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(startupUrlConsent)),
+                );
+              }
+              if (elicitationId === "stop-auth") {
+                return Deferred.succeed(stopUrlEntered, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      stopUrlInterrupted = true;
+                    }),
+                  ),
+                );
+              }
+              // Late consent race: ignores interruption so it resolves accepted even as Stop runs.
+              return Effect.uninterruptible(
+                Deferred.succeed(lateConsentEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(lateConsentRelease)),
+                  Effect.as(true),
+                ),
+              );
+            },
+            makeRuntime: (runtimeInput) => {
+              capturedRuntimeInput = runtimeInput;
+              return makeMockRuntime({
+                childProcessSpawner,
+                mockAgentPath,
+                environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+                wrapRuntime: (runtime) => ({
+                  ...runtime,
+                  handleSessionUpdate: (handler) =>
+                    Effect.sync(() => {
+                      sessionUpdateHandler = handler;
+                    }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                  handleElicitation: (handler) =>
+                    Effect.sync(() => {
+                      elicitationHandler = handler;
+                    }).pipe(Effect.andThen(runtime.handleElicitation(handler))),
+                  prompt: (_payload, promptOptions) =>
+                    Effect.gen(function* () {
+                      promptCalls += 1;
+                      if (promptOptions?.dispatched !== undefined) {
+                        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                      }
+                      return yield* Deferred.await(promptCalls === 1 ? prompt1Gate : prompt2Gate);
+                    }),
+                }),
+              })(runtimeInput);
+            },
+          },
+          selfInvocation,
+          testHooks: {
+            afterPromptSettledWithBackgroundWork: () =>
+              promptCalls === 1
+                ? Deferred.succeed(turn1SettledWithBg, undefined).pipe(Effect.asVoid)
+                : promptCalls === 2
+                  ? Deferred.succeed(turn2SettledWithBg, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-url-elicitation-stop");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-url-elicitation-stop"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        // 1. Startup URL authentication without an active turn must still succeed.
+        const startupUrlFiber = yield* elicitationHandler!(
+          {
+            sessionId: "mock-session-1",
+            mode: "url",
+            elicitationId: "startup-auth",
+            url: "https://example.com/startup-login",
+            message: "Sign in to continue",
+          },
+          { requestId: "req-url-startup", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+        yield* Deferred.await(startupUrlEntered);
+        yield* Deferred.succeed(startupUrlConsent, true);
+        assert.deepEqual(yield* Fiber.join(startupUrlFiber), { action: "accept" });
+        yield* capturedRuntimeInput!.onOutgoingResponse!("req-url-startup");
+
+        // 2. Settled turn with pending URL elicitation: Stop must complete immediately without
+        // blocking on onUrlElicitation, interrupt the consent wait, and return cancel.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-bg-url-1",
+            title: "Background job",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        yield* Deferred.succeed(prompt1Gate, { stopReason: "end_turn" });
+        yield* Deferred.await(turn1SettledWithBg);
+
+        const stopUrlFiber = yield* elicitationHandler!(
+          {
+            sessionId: "mock-session-1",
+            mode: "url",
+            elicitationId: "stop-auth",
+            url: "https://example.com/turn-login",
+            message: "Approve URL",
+          },
+          { requestId: "req-url-stop", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+        yield* Deferred.await(stopUrlEntered);
+
+        const turn1Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        yield* runtime.interruptTurn({ providerThread, providerTurnId: turn1Id });
+        assert.deepEqual(yield* Fiber.join(stopUrlFiber), { action: "cancel" });
+        yield* capturedRuntimeInput!.onOutgoingResponse!("req-url-stop");
+        assert.equal(stopUrlInterrupted, true);
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "interrupted");
+            break;
+          }
+        }
+
+        // 3. Late consent resolving accepted after Turn 2 is interrupted must still return cancel.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-bg-url-2",
+            title: "Background job 2",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        yield* Deferred.succeed(prompt2Gate, { stopReason: "end_turn" });
+        yield* Deferred.await(turn2SettledWithBg);
+
+        const lateUrlFiber = yield* elicitationHandler!(
+          {
+            sessionId: "mock-session-1",
+            mode: "url",
+            elicitationId: "late-auth",
+            url: "https://example.com/late-login",
+            message: "Approve URL",
+          },
+          { requestId: "req-url-late", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+        yield* Deferred.await(lateConsentEntered);
+
+        const turn2Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:2"),
+        });
+        yield* runtime.interruptTurn({ providerThread, providerTurnId: turn2Id });
+        yield* Deferred.succeed(lateConsentRelease, undefined);
+        assert.deepEqual(yield* Fiber.join(lateUrlFiber), { action: "cancel" });
+        assert.equal(urlCallCount, 3);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["stopReason error", "request error"] as const)(
+    "cancels unresolved root form requests on reusable prompt failure so Turn 2 settles cleanly (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let elicitationHandler: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
+        let promptCalls = 0;
+        const prompt1Gate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            enablePostSettleContinuation: true,
+            deferFinalizeForBackgroundWork: true,
+            wakeOnDetachedRequest: true,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleElicitation: (handler) =>
+                  Effect.sync(() => {
+                    elicitationHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleElicitation(handler))),
+                prompt: (_payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    promptCalls += 1;
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (promptCalls === 1) {
+                      return yield* Deferred.await(prompt1Gate);
+                    }
+                    yield* sessionUpdateHandler!({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "Turn 2 ok" },
+                      },
+                    });
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+          selfInvocation,
+          continuationRequests: { offer: () => Effect.void },
+        });
+        const threadId = ThreadId.make(`thread-acp-fail-cancel-form-${mode}`);
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(`provider-session-fail-cancel-form-${mode}`),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+
+        const formFiber = yield* elicitationHandler!(
+          {
+            sessionId: "mock-session-1",
+            mode: "form",
+            message: "Choose target",
+            requestedSchema: {
+              type: "object",
+              properties: {
+                target: { type: "string", title: "Target", enum: ["a", "b"] },
+              },
+              required: ["target"],
+            },
+          },
+          { requestId: "req-fail-form", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+
+        // Wait until the form request is projected as pending.
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "pending"
+          ) {
+            break;
+          }
+        }
+
+        if (mode === "stopReason error") {
+          yield* Deferred.succeed(prompt1Gate, {
+            stopReason: "error",
+            error: { code: -32603, message: "Upstream transient failure" },
+          } as EffectAcpSchema.PromptResponse);
+        } else {
+          yield* Deferred.fail(
+            prompt1Gate,
+            new EffectAcpErrors.AcpRequestError({
+              method: "session/prompt",
+              code: -32603,
+              errorMessage: "Upstream request error",
+            }),
+          );
+        }
+
+        // The unresolved root form request must be cancelled and release its agentRequests token.
+        assert.deepEqual(yield* Fiber.join(formFiber), { action: "cancel" });
+        const turn1Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        let sawCancelledBeforeTerminal = false;
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "cancelled"
+          ) {
+            sawCancelledBeforeTerminal = true;
+          }
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "failed");
+            assert.equal(event.retainedRuntimeRequestIds, undefined);
+            break;
+          }
+        }
+        assert.equal(sawCancelledBeforeTerminal, true);
+
+        // Turn 2 must settle cleanly without being held open by Turn 1's agentRequests token.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        const turn2Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:2"),
+        });
+        yield* TestClock.adjust("5 seconds");
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn2Id) {
+            assert.equal(event.status, "completed");
+            break;
+          }
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "retains surviving child requests via retainedRuntimeRequestIds when root turn fails while cancelling root-owned requests",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let elicitationHandler: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
+        let capturedRuntimeInput: AcpAdapterV2RuntimeInput | undefined;
+        const prompt1Gate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            deferFinalizeForBackgroundWork: true,
+            toolOutlivesPrompt: (tool) => tool.toolCallId === "bg-sub-retain-req",
+            extractSubagentUpdate: (toolCall) =>
+              toolCall.toolCallId !== "bg-sub-retain-req"
+                ? undefined
+                : {
+                    nativeTaskId: "task-sub-retain-req",
+                    prompt: "Worker",
+                    title: "Worker",
+                    model: null,
+                    status: "running" as const,
+                    childSessionId: "child-sub-retain-req",
+                    result: null,
+                  },
+            makeRuntime: (runtimeInput) => {
+              capturedRuntimeInput = runtimeInput;
+              return makeMockRuntime({
+                childProcessSpawner,
+                mockAgentPath,
+                environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+                wrapRuntime: (runtime) => ({
+                  ...runtime,
+                  handleSessionUpdate: (handler) =>
+                    Effect.sync(() => {
+                      sessionUpdateHandler = handler;
+                    }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                  handleElicitation: (handler) =>
+                    Effect.sync(() => {
+                      elicitationHandler = handler;
+                    }).pipe(Effect.andThen(runtime.handleElicitation(handler))),
+                  prompt: (_payload, promptOptions) =>
+                    Effect.gen(function* () {
+                      if (promptOptions?.dispatched !== undefined) {
+                        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                      }
+                      return yield* Deferred.await(prompt1Gate);
+                    }),
+                }),
+              })(runtimeInput);
+            },
+          },
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-acp-fail-retain-child-req");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-fail-retain-child-req"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "bg-sub-retain-req",
+            title: "Worker",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+
+        const rootFormFiber = yield* elicitationHandler!(
+          {
+            sessionId: "mock-session-1",
+            mode: "form",
+            message: "Root question",
+            requestedSchema: {
+              type: "object",
+              properties: {
+                target: { type: "string", title: "Target", enum: ["a", "b"] },
+              },
+              required: ["target"],
+            },
+          },
+          { requestId: "req-root-form", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+        const childFormFiber = yield* elicitationHandler!(
+          {
+            sessionId: "child-sub-retain-req",
+            mode: "form",
+            message: "Child question",
+            requestedSchema: {
+              type: "object",
+              properties: {
+                target: { type: "string", title: "Target", enum: ["x", "y"] },
+              },
+              required: ["target"],
+            },
+          },
+          { requestId: "req-child-form", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+
+        const pendingIds: Array<
+          Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "runtime_request.updated" }
+          >["runtimeRequest"]["id"]
+        > = [];
+        while (pendingIds.length < 2) {
+          const event = yield* Queue.take(events);
+          if (
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "pending"
+          ) {
+            pendingIds.push(event.runtimeRequest.id);
+          }
+        }
+        const [rootReqId, childReqId] = pendingIds;
+        assert.isDefined(rootReqId);
+        assert.isDefined(childReqId);
+
+        // Fail Turn 1 with a reusable stopReason error while child subagent survives.
+        yield* Deferred.succeed(prompt1Gate, {
+          stopReason: "error",
+          error: { code: -32603, message: "Root failure with live child" },
+        } as EffectAcpSchema.PromptResponse);
+
+        // Root request cancels immediately.
+        assert.deepEqual(yield* Fiber.join(rootFormFiber), { action: "cancel" });
+
+        const turn1Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        let providerTurnRetained: ReadonlyArray<typeof rootReqId> | undefined;
+        let terminalRetained: ReadonlyArray<typeof rootReqId> | undefined;
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.id === turn1Id &&
+            event.providerTurn.status === "failed"
+          ) {
+            providerTurnRetained = event.retainedRuntimeRequestIds;
+          }
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "failed");
+            if (event.status !== "failed") {
+              return yield* Effect.die("Expected failed turn terminal");
+            }
+            assert.equal(event.childTurnsContinue, true);
+            terminalRetained = event.retainedRuntimeRequestIds;
+            break;
+          }
+        }
+        assert.deepEqual(providerTurnRetained, [childReqId]);
+        assert.deepEqual(terminalRetained, [childReqId]);
+
+        // Surviving child request remains answerable after root turn failure.
+        const answerFiber = yield* runtime
+          .respondToRuntimeRequest({
+            requestId: childReqId!,
+            answers: { target: "x" },
+          })
+          .pipe(Effect.forkScoped);
+        assert.deepEqual(yield* Fiber.join(childFormFiber), {
+          action: "accept",
+          content: { target: "x" },
+        });
+        yield* capturedRuntimeInput!.onOutgoingResponse!("req-child-form");
+        yield* Fiber.join(answerFiber);
       }).pipe(Effect.provide(layerTest)),
   );
 
