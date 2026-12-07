@@ -416,6 +416,7 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
           ? null
           : (record.rateModel ?? cursorRateModel(record.model));
         let totals = record.totals;
+        let offsetBySession = false;
         for (const remoteRecord of remoteRecords) {
           if (
             remoteRecord.timestampMs < fromMs ||
@@ -426,6 +427,9 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
             continue;
           }
           const available = unclaimed.get(remoteRecord) ?? remoteRecord.totals;
+          if (totalTokens(available) > 0 && remoteRecord.sessionId.length > 0) {
+            offsetBySession = true;
+          }
           unclaimed.set(remoteRecord, subtractTotals(available, totals));
           totals = subtractTotals(totals, available);
         }
@@ -433,7 +437,8 @@ export const makeCursorLocalSdkUsageReader = Effect.gen(function* () {
           ...totals,
           reasoningTokens: Math.min(totals.reasoningTokens, totals.outputTokens),
         };
-        if (totalTokens(totals) > 0) {
+        // Remote events without a conversation still leave the run's session to count.
+        if (totalTokens(totals) > 0 || !offsetBySession) {
           kept.get(dbPath)!.push(totals === record.totals ? record : { ...record, totals });
         }
       }
