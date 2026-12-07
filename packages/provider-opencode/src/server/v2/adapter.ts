@@ -4209,31 +4209,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     }
 
-    const readModels = (directory: string) =>
-      Effect.suspend(() => {
-        const windows = contextWindows.get(directory) ?? new Map<string, number>();
-        contextWindows.set(directory, windows);
-        const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
-        modelVariants.set(directory, variants);
-        const location = { directory };
-        const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
-        return client.model.list({ location }).pipe(
-          Effect.timeout(INVENTORY_TIMEOUT),
-          Effect.tap((models) =>
-            Effect.sync(() => {
-              for (const model of models.data) {
-                const slug = `${model.providerID}/${model.id}`;
-                const { input, context } = model.limit;
-                const window =
-                  capsInputWindow && input && context ? Math.min(input, context) : input || context;
-                windows.set(slug, window);
-                variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
-              }
-            }),
-          ),
-          Effect.ignore({ log: true }),
-        );
-      });
+    const readModels = Effect.fn("OpenCode2Adapter.readModels")(function* (directory: string) {
+      const windows = contextWindows.get(directory) ?? new Map<string, number>();
+      contextWindows.set(directory, windows);
+      const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
+      modelVariants.set(directory, variants);
+      const location = { directory };
+      const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
+      yield* client.model.list({ location }).pipe(
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.tap((models) =>
+          Effect.sync(() => {
+            for (const model of models.data) {
+              const slug = `${model.providerID}/${model.id}`;
+              const { input, context } = model.limit;
+              const window =
+                capsInputWindow && input && context ? Math.min(input, context) : input || context;
+              windows.set(slug, window);
+              variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
+            }
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
+    });
     const readDirectoryLimitsOnce = (cwd: string | null | undefined) => {
       const directory = directoryOf(cwd);
       if (contextWindows.has(directory)) {

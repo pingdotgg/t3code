@@ -4396,15 +4396,21 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         let buffer = 8000;
         const releaseConfig = yield* Deferred.make<void>();
-        const refreshCompleted = yield* Deferred.make<void>();
+        const configApplied = yield* Deferred.make<void>();
+        const modelsApplied = yield* Deferred.make<void>();
+        const milestones = new Map([
+          ["OpenCode2Adapter.readCompaction", configApplied],
+          ["OpenCode2Adapter.readModels", modelsApplied],
+        ]);
         const tracer = Tracer.make({
           span(options) {
             const span = new Tracer.NativeSpan(options);
-            if (options.name === "OpenCode2Adapter.readCompaction" && buffer === 0) {
+            const milestone = milestones.get(options.name);
+            if (milestone && buffer === 0) {
               const end = span.end.bind(span);
               span.end = (...args) => {
                 end(...args);
-                Deferred.doneUnsafe(refreshCompleted, Effect.void);
+                Deferred.doneUnsafe(milestone, Effect.void);
               };
             }
             return span;
@@ -4493,15 +4499,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         });
         const threshold = yield* completeTurn();
         if (change === "config update") {
-          yield* Effect.yieldNow.pipe(
-            Effect.repeat({
-              until: () => runtime.getModelContextWindow?.(bigPickle, WORK) === 96000,
-            }),
-            Effect.timeout("5 seconds"),
-          );
+          yield* Deferred.await(modelsApplied);
+          assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 96000);
           assert.equal(yield* completeTurn("$unlisted"), 88000);
           yield* Deferred.succeed(releaseConfig, undefined);
-          yield* Deferred.await(refreshCompleted);
+          yield* Deferred.await(configApplied);
         } else {
           assert.equal(threshold, 160000);
         }
