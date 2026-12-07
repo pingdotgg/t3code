@@ -287,7 +287,7 @@ function PoolWindowCard(props: {
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
-                iosRenderer="core-text"
+                iosRenderer="label"
                 layout={{ flex: 1 }}
               >
                 {accountName(account, m)}

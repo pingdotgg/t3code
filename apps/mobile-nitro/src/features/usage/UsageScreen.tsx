@@ -469,7 +469,7 @@ function ChartCard(props: {
                   ? formatUsd(scrubbed.total, locale)
                   : formatTokens(scrubbed.total, locale)}
               </Text>
-              <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+              <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                 {scrubbed.values.length > 0
                   ? scrubbed.values
                       .map(
@@ -493,7 +493,7 @@ function ChartCard(props: {
             fontSize={14}
             color={theme.working}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ maxWidth: 180 }}
           >
             {props.progressLabel}
@@ -859,20 +859,10 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 16 }}>
               <Dot color={colors[model.provider]} size={10} />
               <View layout={{ flex: 1, gap: 2 }}>
-                <Text
-                  fontSize={16}
-                  color={theme.foreground}
-                  numberOfLines={1}
-                  iosRenderer="core-text"
-                >
+                <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
                   {model.model}
                 </Text>
-                <Text
-                  fontSize={14}
-                  color={theme.secondary}
-                  numberOfLines={1}
-                  iosRenderer="core-text"
-                >
+                <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                   {detail}
                 </Text>
               </View>

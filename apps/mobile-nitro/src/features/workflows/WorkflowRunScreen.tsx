@@ -329,7 +329,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
             fontSize={12}
             color={theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {m(msg`${{ workflow: run.workflow }} · started ${{ time: timeAgo(run.startedAt, m) }}`)}
@@ -344,7 +344,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
               fontSize={14}
               color={openSubject === null ? theme.secondary : theme.primary}
               numberOfLines={1}
-              iosRenderer="core-text"
+              iosRenderer="label"
             >
               {workflowSubjectLine(run.subject)}
             </Text>

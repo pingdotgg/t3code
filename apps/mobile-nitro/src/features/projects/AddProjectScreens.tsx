@@ -871,7 +871,7 @@ export function AddProjectDestinationScreen() {
             fontWeight="semibold"
             color={theme.foreground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
           >
             {params.repositoryTitle}
           </Text>

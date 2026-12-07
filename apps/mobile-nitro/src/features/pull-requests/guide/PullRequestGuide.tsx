@@ -167,7 +167,7 @@ export function GuideStopRow(props: {
             fontSize={12}
             color={theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {`${filename ?? m(msg({ context: "guide stop with no file" })`Context`)}${paths.length > 1 ? ` +${paths.length - 1}` : ""}`}
@@ -252,7 +252,7 @@ export function CodeExcerpt(props: {
           fontSize={12}
           color={theme.muted}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {props.path}

@@ -132,7 +132,7 @@ function RunRow(props: {
             fontSize={12}
             color={theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {run.workflow}
@@ -146,12 +146,12 @@ function RunRow(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
         >
           {run.title}
         </Text>
         {run.subject === undefined ? null : props.onOpenSubject === null ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {workflowSubjectLine(run.subject)}
           </Text>
         ) : (
@@ -159,7 +159,7 @@ function RunRow(props: {
             onPress={props.onOpenSubject}
             layout={{ alignSelf: "flex-start", paddingTop: 2, paddingBottom: 2 }}
           >
-            <Text fontSize={12} color={theme.primary} numberOfLines={1} iosRenderer="core-text">
+            <Text fontSize={12} color={theme.primary} numberOfLines={1} iosRenderer="label">
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
@@ -169,7 +169,7 @@ function RunRow(props: {
             fontSize={12}
             color={theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {workflowRunNow(props.node, m)}

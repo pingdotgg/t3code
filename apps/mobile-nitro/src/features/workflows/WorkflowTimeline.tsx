@@ -148,7 +148,7 @@ function TimelineRow(props: {
           fontWeight={live ? "medium" : "regular"}
           color={live ? theme.foreground : theme.secondary}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           // apps/mobile caps the name at 60% of the row; Nitro's layout takes points only.
           layout={{ flexShrink: 1, maxWidth: 180 }}
         >
@@ -159,7 +159,7 @@ function TimelineRow(props: {
             fontSize={12}
             color={props.asideFailed === true ? theme.danger : theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {props.aside}

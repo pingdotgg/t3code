@@ -94,7 +94,7 @@ function VideoPoster(props: {
           }}
           style={{ background: MEDIA_SCRIM, cornerRadius: 4 }}
         >
-          <Text fontSize={12} color={ON_MEDIA} numberOfLines={1} iosRenderer="core-text">
+          <Text fontSize={12} color={ON_MEDIA} numberOfLines={1} iosRenderer="label">
             {props.name}
           </Text>
         </View>
@@ -191,7 +191,7 @@ function VideoActionBar(props: {
             fontWeight="medium"
             color={busy !== null ? disabledForeground : foreground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
           >
             {busy === "save"
               ? m(msg("Saving…"))
@@ -228,7 +228,7 @@ function VideoActionBar(props: {
             fontWeight="medium"
             color={busy !== null ? disabledForeground : foreground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
           >
             {busy === "share" ? m(msg("Opening share sheet…")) : m(msg("Save or share"))}
           </Text>

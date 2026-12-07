@@ -68,7 +68,7 @@ function ChoiceRow(props: {
           fontSize={17}
           color={theme.foreground}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {props.title}

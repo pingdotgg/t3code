@@ -33,7 +33,7 @@ export function PendingReviewComments(props: {
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
-              iosRenderer="core-text"
+              iosRenderer="label"
             >
               {record.label}
             </Text>

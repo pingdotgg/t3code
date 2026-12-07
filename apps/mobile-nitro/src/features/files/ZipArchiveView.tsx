@@ -494,7 +494,7 @@ function ZipArchiveSession(props: {
                 fontSize={14}
                 color={theme.foreground}
                 numberOfLines={1}
-                iosRenderer="core-text"
+                iosRenderer="label"
                 layout={{ flex: 1 }}
               >
                 {folder ? `${folder.prefix}${folder.name}` : node.label}
@@ -565,11 +565,11 @@ function ZipEntryPreview(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
           >
             {entry.name}
           </Text>
-          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
+          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
             {`${props.archiveName} · ${formatAttachmentSize(entry.sizeBytes, m, locale)}`}
           </Text>
         </View>
