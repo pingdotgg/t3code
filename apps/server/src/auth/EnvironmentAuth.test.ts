@@ -264,6 +264,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
+    it.effect(
+      "keeps a denied T3 Connect device from prompting again after its request expires",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const deviceKey = "Kq3vZ8sYbTn0eW1pLr5uXc7dHf9gJm2aQs4tVw6yBzE";
+          const waitingRequests = () =>
+            serverAuth
+              .listPairingLinks()
+              .pipe(Effect.map((links) => links.filter((link) => link.connectDeviceRequest)));
+
+          yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint: deviceKey,
+            requireApproval: true,
+          });
+          const [request] = yield* waitingRequests();
+          expect(yield* serverAuth.revokePairingLink(request!.id)).toBe(true);
+
+          // The denied device keeps retrying through the relay well past the request's lifetime.
+          yield* TestClock.adjust("11 minutes");
+          yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint: deviceKey,
+            requireApproval: true,
+          });
+          expect(yield* waitingRequests()).toEqual([]);
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("renews a pairing-link DPoP session in place while its device keeps using it", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
