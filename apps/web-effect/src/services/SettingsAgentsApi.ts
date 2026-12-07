@@ -587,6 +587,7 @@ const make = Effect.gen(function* () {
     yield* client[WS_METHODS.serverRefreshProviders]({
       ...(instanceId === null ? {} : { instanceId }),
       refreshModels: true,
+      omitProviders: true,
     }).pipe(
       Effect.mapError(
         (cause) =>

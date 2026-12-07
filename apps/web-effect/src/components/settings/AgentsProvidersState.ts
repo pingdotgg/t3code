@@ -46,6 +46,11 @@ const AddDraft = Schema.Struct({
 export const SecretTarget = Schema.Literals(["config", "environment"]);
 export const ProjectOverrideValue = Schema.Literals(["inherit", "on", "off"]);
 
+export const ManualRefreshStamp = Schema.Struct({
+  refreshedAt: Schema.String,
+  serverCheckedAt: Schema.NullOr(Schema.String),
+});
+
 export const ProvidersSettingsModel = Schema.Struct({
   selectedInstanceId: Schema.NullOr(ProviderInstanceId),
   refreshing: Schema.Boolean,
@@ -128,6 +133,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   overrideProjectId: Schema.NullOr(ProjectId),
   /** When the "Checked … ago" label was last brought up to date. */
   nowMs: Schema.Number,
+  /** The last manual refresh, which the label shows while the server's check stamp stays put. */
+  manualRefresh: Schema.NullOr(ManualRefreshStamp),
 });
 export type ProvidersSettingsModel = typeof ProvidersSettingsModel.Type;
 
@@ -138,7 +145,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedProvider: Instance,
   ToggledProviderEnabled: { ...Instance, enabled: Schema.Boolean },
   PressedRefresh: {},
-  CompletedRefresh: NullableError,
+  CompletedRefresh: { ...NullableError, stamp: Schema.NullOr(ManualRefreshStamp) },
   PressedUpdate: {
     ...Instance,
     driver: Schema.String,

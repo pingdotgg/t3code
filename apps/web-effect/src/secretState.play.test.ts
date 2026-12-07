@@ -153,6 +153,7 @@ it("providers: typed credentials, callback URLs and variable values are cleared 
     modelFilter: "",
     overrideProjectId: null,
     nowMs: 0,
+    manualRefresh: null,
   };
   const saved = JSON.stringify(encodeProviders(restoreProvidersSettings(model)));
   assert.include(saved, "API_KEY");

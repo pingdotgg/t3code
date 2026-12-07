@@ -529,7 +529,9 @@ const make = Effect.gen(function* () {
         (cause) => new OnboardingRequestError({ operation: "updateProvider", cause }),
       ),
     );
-    yield* client[WS_METHODS.serverRefreshProviders]({ instanceId: id }).pipe(Effect.ignore);
+    yield* client[WS_METHODS.serverRefreshProviders]({ instanceId: id, omitProviders: true }).pipe(
+      Effect.ignore,
+    );
   });
 
   const runSetupCommand = Effect.fn("OnboardingApi.runSetupCommand")(function* (input: {
@@ -587,7 +589,7 @@ const make = Effect.gen(function* () {
 
   const refreshProviders = Effect.gen(function* () {
     const client = yield* rpc.client;
-    yield* client[WS_METHODS.serverRefreshProviders]({}).pipe(
+    yield* client[WS_METHODS.serverRefreshProviders]({ omitProviders: true }).pipe(
       Effect.mapError(
         (cause) => new OnboardingRequestError({ operation: "refreshProviders", cause }),
       ),

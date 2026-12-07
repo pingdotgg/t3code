@@ -1,4 +1,7 @@
-import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import {
+  EnvironmentServers,
+  type ServerConfigSubscriptionOptions,
+} from "@t3tools/client-runtime/state/server";
 import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
 import {
   PullRequestDiffLoader,
@@ -75,7 +78,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
-import { expectsPrimaryEnvironment } from "../cloud/hostedApp.ts";
+import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
 import { isElectron } from "../lib/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
@@ -949,16 +952,23 @@ const make = Effect.gen(function* () {
   });
 });
 
+/** Only this machine's environment feeds theme palettes, unless the desktop's local one is off. */
+export const subscribesEnvironmentThemes = (target: ConnectionTarget) =>
+  target._tag === "PrimaryConnectionTarget" || isLocalEnvironmentDisabled();
+
 // The sessions' config subscription options; the server config state reuses that subscription.
-const serverConfigOptions = {
+export const serverConfigOptions = {
   keybindingsOverridesOnly: true,
   sparseSettings: true,
-  environmentThemes: true,
+  environmentThemes: subscribesEnvironmentThemes,
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
+  providerCatalogsOnDemand: true,
+  providerCatalogDigests: true,
+  providerStatusDeltas: true,
   modelCapabilityProfiles: true,
-};
+} satisfies ServerConfigSubscriptionOptions;
 
 export const layer = Layer.merge(
   Layer.effect(Environments, make),
@@ -989,7 +999,7 @@ export const layer = Layer.merge(
   // client-runtime's registry, supervisors and authorization over this browser's platform; T3
   // Connect reads the registry, relay discovery and relay client too.
   Layer.provideMerge(
-    Connection.layerWithOptions(serverConfigOptions).pipe(
+    Connection.layerWithOptions({ ...serverConfigOptions, pingInterval: "10 seconds" }).pipe(
       Layer.provideMerge(ConnectionPlatform.layer),
     ),
   ),

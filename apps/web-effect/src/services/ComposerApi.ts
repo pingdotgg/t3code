@@ -1906,6 +1906,9 @@ const make = Effect.gen(function* () {
   }) {
     const client = yield* rpc.client;
     const environmentId = yield* rpc.environmentId;
+    const startedProvider = Option.getOrNull(
+      yield* Stream.runHead(servers.config(environmentId)),
+    )?.providers.find((provider) => provider.instanceId === input.instanceId);
     const result = yield* client[WS_METHODS.serverRefreshProviders]({
       instanceId: input.instanceId,
       cwd: input.cwd,
@@ -1914,13 +1917,18 @@ const make = Effect.gen(function* () {
       ...(servers.subscription.providerCatalogsOnDemand === true
         ? { providerCatalogsOnDemand: true }
         : {}),
+      // The held slash commands and skills are stale or missing, so the reply brings the current.
+      ...(startedProvider?.catalogDigest !== undefined &&
+      startedProvider.loadedCatalogDigest !== startedProvider.catalogDigest
+        ? { machineCatalog: true }
+        : {}),
     });
     yield* servers.recordProviderRefresh(environmentId, {
       instanceId: input.instanceId,
       cwd: input.cwd,
       fresh: false,
       providers: result.providers,
-      startedProvider: undefined,
+      startedProvider,
     });
   });
 
@@ -2025,7 +2033,11 @@ const make = Effect.gen(function* () {
   const refreshProviderStatus = (instanceId: ProviderInstanceId) =>
     rpc.client.pipe(
       Effect.flatMap((client) =>
-        client[WS_METHODS.serverRefreshProviders]({ instanceId, refreshModels: true }),
+        client[WS_METHODS.serverRefreshProviders]({
+          instanceId,
+          refreshModels: true,
+          omitProviders: true,
+        }),
       ),
       Effect.ignore,
     );

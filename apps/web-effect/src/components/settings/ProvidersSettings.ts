@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { CircleArrowUp, Copy, Download, Plus, RefreshCw, TriangleAlert } from "lucide";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as EffectRecord from "effect/Record";
 import * as Redacted from "effect/Redacted";
@@ -67,6 +68,8 @@ import {
   withDisplayName,
   withEnvironmentField,
   withGenericVariables,
+  lastCheckedAt,
+  shownCheckedAt,
   type AgentsProviderRow,
   type AgentsVariable,
 } from "./AgentsProviderLogic.ts";
@@ -90,6 +93,7 @@ import {
   ProvidersSettingsMessage,
   ProvidersSettingsModel,
   type ProvidersSettingsMessage as ProvidersMessage,
+  ManualRefreshStamp,
 } from "./AgentsProvidersState.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
@@ -239,7 +243,7 @@ class RefreshProviders extends Command.Service<RefreshProviders>()(
   "settings/ProvidersSettings/RefreshProviders",
   {
     args: { instanceId: Schema.NullOr(ProviderInstanceId) },
-    success: Schema.Void,
+    success: ManualRefreshStamp,
     error: SettingsAgentsApi.SettingsAgentsError,
     invalidates: () => [AgentsEnvironmentTag],
   },
@@ -247,7 +251,17 @@ class RefreshProviders extends Command.Service<RefreshProviders>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ instanceId }) => api.refreshProviders(instanceId).pipe(Effect.asVoid);
+      // The server answers an unchanged check without a new stamp, so the refresh keeps its own.
+      return ({ instanceId }) =>
+        Effect.gen(function* () {
+          yield* api.refreshProviders(instanceId);
+          const serverCheckedAt = yield* api.environment.pipe(
+            Effect.map(lastCheckedAt),
+            Effect.orElseSucceed(() => null),
+          );
+          const refreshedAt = DateTime.formatIso(yield* DateTime.now);
+          return { refreshedAt, serverCheckedAt };
+        });
     }),
   );
 }
@@ -929,16 +943,8 @@ const UpdateAllButton = (
   });
 };
 
-const lastCheckedAt = (environment: AgentsEnvironment) =>
-  environment.providers.reduce<string | null>(
-    (newest, provider) =>
-      newest === null || provider.checkedAt > newest ? provider.checkedAt : newest,
-    null,
-  );
-
 /** apps/web's ProviderLastChecked: "Checked 2m ago" from the newest provider check. */
-const LastChecked = (h: H, m: M, environment: AgentsEnvironment, nowMs: number) => {
-  const checkedAt = lastCheckedAt(environment);
+const LastChecked = (h: H, m: M, checkedAt: string | null, nowMs: number) => {
   if (checkedAt === null) return null;
   const relative = formatRelativeTime(checkedAt, nowMs, m);
   if (relative === null) return h.span.children(m(msg("Checked unavailable")));
@@ -1685,6 +1691,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     modelFilter: "",
     overrideProjectId: null,
     nowMs: Date.now(),
+    manualRefresh: null,
   }),
   update: {
     PressedProvider: ($, { instanceId }) =>
@@ -1703,10 +1710,22 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.model
         : $.evolve({ refreshing: true }).run(
             RefreshProviders.make({ instanceId: null }).pipe(
-              agentsResult((error) => Msg.CompletedRefresh({ error })),
+              Command.match({
+                onSuccess: (stamp) => Msg.CompletedRefresh({ error: null, stamp }),
+                onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
+                  Msg.CompletedRefresh({
+                    error: SettingsAgentsApi.settingsAgentsErrorText(error),
+                    stamp: null,
+                  }),
+              }),
             ),
           ),
-    CompletedRefresh: ($, { error }) => $.evolve({ refreshing: false, error }),
+    CompletedRefresh: ($, { error, stamp }) =>
+      $.evolve({
+        refreshing: false,
+        error,
+        manualRefresh: (current) => stamp ?? current,
+      }),
     PressedUpdate: ($, { instanceId, driver, targetVersion }) =>
       $.model.updating.includes(instanceId)
         ? $.model
@@ -2595,7 +2614,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
   subscriptions: ({ model, queries }) => [
     (() => {
       const environment = environmentOf(queries);
-      const checkedAt = environment === null ? null : lastCheckedAt(environment);
+      const checkedAt =
+        environment === null ? null : shownCheckedAt(environment, model.manualRefresh);
       return checkedAt === null
         ? null
         : Subscription.make(
@@ -2702,7 +2722,12 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                           .children(
                             model.refreshing
                               ? m(msg("Refreshing providers"))
-                              : LastChecked(h, m, environment, model.nowMs),
+                              : LastChecked(
+                                  h,
+                                  m,
+                                  shownCheckedAt(environment, model.manualRefresh),
+                                  model.nowMs,
+                                ),
                           ),
                       ),
                 }),

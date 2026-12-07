@@ -342,13 +342,14 @@ const make = Effect.gen(function* () {
           grantsOf(machine.environmentId, true).pipe(
             Effect.flatMap((grants) =>
               grants.providers
-                ? environments
-                    .rpc(machine.environmentId)
-                    .client.pipe(
-                      Effect.flatMap((client) =>
-                        client[WS_METHODS.serverRefreshProviders]({ refreshModels: true }),
-                      ),
-                    )
+                ? environments.rpc(machine.environmentId).client.pipe(
+                    Effect.flatMap((client) =>
+                      client[WS_METHODS.serverRefreshProviders]({
+                        refreshModels: true,
+                        omitProviders: true,
+                      }),
+                    ),
+                  )
                 : Effect.void,
             ),
             Effect.ignore,
