@@ -955,9 +955,9 @@ export function PullRequestTimelineTab({
   const viewKey = `${environmentId}:${detail.url}:${order}`;
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
-  const targetIndex = rows.findIndex((row) =>
-    row.kind === "comments" ? row.events.some(matches) : matches(row.event),
-  );
+  const rowMatches = (row: PullRequestTimelineRow) =>
+    row.kind === "comments" ? row.events.some(matches) : matches(row.event);
+  const targetIndex = rows.findIndex(rowMatches);
   const stopHolding = useRef<(() => void) | null>(null);
   const reveal = useEffectEvent(() => {
     const list = listRef.current;
@@ -1011,7 +1011,11 @@ export function PullRequestTimelineTab({
   const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
     const key = rowKey(row);
     return {
-      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      // A link being revealed opens its row even if a closed Timeline left it collapsed.
+      saved:
+        revealUrl !== undefined && rowMatches(row)
+          ? undefined
+          : timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
       onChange: (open) => {
         const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
         timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
