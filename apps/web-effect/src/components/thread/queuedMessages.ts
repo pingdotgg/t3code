@@ -4,6 +4,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { trimMessageText } from "@t3tools/shared/model";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural } from "gt-i18n";
@@ -35,9 +36,11 @@ const QUEUE_VISIBLE_ROWS = 3;
 const queuedPreviewText = (text: string) =>
   isAttachmentOnlyBootstrapPrompt(text)
     ? ""
-    : composerFileLinksToPlainText(
-        replaceComposerContextReferences(text, (reference) => reference.label),
-      ).trim();
+    : trimMessageText(
+        composerFileLinksToPlainText(
+          replaceComposerContextReferences(text, (reference) => reference.label),
+        ),
+      );
 
 /**
  * apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now, with the steer

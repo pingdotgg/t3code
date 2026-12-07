@@ -56,7 +56,7 @@ import {
   isUsageLimitsCommand,
   USAGE_LIMITS_COMMAND,
 } from "@t3tools/shared/usageLimits";
-import { isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
+import { isClaudeUltrathinkPrompt, trimMessageText } from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import * as Clock from "effect/Clock";
@@ -5419,7 +5419,7 @@ const endReplacement = (
 /** apps/web's queued edit save: text, the kept and new attachments, and the context, together. */
 const submitReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel["replacing"]>) => {
   // The alert resolves these when it draws.
-  const edited = $.model.draft.trim();
+  const edited = trimMessageText($.model.draft);
   const existing = replacing.existing;
   if ($.model.uploading > 0) return $.model;
   if ($.model.pending.some((entry) => entry.status === "failed")) {
@@ -5602,7 +5602,7 @@ const takeBackHeldSends = ($: ComposerStep, failures: ReadonlyArray<HeldSendFail
 const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const replacing = $.model.replacing;
   if (replacing !== null) return submitReplacement($, replacing);
-  const text = $.model.draft.trim();
+  const text = trimMessageText($.model.draft);
   const linked = new Set<string>(
     collectComposerContextReferences(text).map((ref) => ref.contextId),
   );

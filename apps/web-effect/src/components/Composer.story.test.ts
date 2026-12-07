@@ -355,6 +355,18 @@ describe("Composer send", () => {
     );
   });
 
+  it("a sent message keeps the indentation of its first line (#49803)", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "\n    if (ready) {\n      ship();\n    }\n" }));
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
+    const send = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerSendPrompt",
+    );
+    assert.deepNestedInclude(send?.command.args, {
+      "input.text": "    if (ready) {\n      ship();\n    }",
+    });
+  });
+
   it("a failed send restores its text into an empty draft", () => {
     const s = started();
     s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
