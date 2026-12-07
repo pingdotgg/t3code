@@ -351,7 +351,7 @@ const REDIRECTION_TOKEN_PREFIX = /^(?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?[<>]
 let posixWordRules = false;
 const hasWordSeparator = (text: string) => (posixWordRules ? /[\t\n\v\f\r ]/u : /\s/u).test(text);
 // Only cmd and PowerShell treat `\` as a path separator; POSIX shells and fish
-// read it as an escape. A bare command could come from either.
+// read it as an escape. A bare command runs in the host's shell.
 let payloadShell: "posix" | "fish" | "windows" | null = null;
 
 function shellPayloadProgram(
@@ -1605,12 +1605,7 @@ function parseCommandProgramName(
     )?.[1] ??
     (payloadShell === "windows"
       ? commandSplit.firstCommand.match(/^\s*([\w.-]+(?:\\[\w.-]+)+)(?![^\s;|&<>])/u)?.[1]
-      : payloadShell === null
-        ? // Outside a known shell, only shapes a POSIX program name never takes.
-          commandSplit.firstCommand.match(
-            /^\s*((?:[\w.-]+\\){2,}[\w.-]+|[\w.-]+(?:\\[\w.-]+)+\.(?:bat|cmd|com|exe|ps1))(?![^\s;|&<>])/iu,
-          )?.[1]
-        : undefined);
+      : undefined);
   if (windowsPath) return staticProgramName(windowsPath);
   const redirections = new Map<number, boolean>();
   const tokens = tokenizeShellCommand(
@@ -1921,8 +1916,14 @@ function commandProgramNameInternal(
   );
 }
 
-export function commandProgramName(command: string, depth = 0): string | null {
-  return commandProgramNameInternal(command, depth, "shell", MAX_COMMAND_SEGMENTS);
+export function commandProgramName(command: string, windowsHost = false): string | null {
+  const previous = payloadShell;
+  payloadShell = windowsHost ? "windows" : null;
+  try {
+    return commandProgramNameInternal(command, 0, "shell", MAX_COMMAND_SEGMENTS);
+  } finally {
+    payloadShell = previous;
+  }
 }
 
 // Escape bytes and other control characters render as invisible gaps; display

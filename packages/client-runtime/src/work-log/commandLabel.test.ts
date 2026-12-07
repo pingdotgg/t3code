@@ -20,11 +20,18 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
-    [".venv\\Scripts\\python.exe -m pytest", "python.exe"],
-    ["node_modules\\.bin\\vitest run", "vitest"],
     ["my\\tool --version", "mytool"],
+    ["a\\b\\c --version", "abc"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    [".venv\\Scripts\\python.exe -m pytest", "python.exe"],
+    ["node_modules\\.bin\\vitest run", "vitest"],
+    ["bash -c 'my\\tool --version'", "mytool"],
+  ])("reads bare backslash paths as Windows paths on a Windows host: %s", (command, program) => {
+    expect(commandProgramName(command, true)).toBe(program);
   });
 
   it.each(["if test -f package.json; then vp test; fi"])(
