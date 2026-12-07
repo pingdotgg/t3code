@@ -2183,10 +2183,6 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
-    if (timelineEntry.kind === "work" && isHiddenDeferredTurnAnchor(timelineEntry.entry)) {
-      continue;
-    }
-
     const supersededFold = supersededFoldsByAnchorEntryId.get(timelineEntry.id);
     if (supersededFold) {
       const expanded = input.expandedAttemptIds?.has(supersededFold.attemptId) ?? false;
@@ -2208,6 +2204,10 @@ export function deriveMessagesTimelineRows(
     }
 
     if (collapsedSupersededEntryIds.has(timelineEntry.id)) {
+      continue;
+    }
+
+    if (timelineEntry.kind === "work" && isHiddenDeferredTurnAnchor(timelineEntry.entry)) {
       continue;
     }
 

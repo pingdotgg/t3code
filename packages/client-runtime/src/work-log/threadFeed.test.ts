@@ -3495,6 +3495,9 @@ it.each(["hideAll", "hideSuccessful"] as const)(
       undefined,
       { toolCallVisibility, revealedMessageId: null },
     );
-    expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
+    expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(
+      toolCallVisibility === "hideSuccessful",
+    );
+    expect(legacyCollapsed.some((row) => row.type === "activity-group")).toBe(false);
   },
 );

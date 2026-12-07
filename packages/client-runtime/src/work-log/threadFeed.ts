@@ -1889,8 +1889,11 @@ function activityGroupForVisibility(
     visibility === "zen"
       ? zenKeepsActivity(activity)
       : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
-        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
-        activity.projectedItem.item.deferredWork?.deferredTurn === true,
+        // Keep deferred anchors whose fold may hold visible rows: a whole deferred turn, or
+        // tool-only work that can include failures Hide successful still shows.
+        (activity.projectedItem.item.deferredWork !== undefined &&
+          (activity.projectedItem.item.deferredWork.deferredTurn === true ||
+            visibility === "hideSuccessful")),
   );
   const group =
     activities.length === 0
