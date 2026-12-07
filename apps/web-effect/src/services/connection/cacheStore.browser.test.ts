@@ -222,3 +222,53 @@ it.effect("reading for an environment never creates apps/web's database", () =>
     assert.isFalse(yield* appsWebDatabaseExists);
   }).pipe(Effect.scoped),
 );
+
+it.effect("an environment cleared here never paints from apps/web's caches again", () =>
+  Effect.gen(function* () {
+    yield* deleteDatabase(OWN_DATABASE);
+    yield* deleteDatabase(APPS_WEB_DATABASE);
+    yield* seedAppsWebCaches;
+    yield* seedAppsWebQuery('{"kept":true}');
+    const before = yield* dumpAppsWeb;
+    const store = yield* make;
+    const queries = yield* makeQueryStore;
+
+    yield* store.clear(BOX);
+    assert.isTrue(Option.isNone(yield* store.loadShell(BOX)));
+    assert.isTrue(Option.isNone(yield* store.loadServerConfig(BOX)));
+    assert.isTrue(Option.isNone(yield* store.loadVcsRefs(BOX, "/work/apps-web")));
+    assert.isTrue(Option.isNone(yield* queries.load(BOX, KEY)));
+
+    // The live connection's saves read back as usual.
+    yield* store.saveServerConfig(BOX, CONFIG);
+    yield* store.saveVcsRefs(BOX, "/work/apps-web", REFS);
+    yield* queries.save(BOX, KEY, '{"fresh":true}');
+    assert.strictEqual(
+      Option.getOrNull(yield* store.loadServerConfig(BOX))?.settings.environmentIcon,
+      "cloud",
+    );
+    assert.deepStrictEqual(yield* store.loadVcsRefs(BOX, "/work/apps-web"), Option.some(REFS));
+    assert.deepStrictEqual(yield* queries.load(BOX, KEY), Option.some('{"fresh":true}'));
+
+    // Cleared again, they are gone, not replaced by apps/web's.
+    yield* store.clearVcsRefs(BOX);
+    assert.isTrue(Option.isNone(yield* store.loadVcsRefs(BOX, "/work/apps-web")));
+    assert.deepStrictEqual(yield* dumpAppsWeb, before);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("removed Git refs stay removed instead of reading apps/web's copy", () =>
+  Effect.gen(function* () {
+    yield* deleteDatabase(OWN_DATABASE);
+    yield* deleteDatabase(APPS_WEB_DATABASE);
+    yield* seedAppsWebCaches;
+    const before = yield* dumpAppsWeb;
+    const store = yield* make;
+    assert.deepStrictEqual(yield* store.loadVcsRefs(BOX, "/work/apps-web"), Option.some(REFS));
+    yield* store.removeVcsRefs(BOX, "/work/apps-web");
+    assert.isTrue(Option.isNone(yield* store.loadVcsRefs(BOX, "/work/apps-web")));
+    // Other rows of the environment still carry over.
+    assert.isTrue(Option.isSome(yield* store.loadShell(BOX)));
+    assert.deepStrictEqual(yield* dumpAppsWeb, before);
+  }).pipe(Effect.scoped),
+);
