@@ -15,6 +15,7 @@ import {
   RunId,
   ServerConfig,
   ThreadId,
+  threadIssueKeysEqual,
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
@@ -435,11 +436,27 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
 
 const handlers: Record<string, (input: never) => unknown> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
-  // later command on its thread. Accepted commands' events never arrive.
+  // later command on its thread.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
+        if (command.type === "thread.issue.unlink" && shellSubscriber !== null) {
+          const thread = threads.find((candidate) => candidate.id === command.threadId);
+          if (thread === undefined) throw new Error("Unknown thread for issue unlink");
+          const updated = {
+            ...thread,
+            issues: thread.issues?.filter((issue) => !threadIssueKeysEqual(issue, command)) ?? [],
+          };
+          threads = threads.map((candidate) => (candidate === thread ? updated : candidate));
+          sequence += 1;
+          return Queue.offer(shellSubscriber, {
+            kind: "thread.updated",
+            sequence,
+            location: "active",
+            thread: shellOf(updated),
+          }).pipe(Effect.as({ sequence }));
+        }
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
         const fork: FakeThread = {

@@ -70,7 +70,7 @@ function pullRequest(
   };
 }
 
-it("searches linked issues and PRs, sorts PRs, and hides open PRs independently of drafts", async () => {
+it("searches, sorts, and filters linked items and unlinks an issue", async () => {
   const thread = {
     ...threadWithHistory("linked-items", 1),
     pullRequests: [
@@ -94,7 +94,7 @@ it("searches linked issues and PRs, sorts PRs, and hides open PRs independently 
       },
     ],
   };
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   using restoreSettings = new DisposableStack();
   const previous = getClientSettings();
   restoreSettings.defer(() => __setClientSettingsForTests(previous));
@@ -148,4 +148,16 @@ it("searches linked issues and PRs, sorts PRs, and hides open PRs independently 
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect.element(open).toBeVisible();
   await expect.element(draft).toBeVisible();
+
+  await issue.click({ button: "right" });
+  const unlink = page.getByRole("menuitem", { name: "Unlink from thread" });
+  await expect.element(unlink).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  const issueActions = page.getByRole("button", { name: "Actions for #42" });
+  await issueActions.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(unlink).toBeVisible();
+  await unlink.click();
+  await expect.element(issue).not.toBeInTheDocument();
+  await expect.element(open).toBeVisible();
 });
