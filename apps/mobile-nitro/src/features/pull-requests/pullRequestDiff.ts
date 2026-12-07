@@ -14,6 +14,7 @@ import {
   withWithheldFiles,
   type PullRequestDiffPage,
 } from "../review/pullRequestDiffPages.ts";
+import { pressedViewed, type ViewedPress } from "./pullRequestFilesViewed.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
 export type PullRequestParams = DetailRoutes["PullRequest"];
@@ -92,22 +93,24 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const supported = Boolean(pr?.capabilities.viewedFiles);
   const allowed = useAtomValue(pullRequests.setFilesViewed.permissionAtom(target.environmentId));
+  const key = JSON.stringify(target);
   const result = useAtomValue(pullRequests.filesViewed(target));
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
-  const [presses, setPresses] = useState<Readonly<Record<string, boolean>>>({});
-  const [error, setError] = useState<string | null>(null);
+  const [presses, setPresses] = useState<Readonly<Record<string, ViewedPress>>>({});
+  const [failed, setError] = useState<{ key: string; message: string } | null>(null);
   const isViewed = useCallback(
     (path: string) =>
-      presses[path] ??
+      pressedViewed(key, result, presses[path]) ??
       server?.files.some((file) => file.path === path && file.state === "viewed") ??
       false,
-    [presses, server],
+    [key, presses, result, server],
   );
   const toggle = useCallback(
     async (path: string) => {
       if (!supported || !allowed || server === null) return;
       const viewed = !isViewed(path);
-      setPresses((current) => ({ ...current, [path]: viewed }));
+      const press = { key, viewed };
+      setPresses((current) => ({ ...current, [path]: press }));
       setError(null);
       const response = await runAtomCommand(
         appAtomRegistry,
@@ -116,16 +119,18 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
         { reportFailure: false },
       );
       const failure = commandError(response);
-      if (failure !== null) {
-        setPresses((current) => {
-          const { [path]: _, ...rest } = current;
-          return rest;
-        });
-        setError(failure);
-      }
+      appAtomRegistry.refresh(pullRequests.filesViewed(target));
+      const landed = appAtomRegistry.get(pullRequests.filesViewed(target));
+      setPresses((current) => {
+        if (current[path] !== press) return current;
+        const { [path]: _, ...rest } = current;
+        return failure === null ? { ...rest, [path]: { ...press, landed } } : rest;
+      });
+      setError(failure === null ? null : { key, message: failure });
     },
-    [allowed, isViewed, server, supported, target],
+    [allowed, isViewed, key, server, supported, target],
   );
+  const error = failed?.key === key ? failed.message : null;
   return useMemo(
     () => ({ supported: supported && allowed, isViewed, toggle, error }),
     [allowed, error, isViewed, supported, toggle],

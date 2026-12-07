@@ -24,6 +24,7 @@ import {
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
+import { pressedViewed } from "./pullRequestFilesViewed.ts";
 import {
   canPerformPullRequestAction,
   pullRequestReviewSummary,
@@ -330,5 +331,28 @@ describe("pull request actions", () => {
     expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
+  });
+});
+
+describe("pressedViewed", () => {
+  const before = { waiting: false };
+  const reread = { waiting: true };
+  const finished = { waiting: false };
+  const nextReread = { waiting: true };
+
+  it("shows a press only on the pull request it was made on", () => {
+    const press = { key: "pr-1", viewed: true };
+    expect(pressedViewed("pr-1", before, press)).toBe(true);
+    expect(pressedViewed("pr-2", before, press)).toBeUndefined();
+    expect(pressedViewed("pr-2", reread, { ...press, landed: reread })).toBeUndefined();
+  });
+
+  it("shows a press until the re-read after its write finishes, even with the same data", () => {
+    const press = { key: "pr-1", viewed: false };
+    expect(pressedViewed("pr-1", finished, press)).toBe(false);
+    const landed = { ...press, landed: reread };
+    expect(pressedViewed("pr-1", reread, landed)).toBe(false);
+    expect(pressedViewed("pr-1", finished, landed)).toBeUndefined();
+    expect(pressedViewed("pr-1", nextReread, landed)).toBeUndefined();
   });
 });
