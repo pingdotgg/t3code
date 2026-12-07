@@ -30,7 +30,6 @@ import {
   SUBHEADER_CLASS,
 } from "../panel/chrome.ts";
 import type { Tips } from "../panel/chrome.ts";
-import { CopyText } from "../panel/clipboard.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
 import { PreviewText, readPreviewText } from "./previewText.ts";
@@ -92,6 +91,8 @@ export const AttachmentPreviewMessage = UiSchema.TaggedEnum({
   ToggledWrap: {},
   ChangedWordWrap: { wordWrap: Schema.Boolean },
   PressedCopy: {},
+  SucceededCopy: {},
+  FailedCopy: { message: Schema.String },
   PressedSave: {},
   FinishedSave: { error: Schema.NullOr(MarkedText) },
   RequestedOpenTooltip: { id: Schema.String },
@@ -106,6 +107,21 @@ export const AttachmentPreviewEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
 });
 export type AttachmentPreviewEvents = typeof AttachmentPreviewEvents.Type;
+
+export const CopyAttachmentText = Command.make(
+  "CopyAttachmentText",
+  { args: { text: Schema.String }, mode: "switch" },
+  ({ text }) =>
+    Effect.tryPromise({
+      try: () => navigator.clipboard.writeText(text),
+      catch: (cause) => (cause instanceof Error ? cause.message : ""),
+    }).pipe(
+      Effect.match({
+        onSuccess: () => AttachmentPreviewMessage.SucceededCopy(),
+        onFailure: (message) => AttachmentPreviewMessage.FailedCopy({ message }),
+      }),
+    ),
+);
 
 type RenderedMode = "markdown" | "mermaid" | "html" | "table" | "notebook";
 
@@ -307,9 +323,18 @@ export const AttachmentPreviewNoDeps = Html.component({
     ToggledWrap: ($) => $.evolve({ wrapOverride: !wrapOf($.model) }),
     ChangedWordWrap: ($, { wordWrap }) => $.evolve({ wordWrap }),
     PressedCopy: ($) =>
-      $.model.content === null
-        ? $
-        : $.evolve({ copied: true }).run(CopyText.make({ text: $.model.content.text })),
+      $.model.content === null ? $ : $.run(CopyAttachmentText.make({ text: $.model.content.text })),
+    SucceededCopy: ($) => $.evolve({ copied: true }),
+    FailedCopy: ($, { message }) =>
+      $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `attachment-copy:${$.props.attachment.attachmentId}`,
+          variant: "error",
+          title: messagesFor($.reads.i18n.locale)(msg("Could not copy file")),
+          description: message,
+        }),
+      ),
     PressedSave: ($) =>
       $.model.saving
         ? $
