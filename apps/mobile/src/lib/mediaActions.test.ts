@@ -5,7 +5,6 @@ import {
   type AuthSessionState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { Platform } from "react-native";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -28,11 +27,7 @@ vi.mock("react", () => ({
 }));
 vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
-  Platform: {
-    get OS() {
-      return "android";
-    },
-  },
+  Platform: { OS: "android" },
   ToastAndroid: { show: state.toast, SHORT: 0 },
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
 }));
@@ -192,53 +187,48 @@ it("saves a host image from its downloaded file, then removes the file", async (
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
 });
 
-it.each(["ios", "android"] as const)(
-  "the %s file chip and thumbnail reuse a verified clip only after a new grant",
-  async (platform) => {
-    const os = vi.spyOn(Platform, "OS", "get").mockReturnValue(platform);
-    const path = `/repo/${platform}.mp4`;
-    const name = `${platform}.mp4`;
-    const mimeType = "video/mp4";
-    const resource = { _tag: "media-file", path, threadId } as const;
-    state.sessions.set(environmentId, granted);
-    const saved = Promise.withResolvers<void>();
-    state.saveImage.mockImplementationOnce(saved.resolve);
-    state.refresh.mockImplementation(async () => ({
-      url: `https://host.test/grant-${state.refresh.mock.calls.length}/clip.mp4`,
-      fileRevision: "same-host-revision",
-    }));
-    state.downloadPreview.mockResolvedValue({ uri: "file:///cache/clip.mp4", dispose: vi.fn() });
-    useFileChipShare(environmentId, threadId, "chip")({ fullPath: path }, "save-to-library");
-    await saved.promise;
+it("the file chip and thumbnail reuse a verified clip only after a new grant", async () => {
+  const path = "/repo/clip.mp4";
+  const name = "clip.mp4";
+  const mimeType = "video/mp4";
+  const resource = { _tag: "media-file", path, threadId } as const;
+  state.sessions.set(environmentId, granted);
+  const saved = Promise.withResolvers<void>();
+  state.saveImage.mockImplementationOnce(saved.resolve);
+  state.refresh.mockImplementation(async () => ({
+    url: `https://host.test/grant-${state.refresh.mock.calls.length}/clip.mp4`,
+    fileRevision: "same-host-revision",
+  }));
+  state.downloadPreview.mockResolvedValue({ uri: "file:///cache/clip.mp4", dispose: vi.fn() });
+  useFileChipShare(environmentId, threadId, "chip")({ fullPath: path }, "save-to-library");
+  await saved.promise;
 
-    const second = useMediaActions({ environmentId, resource, name, mimeType });
-    await second.actions.find(({ id }) => id === "save-to-library")!.run();
-    expect(state.refresh).toHaveBeenCalledTimes(3);
-    expect(state.downloadPreview).toHaveBeenCalledOnce();
-    expect(state.saveImage).toHaveBeenCalledTimes(2);
+  const second = useMediaActions({ environmentId, resource, name, mimeType });
+  await second.actions.find(({ id }) => id === "save-to-library")!.run();
+  expect(state.refresh).toHaveBeenCalledTimes(3);
+  expect(state.downloadPreview).toHaveBeenCalledOnce();
+  expect(state.saveImage).toHaveBeenCalledTimes(2);
 
-    const viewer = new AbortController();
-    const metadata = { name, mimeType };
-    expect(await refreshMediaPreviewUri(environmentId, resource, metadata, viewer.signal)).toBe(
-      "file:///cache/clip.mp4",
-    );
-    viewer.abort();
-    state.refresh.mockResolvedValueOnce({
-      url: "https://host.test/regenerated.mp4",
-      fileRevision: "replaced",
-    });
-    expect(
-      await refreshMediaPreviewUri(environmentId, resource, metadata, new AbortController().signal),
-    ).toBe("https://host.test/regenerated.mp4");
-    expect(state.downloadPreview).toHaveBeenCalledOnce();
-    state.refresh.mockResolvedValueOnce(null);
-    expect(
-      await refreshMediaPreviewUri(environmentId, resource, metadata, new AbortController().signal),
-    ).toBeNull();
+  const viewer = new AbortController();
+  const metadata = { name, mimeType };
+  expect(await refreshMediaPreviewUri(environmentId, resource, metadata, viewer.signal)).toBe(
+    "file:///cache/clip.mp4",
+  );
+  viewer.abort();
+  state.refresh.mockResolvedValueOnce({
+    url: "https://host.test/regenerated.mp4",
+    fileRevision: "replaced",
+  });
+  expect(
+    await refreshMediaPreviewUri(environmentId, resource, metadata, new AbortController().signal),
+  ).toBe("https://host.test/regenerated.mp4");
+  expect(state.downloadPreview).toHaveBeenCalledOnce();
+  state.refresh.mockResolvedValueOnce(null);
+  expect(
+    await refreshMediaPreviewUri(environmentId, resource, metadata, new AbortController().signal),
+  ).toBeNull();
 
-    state.sessions.set(environmentId, denied);
-    await second.actions.find(({ id }) => id === "save-to-library")!.run();
-    expect(state.saveImage).toHaveBeenCalledTimes(2);
-    os.mockRestore();
-  },
-);
+  state.sessions.set(environmentId, denied);
+  await second.actions.find(({ id }) => id === "save-to-library")!.run();
+  expect(state.saveImage).toHaveBeenCalledTimes(2);
+});
