@@ -1001,13 +1001,13 @@ function mountGrid(
       schedule();
       return;
     }
+    if (event.key === "Tab" || event.altKey || event.isComposing) return;
     const command = event.ctrlKey || event.metaKey;
-    if (command && event.key.toLowerCase() === "c") {
+    if (isSheetCopyKey(event)) {
       event.preventDefault();
       copy();
       return;
     }
-    if (event.key === "Tab" || event.altKey || event.isComposing) return;
     const action = selectionKeyReducer(selection, event, {
       rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
       cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
@@ -1096,6 +1096,16 @@ export type WorkbookEngine = {
  * The workbook's worker and its sheet switches. A switch that stopped the worker reopens the
  * workbook in a new one, on the sheet to show, so the other sheets still open.
  */
+/** Cmd/Ctrl+C alone copies the selection; Shift, Alt and IME composition leave the key alone. */
+export const isSheetCopyKey = (
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing">,
+) =>
+  (event.ctrlKey || event.metaKey) &&
+  !event.shiftKey &&
+  !event.altKey &&
+  !event.isComposing &&
+  event.key.toLowerCase() === "c";
+
 export function openWorkbook<E extends WorkbookEngine>(options: {
   readonly start: () => E;
   readonly bytes: ArrayBuffer;
