@@ -202,8 +202,8 @@ function buildActiveShellSnapshot(input: {
 
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
-> & { readonly hasRemoteTasks?: boolean };
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pipeline"
+> & { readonly hasRemoteTasks?: boolean; readonly hasLivePipelineRun?: boolean };
 
 /**
  * What a subscriber's trims read across every active row. Computed from full shells or from the
@@ -213,6 +213,8 @@ interface ShellTrimFacts {
   readonly subagentThreadIds: Set<string>;
   /** Only the store's index knows these; shells alone leave it empty. */
   readonly remoteTaskParentIds: ReadonlySet<string>;
+  /** Parents of running or paused pipeline runs; only the store's index knows these too. */
+  readonly livePipelineParentIds: ReadonlySet<string>;
   /**
    * The parent and root of every subagent with children of its own. Snapshots once kept those
    * subagents, and so the older settled threads above them; these ids keep those threads listed.
@@ -229,14 +231,17 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
   const remoteTaskParentIds = new Set<string>();
+  const livePipelineParentIds = new Set<string>();
   const settledTimes: Array<number> = [];
   for (const row of rows) {
     if (row.hasRemoteTasks === true) remoteTaskParentIds.add(row.id);
+    if (row.hasLivePipelineRun === true) livePipelineParentIds.add(row.id);
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
     } else if (
       isListedThreadLineage(row.lineage) &&
+      row.pipeline?.stepId == null &&
       row.settledOverride === "settled" &&
       row.settledAt !== null
     ) {
@@ -263,6 +268,7 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   return {
     subagentThreadIds,
     remoteTaskParentIds,
+    livePipelineParentIds,
     nestedSubagentAncestorIds,
     olderSettledBeforeMs,
     olderSettledCounts: Array.from(counts, ([projectId, count]) => ({ projectId, count })),
@@ -306,25 +312,36 @@ function hiddenChildAncestorIds(
 type PipelineTrimRow = Pick<OrchestrationV2ThreadShell, "lineage" | "pipeline">;
 
 /**
- * Keeps a pipeline's parent while the trims keep any of its steps. Clients list steps under their
- * parent and show a step without one as its own thread, so a finished run's steps would otherwise
- * crowd the list once the parent ages out of the newest settled threads.
+ * Trims a pipeline run as one unit, since clients list its steps under its parent and a step
+ * without one as its own thread. Steps go where their parent goes; the parent stays by its own
+ * rule or while any step is `held` (live, pinned, ...), so a step that needs the user keeps its
+ * run listed. A step whose parent is not among the rows follows `kept`.
  */
-function keepPipelineParentsOfKeptSteps<T extends PipelineTrimRow>(
+function keepPipelineRunsTogether<T extends PipelineTrimRow>(
   rows: ReadonlyArray<T>,
   kept: (row: T) => boolean,
+  held: (row: T) => boolean,
 ): (row: T) => boolean {
-  const runIds = new Set<string>();
+  const keptRuns = new Map<string, boolean>();
+  for (const row of rows) {
+    if (row.pipeline?.stepId === null && row.lineage.relationshipToParent !== "subagent") {
+      keptRuns.set(row.pipeline.runId, kept(row));
+    }
+  }
   for (const row of rows) {
     if (
       row.pipeline?.stepId != null &&
       row.lineage.relationshipToParent !== "subagent" &&
-      kept(row)
+      keptRuns.get(row.pipeline.runId) === false &&
+      held(row)
     ) {
-      runIds.add(row.pipeline.runId);
+      keptRuns.set(row.pipeline.runId, true);
     }
   }
-  return (row) => kept(row) || (row.pipeline?.stepId === null && runIds.has(row.pipeline.runId));
+  return (row) =>
+    row.pipeline == null || row.lineage.relationshipToParent === "subagent"
+      ? kept(row)
+      : (keptRuns.get(row.pipeline.runId) ?? kept(row));
 }
 
 function omitIdleSubagentShellsWith(
@@ -351,6 +368,7 @@ function omitOlderSettledShellsWith(
     | "olderSettledBeforeMs"
     | "olderSettledCounts"
     | "remoteTaskParentIds"
+    | "livePipelineParentIds"
     | "nestedSubagentAncestorIds"
   >,
 ): {
@@ -360,17 +378,19 @@ function omitOlderSettledShellsWith(
   const nowMs = DateTime.toEpochMillis(input.now);
   const beforeMs = facts.olderSettledBeforeMs ?? nowMs;
   const ancestorIds = hiddenChildAncestorIds(input.threads);
+  const held = (thread: OrchestrationV2ThreadShell) =>
+    thread.pinnedAt != null ||
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
+    isLiveSubagentShell(thread) ||
+    ancestorIds.has(thread.id) ||
+    facts.nestedSubagentAncestorIds.has(thread.id) ||
+    facts.remoteTaskParentIds.has(thread.id) ||
+    facts.livePipelineParentIds.has(thread.id);
   const threads = input.threads.filter(
-    keepPipelineParentsOfKeptSteps(
+    keepPipelineRunsTogether(
       input.threads,
-      (thread) =>
-        !isOlderSettledThreadShell(thread, beforeMs) ||
-        thread.pinnedAt != null ||
-        (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
-        isLiveSubagentShell(thread) ||
-        ancestorIds.has(thread.id) ||
-        facts.nestedSubagentAncestorIds.has(thread.id) ||
-        facts.remoteTaskParentIds.has(thread.id),
+      (thread) => !isOlderSettledThreadShell(thread, beforeMs) || held(thread),
+      held,
     ),
   );
   return {
@@ -397,7 +417,8 @@ export function omitIdleSubagentShells(
 /**
  * Opted-in snapshots keep the 25 newest settled top-level threads and count the rest per project in
  * `olderSettled`. Older rows stay while pinned, snoozed, live, or the parent of a kept subagent,
- * side chat, linked-environment task or pipeline step, so walks over shell rows still find them.
+ * side chat or linked-environment task, so walks over shell rows still find them. A pipeline run's
+ * steps go with its parent, which stays while any of them would.
  */
 export function omitOlderSettledShells(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -448,18 +469,24 @@ function shellSubscriberThreadIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
-  const kept = keepPipelineParentsOfKeptSteps(index, (entry) =>
-    entry.lineage.relationshipToParent === "subagent"
-      ? keptSubagentIds.has(entry.id)
-      : !options.omitOlderSettled ||
-        beforeMs === undefined ||
-        !isOlderSettledThreadShell(entry, beforeMs) ||
-        entry.pinnedAt != null ||
-        entry.snoozedUntil != null ||
-        entry.mayBeLive ||
-        entry.hasRemoteTasks ||
-        ancestorIds.has(entry.id) ||
-        facts.nestedSubagentAncestorIds.has(entry.id),
+  const held = (entry: ActiveShellIndexEntry) =>
+    entry.pinnedAt != null ||
+    entry.snoozedUntil != null ||
+    entry.mayBeLive ||
+    entry.hasRemoteTasks ||
+    entry.hasLivePipelineRun ||
+    ancestorIds.has(entry.id) ||
+    facts.nestedSubagentAncestorIds.has(entry.id);
+  const kept = keepPipelineRunsTogether(
+    index,
+    (entry) =>
+      entry.lineage.relationshipToParent === "subagent"
+        ? keptSubagentIds.has(entry.id)
+        : !options.omitOlderSettled ||
+          beforeMs === undefined ||
+          !isOlderSettledThreadShell(entry, beforeMs) ||
+          held(entry),
+    held,
   );
   return index.flatMap((entry) => (kept(entry) ? [entry.id] : []));
 }

@@ -394,7 +394,7 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
-  it("keeps older rows that are snoozed, live, above a kept subagent or side chat, or a kept step's pipeline, and still counts them", () => {
+  it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
     const threads = [
       ...newest,
       row("snoozed", 30, { snoozedUntil: DateTime.makeUnsafe(101 * DAY) }),
@@ -421,12 +421,6 @@ describe("omitOlderSettledShells", () => {
           sideChat: true,
         },
       }),
-      row("run", 30, { pipeline: { runId: PipelineRunId.make("run"), stepId: null } }),
-      row("run-step", null, { pipeline: { runId: PipelineRunId.make("run"), stepId: "build" } }),
-      row("done-run", 30, { pipeline: { runId: PipelineRunId.make("done"), stepId: null } }),
-      row("done-run-step", 30, {
-        pipeline: { runId: PipelineRunId.make("done"), stepId: "build" },
-      }),
     ];
     const result = omit(threads);
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
@@ -436,10 +430,35 @@ describe("omitOlderSettledShells", () => {
       "child",
       "side-chat-parent",
       "side-chat",
-      "run",
-      "run-step",
     ]);
-    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 8 }]);
+    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
+  });
+
+  it("trims a pipeline run as one unit: steps go where the parent goes, and a step that needs the user keeps its run", () => {
+    const pipeline = (runId: string, stepId: string | null) => ({
+      pipeline: { runId: PipelineRunId.make(runId), stepId },
+    });
+    const result = omit([
+      row("new-0", 0, pipeline("fresh", null)),
+      ...newest.slice(1),
+      row("fresh-step", 30, pipeline("fresh", "build")),
+      row("old-run", 30, pipeline("old", null)),
+      row("old-run-step", null, pipeline("old", "build")),
+      row("old-run-settled-step", 30, pipeline("old", "test")),
+      row("waiting-run", 30, pipeline("waiting", null)),
+      row("waiting-run-step", null, { ...pipeline("waiting", "build"), status: "waiting" }),
+      // The store's index flags a paused run's parent; its idle steps stay with it.
+      Object.assign(row("paused-run", 30, pipeline("paused", null)), { hasLivePipelineRun: true }),
+      row("paused-run-step", null, pipeline("paused", "build")),
+    ]);
+    expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
+      "fresh-step",
+      "waiting-run",
+      "waiting-run-step",
+      "paused-run",
+      "paused-run-step",
+    ]);
+    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 3 }]);
   });
 });
 

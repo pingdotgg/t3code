@@ -16,6 +16,7 @@ import {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
 import { sortActiveThreadsByOrderKey, sortPinnedThreadsByOrderKey } from "./threadSort.ts";
 import {
   filterVisibleThreadListThreads,
@@ -45,9 +46,9 @@ function keyOf(thread: PipelineNestable): string {
 }
 
 /**
- * `partitionThreadList` with pipeline runs as one entry: a run's steps follow their
- * parent into its section and nest under it, the group counts as working while a
- * step does, and runs or threads whose background work stalled move to their own list.
+ * `partitionThreadList` with pipeline runs as one entry: steps nest under their parent, in its
+ * section; the group works while a step does; stalled runs or threads get their own list. A
+ * settled parent leaves Settled while its run is live or a step needs the user.
  */
 export function partitionPipelineThreadList<T extends PipelineListThread>(
   input: PartitionThreadListInput<T> & {
@@ -61,13 +62,46 @@ export function partitionPipelineThreadList<T extends PipelineListThread>(
   const stepsOfParent = pipelineStepsOfParents(visible, parentOfStep);
   const waitOf = input.waitOf ?? ((thread: T) => threadBackgroundWait(thread));
   const isWorking = input.isWorking ?? isThreadWorking;
+  const isGroupWorking = (thread: T) =>
+    isPipelineGroupActive(thread, stepsOfParent, isWorking, input.liveRuns);
+  const runIsLive = (parent: T, steps: readonly T[]) =>
+    livePipelineRunOf(input.liveRuns, parent) !== undefined ||
+    steps.some(
+      (step) =>
+        isWorking(step) ||
+        step.hasPendingApprovals ||
+        step.hasPendingUserInput ||
+        step.pendingSubagentRequest != null ||
+        waitOf(step) !== null,
+    );
   const partition = partitionThreadList({
     ...input,
     threads:
       parentOfStep.size === 0
         ? input.threads
         : input.threads.filter((thread) => !parentOfStep.has(keyOf(thread))),
-    isWorking: (thread) => isPipelineGroupActive(thread, stepsOfParent, isWorking, input.liveRuns),
+    isWorking: isGroupWorking,
+    overrideThread: (thread, threadKey) => {
+      const own = input.overrideThread?.(thread, threadKey) ?? null;
+      if (own !== null || thread.settledOverride !== "settled") return own;
+      const steps = stepsOfParent.get(threadKey);
+      if (steps === undefined || !runIsLive(thread, steps)) return null;
+      if (
+        (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
+        effectiveSnoozed(thread, { now: input.now })
+      ) {
+        return null;
+      }
+      return {
+        section:
+          thread.pinnedAt != null
+            ? "pinned"
+            : input.workingShelfEnabled === true && isGroupWorking(thread)
+              ? "working"
+              : "active",
+        thread,
+      };
+    },
   });
 
   const isStuck = (thread: T) =>

@@ -2820,18 +2820,20 @@ export function isLiveSubagentShell(
 /**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a
- * linked environment never is: only the client knows whether it lists it under its parent.
+ * linked environment never is: only the client knows whether it lists it under its parent. Nor is
+ * a pipeline step: it lists under its run's parent and is left out or sent with it.
  */
 export function isOlderSettledThreadShell(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
+    "lineage" | "delegatedFrom" | "settledOverride" | "settledAt" | "pipeline"
   >,
   beforeMs: number,
 ): boolean {
   return (
     isListedThreadLineage(thread.lineage) &&
     thread.delegatedFrom == null &&
+    thread.pipeline?.stepId == null &&
     thread.settledOverride === "settled" &&
     thread.settledAt !== null &&
     DateTime.toEpochMillis(thread.settledAt) < beforeMs
@@ -4827,9 +4829,10 @@ export type OrchestrationV2GetOlderSettledThreadsInput =
   typeof OrchestrationV2GetOlderSettledThreadsInput.Type;
 
 /**
- * Older settled threads below the cursor, newest settle first (`settledAt` desc, then id asc). A
- * `limit: 0` read fills `counts` instead: the older settled threads below the cursor per project,
- * as `OrchestrationV2OlderSettledThreads.counts` count them. A cursor without an id is strict.
+ * Older settled threads below the cursor, newest settle first (`settledAt` desc, then id asc),
+ * after the steps of the pipeline runs among them, which `limit` does not count. A `limit: 0`
+ * read fills `counts` instead: the older settled threads below the cursor per project, as
+ * `OrchestrationV2OlderSettledThreads.counts` count them. A cursor without an id is strict.
  */
 export const OrchestrationV2OlderSettledThreadsPage = withCompactShellWire(
   Schema.Struct({

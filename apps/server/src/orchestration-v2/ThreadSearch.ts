@@ -550,6 +550,28 @@ const OlderSettledTitleRow = Schema.Struct({
   projectTitle: Schema.String,
 });
 
+/**
+ * Settled before `before`, judged per run for pipeline steps: shells leave a step out with its
+ * run's parent, so a step is older settled exactly when that parent is.
+ */
+const olderSettledCondition = (sql: SqlClient.SqlClient, alias: string, before: string) => {
+  const thread = sql(alias);
+  return sql`CASE WHEN json_extract(${thread}.payload_json, '$.pipeline.stepId') IS NULL
+    THEN json_extract(${thread}.payload_json, '$.settledOverride') = 'settled'
+      AND json_extract(${thread}.payload_json, '$.settledAt') < ${before}
+    ELSE json_extract(${thread}.payload_json, '$.pipeline.runId') IN (
+      SELECT json_extract(run_parent.payload_json, '$.pipeline.runId')
+      FROM orchestration_v2_projection_threads AS run_parent
+      WHERE run_parent.deleted_at IS NULL
+        AND run_parent.archived_at IS NULL
+        AND json_extract(run_parent.payload_json, '$.pipeline.runId') IS NOT NULL
+        AND json_extract(run_parent.payload_json, '$.pipeline.stepId') IS NULL
+        AND json_extract(run_parent.payload_json, '$.settledOverride') = 'settled'
+        AND json_extract(run_parent.payload_json, '$.settledAt') < ${before}
+    )
+  END`;
+};
+
 const isUntouchedAutomated = (
   createdBy: string | null | undefined,
   latestUserMessageAt: string | null,
@@ -642,8 +664,7 @@ export const make = Effect.gen(function* () {
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
+        AND ${olderSettledCondition(sql, "threads", before)}
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
     `,
@@ -661,10 +682,28 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
         AND ${searchableThreadCondition(sql, "threads")}
-        AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
-        AND json_extract(threads.payload_json, '$.settledAt') < ${before}
+        AND ${olderSettledCondition(sql, "threads", before)}
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+    `,
+  });
+
+  // The parents and steps of the pipeline runs among these threads, which clients list together.
+  const pipelineRunMemberIds = SqlSchema.findAll({
+    Request: Schema.Struct({ threadIds: TokenList }),
+    Result: Schema.Struct({ id: ThreadId }),
+    execute: ({ threadIds }) => sql`
+      SELECT threads.thread_id AS id
+      FROM orchestration_v2_projection_threads AS threads
+      WHERE threads.deleted_at IS NULL
+        AND threads.archived_at IS NULL
+        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+        AND json_extract(threads.payload_json, '$.pipeline.runId') IN (
+          SELECT json_extract(matched.payload_json, '$.pipeline.runId')
+          FROM orchestration_v2_projection_threads AS matched
+          WHERE matched.thread_id IN (SELECT value FROM json_each(${threadIds}))
+            AND json_extract(matched.payload_json, '$.pipeline.runId') IS NOT NULL
+        )
     `,
   });
 
@@ -965,7 +1004,13 @@ export const make = Effect.gen(function* () {
               }),
             )).map((row) => row.id),
           );
-    return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
+    const matched = [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
+    if (matched.length === 0) return matched;
+    const listed = new Set(matched);
+    const runMembers = (yield* read(pipelineRunMemberIds({ threadIds: matched })))
+      .map((row) => row.id)
+      .filter((id) => !listed.has(id));
+    return [...matched, ...runMembers];
   });
 
   return ThreadSearch.of({ search, searchThreads, searchOlderSettled });

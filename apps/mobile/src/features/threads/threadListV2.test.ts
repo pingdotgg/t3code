@@ -517,6 +517,43 @@ describe("buildThreadListV2Items", () => {
     });
   });
 
+  it("keeps a settled pipeline out of Settled while a step works or needs the user", () => {
+    const run = { runId: "run-1" as never };
+    const flow = makeThread({
+      id: ThreadId.make("flow"),
+      title: "Flow: x",
+      pipeline: { ...run, stepId: null },
+      settledOverride: "settled",
+      settledAt: "2026-06-01T00:00:00.000Z",
+    });
+    const build = (step: Partial<EnvironmentThreadShell>, working = false) =>
+      buildThreadListV2Items({
+        threads: [
+          flow,
+          makeThread({
+            id: ThreadId.make("one"),
+            title: "Flow · one",
+            pipeline: { ...run, stepId: "one" as never },
+            ...step,
+          }),
+        ],
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        workingShelfEnabled: true,
+        workingShelfExpanded: true,
+        expandedPipelineKeys: [`${environmentId}:flow`],
+        isWorking: (thread) => working && thread.id === "one",
+      });
+
+    expect(build({}).settledCount).toBe(1);
+    const waiting = build({ hasPendingUserInput: true });
+    expect(waiting.settledCount).toBe(0);
+    expect(waiting.items.map((item) => item.thread.id)).toEqual(["flow", "one"]);
+    const working = build({}, true);
+    expect([working.settledCount, working.workingCount]).toEqual([0, 1]);
+  });
+
   it("keeps a pipeline on the Working shelf while any step works", () => {
     const run = { runId: "run-1" as never };
     const flow = makeThread({

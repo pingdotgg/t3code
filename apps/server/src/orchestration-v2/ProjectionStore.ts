@@ -632,6 +632,8 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly mayBeLive: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
+  /** Whether it is the parent of a running or paused pipeline run, which lists with its steps. */
+  readonly hasLivePipelineRun: boolean;
 }
 
 /** What thread listings filter and order an active thread by, without building its shell. */
@@ -11916,6 +11918,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly pipeline_step_id: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
+        readonly has_live_pipeline_run: number;
       }>`
         SELECT
           t.thread_id,
@@ -11945,7 +11948,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE subagent.origin = 'app_owned'
               AND subagent.child_thread_id IS NULL
               AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
-          ) AS has_remote_tasks
+          ) AS has_remote_tasks,
+          t.thread_id IN (
+            SELECT run.parent_thread_id FROM pipeline_runs run
+            WHERE run.status IN ('running', 'paused')
+          ) AS has_live_pipeline_run
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
@@ -11982,6 +11989,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
+        hasLivePipelineRun: row.has_live_pipeline_run === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
@@ -12107,6 +12115,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
           AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
           AND json_type(t.payload_json, '$.delegatedFrom') IS NOT 'object'
+          AND json_extract(t.payload_json, '$.pipeline.stepId') IS NULL
           AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
             projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
@@ -12136,8 +12145,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE ${belowCursor}
               GROUP BY older.project_id
             `;
+      const parentIds = pageRows.map((row) => row.thread_id);
+      // Steps first, so the last row still names where the next page starts.
+      const stepRows =
+        parentIds.length === 0
+          ? []
+          : yield* sql<{ readonly thread_id: string }>`
+              WITH runs AS (
+                SELECT json_extract(payload_json, '$.pipeline.runId') AS run_id
+                FROM orchestration_v2_projection_threads
+                WHERE thread_id IN ${sql.in(parentIds)}
+                  AND json_extract(payload_json, '$.pipeline.runId') IS NOT NULL
+              )
+              SELECT t.thread_id FROM orchestration_v2_projection_threads t
+              WHERE t.deleted_at IS NULL
+                AND t.archived_at IS NULL
+                AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                AND json_extract(t.payload_json, '$.pipeline.stepId') IS NOT NULL
+                AND json_extract(t.payload_json, '$.pipeline.runId') IN (SELECT run_id FROM runs)
+              ORDER BY t.created_at ASC, t.thread_id ASC
+            `;
       return {
-        threadIds: pageRows.map((row) => ThreadId.make(row.thread_id)),
+        threadIds: [...stepRows, ...pageRows].map((row) => ThreadId.make(row.thread_id)),
         counts: countRows.map((row) => ({
           projectId: ProjectId.make(row.project_id),
           count: row.count,

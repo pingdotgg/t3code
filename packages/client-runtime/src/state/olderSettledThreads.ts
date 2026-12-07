@@ -55,7 +55,7 @@ const NO_PAGES: OlderSettledPages = { reads: [], frontier: null, status: "ready"
 
 type OlderSettledRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
+  "id" | "projectId" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt" | "pipeline"
 >;
 
 export interface OlderSettledShelfEnvironment {
@@ -373,8 +373,10 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
           });
         }
         reads.push(page);
-        const last = page.threads.at(-1);
-        if (page.threads.length < OLDER_SETTLED_PAGE_SIZE || last?.settledAt == null) {
+        // A page also carries the steps of its pipeline runs, which the limit does not count.
+        const listed = page.threads.filter((thread) => thread.pipeline?.stepId == null);
+        const last = listed.at(-1);
+        if (listed.length < OLDER_SETTLED_PAGE_SIZE || last?.settledAt == null) {
           return keep({ reads, frontier: null, status: "ready" });
         }
         frontier = { settledAt: DateTime.formatIso(last.settledAt), threadId: last.id };
