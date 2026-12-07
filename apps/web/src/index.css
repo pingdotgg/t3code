@@ -2185,6 +2185,15 @@ code {
   white-space: nowrap;
 }
 
+/* Italic ink (a chip inside <em>) overhangs the box. Browsers honor overflow-clip-margin only
+   when both axes clip; without it, keep clipping x alone so the hover underline isn't cut. */
+@supports (overflow-clip-margin: 0.25em) {
+  .chat-markdown-file-link {
+    overflow: clip;
+    overflow-clip-margin: 0.25em;
+  }
+}
+
 .chat-markdown-file-link > :is(svg, img) {
   display: inline;
   margin-inline-end: 0.2em;
