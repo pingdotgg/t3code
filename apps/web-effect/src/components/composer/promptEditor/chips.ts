@@ -3,6 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import {
   Bot,
@@ -166,12 +167,6 @@ const chipShell = (tag: "span" | "button" | "a", kind: string): HTMLElement => {
   return chip;
 };
 
-const basename = (path: string) =>
-  path
-    .replace(/[\\/]+$/, "")
-    .split(/[\\/]/)
-    .pop() ?? path;
-
 /** One chip node view: its wrapper and the chip drawn into it from the node and shared state. */
 export function chipView(props: NodeViewRendererProps, context: ChipContext): NodeView {
   let node = props.node;
@@ -206,7 +201,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     const glyph = el("span", "inline-block shrink-0 self-center");
     glyph.setAttribute("aria-hidden", "true");
     glyph.setAttribute("style", fileTypeIconStyle(path, 14) ?? "");
-    chip.append(glyph, el("span", CHIP_LABEL, basename(path).normalize("NFC")));
+    chip.append(glyph, el("span", CHIP_LABEL, fileDisplayName(path)));
     chip.addEventListener("click", () => context.emit({ _tag: "PressedMention", path }));
     return chip;
   }
