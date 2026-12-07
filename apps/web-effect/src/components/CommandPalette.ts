@@ -87,6 +87,7 @@ import {
   PanelLeft,
   PanelRight,
   Pin,
+  PinOff,
   RotateCcw,
   Search,
   Settings,
@@ -111,6 +112,7 @@ import {
   PickerRowContent,
   PlainButton,
   Toast,
+  Button,
 } from "../ui/index.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
 import {
@@ -139,6 +141,7 @@ import {
   keybindingsOf,
   type KeyPressLike,
   currentPlatform,
+  shortcutLabelForCommand,
   resolveShortcutCommand,
   threadJumpIndexFromCommand,
 } from "../lib/keybindings.ts";
@@ -184,10 +187,16 @@ import {
   type PaletteAction,
   type PaletteGroup,
   type PaletteItem,
+  type PalettePin,
   submenuTitle,
   type ThreadStatusPill,
   type ThreadSubtitle,
 } from "./sidebar/paletteLogic.ts";
+import {
+  environmentPinFailedToast,
+  SetEnvironmentPinned,
+  setEnvironmentPinned,
+} from "./settings/connections/environmentPin.ts";
 import { SidebarProject, SidebarThread, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { projectGroupMembers } from "../lib/projectGroups.ts";
 import { scopeProjectKey } from "./settings/CoreScopeSentence.ts";
@@ -312,6 +321,8 @@ export const CommandPaletteModel = Schema.Struct({
   cloneLookingUp: Schema.Boolean,
   /** Connected environments with display labels, for the add-project machine step. */
   environments: Schema.Array(PaletteEnvironmentSchema),
+  /** The environment rows' order when one was pinned, so rows stay in place while open. */
+  heldEnvironmentOrder: Schema.Array(EnvironmentId),
   /** The time rows are ranked and labelled at, from the clock while the palette is open. */
   now: Schema.String,
   /** File or content search results for `searchQuery`. */
@@ -375,6 +386,8 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   PressedEnd: {},
   PressedBackspaceOnEmpty: {},
   PressedItem: { paletteItemId: Schema.String },
+  PressedPinItem: { paletteItemId: Schema.String },
+  CompletedPinEnvironment: { pinned: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   HoveredItem: { index: Schema.Number },
   RequestedCloseDialog: {},
   Ticked: { now: Schema.String },
@@ -1465,6 +1478,7 @@ function buildGroups(
       messageMatches: search.matches,
       olderThreads: search.threads,
       environments: model.environments,
+      heldEnvironmentOrder: model.heldEnvironmentOrder,
       capabilities: capabilitiesOf(props, results.configs),
       promptLinks: promptLinksFor(props, results),
       now: model.now,
@@ -1755,6 +1769,7 @@ const reset = {
   workspaceFolder: null,
   workspaceFolderPending: false,
   addingProject: null,
+  heldEnvironmentOrder: [],
 } satisfies Partial<CommandPaletteModel>;
 
 const ACTION_ICONS: Record<string, LucideIconNode> = {
@@ -1927,6 +1942,7 @@ function PaletteRow(
     readonly index: number;
     readonly look: RowLook;
     readonly m: M;
+    readonly pinShortcut: string | null;
   },
 ) {
   const icon = rowIcon(h, item, options.look);
@@ -1962,69 +1978,115 @@ function PaletteRow(
           .draggable({ [THREAD_DRAG_TYPE]: threadKey(action.thread) }, { effectAllowed: "move" })
           .on("dragstart", () => CommandPaletteMessage.StartedThreadDrag())
       : row;
-  return (
-    draggableRow
-      .key(item.id)
-      .ref(PaletteRowRef.at(item.id))
-      .attr("id", `palette-item-${item.id}`)
-      .attr("role", "option")
-      .attr("aria-selected", options.active ? "true" : "false")
-      .attr("aria-disabled", item.disabled ? "true" : undefined)
-      .attr("aria-label", item.label)
-      .attr("data-active", options.active ? "true" : undefined)
-      // Moves only: a row that opens under a resting pointer is not picked, as in apps/web.
-      .on("pointermove", CommandPaletteMessage.HoveredItem({ index: options.index }))
-      .class(
-        "flex min-h-8 w-full select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-base outline-none sm:min-h-7 sm:text-sm",
-        item.disabled
-          ? "cursor-default opacity-64"
-          : options.active
-            ? "cursor-pointer bg-accent text-accent-foreground"
-            : "cursor-pointer",
-      )
-      .children(
-        // apps/web keeps the slot when a row has no icon, so titles still line up.
-        PickerRowContent(h, {
-          variant: "palette",
-          icon,
-          title: [
-            h.span.class(titleClass).children(title),
-            hasDescription && item.context !== undefined
-              ? h.span
-                  .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
-                  .children(item.context)
-              : null,
-          ],
-          description: hasDescription
-            ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
-            : undefined,
-        }),
-        item.trailing !== undefined &&
-          h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
-        // apps/web's Setup Required button; the row itself opens the host's settings here.
-        item.setupRequired !== undefined &&
-          h.span
-            .class("ms-auto flex shrink-0")
-            .attr("title", item.setupRequired)
-            .children(
-              Badge(h, { variant: "warning", size: "sm" }).children(
-                options.m(msg("Setup Required")),
-              ),
-            ),
-        item.shortcut !== undefined &&
-          h.kbd
-            .attr("data-slot", "command-shortcut")
-            .class(
-              "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
-            )
-            .children(item.shortcut),
-        item.action._tag === "Submenu" &&
-          LucideIcon(h, ChevronRight, { size: 16 }).attr(
-            "class",
-            "-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70",
+  const button = draggableRow
+    .key(item.id)
+    .ref(PaletteRowRef.at(item.id))
+    .attr("id", `palette-item-${item.id}`)
+    .attr("role", "option")
+    .attr("aria-selected", options.active ? "true" : "false")
+    .attr("aria-disabled", item.disabled ? "true" : undefined)
+    .attr("aria-label", item.label)
+    .attr("data-active", options.active ? "true" : undefined)
+    // Moves only: a row that opens under a resting pointer is not picked, as in apps/web.
+    .on("pointermove", CommandPaletteMessage.HoveredItem({ index: options.index }))
+    .class(
+      "flex min-h-8 w-full select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-base outline-none sm:min-h-7 sm:text-sm",
+      item.disabled
+        ? "cursor-default opacity-64"
+        : options.active
+          ? "cursor-pointer bg-accent text-accent-foreground"
+          : "cursor-pointer",
+    )
+    .children(
+      // apps/web keeps the slot when a row has no icon, so titles still line up.
+      PickerRowContent(h, {
+        variant: "palette",
+        icon,
+        title: [
+          h.span.class(titleClass).children(title),
+          hasDescription && item.context !== undefined
+            ? h.span
+                .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
+                .children(item.context)
+            : null,
+        ],
+        description: hasDescription
+          ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
+          : undefined,
+      }),
+      item.trailing !== undefined &&
+        h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
+      // apps/web's Setup Required button; the row itself opens the host's settings here.
+      item.setupRequired !== undefined &&
+        h.span
+          .class("ms-auto flex shrink-0")
+          .attr("title", item.setupRequired)
+          .children(
+            Badge(h, { variant: "warning", size: "sm" }).children(options.m(msg("Setup Required"))),
           ),
-      )
-  );
+      item.shortcut !== undefined &&
+        h.kbd
+          .attr("data-slot", "command-shortcut")
+          .class(
+            "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
+          )
+          .children(item.shortcut),
+      item.action._tag === "Submenu" &&
+        LucideIcon(h, ChevronRight, { size: 16 }).attr(
+          "class",
+          "-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70",
+        ),
+    );
+  const pin = item.pin;
+  if (pin === undefined) return button;
+  // apps/web's ProjectPinButton: a pinned row always shows its pin, others while highlighted.
+  // A sibling of the row's button, since a button cannot hold another.
+  const pinLabel = pin.pinned
+    ? options.m(msg`Unpin ${{ name: pin.name }}`)
+    : options.m(msg`Pin ${{ name: pin.name }}`);
+  return h.div
+    .key(item.id)
+    .attr("role", "none")
+    .class("relative flex min-w-0 flex-col")
+    .children(
+      button.class(item.action._tag === "Submenu" ? "pe-14" : "pe-9"),
+      h.span
+        .class(
+          "absolute top-1/2 flex -translate-y-1/2",
+          item.action._tag === "Submenu" ? "end-7" : "end-1.5",
+          pin.pinned || options.active ? "" : "opacity-0 pointer-coarse:opacity-100",
+        )
+        .children(
+          Button(h, {
+            variant: "ghost-muted",
+            size: "icon-xs",
+            onPress: CommandPaletteMessage.PressedPinItem({ paletteItemId: item.id }),
+          })
+            .attr("tabindex", "-1")
+            .attr("aria-label", pinLabel)
+            .attr(
+              "title",
+              options.pinShortcut === null
+                ? pinLabel
+                : options.m(msg`${{ action: pinLabel }} (${{ shortcut: options.pinShortcut }})`),
+            )
+            .class("group/pin")
+            .children(
+              pin.pinned
+                ? [
+                    h.span
+                      .key("pin")
+                      .class("inline-flex group-hover/pin:hidden")
+                      .children(LucideIcon(h, Pin, { size: 14 })),
+                    h.span
+                      .key("unpin")
+                      .class("hidden group-hover/pin:inline-flex")
+                      .children(LucideIcon(h, PinOff, { size: 14 })),
+                  ]
+                : LucideIcon(h, Pin, { size: 14 }),
+            ),
+        ),
+    );
 }
 
 function FooterHint(
@@ -2361,28 +2423,9 @@ const pressedShortcut = (command: string) =>
   CommandPaletteDef.update(($) => {
     const items = itemsOf($);
     if (command === "thread.pin") {
-      // Pins the highlighted project row, as its trailing pin button does in apps/web.
-      const action = items[$.model.activeIndex]?.action;
-      if (action?._tag !== "CreateThread") return $.model;
-      const project = projectIn($.props, action.project);
-      const organizing = capabilitiesOf($.props, $.queries.configs).projectOrganization;
-      if (
-        project === undefined ||
-        !projectGroupMembers(project).every((member) => organizing.includes(member.environmentId))
-      ) {
-        return $.model;
-      }
-      return $.run(
-        RunPaletteOperations.make({
-          operations: [
-            SidebarOperation.PinProject({
-              project: project.ref,
-              members: projectGroupMembers(project),
-              pinned: project.pinned !== true,
-            }),
-          ],
-        }),
-      );
+      // Pins the highlighted row, as its trailing pin button does in apps/web.
+      const pin = items[$.model.activeIndex]?.pin;
+      return pin === undefined ? $.model : $.combine(togglePin(pin));
     }
     if (command === "thread.copyReference") {
       const thread = threadIn($.props, $.props.activeThread ?? null);
@@ -2480,6 +2523,37 @@ const submitPath = (raw: string, environmentId: EnvironmentId | null) =>
   });
 
 // A closed palette shows nothing, so a failure that lands after it closed is a toast.
+/** apps/web's ProjectPinButton on a palette row: pins the row's project or environment. */
+const togglePin = (pin: PalettePin) =>
+  CommandPaletteDef.update(($) => {
+    if (pin._tag === "Environment") {
+      // apps/web keeps the rows in place while the palette is open.
+      const shown = itemsOf($).flatMap((item) =>
+        item.pin?._tag === "Environment" ? [item.pin.environmentId] : [],
+      );
+      return $.evolve({
+        heldEnvironmentOrder: (held) => (held.length > 0 ? held : shown),
+      }).run(
+        setEnvironmentPinned(pin.environmentId, !pin.pinned, (error) =>
+          CommandPaletteMessage.CompletedPinEnvironment({ pinned: !pin.pinned, error }),
+        ),
+      );
+    }
+    const project = projectIn($.props, pin.project);
+    if (project === undefined) return $.model;
+    return $.run(
+      RunPaletteOperations.make({
+        operations: [
+          SidebarOperation.PinProject({
+            project: project.ref,
+            members: projectGroupMembers(project),
+            pinned: project.pinned !== true,
+          }),
+        ],
+      }),
+    );
+  });
+
 const failedOperation = (message: string) =>
   CommandPaletteDef.update(($) => {
     if ($.props.open) return $.evolve({ error: message, addingProject: null });
@@ -2640,6 +2714,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       contentSearchBusy($.model)
         ? $.model
         : $.combine(choose(itemsOf($).find((item) => item.id === paletteItemId))),
+    PressedPinItem: ($, { paletteItemId }) => {
+      const pin = itemsOf($).find((item) => item.id === paletteItemId)?.pin;
+      return pin === undefined ? $.model : $.combine(togglePin(pin));
+    },
+    CompletedPinEnvironment: ($, { pinned, error }) =>
+      error === null
+        ? $.model
+        : $.send(
+            Toast.Owner,
+            environmentPinFailedToast(pinned, error, messagesFor($.reads.i18n.locale)),
+          ),
     PressedBack: ($) => $.combine(back),
     PressedBackspaceOnEmpty: ($) =>
       $.model.submenu !== null || $.model.inputMode !== null ? $.combine(back) : $.model,
@@ -3086,6 +3171,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const groups = groupsFor(h.props, model, m, h.queries);
         const messageSearch = messageSearchOf(h.queries.messages);
         const keybindings = keybindingsIn(h.props, h.queries.configs);
+        const pinShortcut = shortcutLabelForCommand("thread.pin", { keybindings });
         const items = flattenPalette(groups);
         const activeIndex = Math.min(model.activeIndex, Math.max(0, items.length - 1));
         const activeId = items[activeIndex]?.id;
@@ -3364,6 +3450,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                                     index: indexById.get(item.id) ?? 0,
                                     look,
                                     m,
+                                    pinShortcut,
                                   }),
                                 ),
                               ),
@@ -3450,4 +3537,4 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(GetStoredDraft.layer),
   Component.provide(HighlightSearchLines.layer),
   Component.provide(MoveThreadWorkspace.layer),
-);
+).pipe(Component.provide(SetEnvironmentPinned.layer));

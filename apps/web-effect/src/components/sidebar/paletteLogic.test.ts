@@ -120,6 +120,29 @@ describe("command palette rows", () => {
     });
   });
 
+  it("pin the add-project environments, pinned first, and keep a held order while open", () => {
+    const studio = EnvironmentId.make("studio");
+    const environments = [
+      { id: memoryEnvironmentId, label: "Local", primary: true },
+      { id: studio, label: "Studio", primary: false, pinned: true },
+    ];
+    const rows = (overrides: Partial<PaletteInput>) =>
+      buildPaletteGroups(input({ submenu: "add-project", environments, ...overrides })).flatMap(
+        (group) => group.items,
+      );
+    assert.deepStrictEqual(
+      rows({}).map((item) => item.pin),
+      [
+        { _tag: "Environment", environmentId: studio, name: "Studio", pinned: true },
+        { _tag: "Environment", environmentId: memoryEnvironmentId, name: "Local", pinned: false },
+      ],
+    );
+    assert.deepStrictEqual(
+      rows({ heldEnvironmentOrder: [memoryEnvironmentId, studio] }).map((item) => item.label),
+      ["Local", "Studio"],
+    );
+  });
+
   it("offer Find on page in browser only while the thread's preview is in front", () => {
     const activeThread = {
       environmentId: memoryEnvironmentId,

@@ -262,6 +262,21 @@ export const NO_CAPABILITIES: PaletteCapabilities = {
   threadMoves: false,
 };
 
+/** apps/web's ProjectPinButton target on a palette row. */
+export type PalettePin =
+  | {
+      readonly _tag: "Environment";
+      readonly environmentId: EnvironmentId;
+      readonly name: string;
+      readonly pinned: boolean;
+    }
+  | {
+      readonly _tag: "Project";
+      readonly project: ScopedProjectRef;
+      readonly name: string;
+      readonly pinned: boolean;
+    };
+
 export interface PaletteItem {
   /** The row's DOM id and React-style key; thread rows embed the thread's `threadKey`. */
   readonly id: string;
@@ -284,6 +299,8 @@ export interface PaletteItem {
   /** Ranked last in its group, as apps/web's secondary settings rows. */
   readonly secondary?: boolean | undefined;
   readonly action: PaletteAction;
+  /** A pin beside the row, which the thread pin shortcut also toggles while it's highlighted. */
+  readonly pin?: PalettePin | undefined;
   readonly disabled?: boolean;
   readonly thread?: SidebarThread;
   readonly projectTitle?: string;
@@ -429,6 +446,8 @@ export interface PaletteInput {
   readonly olderThreads?: ReadonlyArray<SidebarThread> | undefined;
   /** Connected environments; with two or more, adding a project asks which one first. */
   readonly environments?: ReadonlyArray<PaletteEnvironment> | undefined;
+  /** The environments' order when a row was pinned, so rows stay in place while open. */
+  readonly heldEnvironmentOrder?: ReadonlyArray<EnvironmentId> | undefined;
   readonly capabilities?: PaletteCapabilities | undefined;
   /** Links to the open thread's saved draft, when it has one that fits in a link. */
   readonly promptLinks?: PromptLinks | null | undefined;
@@ -581,6 +600,16 @@ function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyAr
       searchDescription: projectSearchPathTerm(project.workspaceRoot),
       keywords: [`New thread in ${project.title}`, project.repoName ?? ""],
       action: { _tag: "CreateThread", project: project.ref },
+      pin: projectGroupMembers(project).every((member) =>
+        input.caps.projectOrganization.includes(member.environmentId),
+      )
+        ? {
+            _tag: "Project",
+            project: project.ref,
+            name: project.title,
+            pinned: project.pinned === true,
+          }
+        : undefined,
     }));
 }
 
@@ -1274,8 +1303,14 @@ const isSearchSubmenu = (submenu: string) => submenu === "files" || submenu === 
 /** The connected environments, this device first, as apps/web orders its environment picker. */
 // apps/web's add-project environment order: pinned first, then the primary, then by name.
 function sortedEnvironments(input: PaletteContext): ReadonlyArray<PaletteEnvironment> {
+  const held = input.heldEnvironmentOrder ?? [];
+  const heldIndex = (environment: PaletteEnvironment) => {
+    const index = held.indexOf(environment.id);
+    return index === -1 ? held.length : index;
+  };
   return (input.environments ?? []).toSorted(
     (left, right) =>
+      heldIndex(left) - heldIndex(right) ||
       Number(right.pinned === true) - Number(left.pinned === true) ||
       Number(right.primary) - Number(left.primary) ||
       left.label.localeCompare(right.label) ||
@@ -1301,6 +1336,12 @@ function environmentItem(
     description: environment.primary ? input.m(msg("This device")) : environment.id,
     keywords: [environment.id, environment.primary ? "this device" : ""],
     action,
+    pin: {
+      _tag: "Environment",
+      environmentId: environment.id,
+      name: environment.label,
+      pinned: environment.pinned === true,
+    },
   };
 }
 
