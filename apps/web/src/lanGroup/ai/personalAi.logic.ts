@@ -1,7 +1,11 @@
 import type {
   LanGroupAiRequest,
   LanGroupAutoAcceptEntry,
+  LanGroupId,
+  LanGroupPersonalAiGroupSettings,
   LanGroupPersonalAiSettings,
+  ModelSelection,
+  ProjectId,
 } from "@t3tools/contracts";
 
 const RECENT_SHOWN = 20;
@@ -57,6 +61,67 @@ export function knownGroups(
     groups.set(entry.groupId, group);
   }
   return [...groups].map(([groupId, group]) => ({ groupId, ...group }));
+}
+
+/** What my AI does in one group; a group without its own entry follows my defaults. */
+export function groupAiSettings(
+  settings: LanGroupPersonalAiSettings,
+  groupId: LanGroupId,
+): LanGroupPersonalAiGroupSettings {
+  return (
+    settings.groups?.find((entry) => entry.groupId === groupId) ?? {
+      groupId,
+      projectId: null,
+      modelSelection: null,
+      requesterMayApprove: true,
+      trustedDispatchers: [],
+    }
+  );
+}
+
+/** One group's entry changed; every other group and field stays as it was. */
+export function withGroupAiSettings(
+  settings: LanGroupPersonalAiSettings,
+  groupId: LanGroupId,
+  change: Partial<Omit<LanGroupPersonalAiGroupSettings, "groupId">>,
+): LanGroupPersonalAiSettings {
+  const groups = settings.groups ?? [];
+  const next = { ...groupAiSettings(settings, groupId), ...change };
+  return {
+    ...settings,
+    groups: groups.some((entry) => entry.groupId === groupId)
+      ? groups.map((entry) => (entry.groupId === groupId ? next : entry))
+      : [...groups, next],
+  };
+}
+
+/** Where a value my AI uses in a group comes from. */
+export type AiValueSource = "group" | "personal" | "project";
+
+/** The project my AI works in for a group: the group's own, else my default; null when neither. */
+export function effectiveAiProject(
+  settings: LanGroupPersonalAiSettings,
+  groupId: LanGroupId,
+): { readonly projectId: ProjectId | null; readonly source: AiValueSource | null } {
+  const group = groupAiSettings(settings, groupId);
+  if (group.projectId !== null) return { projectId: group.projectId, source: "group" };
+  if (settings.projectId !== null) return { projectId: settings.projectId, source: "personal" };
+  return { projectId: null, source: null };
+}
+
+/**
+ * The model my AI uses in a group: the group's own, else my default, else (null) whatever the
+ * project starts new threads with.
+ */
+export function effectiveAiModel(
+  settings: LanGroupPersonalAiSettings,
+  groupId: LanGroupId,
+): { readonly selection: ModelSelection | null; readonly source: AiValueSource } {
+  const group = groupAiSettings(settings, groupId);
+  if (group.modelSelection !== null) return { selection: group.modelSelection, source: "group" };
+  const personal = settings.modelSelection ?? null;
+  if (personal !== null) return { selection: personal, source: "personal" };
+  return { selection: null, source: "project" };
 }
 
 /**
