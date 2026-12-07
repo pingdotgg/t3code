@@ -426,6 +426,43 @@ it.effect("Sharing & access and Usage list an offline environment, as apps/web",
   }).pipe(Effect.provide(offlineMachine)),
 );
 
+// The build box's owner set a cloud icon on it, which apps/web shows wherever it is listed.
+const cloudBuildBox = LayersFixtures.makeTest({
+  url: "/",
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  serverConfigs: {
+    "remote-env": ServerConfigFixtures.serverConfig({
+      environment: { environmentId: "remote-env", label: "Build box" },
+      settings: { environmentIcon: "cloud" },
+    }),
+  },
+  server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+});
+
+it.effect("settings environment pickers show each environment's own icon, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    // lucide's Cloud, which resolveEnvironmentMachineKind gives for the icon set on the box.
+    const cloud = Locator.attr("d", "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z");
+
+    yield* router.push(AppRoute.SettingsSection({ params: { section: "threads" } }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Environment scope: / }));
+    const buildBox = HtmlLocator.role("menuitem", { name: /^Build box/ });
+    yield* play.expect(Locator.inside(buildBox, cloud)).toExist();
+  }).pipe(Effect.provide(cloudBuildBox)),
+);
+
 // Two servers on one host, both called Build box: only their full addresses tell them apart.
 const twinBoxes = LayersFixtures.makeTest({
   url: "/",

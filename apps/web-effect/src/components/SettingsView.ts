@@ -9,6 +9,7 @@ import {
   resolveEnvironmentMachineKind,
   ServerSettings,
   EnvironmentId,
+  EnvironmentMachineKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -140,6 +141,8 @@ export const SettingsProps = Schema.Struct({
         pinned: Schema.optional(Schema.Boolean),
         /** Saved but not connected: the scope picker lists it, and no page reads it. */
         offline: Schema.optional(Schema.Boolean),
+        /** Its machine or OS icon, or the one its owner set, once its server config loads. */
+        machine: Schema.optional(EnvironmentMachineKind),
         /** Switched off on this device: Sharing & access lists it only while it is chosen. */
         enabled: Schema.optional(Schema.Boolean),
       }),
@@ -1138,14 +1141,19 @@ const SettingsViewBase = SettingsDef.make({
     });
     const config = loaded(h.queries.config);
     const machine = config === null ? null : resolveEnvironmentMachineKind(config);
-    // Only the primary's server config reaches this page; others read as servers.
+    const configEnvironment = scopedEnvironmentOf(h.props) ?? primaryEnvironmentOf(h.props);
+    // apps/web's resolveEnvironmentMachineKind for each environment; this page's own config
+    // answers for its environment until App has read it.
     const scopeEnvironments = (
       model.scopeMenu === "environment"
         ? keepScopeOrder(h.props.environments ?? [], model.scopeEnvironmentOrder)
         : (h.props.environments ?? [])
     ).map((env) => ({
       ...env,
-      machine: (env.primary ? machine : null) ?? ("server" as const),
+      machine:
+        env.machine ??
+        (env.environmentId === configEnvironment ? machine : null) ??
+        ("server" as const),
       address: hostOf(
         env.address ?? (env.primary ? globalThis.location?.host : undefined) ?? env.environmentId,
       ),

@@ -1010,6 +1010,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           ...(env.pinned === true ? { pinned: true } : {}),
           ...(env.phase === "connected" ? {} : { offline: true }),
           ...(env.enabled === false ? { enabled: false } : {}),
+          ...machineProp(model.environmentMachines.get(env.environmentId)),
         })),
       },
       onEmit: (event) => {
@@ -1326,6 +1327,9 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
 }
 
 const isSettingsSectionId = Schema.is(SettingsSectionId);
+
+const machineProp = (machine: EnvironmentMachineKind | undefined) =>
+  machine === undefined ? {} : { machine };
 
 /** apps/web's root notFoundComponent. */
 function notFoundPage(h: Html.H<AppMessage>, m: PageContext["m"]) {
