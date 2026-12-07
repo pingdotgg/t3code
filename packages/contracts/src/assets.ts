@@ -72,6 +72,10 @@ export const AssetResource = Schema.Union([
   Schema.TaggedStruct("environment-theme-background", {
     themeId: EnvironmentThemeId,
   }),
+  // A page another service serves, proxied by this server; see `LinkedView` in settings.
+  Schema.TaggedStruct("linked-view", {
+    viewId: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  }),
   Schema.TaggedStruct(SOURCE_CONTROL_MEDIA_ASSET, {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
@@ -94,7 +98,9 @@ export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 export const AssetCreateUrlResult = Schema.Struct({
   relativeUrl: TrimmedNonEmptyString.check(
     Schema.isMaxLength(4096),
-    Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
+    Schema.isPattern(
+      /^(?:\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+|\/api\/views\/[\w.-]+\/)$/u,
+    ),
   ),
   expiresAt: Schema.Number,
   sourcePath: Schema.optional(
@@ -332,7 +338,23 @@ export class AssetSourceControlMediaUrlValidationError extends Schema.TaggedErro
   }
 }
 
+export class AssetLinkedViewError extends Schema.TaggedError<AssetLinkedViewError>()(
+  "AssetLinkedViewError",
+  {
+    viewId: Schema.String,
+    reason: Schema.Literals(["not-found", "settings-unavailable"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === "not-found"
+      ? `No linked view "${this.viewId}" is configured on this server.`
+      : "The server's settings could not be read.";
+  }
+}
+
 export const AssetAccessError = Schema.Union([
+  AssetLinkedViewError,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   AssetWorkspaceRootNormalizationError,

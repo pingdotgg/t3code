@@ -251,6 +251,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
+import { issueLinkedViewUrl } from "./views/LinkedViews.ts";
 import {
   attachmentRelativePath,
   chatAttachmentStableKey,
@@ -4044,6 +4045,9 @@ export const layerWsRpc = (
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
             const path = yield* Path.Path;
+            if (input.resource._tag === "linked-view") {
+              return yield* issueLinkedViewUrl(input.resource.viewId);
+            }
             if (
               input.resource._tag === "attachment" ||
               input.resource._tag === "native-app-icon" ||

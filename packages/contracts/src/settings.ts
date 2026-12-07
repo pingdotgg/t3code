@@ -1443,6 +1443,23 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+/** Where the server proxies linked views: `/api/views/<token>/<path>` reaches `<upstream>/<path>`. */
+export const LINKED_VIEW_ROUTE_PREFIX = "/api/views";
+
+/**
+ * A page served by another service on this server's network, shown in T3 as a view of its own
+ * (a sidebar entry on web, a screen on mobile) and proxied through this server, so it works in
+ * every connection mode.
+ */
+export const LinkedView = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/)),
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(40)),
+  /** A Lucide icon name in kebab case, such as `shield-check`. */
+  icon: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)),
+  upstream: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^\s]+$/)),
+});
+export type LinkedView = typeof LinkedView.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1481,6 +1498,7 @@ export const ServerSettings = Schema.Struct({
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  linkedViews: Schema.Array(LinkedView).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
@@ -2206,6 +2224,7 @@ export const ServerSettingsPatch = Schema.Struct({
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
+  linkedViews: Schema.optionalKey(Schema.Array(LinkedView)),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({
       openai: Schema.optionalKey(SettingsSecretValue),
@@ -2377,7 +2396,12 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    // A linked view makes this server fetch from an address on its network for every client.
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "linkedViews"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

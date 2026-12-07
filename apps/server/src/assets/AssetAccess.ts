@@ -965,6 +965,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = "native-app-icon.png";
       break;
     }
+    case "linked-view":
+      // The asset route serves files; a linked view has its own route and URL (LinkedViews).
+      return yield* Effect.die(new Error("A linked view URL is issued by LinkedViews."));
     case SOURCE_CONTROL_MEDIA_ASSET: {
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
       const drivers = yield* BuiltInDrivers.SourceControlDrivers;
