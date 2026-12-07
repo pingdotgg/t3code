@@ -112,7 +112,7 @@ function GoalStatement({ statement }: { readonly statement: string }) {
       </p>
       {long ? (
         <InlineButton tone="muted" onClick={() => setOpen(!open)}>
-          {open ? gt("Show less") : gt("Show more")}
+          {open ? gt`Show less` : gt`Show more`}
         </InlineButton>
       ) : null}
     </div>
@@ -128,7 +128,7 @@ function GoalHeader({ board }: { readonly board: ContextAgentGoalBoard }) {
       <div className="flex items-center gap-2">
         <TargetIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-          {gt("Goal", { $context: "heading of a context-agent Goal's board" })}
+          {gt({ context: "heading of a context-agent Goal's board" })`Goal`}
         </h2>
         <span
           className={cn(
@@ -142,7 +142,7 @@ function GoalHeader({ board }: { readonly board: ContextAgentGoalBoard }) {
       {board.goal === null ? null : <GoalStatement statement={board.goal.statement} />}
       {board.targetBranch === null ? null : (
         <p className="truncate text-xs text-muted-foreground">
-          {gt("Merges into {branch}", { branch: board.targetBranch })}
+          {gt`Merges into ${{ branch: board.targetBranch }}`}
         </p>
       )}
     </header>
@@ -178,7 +178,7 @@ function BoardNotices(props: BoardContext) {
   if (board.paused) {
     notices.push(
       <Notice key="paused" icon={PauseIcon}>
-        {gt("Paused: no new card starts; cards already running finish.")}
+        {gt`Paused: no new card starts; cards already running finish.`}
       </Notice>,
     );
   }
@@ -186,10 +186,10 @@ function BoardNotices(props: BoardContext) {
     notices.push(
       <Notice key="loop" icon={TriangleAlertIcon} tone="warning">
         {board.loop === "retrying" ? (
-          gt("The board hit errors and is trying again.")
+          gt`The board hit errors and is trying again.`
         ) : (
           <>
-            <span>{gt("The board stopped after repeated errors and waits for a restart.")}</span>
+            <span>{gt`The board stopped after repeated errors and waits for a restart.`}</span>
             <RestartLoopAction {...props} />
           </>
         )}
@@ -199,9 +199,7 @@ function BoardNotices(props: BoardContext) {
   if (board.plannerStalled) {
     notices.push(
       <Notice key="planner" icon={TriangleAlertIcon} tone="warning">
-        {gt(
-          "The planner stopped: several tries met no new outcome. A message in this thread wakes it.",
-        )}
+        {gt`The planner stopped: several tries met no new outcome. A message in this thread wakes it.`}
       </Notice>,
     );
   }
@@ -220,7 +218,7 @@ function BoardNotices(props: BoardContext) {
                 rel="noreferrer noopener"
                 className="text-foreground underline-offset-2 hover:underline"
               >
-                {gt("Open the pull request")}
+                {gt`Open the pull request`}
               </a>
             </>
           )}
@@ -302,7 +300,7 @@ function CardTask(props: BoardContext & { readonly cardId: string }) {
       )}
       {details.acceptanceCriteria.length === 0 ? null : (
         <div>
-          <p className="font-medium text-muted-foreground">{gt("Done when")}</p>
+          <p className="font-medium text-muted-foreground">{gt`Done when`}</p>
           <ul className="ms-4 list-disc text-foreground/85">
             {details.acceptanceCriteria.map((criterion, index) => (
               // oxlint-disable-next-line react/no-array-index-key -- criteria have no identity besides position
@@ -315,11 +313,11 @@ function CardTask(props: BoardContext & { readonly cardId: string }) {
       )}
       {details.folder === null ? null : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-muted-foreground">
-          <dt>{gt("Folder")}</dt>
+          <dt>{gt`Folder`}</dt>
           <dd className="min-w-0 font-mono break-all">{details.folder.path}</dd>
           {details.folder.branch === null ? null : (
             <>
-              <dt>{gt("Branch")}</dt>
+              <dt>{gt`Branch`}</dt>
               <dd className="min-w-0 font-mono break-all">{details.folder.branch}</dd>
             </>
           )}
@@ -354,9 +352,7 @@ function CardDetails(props: BoardContext & { readonly card: ContextAgentBoardCar
         </div>
       )}
       {card.failures === 0 ? null : (
-        <p className="text-muted-foreground">
-          {gt("Failed attempts: {count}", { count: card.failures })}
-        </p>
+        <p className="text-muted-foreground">{gt`Failed attempts: ${{ count: card.failures }}`}</p>
       )}
       {agent === null ? null : (
         <p className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -373,20 +369,18 @@ function CardDetails(props: BoardContext & { readonly card: ContextAgentBoardCar
                 })
             }
           >
-            {gt("Open agent", { $context: "opens a context-agent card agent's conversation" })}
+            {gt({ context: "opens a context-agent card agent's conversation" })`Open agent`}
           </InlineButton>
         </p>
       )}
       {card.outcomes.length === 0 ? null : (
         <p className="text-muted-foreground">
-          {gt("Serves {outcomes}", { outcomes: card.outcomes.join(", ") })}
+          {gt`Serves ${{ outcomes: card.outcomes.join(", ") }}`}
         </p>
       )}
       {card.dependsOn.length === 0 ? null : (
         <p className="text-muted-foreground">
-          {gt("After {cards}", {
-            cards: card.dependsOn.map((id) => numbers.get(id) ?? id).join(", "),
-          })}
+          {gt`After ${{ cards: card.dependsOn.map((id) => numbers.get(id) ?? id).join(", ") }}`}
         </p>
       )}
       <CardTask {...props} cardId={card.id} />
@@ -431,7 +425,7 @@ function CardRow(props: BoardContext & { readonly card: ContextAgentBoardCard })
         <span className="min-w-0 flex-1 truncate text-sm text-foreground/90">{card.title}</span>
         {card.held ? (
           <span className="shrink-0 text-2xs text-muted-foreground">
-            {gt("On hold", { $context: "a context-agent card put on hold" })}
+            {gt({ context: "a context-agent card put on hold" })`On hold`}
           </span>
         ) : null}
         {card.stop === null ? null : (

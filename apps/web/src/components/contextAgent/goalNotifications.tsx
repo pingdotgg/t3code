@@ -94,7 +94,7 @@ export function startContextAgentGoalNotifications(
             ),
         },
         actionProps: {
-          children: m(msg("Open board", { $context: "opens a context-agent Goal's board" })),
+          children: m(msg({ context: "opens a context-agent Goal's board" })`Open board`),
           onClick: () => {
             toastManager.close(toastId);
             open(environmentId, attention);
