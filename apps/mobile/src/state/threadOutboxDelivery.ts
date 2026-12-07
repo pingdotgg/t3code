@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
@@ -9,6 +10,7 @@ import {
 import {
   type AtomCommand,
   type AtomCommandResult,
+  awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
@@ -32,7 +34,7 @@ import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { msg, select } from "gt-react-native";
 import { m } from "../i18n/messages";
 
 import { createDebugLogger } from "../lib/debugLog";
@@ -57,6 +59,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
@@ -141,13 +144,7 @@ function logThreadOutboxDeliveryFailure(input: {
     interrupted: input.interrupted,
   });
   const details = { ...input.context, stage: input.stage, action };
-  const ordinaryTransportRetry =
-    action === "retry" &&
-    !isRpcClientDecodeDefect(input.error) &&
-    (input.interrupted ||
-      input.stage !== "settings-sync" ||
-      shouldRetryThreadOutboxDelivery(input.error));
-  if (ordinaryTransportRetry) {
+  if (action === "retry" && !isRpcClientDecodeDefect(input.error)) {
     threadOutboxDebug.log("queued message delivery failed", details);
   } else {
     console.warn("[thread-outbox] queued message delivery failed", details);
@@ -374,6 +371,21 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   return "edited" as const;
 });
 
+/** Archived threads leave the shell as deleted ones do; only the server can tell them apart. */
+export const queuedMessageThreadExists = Effect.fn("ThreadOutbox.threadExists")(function* (
+  queuedMessage: QueuedThreadMessage,
+) {
+  const threads = yield* awaitAtomResult(
+    appAtomRegistry,
+    orchestrationEnvironment.threadLinkMetadata({
+      environmentId: queuedMessage.environmentId,
+      input: { threadIds: [queuedMessage.threadId] },
+    }),
+    { refresh: true },
+  ).pipe(Effect.catch(() => retryDelivery));
+  return threads[queuedMessage.threadId] !== undefined;
+});
+
 export const removeAcknowledgedExistingThreadMessage = Effect.fn(
   "ThreadOutbox.removeAcknowledgedMessage",
 )(function* (queuedMessage: QueuedThreadMessage, acknowledgedMessageIds: Set<MessageId>) {
@@ -499,10 +511,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         setThreadComposerError(
           threadKey,
           m(
-            msg(
-              "Remove attachments from the draft before restoring this message. Messages can contain at most {max} attachments.",
-              { max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS },
-            ),
+            msg`Remove attachments from the draft before restoring this message. Messages can contain at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
           ),
           queuedMessage.messageId,
         );
@@ -883,7 +892,7 @@ export function createThreadOutboxDelivery(): {
       );
       return yield* restoreQueuedMessage(queuedMessage, `${title}. ${detail}`);
     }
-    // The server would refuse this mode in settings sync, which retries forever; stop first.
+    // The server would refuse this mode in settings sync; stop before sending it.
     const runtimeModeDenial = managedRuntimeModeDenial(
       serverConfig.managedPolicy,
       settings.runtimeMode,
@@ -905,7 +914,11 @@ export function createThreadOutboxDelivery(): {
         },
       });
       if (AsyncResult.isFailure(runtimeResult)) {
-        reportCommandFailure(queuedMessage, runtimeResult, "settings-sync");
+        if (!hasAccess()) return;
+        const failure = reportCommandFailure(queuedMessage, runtimeResult, "settings-sync");
+        if (failure?.action === "restore") {
+          return yield* restoreQueuedMessage(queuedMessage, failure.message);
+        }
         return yield* retryDelivery;
       }
     }
@@ -922,7 +935,11 @@ export function createThreadOutboxDelivery(): {
         },
       });
       if (AsyncResult.isFailure(interactionResult)) {
-        reportCommandFailure(queuedMessage, interactionResult, "settings-sync");
+        if (!hasAccess()) return;
+        const failure = reportCommandFailure(queuedMessage, interactionResult, "settings-sync");
+        if (failure?.action === "restore") {
+          return yield* restoreQueuedMessage(queuedMessage, failure.message);
+        }
         return yield* retryDelivery;
       }
     }
@@ -1165,10 +1182,15 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(
           persistedMessage,
           m(
-            msg(
-              "{term, select, mr {The MR worktree has local changes and could not update to the MR head. Resolve them before trying again.} cr {The change request worktree has local changes and could not update to the change request head. Resolve them before trying again.} other {The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.}}",
+            msg`${select(
               { term },
-            ),
+              {
+                mr: "The MR worktree has local changes and could not update to the MR head. Resolve them before trying again.",
+                cr: "The change request worktree has local changes and could not update to the change request head. Resolve them before trying again.",
+                other:
+                  "The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.",
+              },
+            )}`,
           ),
         );
       }
@@ -1192,7 +1214,7 @@ export function createThreadOutboxDelivery(): {
         createdAt: queuedMessage.createdAt,
         titleText: queuedMessage.text,
         ...serializeComposerMessageForServer(
-          queuedMessage.text.trim(),
+          trimMessageText(queuedMessage.text),
           uploadedComposerContext(
             queuedMessage.context,
             queuedMessage.attachments,
@@ -1435,10 +1457,19 @@ export function createThreadOutboxDelivery(): {
         if (liveDeliveryAction !== "send") return;
       }
       if (deliveryAction === "remove") {
-        // Edited since launch, or launched before a restart that lost the revision: hand it back.
-        return yield* creation !== undefined
-          ? recoverEditedCreationAfterDelivery(nextQueuedMessage)
-          : removeQueuedMessage("[thread-outbox] failed to remove message for a missing thread");
+        if (creation !== undefined) {
+          // Edited since launch, or launched before a restart that lost the revision: hand it back.
+          return yield* recoverEditedCreationAfterDelivery(nextQueuedMessage);
+        }
+        if (yield* queuedMessageThreadExists(nextQueuedMessage)) {
+          return yield* restoreQueuedMessage(
+            nextQueuedMessage,
+            m(msg("Archived threads can't receive messages. Unarchive the thread to send this.")),
+          );
+        }
+        return yield* removeQueuedMessage(
+          "[thread-outbox] failed to remove message for a missing thread",
+        );
       }
       if (creation !== undefined) {
         return yield* creationProjectCwd !== null

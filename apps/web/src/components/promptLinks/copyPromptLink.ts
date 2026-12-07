@@ -1,4 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { promptLinkSourceControl } from "@t3tools/client-runtime/prompt-links";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -9,11 +11,12 @@ import {
   repositoryGroupingKeyOf,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { trimMessageText } from "@t3tools/shared/model";
 import {
   buildNewThreadLink,
-  parsePromptLinkRepository,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   type PromptLinkRepository,
+  sanitizeLinkedPrompt,
 } from "@t3tools/shared/promptLinks";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
@@ -34,8 +37,9 @@ export function promptLinkFor(
     readonly model: string | null;
   },
 ): string | null {
-  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
-  if (trimmed.length === 0 || trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
+  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : trimMessageText(prompt);
+  if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
+  if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
   return buildNewThreadLink({ prompt: trimmed, ...context, origin: configuredHostedAppUrl() });
 }
 
@@ -44,10 +48,8 @@ export function promptLinkRepositoryOf(
 ): PromptLinkRepository | null {
   const identity = project?.repositoryIdentity;
   if (identity == null) return null;
-  const key = repositoryGroupingKeyOf(identity);
-  return key.startsWith("github.com/")
-    ? parsePromptLinkRepository(key.slice("github.com/".length))
-    : null;
+  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  return promptLinkSourceControl.repository(`https://${key}`);
 }
 
 export function composerPromptLink(input: {

@@ -4,6 +4,7 @@ import Photos
 import Security
 import UIKit
 import UniformTypeIdentifiers
+import WidgetKit
 
 @ExpoModule("T3NativeControls")
 public final class T3NativeControlsModule: Module {
@@ -157,8 +158,19 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     // Photos names the asset itself, so iOS ignores the Android display name.
-    AsyncFunction("saveImageToLibrary") { (url: URL, mimeType: String, name: String, promise: Promise) in
-      Self.saveImageToLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
+    AsyncFunction("saveToMediaLibrary") { (url: URL, mimeType: String, name: String, promise: Promise) in
+      Self.saveToMediaLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
+    }
+
+    AsyncFunction("hasInstalledWidget") { (kind: String, promise: Promise) in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let infos):
+          promise.resolve(infos.contains { $0.kind == kind || $0.kind.hasSuffix(".\(kind)") })
+        case .failure:
+          promise.resolve(true)
+        }
+      }
     }
   }
 
@@ -342,7 +354,8 @@ public final class T3NativeControlsModule: Module {
     if imageViewer?.identifier == identifier { imageViewer?.dismiss() }
   }
 
-  private static func saveImageToLibrary(url: URL, mimeType: String, name: String, promise: Promise) {
+  private static func saveToMediaLibrary(url: URL, mimeType: String, name: String, promise: Promise) {
+    let isVideo = mimeType.hasPrefix("video/")
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
       guard status == .authorized || status == .limited else {
         promise.reject(NSError(
@@ -356,7 +369,8 @@ public final class T3NativeControlsModule: Module {
         let options = PHAssetResourceCreationOptions()
         options.uniformTypeIdentifier = UTType(mimeType: mimeType)?.identifier
         options.originalFilename = name
-        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: options)
+        PHAssetCreationRequest.forAsset().addResource(
+          with: isVideo ? .video : .photo, fileURL: url, options: options)
       }, completionHandler: { saved, error in
         if saved {
           promise.resolve(nil)
@@ -364,7 +378,7 @@ public final class T3NativeControlsModule: Module {
           promise.reject(error ?? NSError(
             domain: "T3NativePhotos",
             code: 2,
-            userInfo: [NSLocalizedDescriptionKey: "Photos could not save this image."]
+            userInfo: [NSLocalizedDescriptionKey: isVideo ? "Photos could not save this video." : "Photos could not save this image."]
           ))
         }
       })

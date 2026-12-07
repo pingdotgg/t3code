@@ -103,9 +103,7 @@ export function DevicePhoneViewport(props: {
         />
         <canvas
           ref={mountViewer}
-          aria-label={gt(
-            "Interactive 3D device. Drag the screen to interact. Drag outside it or swipe with two fingers to turn.",
-          )}
+          aria-label={gt`Interactive 3D device. Drag the screen to interact. Drag outside it or swipe with two fingers to turn.`}
           className="size-full touch-none"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
