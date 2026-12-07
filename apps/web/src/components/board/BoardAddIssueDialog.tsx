@@ -11,6 +11,8 @@ import { useState } from "react";
 
 import { issueListTargets } from "~/components/issue/issuesSearch.logic";
 import { issueTrackerPresentation } from "~/components/issue/issuePresentation";
+import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
+import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogHeader,
@@ -51,6 +53,13 @@ export function BoardAddIssueDialog(props: {
         entry.projectId === projectId &&
         !props.board.cards.some((card) => threadIssueKeysEqual(card, entry)),
     );
+  const projectErrors = list.answers
+    .flatMap(([, result]) => result.errors)
+    .filter((error) => error.projectId === projectId)
+    .map((error) => error.message);
+  const failures = [
+    ...new Set(list.error === null ? projectErrors : [list.error, ...projectErrors]),
+  ];
   const addCard = useAtomCommand(serverEnvironment.boardAddCard, { label: "board add card" });
   const add = async (entry: IssueListEntry) => {
     const result = await addCard({
@@ -90,11 +99,28 @@ export function BoardAddIssueDialog(props: {
               onChange={(event) => setQuery(event.target.value)}
             />
           </InputGroup>
-          {list.error !== null ? <p className="text-destructive text-xs">{list.error}</p> : null}
-          {entries.length === 0 && !list.isPending ? (
-            <p className="py-6 text-center text-muted-foreground text-sm">
-              <T>No open issues to add.</T>
-            </p>
+          {failures.length > 0 ? (
+            <div className="flex items-start justify-between gap-3">
+              <div className="grid gap-1">
+                {failures.map((message) => (
+                  <p key={message} className="text-destructive text-xs">
+                    {message}
+                  </p>
+                ))}
+              </div>
+              <Button size="xs" variant="outline" onClick={list.refresh} disabled={list.isPending}>
+                <T>Retry</T>
+              </Button>
+            </div>
+          ) : null}
+          {entries.length === 0 ? (
+            list.isPending ? (
+              <PullRequestListGhost rows={5} caption={gt`Loading issues...`} />
+            ) : failures.length === 0 ? (
+              <p className="py-6 text-center text-muted-foreground text-sm">
+                <T>No open issues to add.</T>
+              </p>
+            ) : null
           ) : (
             <ul className="grid gap-px">
               {entries.map((entry) => {
