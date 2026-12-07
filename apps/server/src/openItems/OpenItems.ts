@@ -138,7 +138,7 @@ const make = Effect.gen(function* () {
       ON open_items(blocked_on_thread_id, closed_at)`,
   ]).pipe(Effect.mapError(storageError("create the table for")));
 
-  const select = (where: ReturnType<typeof sql.and>, order = sql`ORDER BY created_at, item_id`) =>
+  const select = (where: ReturnType<typeof sql.and>, order = sql`ORDER BY created_at, rowid`) =>
     sql`
       SELECT item_id AS "itemId", text, kind, asker_thread_id AS "askerThreadId",
         blocked_on_thread_id AS "blockedOnThreadId", created_at AS "createdAt",
@@ -216,7 +216,7 @@ const make = Effect.gen(function* () {
         ]),
         state === "open"
           ? undefined
-          : sql`ORDER BY closed_at DESC, item_id LIMIT ${limit ?? DEFAULT_CLOSED_LIMIT}`,
+          : sql`ORDER BY closed_at DESC, rowid DESC LIMIT ${limit ?? DEFAULT_CLOSED_LIMIT}`,
       );
     },
     Effect.mapError(storageError("list")),
