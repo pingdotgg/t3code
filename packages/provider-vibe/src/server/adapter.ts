@@ -974,10 +974,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         kind === "user_input"
           ? {
               ...itemBase,
-              id: idAllocator.derive.turnItemFromProviderItem({
-                driver: VIBE_PROVIDER,
-                nativeItemId: callbackId,
-              }),
+              id: idAllocator.derive.approvalTurnItem({ requestId }),
               type: "user_input_request",
               questions,
             }

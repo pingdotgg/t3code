@@ -1908,6 +1908,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           checkpointTurn(providerThread, "t2", 2),
         ]),
       );
+      expect(rewound).toBe(true);
       expect(rewoundSnapshot.messages.map((entry) => entry.text)).toEqual(["first", "one"]);
       expect((yield* vibe.turnStarted("t4")).providerTurn.ordinal).toBe(2);
     }),
