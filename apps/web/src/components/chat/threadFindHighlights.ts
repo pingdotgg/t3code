@@ -20,13 +20,48 @@ interface FindRunNode {
   readonly node: Node;
   readonly start: number;
   readonly end: number;
-  readonly crlf: boolean;
+  /** The DOM offset of each character of the node's shown text, when the two differ in length. */
+  readonly domOffsets: readonly number[] | null;
 }
 
 /** A stretch of shown text that a phrase can match inside, with the text nodes that hold it. */
 export interface FindRun {
   readonly text: string;
   readonly nodes: readonly FindRunNode[];
+}
+
+const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
+
+// Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
+const collapsesSpaces = (element: Element | null) =>
+  element !== null &&
+  !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
+
+// A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
+function shownText(value: string, collapse: boolean, afterSpace: boolean) {
+  let text = "";
+  const domOffsets: number[] = [];
+  let space = afterSpace;
+  for (let index = 0; index < value.length; index++) {
+    const domOffset = index;
+    let char = value[index]!;
+    if (char === "\r" && value[index + 1] === "\n") {
+      index++;
+      char = "\n";
+    }
+    if (collapse && COLLAPSIBLE_SPACE.test(char)) {
+      if (space) continue;
+      space = true;
+      char = " ";
+    } else {
+      space = false;
+      if (char === "\n") char = " ";
+    }
+    text += char;
+    domOffsets.push(domOffset);
+  }
+  domOffsets.push(value.length);
+  return { text, domOffsets: text.length === value.length ? null : domOffsets };
 }
 
 /** One element's shown text as runs. A phrase can cross inline elements but not blocks. */
@@ -52,8 +87,22 @@ export function collectFindRuns(scope: Element): FindRun[] {
     if (node.nodeType === 3) {
       const value = node.nodeValue ?? "";
       const start = text.length;
-      text += inPre ? value : value.replace(/\r?\n/g, " ");
-      nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
+      const afterSpace = text.endsWith(" ");
+      const mayCollapse =
+        !inPre &&
+        (/[ \t\n\r\f]{2}/.test(value) || (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? "")));
+      if (inPre || (!mayCollapse && !value.includes("\r\n"))) {
+        text += inPre ? value : value.replace(/\n/g, " ");
+        nodes.push({ node, start, end: text.length, domOffsets: null });
+      } else {
+        const shown = shownText(
+          value,
+          mayCollapse && collapsesSpaces(node.parentElement),
+          afterSpace,
+        );
+        text += shown.text;
+        nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+      }
     }
     for (const child of node.childNodes) visit(child, inPre || tag === "pre");
     if (block) flush();
@@ -82,17 +131,8 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   const start = nodes[startIndex];
   const end = nodes[nodeAt(offset + length, startIndex, true)];
   if (!start || !end) return null;
-  // Each CRLF is one character in the matched text but two in the DOM node.
-  const domOffset = (entry: FindRunNode, position: number) => {
-    let raw = position - entry.start;
-    if (!entry.crlf) return raw;
-    const value = entry.node.nodeValue ?? "";
-    for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
-      raw++;
-      index = value.indexOf("\r\n", index + 2);
-    }
-    return raw;
-  };
+  const domOffset = (entry: FindRunNode, position: number) =>
+    entry.domOffsets?.[position - entry.start] ?? position - entry.start;
   const range = new Range();
   range.setStart(start.node, domOffset(start, offset));
   range.setEnd(end.node, domOffset(end, offset + length));
