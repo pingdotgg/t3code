@@ -2,7 +2,13 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
-import { ChatAttachmentId, MessageId, RunId } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  GuestMessageId,
+  GuestShareId,
+  MessageId,
+  RunId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -237,5 +243,63 @@ it.effect("a previewed file on its way holds the send, then lands in the draft",
       .toExist();
     yield* Deferred.succeed(read, new File(["hello"], "notes.txt", { type: "text/plain" }));
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// A guest's waiting message carries a screenshot and notes, as apps/web's GuestPendingMessages.
+const guestShot = {
+  type: "image" as const,
+  id: ChatAttachmentId.make("guest-shot"),
+  name: "guest.png",
+  mimeType: "image/png",
+  sizeBytes: 8,
+};
+const withGuestMessage = (() => {
+  const snapshot = projectThreadSnapshot(projection);
+  return {
+    ...snapshot,
+    meta: {
+      ...snapshot.meta,
+      guestShare: {
+        id: GuestShareId.make("share-1"),
+        host: "guest.example.test",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        expiresAt: "2026-12-31T00:00:00.000Z",
+        guestName: "Sam",
+        messages: [
+          {
+            id: GuestMessageId.make("guest-1"),
+            text: "Look at this",
+            status: "pending" as const,
+            submittedAt: "2026-12-01T00:00:00.000Z",
+            attachments: [guestShot, queuedNotes],
+          },
+        ],
+      },
+    },
+  };
+})();
+
+it.effect("a waiting guest message's image previews and adds to chat, as the timeline's", () =>
+  Effect.gen(function* () {
+    const play = yield* openThread.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig()),
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: withGuestMessage },
+            assetUrls: { [guestShot.id]: pngUrl },
+          }),
+        ),
+      ),
+    );
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview notes.txt" })).toExist();
+    const preview = HtmlLocator.role("button", { name: "Preview guest.png" });
+    yield* play.expect(preview).toExist();
+    yield* play.click(preview);
+    const addToChat = HtmlLocator.role("button", { name: "Add to chat" });
+    yield* play.expect(addToChat).toExist();
+    yield* play.click(addToChat);
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove guest.png" })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );

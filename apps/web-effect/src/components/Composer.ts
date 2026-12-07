@@ -122,7 +122,7 @@ import type { QueuedAttachmentUploadStates } from "@t3tools/client-runtime/state
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import * as SnapShots from "../services/desktop/SnapShots.ts";
-import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
+import { type PreviewFileDelivery, PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 import {
   cleansUp,
   cleanUpTranscript,
@@ -5563,6 +5563,56 @@ const takeBackHeldSends = ($: ComposerStep, failures: ReadonlyArray<HeldSendFail
   );
 };
 
+/**
+ * apps/web's attachment target key: the open question's draft while one takes the composer's
+ * files, else the composer's own. A previewed file lands only in the draft it was added for.
+ */
+const previewFileTarget = (
+  model: Pick<ComposerModel, "questionDraft" | "shownQuestion">,
+  props: ComposerProps,
+) => {
+  const progress = openQuestion(model, props);
+  return progress === null
+    ? "draft"
+    : `question:${progress.pending.requestId}:${progress.question.id}`;
+};
+
+/** The composer as a taker of previewed files, and its draft's claim while one is read. */
+const previewFileSubscriptions = (
+  { threadId, offered, operate, ready }: NonNullable<ComposerProps["previewFiles"]>,
+  target: string,
+) => [
+  Subscription.make("preview-files", `${threadId}:${target}:${offered}:${operate}:${ready}`, () =>
+    Stream.unwrap(
+      Effect.map(PreviewComposerInbox, (inbox) =>
+        inbox
+          .receivePreviewFiles(threadId, { target, offered, operate, ready })
+          .pipe(Stream.map(previewFileMessage)),
+      ),
+    ),
+  ),
+  Subscription.make("preview-files-pending", `${threadId}:${target}`, () =>
+    Stream.unwrap(
+      Effect.map(PreviewComposerInbox, (inbox) =>
+        inbox
+          .previewFilesPending(threadId, target)
+          .pipe(Stream.map((pending) => ComposerMessage.ChangedPreviewFilesPending({ pending }))),
+      ),
+    ),
+  ),
+];
+
+const previewFileMessage = (delivery: PreviewFileDelivery) => {
+  switch (delivery._tag) {
+    case "Read":
+      return ComposerMessage.ReceivedPreviewFile({ file: delivery.file });
+    case "Failed":
+      return ComposerMessage.FailedPreviewFile({ error: delivery.error });
+    case "NotReady":
+      return ComposerMessage.RefusedPreviewFile();
+  }
+};
+
 /** apps/web's pendingDraftWork notice: a previewed file still on its way holds the draft. */
 const previewFilesPendingNotice = ($: ComposerStep, retry: "send" | "stash") => {
   const m = messagesFor($.reads.i18n.locale);
@@ -6695,6 +6745,18 @@ export const ComposerNoDeps = ComposerDef.make({
           title: m(msg("Unable to add to chat")),
           description:
             error === null ? m(msg("The attachment is unavailable.")) : resolveMarkedText(error, m),
+        }),
+      );
+    },
+    RefusedPreviewFile: ($) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-preview-file",
+          variant: "error",
+          title: m(msg("Unable to add to chat")),
+          description: m(msg("The chat isn't ready to accept input right now.")),
         }),
       );
     },
@@ -8397,35 +8459,9 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
         ),
-      props.threadId !== undefined &&
-        props.acceptsPreviewFiles === true &&
-        Subscription.make("preview-files", props.threadId, (threadId) =>
-          Stream.unwrap(
-            Effect.map(PreviewComposerInbox, (inbox) =>
-              inbox
-                .receivePreviewFiles(threadId)
-                .pipe(
-                  Stream.map((outcome) =>
-                    outcome._tag === "Read"
-                      ? ComposerMessage.ReceivedPreviewFile({ file: outcome.file })
-                      : ComposerMessage.FailedPreviewFile({ error: outcome.error }),
-                  ),
-                ),
-            ),
-          ),
-        ),
-      props.threadId !== undefined &&
-        Subscription.make("preview-files-pending", props.threadId, (threadId) =>
-          Stream.unwrap(
-            Effect.map(PreviewComposerInbox, (inbox) =>
-              inbox
-                .previewFilesPending(threadId)
-                .pipe(
-                  Stream.map((pending) => ComposerMessage.ChangedPreviewFilesPending({ pending })),
-                ),
-            ),
-          ),
-        ),
+      ...(props.previewFiles === undefined
+        ? []
+        : previewFileSubscriptions(props.previewFiles, previewFileTarget(stored, props))),
     ];
   },
   view: (h, stored) => {

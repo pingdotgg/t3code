@@ -224,10 +224,18 @@ export const ComposerProps = Schema.Struct({
    */
   parentTakesFileDrops: Schema.optional(Schema.Boolean),
   /**
-   * apps/web's canAttachPreviewFile: the thread may receive attachments, so previewed media and
-   * sent files offer Add to chat, which lands them in this draft.
+   * apps/web's Add to chat for previewed files: the thread whose previews hand files to this
+   * composer, whether they offer it (canAttachPreviewFile), whether the session may still operate
+   * the thread, and whether the composer is the shown thread's (composerBelongsToThread).
    */
-  acceptsPreviewFiles: Schema.optional(Schema.Boolean),
+  previewFiles: Schema.optional(
+    Schema.Struct({
+      threadId: ThreadId,
+      offered: Schema.Boolean,
+      operate: Schema.Boolean,
+      ready: Schema.Boolean,
+    }),
+  ),
   /**
    * apps/web's pending user input: the agent's oldest open question, asked above the prompt and
    * answered from it. Sending submits it, emitting `AnsweredQuestion`.
@@ -780,6 +788,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedPreviewFile: { file: Schema.instanceOf(File) },
   /** apps/web's onAttachPreviewFile failure; `error` null when nothing better is known. */
   FailedPreviewFile: { error: Schema.NullOr(MarkedText) },
+  /** apps/web: the file was read, but the composer no longer belongs to the shown thread. */
+  RefusedPreviewFile: {},
   ChangedPreviewFilesPending: { pending: Schema.Boolean },
   /** apps/web's addTerminalContext: a terminal selection to cite at the caret. */
   ReceivedTerminalContext: { record: TerminalContextRecord },

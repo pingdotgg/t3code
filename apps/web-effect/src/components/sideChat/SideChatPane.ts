@@ -57,7 +57,7 @@ import {
   ResolveChangeRequestLink,
 } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
-import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
+import { DeliverCitation, previewFilesOf } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
 import {
   closedFind,
@@ -753,16 +753,10 @@ const SideChatPaneBase = Html.component({
   subscriptions: ({ props }) => [
     Subscription.make("operate-access", props.environmentId, (environmentId) =>
       Stream.fromEffect(
-        Effect.flatMap(Environments.Environments, (environments) =>
-          environments.sessionGrants(environmentId),
-        ).pipe(
-          Effect.map((grants) =>
-            SideChatPaneMessage.ReceivedOperateAccess({
-              granted:
-                grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope),
-            }),
-          ),
-        ),
+        Environments.sessionGrantsScopeOnceConnected(
+          environmentId,
+          AuthOrchestrationOperateScope,
+        ).pipe(Effect.map((granted) => SideChatPaneMessage.ReceivedOperateAccess({ granted }))),
       ).pipe(Stream.catchCause(() => Stream.empty)),
     ),
   ],
@@ -1016,9 +1010,12 @@ const SideChatPaneBase = Html.component({
                 sideChat: true,
                 parentTakesFileDrops: true,
                 // apps/web's canAttachPreviewFile, as the side chat's own ChatView reads it.
-                acceptsPreviewFiles:
-                  model.operateGranted !== false &&
-                  Option.isSome(AsyncResult.value(h.queries.config)),
+                previewFiles: previewFilesOf(
+                  props.threadId,
+                  model.operateGranted === true,
+                  h.queries.config,
+                  true,
+                ),
                 ...(props.embedded === true
                   ? {}
                   : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),

@@ -1,5 +1,7 @@
 import { Command, Component } from "effect/ui";
 import {
+  AssetResource,
+  EnvironmentId,
   GUEST_ATTACHMENT_ROUTE,
   GUEST_SHARE_PARAM,
   GuestShareId,
@@ -43,6 +45,10 @@ export class ExpandImages extends Command.Service<ExpandImages>()("t3/thread/Exp
     kind: Schema.optional(Schema.Literals(["image", "video"])),
     /** The lightbox's `attachTo`: shown from this thread's timeline. */
     attachTo: Schema.optional(ThreadId),
+    /** apps/web's video `asset`: what the lightbox's media actions mint afresh. */
+    videoAsset: Schema.optional(
+      Schema.Struct({ environmentId: EnvironmentId, resource: AssetResource }),
+    ),
   },
   success: Component.Noop,
 }) {
@@ -50,7 +56,7 @@ export class ExpandImages extends Command.Service<ExpandImages>()("t3/thread/Exp
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
       const lightbox = yield* ImageLightbox;
-      return ({ images, index, guestShareId, kind = "image", attachTo }) =>
+      return ({ images, index, guestShareId, kind = "image", attachTo, videoAsset }) =>
         Effect.forEach(
           images,
           (image) => attachmentUrl(api, image, guestShareId, "inline").pipe(Effect.option),
@@ -63,6 +69,7 @@ export class ExpandImages extends Command.Service<ExpandImages>()("t3/thread/Exp
                 name: image.name,
                 kind,
                 remote: false,
+                ...(kind === "video" && videoAsset !== undefined ? { asset: videoAsset } : {}),
               })),
               index,
               ...(attachTo === undefined ? {} : { attachTo }),

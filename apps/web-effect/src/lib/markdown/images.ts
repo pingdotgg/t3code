@@ -1,4 +1,9 @@
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
+import {
+  mediaFileReference,
+  mediaReferenceFileName,
+  mediaUrlReference,
+} from "@t3tools/client-runtime/media-reference";
 import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import * as Schema from "effect/Schema";
@@ -508,27 +513,48 @@ export function applyImages(
   return [...pending.values()];
 }
 
+/** A gallery image drawn from a host file: its path, and whether only the thread's host has it. */
+export interface HostImage {
+  readonly path: string;
+  readonly hostOnly: boolean;
+}
+
 /**
  * apps/web markdownImageGallery: the previewable images of the pressed one's `data-image-gallery`
  * scope (a pull request body drawn in segments), else of its message, and the pressed one's place.
+ * Each image is named for its media actions as apps/web's mediaFileName, from its path or URL;
+ * `hosts` says which came from host files, beside `items`.
  */
 export function imageGallery(
   root: ParentNode,
   pressed: HTMLImageElement,
-): { readonly items: Array<LightboxItem>; readonly index: number } {
+): {
+  readonly items: Array<LightboxItem>;
+  readonly index: number;
+  readonly hosts: Array<HostImage | null>;
+} {
   const items: Array<LightboxItem> = [];
+  const hosts: Array<HostImage | null> = [];
   let index = 0;
   const scope = pressed.closest("[data-image-gallery]") ?? root;
   for (const img of scope.querySelectorAll<HTMLImageElement>("img[data-t3-image][src]")) {
     if (img === pressed) index = items.length;
+    const path = img.getAttribute(PATH_ATTR);
+    const reference =
+      path === null ? mediaUrlReference(img.getAttribute("src") ?? "") : mediaFileReference(path);
+    const fileName = reference === undefined ? undefined : mediaReferenceFileName(reference);
     items.push({
       src: img.currentSrc || img.src,
       name: img.alt.trim() || "image",
       kind: "image",
-      remote: !img.hasAttribute(PATH_ATTR),
+      remote: path === null,
+      ...(fileName === undefined ? {} : { fileName }),
     });
+    hosts.push(
+      path === null ? null : { path, hostOnly: img.dataset.t3ImageHostOnly !== undefined },
+    );
   }
-  return { items, index };
+  return { items, index, hosts };
 }
 
 /** The host video a player's Retry came from, to mint its URL again; null for a web video. */

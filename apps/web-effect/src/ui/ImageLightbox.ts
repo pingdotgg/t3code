@@ -1,9 +1,16 @@
-import { ThreadId } from "@t3tools/contracts";
+import {
+  AssetResource,
+  AuthFilesystemReadScope,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { MarkedText } from "@t3tools/client-runtime/errors";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -14,6 +21,11 @@ import { ChevronLeft, ChevronRight, MessageSquarePlus, Pencil, X } from "lucide"
 
 import { readMediaFile } from "../components/files/imageActions.ts";
 import { PreviewComposerInbox } from "../components/preview/PreviewComposerInbox.ts";
+import type { SessionGrantsResult } from "../components/settings/connections/connectionsData.ts";
+import { GetSessionGrants, grantsScope } from "../queries/settings/GetSessionGrants.ts";
+import * as EnvironmentServices from "../services/EnvironmentServices.ts";
+import * as Environments from "../services/Environments.ts";
+import * as ThreadApi from "../services/ThreadApi.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import type { ZoomableImageEvent } from "../lib/markdown/zoomableImage.ts";
@@ -58,6 +70,15 @@ export const LightboxItem = Schema.Struct({
    * `ImageLightbox.edited` under `key`, for the gallery's owner to store.
    */
   edit: Schema.optionalKey(Schema.Struct({ key: Schema.String, mimeType: Schema.String })),
+  /** apps/web's mediaFileName: the name its path or URL gives, which Add to chat files it under. */
+  fileName: Schema.optionalKey(Schema.String),
+  /**
+   * apps/web's MediaActionSource `asset`: Add to chat mints its URL afresh, and host media is read
+   * only while the session may read the host's files.
+   */
+  asset: Schema.optionalKey(
+    Schema.Struct({ environmentId: EnvironmentId, resource: AssetResource }),
+  ),
 });
 export type LightboxItem = typeof LightboxItem.Type;
 
@@ -333,43 +354,102 @@ const RevokeEditedUrls = Command.make(
     }),
 );
 
+/** apps/web's host media: a workspace or media file, read through the host's file access. */
+const hostEnvironmentOf = (item: LightboxItem | undefined) =>
+  item?.asset !== undefined &&
+  (item.asset.resource._tag === "workspace-file" || item.asset.resource._tag === "media-file")
+    ? item.asset.environmentId
+    : null;
+
+/** apps/web's useMediaActions actionUrl: a fresh asset URL, else the shown one. */
+const mediaActionUrl = Effect.fn("ImageLightbox.mediaActionUrl")(function* (item: LightboxItem) {
+  const host = hostEnvironmentOf(item);
+  const assertCanRead =
+    host === null
+      ? Effect.void
+      : Environments.Environments.use((environments) => environments.sessionGrants(host)).pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.flatMap((grants) =>
+            grantsScope(
+              grants === null ? null : { ...grants, failed: false },
+              AuthFilesystemReadScope,
+            )
+              ? Effect.void
+              : Effect.fail<MarkedText>([msg("This connection cannot read host files.")]),
+          ),
+        );
+  yield* assertCanRead;
+  const asset = item.asset;
+  if (asset === undefined) {
+    return item.src === null
+      ? yield* Effect.fail<MarkedText>([
+          msg("This media is unavailable. Try reopening the preview."),
+        ])
+      : item.src;
+  }
+  const url = yield* ThreadApi.ThreadApi.use((api) => api.assetUrl(asset.resource)).pipe(
+    EnvironmentServices.inEnvironment(asset.environmentId),
+    Effect.mapError((): MarkedText => [msg("Reconnect to this environment and try again.")]),
+  );
+  yield* assertCanRead;
+  return url;
+});
+
 /** apps/web's onAttachPreviewFile: the shown media read into the thread's draft. */
 export class AttachLightboxMedia extends Command.Service<AttachLightboxMedia>()(
   "ui/ImageLightboxAttachMedia",
-  {
-    args: {
-      threadId: ThreadId,
-      src: Schema.String,
-      name: Schema.String,
-      kind: Schema.Literals(["image", "video"]),
-    },
-    success: ImageLightboxMessage,
-  },
+  { args: { threadId: ThreadId, item: LightboxItem }, success: ImageLightboxMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* HttpClient.HttpClient;
-      return ({ threadId, ...media }) =>
+      const context = yield* Effect.context<
+        Environments.Environments | EnvironmentServices.EnvironmentServices | ThreadApi.ThreadApi
+      >();
+      return ({ threadId, item }) =>
         Effect.gen(function* () {
           const inbox = yield* PreviewComposerInbox;
-          yield* inbox.attachPreviewFile(threadId, readMediaFile(client, media));
+          yield* inbox.attachPreviewFile(
+            threadId,
+            mediaActionUrl(item).pipe(
+              Effect.flatMap((src) =>
+                readMediaFile({
+                  src,
+                  name: item.fileName || item.name || item.kind,
+                  kind: item.kind,
+                }),
+              ),
+              Effect.provideContext(context),
+            ),
+          );
           return Msg.FinishedAddToChat();
         });
     }),
-  ).pipe(Layer.provide(FetchHttpClient.layer));
+  );
 }
 
 const DrawButtonRef = Html.ref("ImageLightboxDrawButton", "button");
 const silent = () => Component.noop;
 
-/** apps/web's Add to chat disabled state: missing or failed media, a drawing, or a read underway. */
-const attachEnabled = (model: Model) => {
+/** apps/web's canReadMedia: host media only while the session may read the host's files. */
+const canReadHostMedia = (
+  model: Model,
+  grants: AsyncResult.AsyncResult<SessionGrantsResult, unknown>,
+) =>
+  hostEnvironmentOf(shownItem(model)) === null ||
+  grantsScope(Option.getOrNull(AsyncResult.value(grants)), AuthFilesystemReadScope);
+
+/**
+ * apps/web's Add to chat disabled state: no media to read, a failed image, a drawing, no host
+ * file access, or a read underway.
+ */
+const attachEnabled = (model: Model, canRead: boolean) => {
   const item = shownItem(model);
   return (
     item !== undefined &&
-    item.src !== null &&
+    (item.src !== null || item.asset !== undefined) &&
     (item.kind === "video" || !model.failed.includes(model.gallery.index)) &&
     model.drawing === null &&
+    canRead &&
     !model.attaching
   );
 };
@@ -444,6 +524,14 @@ export const ImageLightboxRelay = Html.component({
   model: Model,
   message: ImageLightboxMessage,
   reads: { i18n: I18n },
+  queries: {
+    /** apps/web's environmentSession for the shown host media's file access. */
+    hostGrants: {
+      query: GetSessionGrants,
+      args: ({ model }) => ({ environmentId: hostEnvironmentOf(shownItem(model)) }),
+      restore: false,
+    },
+  },
   restore: false,
 })
   .make({
@@ -659,14 +747,11 @@ export const ImageLightboxRelay = Html.component({
         if (
           threadId === undefined ||
           item === undefined ||
-          !attachEnabled($.model) ||
-          item.src === null
+          !attachEnabled($.model, canReadHostMedia($.model, $.queries.hostGrants))
         ) {
           return $.model;
         }
-        return $.evolve({ attaching: true }).run(
-          AttachLightboxMedia.make({ threadId, src: item.src, name: item.name, kind: item.kind }),
-        );
+        return $.evolve({ attaching: true }).run(AttachLightboxMedia.make({ threadId, item }));
       },
       FinishedAddToChat: ($) => $.evolve({ attaching: false }),
     },
@@ -860,9 +945,14 @@ export const ImageLightboxRelay = Html.component({
                               size: "icon-micro",
                               variant: "overlay",
                               onPress: Msg.PressedAddToChat(),
+                              // apps/web keeps it focusable, so its tooltip still shows.
+                              disabled: !attachEnabled(
+                                model,
+                                canReadHostMedia(model, h.queries.hostGrants),
+                              ),
+                              focusableWhenDisabled: true,
                             })
                               .attr("aria-label", attachLabel)
-                              .attr("aria-disabled", attachEnabled(model) ? undefined : "true")
                               .attr("title", attachLabel)
                               .children(
                                 LucideIcon(h, MessageSquarePlus, { size: 12 }).attr(
@@ -896,4 +986,8 @@ export const ImageLightboxRelay = Html.component({
       });
     },
   })
-  .pipe(Component.provide(SaveDrawing.layer), Component.provide(AttachLightboxMedia.layer));
+  .pipe(
+    Component.provide(SaveDrawing.layer),
+    Component.provide(AttachLightboxMedia.layer),
+    Component.provide(GetSessionGrants.layer),
+  );

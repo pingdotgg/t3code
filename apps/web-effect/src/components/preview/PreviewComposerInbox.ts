@@ -7,15 +7,31 @@ import {
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 import { Command, Component } from "effect/ui";
 import * as Context from "effect/Context";
+import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-/** A previewed file read for a thread's draft, or why it could not be read. */
-export type PreviewFileOutcome =
+/** A composer taking previewed files for its thread, as it stands now. */
+export interface PreviewFileTaker {
+  /** The draft files land in now: the composer's own, or an open question's. */
+  readonly target: string;
+  /** apps/web's canAttachPreviewFile: previews offer Add to chat. */
+  readonly offered: boolean;
+  /** Operate access, which a file still needs when it has been read. */
+  readonly operate: boolean;
+  /** apps/web's composerBelongsToThread: the composer is the shown thread's. */
+  readonly ready: boolean;
+}
+
+/** What reaches the composer once a previewed file has been read, or could not be. */
+export type PreviewFileDelivery =
   | { readonly _tag: "Read"; readonly file: File }
   /** `error` null: apps/web's "The attachment is unavailable." */
-  | { readonly _tag: "Failed"; readonly error: MarkedText | null };
+  | { readonly _tag: "Failed"; readonly error: MarkedText | null }
+  /** apps/web's "The chat isn't ready to accept input right now." */
+  | { readonly _tag: "NotReady" };
 
 /** What a preview tool hands a thread's composer: files to stage, and an annotation to cite. */
 export interface PreviewDelivery {
@@ -44,23 +60,24 @@ export interface PreviewComposerInboxShape {
     citation: AssistantCitation,
   ) => Effect.Effect<boolean>;
   readonly receiveCitation: (threadId: string) => Stream.Stream<AssistantCitation>;
-  /**
-   * apps/web's onAttachPreviewFile: whether a composer takes previewed files for the thread, now
-   * and on every change. A composer takes them while its thread may receive attachments.
-   */
+  /** apps/web's canAttachPreviewFile for the thread's newest composer, now and on every change. */
   readonly acceptingPreviewFiles: (threadId: string) => Stream.Stream<boolean>;
   /**
-   * Reads a previewed file into the thread's newest composer that takes them. The thread's draft
-   * stays claimed while it reads, so it is neither sent nor stashed without it; nothing happens
-   * when no composer takes files, and the outcome is dropped when none does once it is read.
+   * apps/web's onAttachPreviewFile: reads a previewed file for the draft the thread's newest
+   * composer attaches to. That draft stays claimed while it reads; once read, the file goes to
+   * the composer only while it still attaches to that draft, as apps/web's draft-key check.
    */
   readonly attachPreviewFile: <R>(
     threadId: string,
     read: Effect.Effect<File, MarkedText | null, R>,
   ) => Effect.Effect<void, never, R>;
-  readonly receivePreviewFiles: (threadId: string) => Stream.Stream<PreviewFileOutcome>;
-  /** Whether a previewed file is still being read for the thread's draft. */
-  readonly previewFilesPending: (threadId: string) => Stream.Stream<boolean>;
+  /** A composer's previewed files while it listens, described by `taker`. */
+  readonly receivePreviewFiles: (
+    threadId: string,
+    taker: PreviewFileTaker,
+  ) => Stream.Stream<PreviewFileDelivery>;
+  /** apps/web's pendingDraftWork: whether a file is being read for this draft. */
+  readonly previewFilesPending: (threadId: string, target: string) => Stream.Stream<boolean>;
 }
 
 /** Deliveries to the newest listener for a thread. */
@@ -135,27 +152,85 @@ const counts = () => {
 };
 
 const previewFileChannel = () => {
-  const takers = channel<PreviewFileOutcome>();
-  const accepting = counts();
+  type Entry = {
+    readonly taker: PreviewFileTaker;
+    readonly deliver: (delivery: PreviewFileDelivery) => void;
+  };
+  const takers = new Map<string, Array<Entry>>();
+  const watchers = new Map<string, Set<(offered: boolean) => void>>();
   const pending = counts();
+  const newest = (threadId: string) => takers.get(threadId)?.at(-1);
+  const offered = (threadId: string) => newest(threadId)?.taker.offered === true;
+  const changed = (threadId: string, before: boolean) => {
+    const now = offered(threadId);
+    if (now !== before) for (const watcher of watchers.get(threadId) ?? []) watcher(now);
+  };
+  const claimKey = (threadId: string, target: string) => `${threadId}\u0000${target}`;
   return {
-    accepting: accepting.active,
-    pending: pending.active,
-    receive: (threadId: string) =>
-      Stream.unwrap(accepting.hold(threadId).pipe(Effect.as(takers.receive(threadId)))),
+    accepting: (threadId: string) =>
+      Stream.callback<boolean>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const watcher = (value: boolean) => Queue.offerUnsafe(queue, value);
+            const set = watchers.get(threadId) ?? new Set();
+            set.add(watcher);
+            watchers.set(threadId, set);
+            watcher(offered(threadId));
+            return watcher;
+          }),
+          (watcher) =>
+            Effect.sync(() => {
+              const set = watchers.get(threadId);
+              set?.delete(watcher);
+              if (set?.size === 0) watchers.delete(threadId);
+            }),
+        ),
+      ),
+    pending: (threadId: string, target: string) => pending.active(claimKey(threadId, target)),
+    receive: (threadId: string, taker: PreviewFileTaker) =>
+      Stream.callback<PreviewFileDelivery>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = offered(threadId);
+            const entry: Entry = {
+              taker,
+              deliver: (delivery) => Queue.offerUnsafe(queue, delivery),
+            };
+            takers.set(threadId, [...(takers.get(threadId) ?? []), entry]);
+            changed(threadId, before);
+            return entry;
+          }),
+          (entry) =>
+            Effect.sync(() => {
+              const before = offered(threadId);
+              const remaining = (takers.get(threadId) ?? []).filter(
+                (candidate) => candidate !== entry,
+              );
+              if (remaining.length === 0) takers.delete(threadId);
+              else takers.set(threadId, remaining);
+              changed(threadId, before);
+            }),
+        ),
+      ),
     attach: Effect.fn("PreviewComposerInbox.attachPreviewFile")(function* <R>(
       threadId: string,
       read: Effect.Effect<File, MarkedText | null, R>,
     ) {
-      if (!(yield* takers.accepting(threadId))) return;
-      yield* pending.hold(threadId);
-      const outcome = yield* read.pipe(
-        Effect.match({
-          onSuccess: (file): PreviewFileOutcome => ({ _tag: "Read", file }),
-          onFailure: (error): PreviewFileOutcome => ({ _tag: "Failed", error }),
-        }),
+      const start = newest(threadId)?.taker;
+      if (start === undefined || !start.offered) return;
+      yield* pending.hold(claimKey(threadId, start.target));
+      const outcome = yield* Effect.result(read);
+      const entry = newest(threadId);
+      // Left the thread, or the composer now attaches elsewhere (a question opened): dropped.
+      if (entry === undefined || entry.taker.target !== start.target) return;
+      if (outcome._tag === "Failure") {
+        entry.deliver({ _tag: "Failed", error: outcome.failure });
+        return;
+      }
+      if (!entry.taker.operate) return;
+      entry.deliver(
+        entry.taker.ready ? { _tag: "Read", file: outcome.success } : { _tag: "NotReady" },
       );
-      yield* takers.deliver(threadId, outcome);
     }, Effect.scoped),
   };
 };
@@ -189,6 +264,22 @@ export class PreviewComposerInbox extends Context.Reference<PreviewComposerInbox
   "@t3tools/web-effect/components/preview/PreviewComposerInbox",
   { defaultValue: make },
 ) {}
+
+/**
+ * apps/web's canAttachPreviewFile and its later checks: operate access granted, the server's
+ * config known (attachment uploads), and the thread itself loaded.
+ */
+export const previewFilesOf = (
+  threadId: ThreadId,
+  operate: boolean,
+  config: AsyncResult.AsyncResult<unknown, unknown>,
+  ready: boolean,
+) => ({
+  threadId,
+  offered: operate && Option.isSome(AsyncResult.value(config)) && ready,
+  operate,
+  ready,
+});
 
 /** apps/web's citeAssistantText: a response's Cite puts the quote in the thread's composer. */
 export const DeliverCitation = Command.make(
