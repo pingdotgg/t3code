@@ -695,6 +695,7 @@ describe("SnapShot sound and flash", () => {
   it.effect("Flash turns off, and is unavailable where the desktop draws no capture overlay", () =>
     Effect.gen(function* () {
       const s = yield* scene(ready, null);
+      s.expect(text("Capture flash")).toExist();
       s.click(HtmlLocator.role("switch", { name: "Flash captured window" })).expectExact(
         SaveSettings,
       );

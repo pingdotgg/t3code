@@ -1209,7 +1209,7 @@ export const SnapShotDesktopSettings = Html.component({
             model.enabled && available
               ? Settings.Row(h, {
                   id: "snap-shot-flash",
-                  title: m(msg("Flash captured window")),
+                  title: m(msg("Capture flash")),
                   description: m(msg("Show a gentle cue on the captured window.")),
                   status: feedbackUnavailable,
                   control: Switch(h, {
