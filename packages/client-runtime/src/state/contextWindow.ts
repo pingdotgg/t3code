@@ -25,6 +25,19 @@ const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
 export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
 
+/**
+ * Whether the provider takes `/compact`. A provider sent with a catalog digest has no commands
+ * until this client loads that catalog, so its missing `/compact` is unknown rather than absent.
+ */
+export function providerSupportsCompaction(
+  provider: Pick<ServerProvider, "slashCommands" | "catalogDigest" | "loadedCatalogDigest">,
+): boolean {
+  return (
+    provider.slashCommands.some((command) => command.name === "compact") ||
+    (provider.catalogDigest !== undefined && provider.loadedCatalogDigest === undefined)
+  );
+}
+
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -314,7 +327,7 @@ export function compactBeforeSendTokens(input: {
     !input.threadIdle ||
     COMPACT_COMMAND_PATTERN.test(input.text) ||
     resolveIdleCompaction(input.settings, provider.instanceId) === "off" ||
-    !provider.slashCommands.some((command) => command.name === "compact") ||
+    !providerSupportsCompaction(provider) ||
     resolvePendingHandoff(projection, input.selection, input.providers) !== null ||
     projection.runtimeRequests.some((request) => request.status === "pending") ||
     projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
