@@ -1108,6 +1108,7 @@ export function workflowOneLine(text: string): string {
       "$2",
     )
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
-  const end = plain.search(/[.!?](\s|$)/);
+  // CJK sentences end in full-width marks with no space after them.
+  const end = plain.search(/[.!?](?:\s|$)|[。！？]/);
   return end === -1 ? plain : plain.slice(0, end + 1);
 }
