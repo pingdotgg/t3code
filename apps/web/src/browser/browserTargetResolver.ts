@@ -7,9 +7,7 @@ import { isLoopbackHost, iter8PageAddress, normalizePreviewUrl } from "@t3tools/
 import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 
 import { isElectron } from "~/env";
-import { readEnvironment } from "~/state/environments";
 import {
-  canForwardPorts,
   findPortForward,
   forwardedUrl,
   readPortForwards,
@@ -123,13 +121,15 @@ export function resolveIter8PageExternalUrl(
   url: string,
 ): ExternalPageRoute {
   const connection = readPreparedConnection(environmentId);
-  if (!connection || !iter8PageAddress(url)) return { kind: "unavailable", reason: "unreachable" };
-  if (connection.target._tag === "PrimaryConnectionTarget") return { kind: "open", url };
-  if (isElectron) {
-    const environment = readEnvironment(environmentId);
-    if (environment && canForwardPorts(environment)) return { kind: "open", url };
+  const address = iter8PageAddress(url);
+  if (!connection || !address) return { kind: "unavailable", reason: "unreachable" };
+  if (!isElectron) {
+    return isLocalLoopbackHost(readEnvironmentUrl(environmentId).hostname)
+      ? { kind: "open", url }
+      : { kind: "unavailable", reason: "unreachable" };
   }
-  const forward = findPortForward(readPortForwards(), environmentId, url);
+  if (!tunnelsEnvironmentLoopback(connection.target)) return { kind: "open", url };
+  const forward = findPortForward(readPortForwards(), environmentId, address.port);
   return forward
     ? { kind: "open", url: forwardedUrl(forward, url) }
     : { kind: "unavailable", reason: "no-forward" };
