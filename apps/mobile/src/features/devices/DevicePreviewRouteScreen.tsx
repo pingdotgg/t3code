@@ -405,9 +405,8 @@ function OpenDevicePreview({
   const { access, error, refresh } = useDeviceHubAccess(environmentId, session.hostId, viewer);
   const onUnauthorized = async () => refresh();
   const readDetail = useAtomCommand(deviceEnvironment.detail, { reportFailure: false });
-  const [usKeyboardLayout, setUsKeyboardLayout] = useState<boolean | null>(
-    session.platform === "ios" ? null : false,
-  );
+  // Keys go by key place until the host reports the layout, as on the web.
+  const [usKeyboardLayout, setUsKeyboardLayout] = useState(false);
   const readKeyboardLayout = useEffectEvent(async () => {
     const input = { hostId: session.hostId, deviceId: session.deviceId };
     const result = await readDetail({ environmentId, input });
@@ -424,7 +423,7 @@ function OpenDevicePreview({
       current = false;
     };
   }, [session.platform]);
-  return access && usKeyboardLayout !== null ? (
+  return access ? (
     <DeviceStreamWebView
       ref={streamRef}
       access={access}

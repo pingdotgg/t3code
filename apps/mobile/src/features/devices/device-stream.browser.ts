@@ -12,6 +12,7 @@ declare global {
 }
 
 let activeClient: ReturnType<typeof createDeviceStreamClient> | null = null;
+let usKeyboardLayout = false;
 
 // The WebView has no catalogs: status details leave marked, and React Native resolves them.
 const keepMarked = ((message: string) => message) as NonNullable<
@@ -28,11 +29,15 @@ export function command(button: "home" | "back" | "appSwitcher" | "rotate") {
   else activeClient?.pressButton(button);
 }
 
+export function setUsKeyboardLayout(value: boolean) {
+  usKeyboardLayout = value;
+}
+
 export function start(configuration: DeviceStreamConfiguration) {
   stop();
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
   const post = (message: object) => window.ReactNativeWebView.postMessage(JSON.stringify(message));
-  const { colors, platform, usKeyboardLayout = false } = configuration;
+  const { colors, platform } = configuration;
   Object.assign(document.documentElement.style, { height: "100%", overflow: "hidden" });
   Object.assign(document.body.style, {
     margin: "0",
