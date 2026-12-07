@@ -245,6 +245,10 @@ export const TimelineRowProps = Schema.Struct({
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
 
+/** apps/web's timeline media: what the lightbox's Add to chat attaches to, for an owner who acts. */
+const attachToOf = (props: Pick<TimelineRowProps, "threadId" | "readOnly" | "guestShareId">) =>
+  !props.readOnly && props.guestShareId === null ? { attachTo: props.threadId } : {};
+
 const ApprovalDecision = ProviderApprovalDecision;
 
 /** The thread a subagent row opens: this environment's, or a remote task's (`remote`). */
@@ -614,6 +618,7 @@ function annotationPopover(
   chip: ContextChip,
   anchorId: string,
   guestShareId: GuestShareId | null,
+  attach: ReturnType<typeof attachToOf>,
 ) {
   return Popover.Root<TimelineRowMessage, Component.Requirements<typeof AttachmentImage>>(h, {
     key: `annotation:${anchorId}`,
@@ -647,7 +652,12 @@ function annotationPopover(
                           .children(
                             AttachmentImage(h, {
                               key: chip.screenshot.attachmentId,
-                              props: { ...chip.screenshot, guestShareId, fit: "contain" },
+                              props: {
+                                ...chip.screenshot,
+                                guestShareId,
+                                fit: "contain",
+                                ...attach,
+                              },
                             }),
                           ),
                     h.div
@@ -961,6 +971,7 @@ function renderUserMessage(
                         : "cover",
                   gallery: images,
                   sentIn,
+                  ...attachToOf(props),
                 },
                 onEmit: (event) =>
                   TimelineRowMessage.ResolvedImageUrl({
@@ -980,7 +991,13 @@ function renderUserMessage(
             .children(
               AttachmentImage(h, {
                 key: file.attachmentId,
-                props: { ...file, guestShareId: props.guestShareId, media: "video", fit: "cover" },
+                props: {
+                  ...file,
+                  guestShareId: props.guestShareId,
+                  media: "video",
+                  fit: "cover",
+                  ...attachToOf(props),
+                },
               }),
             ),
         ),
@@ -1356,7 +1373,14 @@ function renderUserMessage(
         ),
       popoverChip?.kind === "preview-annotation" &&
         model.chipPopover !== null &&
-        annotationPopover(h, m, popoverChip, model.chipPopover.anchorId, props.guestShareId),
+        annotationPopover(
+          h,
+          m,
+          popoverChip,
+          model.chipPopover.anchorId,
+          props.guestShareId,
+          attachToOf(props),
+        ),
       // apps/web UserMessageProjectedStatus.
       row.projectedStatus !== undefined &&
         h.div
@@ -3958,6 +3982,7 @@ export const TimelineRow = Html.component({
                       images: row.images,
                       index,
                       guestShareId: $.props.guestShareId,
+                      ...attachToOf($.props),
                     }),
                   );
             }
@@ -3972,6 +3997,7 @@ export const TimelineRow = Html.component({
                     index: 0,
                     kind: "video",
                     guestShareId: $.props.guestShareId,
+                    ...attachToOf($.props),
                   }),
                 )
               : $.run(
@@ -4007,7 +4033,8 @@ export const TimelineRow = Html.component({
                 fullscreen: event.fullscreen,
               }),
             ),
-      PressedViewedImage: ($, gallery) => $.run(ShowLightbox.make(gallery)),
+      PressedViewedImage: ($, gallery) =>
+        $.run(ShowLightbox.make({ ...gallery, ...attachToOf($.props) })),
       ChangedAppFullscreen: ($, { fullscreen }) =>
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
       PressedCopy: ($, { id, text, kind }) => {
@@ -4113,7 +4140,14 @@ export const TimelineRow = Html.component({
         const index = images.findIndex((image) => image.attachmentId === attachmentId);
         return index < 0
           ? $
-          : $.run(ExpandImages.make({ images, index, guestShareId: $.props.guestShareId }));
+          : $.run(
+              ExpandImages.make({
+                images,
+                index,
+                guestShareId: $.props.guestShareId,
+                ...attachToOf($.props),
+              }),
+            );
       },
       ResolvedImageUrl: ($, { attachmentId, url }) =>
         $.model.imageUrls[attachmentId] === url
@@ -4126,6 +4160,7 @@ export const TimelineRow = Html.component({
             index: 0,
             kind: "video",
             guestShareId: $.props.guestShareId,
+            ...attachToOf($.props),
           }),
         ),
       PressedAttachment: ($, { attachmentId, name, download }) => {

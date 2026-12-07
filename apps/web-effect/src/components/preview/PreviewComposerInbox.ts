@@ -4,11 +4,18 @@ import {
   type PreviewAnnotationContextRecord,
   type TerminalContextRecord,
 } from "@t3tools/contracts";
+import type { MarkedText } from "@t3tools/client-runtime/errors";
 import { Command, Component } from "effect/ui";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+
+/** A previewed file read for a thread's draft, or why it could not be read. */
+export type PreviewFileOutcome =
+  | { readonly _tag: "Read"; readonly file: File }
+  /** `error` null: apps/web's "The attachment is unavailable." */
+  | { readonly _tag: "Failed"; readonly error: MarkedText | null };
 
 /** What a preview tool hands a thread's composer: files to stage, and an annotation to cite. */
 export interface PreviewDelivery {
@@ -37,6 +44,23 @@ export interface PreviewComposerInboxShape {
     citation: AssistantCitation,
   ) => Effect.Effect<boolean>;
   readonly receiveCitation: (threadId: string) => Stream.Stream<AssistantCitation>;
+  /**
+   * apps/web's onAttachPreviewFile: whether a composer takes previewed files for the thread, now
+   * and on every change. A composer takes them while its thread may receive attachments.
+   */
+  readonly acceptingPreviewFiles: (threadId: string) => Stream.Stream<boolean>;
+  /**
+   * Reads a previewed file into the thread's newest composer that takes them. The thread's draft
+   * stays claimed while it reads, so it is neither sent nor stashed without it; nothing happens
+   * when no composer takes files, and the outcome is dropped when none does once it is read.
+   */
+  readonly attachPreviewFile: <R>(
+    threadId: string,
+    read: Effect.Effect<File, MarkedText | null, R>,
+  ) => Effect.Effect<void, never, R>;
+  readonly receivePreviewFiles: (threadId: string) => Stream.Stream<PreviewFileOutcome>;
+  /** Whether a previewed file is still being read for the thread's draft. */
+  readonly previewFilesPending: (threadId: string) => Stream.Stream<boolean>;
 }
 
 /** Deliveries to the newest listener for a thread. */
@@ -69,10 +93,78 @@ const channel = <A>() => {
   };
 };
 
+/** Per-thread counts, watched as whether each is above zero. */
+const counts = () => {
+  const values = new Map<string, number>();
+  const watchers = new Map<string, Set<(active: boolean) => void>>();
+  const get = (threadId: string) => values.get(threadId) ?? 0;
+  const add = (threadId: string, delta: number) => {
+    const before = get(threadId) > 0;
+    const next = get(threadId) + delta;
+    if (next > 0) values.set(threadId, next);
+    else values.delete(threadId);
+    if (next > 0 !== before) for (const watcher of watchers.get(threadId) ?? []) watcher(next > 0);
+  };
+  return {
+    /** Counts one for the thread until the scope closes. */
+    hold: (threadId: string) =>
+      Effect.acquireRelease(
+        Effect.sync(() => add(threadId, 1)),
+        () => Effect.sync(() => add(threadId, -1)),
+      ),
+    active: (threadId: string) =>
+      Stream.callback<boolean>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const watcher = (active: boolean) => Queue.offerUnsafe(queue, active);
+            const set = watchers.get(threadId) ?? new Set();
+            set.add(watcher);
+            watchers.set(threadId, set);
+            watcher(get(threadId) > 0);
+            return watcher;
+          }),
+          (watcher) =>
+            Effect.sync(() => {
+              const set = watchers.get(threadId);
+              set?.delete(watcher);
+              if (set?.size === 0) watchers.delete(threadId);
+            }),
+        ),
+      ),
+  };
+};
+
+const previewFileChannel = () => {
+  const takers = channel<PreviewFileOutcome>();
+  const accepting = counts();
+  const pending = counts();
+  return {
+    accepting: accepting.active,
+    pending: pending.active,
+    receive: (threadId: string) =>
+      Stream.unwrap(accepting.hold(threadId).pipe(Effect.as(takers.receive(threadId)))),
+    attach: Effect.fn("PreviewComposerInbox.attachPreviewFile")(function* <R>(
+      threadId: string,
+      read: Effect.Effect<File, MarkedText | null, R>,
+    ) {
+      if (!(yield* takers.accepting(threadId))) return;
+      yield* pending.hold(threadId);
+      const outcome = yield* read.pipe(
+        Effect.match({
+          onSuccess: (file): PreviewFileOutcome => ({ _tag: "Read", file }),
+          onFailure: (error): PreviewFileOutcome => ({ _tag: "Failed", error }),
+        }),
+      );
+      yield* takers.deliver(threadId, outcome);
+    }, Effect.scoped),
+  };
+};
+
 const make = (): PreviewComposerInboxShape => {
   const previews = channel<PreviewDelivery>();
   const terminal = channel<TerminalContextRecord>();
   const citations = channel<AssistantCitation>();
+  const previewFiles = previewFileChannel();
   return {
     accepting: previews.accepting,
     deliver: previews.deliver,
@@ -81,6 +173,10 @@ const make = (): PreviewComposerInboxShape => {
     receiveTerminal: terminal.receive,
     deliverCitation: citations.deliver,
     receiveCitation: citations.receive,
+    acceptingPreviewFiles: previewFiles.accepting,
+    attachPreviewFile: previewFiles.attach,
+    receivePreviewFiles: previewFiles.receive,
+    previewFilesPending: previewFiles.pending,
   };
 };
 

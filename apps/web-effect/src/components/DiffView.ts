@@ -2189,7 +2189,11 @@ export const DiffViewNoDeps = Html.component({
           if (surface.attachment !== undefined) {
             return AttachmentPreview(h, {
               key: surface.id,
-              props: { attachment: surface.attachment, theme: props.theme },
+              props: {
+                attachment: surface.attachment,
+                theme: props.theme,
+                ...(threadId.length > 0 ? { attachTo: threadId } : {}),
+              },
             });
           }
           // A tab restored on load opens before the thread's workspace is known; reading a file

@@ -5320,6 +5320,7 @@ const pickQuestionOption = (
 };
 
 const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: SendVariant) => {
+  if ($.model.previewFilesPending) return previewFilesPendingNotice($, "send");
   const question = openQuestion($.model, $.props);
   if (question !== null) return advanceQuestion($, question);
   // apps/web: with nothing to send, Enter (and the button) resume a thread that can go on.
@@ -5559,6 +5560,23 @@ const takeBackHeldSends = ($: ComposerStep, failures: ReadonlyArray<HeldSendFail
   }).run(
     HeldSendFailures.set(uploadOwner($.props), []),
     RestoreHeldUploads.make({ uploads: failures.flatMap((failure) => failure.waiting) }),
+  );
+};
+
+/** apps/web's pendingDraftWork notice: a previewed file still on its way holds the draft. */
+const previewFilesPendingNotice = ($: ComposerStep, retry: "send" | "stash") => {
+  const m = messagesFor($.reads.i18n.locale);
+  return $.send(
+    Toast.Owner,
+    Toast.add({
+      id: "composer-preview-files-pending",
+      variant: "info",
+      title: m(msg("Still bringing attached context into this message.")),
+      description:
+        retry === "send"
+          ? m(msg("Send again once its chip resolves."))
+          : m(msg("Stash again once its chip resolves.")),
+    }),
   );
 };
 
@@ -5888,6 +5906,8 @@ const selectModelOption = ($: ComposerStep, id: string, value: string | boolean)
 };
 
 const stashDraft = ($: ComposerStep) => {
+  // Stashing clears the draft, which a file still on its way would then land in alone.
+  if ($.model.previewFilesPending) return previewFilesPendingNotice($, "stash");
   const text = $.model.draft;
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
     return $.model.stash.length > 0 ? $.evolve({ panel: "stash" }) : $.model;
@@ -6170,6 +6190,7 @@ export const ComposerNoDeps = ComposerDef.make({
       annotations: [],
       retainedReviewComments: [],
       sendAfterUpload: false,
+      previewFilesPending: false,
       holdingRestoreKey: false,
       composerFocused: false,
       mobileViewport: false,
@@ -6662,6 +6683,22 @@ export const ComposerNoDeps = ComposerDef.make({
               ? $.evolve({ sendAfterUpload: true })
               : submit($, false),
       ),
+    // apps/web stages a previewed file without taking focus from the preview.
+    ReceivedPreviewFile: ($, { file }) => uploadFiles($, messagesFor($.reads.i18n.locale), [file]),
+    FailedPreviewFile: ($, { error }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-preview-file",
+          variant: "error",
+          title: m(msg("Unable to add to chat")),
+          description:
+            error === null ? m(msg("The attachment is unavailable.")) : resolveMarkedText(error, m),
+        }),
+      );
+    },
+    ChangedPreviewFilesPending: ($, { pending }) => $.evolve({ previewFilesPending: pending }),
     PastedLongText: ($, { text, selection }) =>
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
     PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
@@ -8357,6 +8394,35 @@ export const ComposerNoDeps = ComposerDef.make({
               inbox
                 .receiveTerminal(threadId)
                 .pipe(Stream.map((record) => ComposerMessage.ReceivedTerminalContext({ record }))),
+            ),
+          ),
+        ),
+      props.threadId !== undefined &&
+        props.acceptsPreviewFiles === true &&
+        Subscription.make("preview-files", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(PreviewComposerInbox, (inbox) =>
+              inbox
+                .receivePreviewFiles(threadId)
+                .pipe(
+                  Stream.map((outcome) =>
+                    outcome._tag === "Read"
+                      ? ComposerMessage.ReceivedPreviewFile({ file: outcome.file })
+                      : ComposerMessage.FailedPreviewFile({ error: outcome.error }),
+                  ),
+                ),
+            ),
+          ),
+        ),
+      props.threadId !== undefined &&
+        Subscription.make("preview-files-pending", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(PreviewComposerInbox, (inbox) =>
+              inbox
+                .previewFilesPending(threadId)
+                .pipe(
+                  Stream.map((pending) => ComposerMessage.ChangedPreviewFilesPending({ pending })),
+                ),
             ),
           ),
         ),

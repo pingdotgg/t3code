@@ -3,11 +3,14 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { ChatAttachmentId, MessageId, RunId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
+import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
 import { ThreadView, ThreadViewProps } from "./components/ThreadView.ts";
 import { projectThreadSnapshot } from "./domain/thread/timeline.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -15,9 +18,10 @@ import * as Timeline from "./domain/thread/timeline.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import type * as ThreadApi from "./services/ThreadApi.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
-import { ImageLightbox } from "./ui/ImageLightbox.ts";
+import { ImageLightbox, ImageLightboxRelay } from "./ui/ImageLightbox.ts";
 import { Toast } from "./ui/index.ts";
 
 const HostedThreadView = Html.component({
@@ -38,6 +42,7 @@ const HostedThreadView = Html.component({
               props: { scope: null },
               view: () => ThreadView(h, { props: h.props }),
             }),
+            ImageLightboxRelay(h, {}),
           ],
         }),
     }),
@@ -170,5 +175,67 @@ it.effect("Edit from here puts the message's attachments back in the draft", () 
     yield* play.click(HtmlLocator.role("button", { name: "Revert and keep changes" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
     assert.isTrue((yield* Ref.get(calls)).some((call) => call._tag === "rewind"));
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// The PNG signature, served as a generic type: Add to chat types it by its bytes, as apps/web.
+const pngUrl = "data:application/octet-stream;base64,iVBORw0KGgo=";
+
+it.effect("Add to chat in a timeline image's preview stages it in the draft", () =>
+  Effect.gen(function* () {
+    const play = yield* openThread.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          // As apps/web, files are added only once the server's config is known.
+          ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig()),
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: projectThreadSnapshot(Timeline.attachmentMessage) },
+            assetUrls: { a: pngUrl, b: pngUrl },
+          }),
+        ),
+      ),
+    );
+    const preview = HtmlLocator.role("button", { name: "Preview b.png" });
+    yield* play.expect(preview).toExist();
+    yield* play.click(preview);
+    yield* play.expect(Locator.text("b.png (2/2)")).toExist();
+    const addToChat = HtmlLocator.role("button", { name: "Add to chat" });
+    yield* play.expect(addToChat).toExist();
+    yield* play.click(addToChat);
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove b.png" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a previewed file on its way holds the send, then lands in the draft", () =>
+  Effect.gen(function* () {
+    const play = yield* openThread.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig()),
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: projectThreadSnapshot(projection) },
+          }),
+        ),
+      ),
+    );
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.fire(conversation, "paste", { text: "see the notes", files: [] });
+    const inbox = yield* PreviewComposerInbox;
+    // The composer takes previewed files once the thread's config and access are known.
+    yield* inbox.acceptingPreviewFiles(threadId).pipe(
+      Stream.filter((accepting) => accepting),
+      Stream.runHead,
+    );
+    const read = yield* Deferred.make<File>();
+    yield* inbox.attachPreviewFile(threadId, Deferred.await(read)).pipe(Effect.forkChild);
+    // The fixture's run is live, so sending steers it.
+    const send = HtmlLocator.role("button", { name: "Steer message" });
+    yield* play.expect(send).toExist();
+    yield* play.click(send);
+    yield* play
+      .expect(Locator.text("Still bringing attached context into this message."))
+      .toExist();
+    yield* Deferred.succeed(read, new File(["hello"], "notes.txt", { type: "text/plain" }));
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );

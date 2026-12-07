@@ -3453,6 +3453,10 @@ const ThreadViewBase = Html.component({
                           props: {
                             ...(hidden ? { onScreen: false } : {}),
                             parentTakesFileDrops: true,
+                            // apps/web's canAttachPreviewFile; a subagent shows no composer.
+                            acceptsPreviewFiles:
+                              model.operateGranted !== false &&
+                              Option.isSome(AsyncResult.value(h.queries.config)),
                             threadId: h.props.threadId,
                             environmentId: h.props.environmentId,
                             cwd: h.props.cwd,

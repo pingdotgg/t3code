@@ -1,15 +1,19 @@
+import { ThreadId } from "@t3tools/contracts";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { ChevronLeft, ChevronRight, Pencil, X } from "lucide";
+import { ChevronLeft, ChevronRight, MessageSquarePlus, Pencil, X } from "lucide";
 
+import { readMediaFile } from "../components/files/imageActions.ts";
+import { PreviewComposerInbox } from "../components/preview/PreviewComposerInbox.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import type { ZoomableImageEvent } from "../lib/markdown/zoomableImage.ts";
@@ -60,6 +64,11 @@ export type LightboxItem = typeof LightboxItem.Type;
 export const LightboxGallery = Schema.Struct({
   items: Schema.Array(LightboxItem),
   index: Schema.Number,
+  /**
+   * apps/web's `fromTimeline`: the thread whose timeline showed the media. Its media offer Add to
+   * chat while a composer for that thread takes previewed files.
+   */
+  attachTo: Schema.optionalKey(ThreadId),
 });
 export type LightboxGallery = typeof LightboxGallery.Type;
 
@@ -172,6 +181,9 @@ export const ImageLightboxMessage = UiSchema.TaggedEnum({
     mimeType: Schema.String,
   },
   FailedDrawing: {},
+  ChangedAttachable: { attachable: Schema.Boolean },
+  PressedAddToChat: {},
+  FinishedAddToChat: {},
 });
 type ImageLightboxMessage = typeof ImageLightboxMessage.Type;
 const Msg = ImageLightboxMessage;
@@ -204,6 +216,10 @@ const Model = Schema.Struct({
     Schema.String,
     Schema.Struct({ src: Schema.String, name: Schema.String, mimeType: Schema.String }),
   ),
+  /** A composer for the gallery's `attachTo` thread takes previewed files. */
+  attachable: Schema.Boolean,
+  /** Add to chat is reading the shown media. */
+  attaching: Schema.Boolean,
 });
 type Model = typeof Model.Type;
 
@@ -317,8 +333,46 @@ const RevokeEditedUrls = Command.make(
     }),
 );
 
+/** apps/web's onAttachPreviewFile: the shown media read into the thread's draft. */
+export class AttachLightboxMedia extends Command.Service<AttachLightboxMedia>()(
+  "ui/ImageLightboxAttachMedia",
+  {
+    args: {
+      threadId: ThreadId,
+      src: Schema.String,
+      name: Schema.String,
+      kind: Schema.Literals(["image", "video"]),
+    },
+    success: ImageLightboxMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      return ({ threadId, ...media }) =>
+        Effect.gen(function* () {
+          const inbox = yield* PreviewComposerInbox;
+          yield* inbox.attachPreviewFile(threadId, readMediaFile(client, media));
+          return Msg.FinishedAddToChat();
+        });
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
+}
+
 const DrawButtonRef = Html.ref("ImageLightboxDrawButton", "button");
 const silent = () => Component.noop;
+
+/** apps/web's Add to chat disabled state: missing or failed media, a drawing, or a read underway. */
+const attachEnabled = (model: Model) => {
+  const item = shownItem(model);
+  return (
+    item !== undefined &&
+    item.src !== null &&
+    (item.kind === "video" || !model.failed.includes(model.gallery.index)) &&
+    model.drawing === null &&
+    !model.attaching
+  );
+};
 
 /** apps/web navigateImage: a drawing with marks holds the image; a clean one is left. */
 const navigated = (model: Model, direction: -1 | 1): Model => {
@@ -330,6 +384,17 @@ const navigated = (model: Model, direction: -1 | 1): Model => {
     gallery: { ...model.gallery, index: (model.gallery.index + direction + count) % count },
   };
 };
+
+const attachTarget = (threadId: ThreadId) =>
+  Subscription.make("attach-target", threadId, (id) =>
+    Stream.unwrap(
+      Effect.map(PreviewComposerInbox, (inbox) =>
+        inbox
+          .acceptingPreviewFiles(id)
+          .pipe(Stream.map((attachable) => Msg.ChangedAttachable({ attachable }))),
+      ),
+    ),
+  );
 
 const relayed = Subscription.make(
   "lightbox",
@@ -388,6 +453,8 @@ export const ImageLightboxRelay = Html.component({
       failed: [],
       drawing: null,
       edited: {},
+      attachable: false,
+      attaching: false,
     }),
     update: {
       ReceivedGallery: ($, { gallery }) => {
@@ -397,10 +464,13 @@ export const ImageLightboxRelay = Html.component({
           gallery: {
             items: gallery.items,
             index: Math.min(Math.max(0, gallery.index), gallery.items.length - 1),
+            ...(gallery.attachTo === undefined ? {} : { attachTo: gallery.attachTo }),
           },
           failed: [],
           drawing: null,
           edited: {},
+          attachable: false,
+          attaching: false,
         });
         return urls.length === 0 ? next : next.run(RevokeEditedUrls.make({ urls }));
       },
@@ -582,8 +652,29 @@ export const ImageLightboxRelay = Html.component({
         $.model.drawing === null
           ? $.model
           : $.evolve({ drawing: { ...$.model.drawing, saving: false, failed: true } }),
+      ChangedAttachable: ($, { attachable }) => $.evolve({ attachable }),
+      PressedAddToChat: ($) => {
+        const threadId = $.model.gallery.attachTo;
+        const item = shownItem($.model);
+        if (
+          threadId === undefined ||
+          item === undefined ||
+          !attachEnabled($.model) ||
+          item.src === null
+        ) {
+          return $.model;
+        }
+        return $.evolve({ attaching: true }).run(
+          AttachLightboxMedia.make({ threadId, src: item.src, name: item.name, kind: item.kind }),
+        );
+      },
+      FinishedAddToChat: ($) => $.evolve({ attaching: false }),
     },
-    subscriptions: ({ model }) => [relayed, model.drawing !== null && drawingKeys],
+    subscriptions: ({ model }) => [
+      relayed,
+      model.drawing !== null && drawingKeys,
+      model.open && model.gallery.attachTo !== undefined && attachTarget(model.gallery.attachTo),
+    ],
     view: (h, model) => {
       const locale = h.reads.i18n.locale;
       const m = messagesFor(locale);
@@ -602,6 +693,7 @@ export const ImageLightboxRelay = Html.component({
             : m(msg("Close image preview"));
       const dirty = drawing !== null && drawingDirty(drawing);
       const drawLabel = m(msg("Draw on image"));
+      const attachLabel = m(msg("Add to chat"));
       const media =
         item === undefined || item.src === null || failed
           ? h.div
@@ -763,6 +855,21 @@ export const ImageLightboxRelay = Html.component({
                               .children(
                                 LucideIcon(h, Pencil, { size: 12 }).attr("class", "size-3"),
                               ),
+                          model.attachable &&
+                            Button(h, {
+                              size: "icon-micro",
+                              variant: "overlay",
+                              onPress: Msg.PressedAddToChat(),
+                            })
+                              .attr("aria-label", attachLabel)
+                              .attr("aria-disabled", attachEnabled(model) ? undefined : "true")
+                              .attr("title", attachLabel)
+                              .children(
+                                LucideIcon(h, MessageSquarePlus, { size: 12 }).attr(
+                                  "class",
+                                  "size-3",
+                                ),
+                              ),
                         ),
                       gallery &&
                         h.button
@@ -789,4 +896,4 @@ export const ImageLightboxRelay = Html.component({
       });
     },
   })
-  .pipe(Component.provide(SaveDrawing.layer));
+  .pipe(Component.provide(SaveDrawing.layer), Component.provide(AttachLightboxMedia.layer));

@@ -17,6 +17,7 @@ import {
   TurnItemId,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
+import { MarkedText } from "@t3tools/client-runtime/errors";
 import { UiAtom, UiSchema } from "effect/ui";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -222,6 +223,11 @@ export const ComposerProps = Schema.Struct({
    * canvas: the composer then takes only thread drags, and the chat's overlay stays up over it.
    */
   parentTakesFileDrops: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's canAttachPreviewFile: the thread may receive attachments, so previewed media and
+   * sent files offer Add to chat, which lands them in this draft.
+   */
+  acceptsPreviewFiles: Schema.optional(Schema.Boolean),
   /**
    * apps/web's pending user input: the agent's oldest open question, asked above the prompt and
    * answered from it. Sending submits it, emitting `AnsweredQuestion`.
@@ -516,6 +522,8 @@ export const ComposerModel = Schema.Struct({
   retainedReviewComments: Schema.Array(ReviewCommentContext),
   /** A preview annotation asked to send once its files finish uploading. */
   sendAfterUpload: Schema.Boolean,
+  /** apps/web's pendingDraftWork: a previewed file is on its way into this draft. */
+  previewFilesPending: Schema.Boolean,
   /** A restored stash took the Enter still held down; its repeats must not reach the prompt. */
   holdingRestoreKey: Schema.Boolean,
   /** Focus is in the composer; on a phone, a composer without it rests as one row. */
@@ -768,6 +776,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     annotation: Schema.NullOr(PreviewAnnotationContextRecord),
     send: Schema.Boolean,
   },
+  /** apps/web's onAttachPreviewFile: a previewed file read for the draft, staged in place. */
+  ReceivedPreviewFile: { file: Schema.instanceOf(File) },
+  /** apps/web's onAttachPreviewFile failure; `error` null when nothing better is known. */
+  FailedPreviewFile: { error: Schema.NullOr(MarkedText) },
+  ChangedPreviewFilesPending: { pending: Schema.Boolean },
   /** apps/web's addTerminalContext: a terminal selection to cite at the caret. */
   ReceivedTerminalContext: { record: TerminalContextRecord },
   /** apps/web's addReviewComment: a panel's comment on diff or file lines, cited at the end. */

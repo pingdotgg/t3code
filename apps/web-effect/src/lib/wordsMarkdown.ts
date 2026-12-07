@@ -1800,24 +1800,33 @@ export class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages
   );
 }
 
+/** A timeline's markdown (one that acts for its thread): its media offer Add to chat. */
+const timelineAttachTo = (props: {
+  readonly actions?: boolean | undefined;
+  readonly threadId?: ThreadId | undefined;
+}) => (props.actions === true && props.threadId !== undefined ? { attachTo: props.threadId } : {});
+
 /** apps/web MarkdownFileLink's "Preview media": the file in the lightbox. */
 class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewMedia", {
   args: {
     threadId: ThreadId,
     path: Schema.String,
     kind: Schema.Literals(["image", "video"]),
+    /** The lightbox's `attachTo`, for a timeline's markdown. */
+    attachTo: Schema.optional(ThreadId),
   },
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
       const lightbox = yield* ImageLightbox;
-      return ({ threadId, path, kind }) =>
+      return ({ threadId, path, kind, attachTo }) =>
         mediaFileUrl(api, threadId, path, false).pipe(
           Effect.flatMap((src) =>
             lightbox.show({
               items: [{ src, name: path.split(/[\\/]/).at(-1) ?? path, kind, remote: false }],
               index: 0,
+              ...(attachTo === undefined ? {} : { attachTo }),
             }),
           ),
           Effect.as(Component.noop),
@@ -2026,6 +2035,7 @@ export const ChatMarkdown = Html.component({
               ? closed
               : closed.run(
                   PreviewMedia.make({
+                    ...timelineAttachTo($.props),
                     threadId,
                     path: target.path,
                     kind: target.media,
@@ -2079,7 +2089,8 @@ export const ChatMarkdown = Html.component({
           : $.run(ResolveMarkdownImages.make({ threadId, requests }));
       },
       ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
-      PressedImage: ($, { gallery }) => $.run(ShowLightbox.make(gallery)),
+      PressedImage: ($, { gallery }) =>
+        $.run(ShowLightbox.make({ ...gallery, ...timelineAttachTo($.props) })),
       PressedContextChip: ($, { contextId, anchorId }) =>
         $.emit(ChatMarkdownEvents.PressedContextChip({ contextId, anchorId })),
     },

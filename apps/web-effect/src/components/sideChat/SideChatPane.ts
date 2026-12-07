@@ -1015,6 +1015,10 @@ const SideChatPaneBase = Html.component({
                 environmentId: props.environmentId,
                 sideChat: true,
                 parentTakesFileDrops: true,
+                // apps/web's canAttachPreviewFile, as the side chat's own ChatView reads it.
+                acceptsPreviewFiles:
+                  model.operateGranted !== false &&
+                  Option.isSome(AsyncResult.value(h.queries.config)),
                 ...(props.embedded === true
                   ? {}
                   : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),
