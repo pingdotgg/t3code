@@ -61,6 +61,7 @@ import {
   type ThreadHandoffOption,
   type OrchestrationV2ThreadHandoff,
   type EnvironmentId,
+  type OrchestrationV2ThreadProjection,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -88,6 +89,7 @@ import {
 } from "../domain/thread/worktreeSetup.ts";
 import {
   deriveThreadRelations,
+  type RemoteShell,
   untitledLineage,
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
@@ -871,6 +873,48 @@ const make = Effect.gen(function* () {
     for (const id of missing) titles.set(id, byId.get(id) ?? "");
   });
 
+  // apps/web reads a remote task's thread from the shell of its environment this client keeps,
+  // for its title and whether a follow-up has it at work again; only those threads count.
+  const remoteShellsOf = (
+    projection: OrchestrationV2ThreadProjection,
+  ): Stream.Stream<ReadonlyMap<string, RemoteShell>> => {
+    const children = new Map<EnvironmentId, Set<string>>();
+    for (const { remoteChild } of projection.subagents) {
+      if (remoteChild === undefined) continue;
+      const ids = children.get(remoteChild.environmentId) ?? new Set<string>();
+      ids.add(remoteChild.threadId);
+      children.set(remoteChild.environmentId, ids);
+    }
+    if (children.size === 0) return Stream.succeed(new Map());
+    return Stream.zipLatestAll(
+      ...[...children].map(([environment, ids]) =>
+        shells.changes(environment).pipe(
+          Stream.map((state) => ({
+            environment,
+            live: state.status === "live",
+            threads: Option.match(state.snapshot, {
+              onNone: () => [],
+              onSome: (snapshot) => snapshot.threads.filter((thread) => ids.has(thread.id)),
+            }),
+          })),
+          Stream.changesWith(
+            (a, b) =>
+              a.live === b.live &&
+              a.threads.length === b.threads.length &&
+              a.threads.every((thread, index) => thread === b.threads[index]),
+          ),
+        ),
+      ),
+    ).pipe(
+      Stream.map(
+        (entries) =>
+          new Map(
+            entries.map(({ environment, live, threads }) => [environment, { live, threads }]),
+          ),
+      ),
+    );
+  };
+
   const threadRelations = (
     threadId: ThreadId,
   ): Stream.Stream<ThreadRelations, Environments.ClientError> =>
@@ -887,8 +931,12 @@ const make = Effect.gen(function* () {
               a.contextTransfers === b.contextTransfers,
           ),
         );
-        return Stream.zipLatest(structure, shellThreads).pipe(
-          Stream.map(([projection, list]) => deriveThreadRelations(projection, list)),
+        return structure.pipe(
+          Stream.switchMap((projection) =>
+            Stream.zipLatest(shellThreads, remoteShellsOf(projection)).pipe(
+              Stream.map(([list, remote]) => deriveThreadRelations(projection, list, remote)),
+            ),
+          ),
           Stream.switchMap((relations) => {
             const missing = untitledLineage(relations).filter((id) => !titles.has(id));
             const now = Stream.succeed(withTitles(relations));

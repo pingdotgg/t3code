@@ -2,6 +2,7 @@ import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
+import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   deriveWorkflowGroups,
@@ -35,6 +36,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   CheckpointScopeId,
+  EnvironmentId,
   isOrchestrationV2WorkActive,
   NodeId,
   OrchestrationV2TurnItemStatus,
@@ -108,8 +110,16 @@ export const LineageRow = Schema.Struct({
   workflow: Schema.NullOr(LineageWorkflow),
   /** A subagent row's agent, whose compact elapsed time shows in place of its status. */
   agent: Schema.NullOr(AgentTiming),
+  /** A task delegated to a linked environment, whose thread lives there ("on <label>"). */
+  remote: Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
 });
 export type LineageRow = typeof LineageRow.Type;
+
+/** What this client's shell of a remote task's environment knows: its threads, and if it is live. */
+export interface RemoteShell {
+  readonly live: boolean;
+  readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+}
 
 export const ThreadRelations = Schema.Struct({
   projectId: ProjectId,
@@ -236,6 +246,7 @@ function relationshipShells(
 export function deriveThreadRelations(
   projection: OrchestrationV2ThreadProjection,
   shells: ReadonlyArray<OrchestrationV2ThreadShell> = [],
+  remoteShells: ReadonlyMap<string, RemoteShell> = new Map(),
 ): ThreadRelations {
   const links = projection.thread.pullRequests ?? [];
   const current = resolveThreadCurrentPullRequestLink(links);
@@ -303,6 +314,7 @@ export function deriveThreadRelations(
           : group === undefined
             ? currentTiming(runtime, child)
             : timingOf(runtime),
+      remote: null,
       workflow:
         group === undefined || agent === undefined
           ? null
@@ -328,23 +340,87 @@ export function deriveThreadRelations(
             },
     };
   });
+  const remote = remoteLineage(projection, remoteShells);
+  const reopened = remote.filter((row) => row.reopened).length;
   const runningCount =
     projection.subagents.filter(
       (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length + lineage.filter((row) => row.group === "active" && row.status === "running").length;
+    ).length +
+    lineage.filter((row) => row.group === "active" && row.status === "running").length +
+    reopened;
   return {
     projectId: projection.thread.projectId,
     current,
     others,
-    lineage,
+    // apps/web: each group lists its remote tasks after its own children.
+    lineage: [...lineage, ...remote.map((row) => row.lineage)],
     runningCount,
     issues: projection.thread.issues ?? [],
   };
 }
 
-/** Rows whose titles the projection lacks, for one `getThreadTitles` lookup. */
+/**
+ * apps/web RemoteSubagentRow: tasks delegated to linked environments, which have no thread here.
+ * A follow-up reopens a finished task when its thread there, on a live shell, is at work again.
+ */
+function remoteLineage(
+  projection: OrchestrationV2ThreadProjection,
+  remoteShells: ReadonlyMap<string, RemoteShell>,
+) {
+  const seen = new Set<string>();
+  const reopened = new Set<string>();
+  const childOf = (child: { readonly environmentId: string; readonly threadId: string }) =>
+    remoteShells.get(child.environmentId)?.threads.find((thread) => thread.id === child.threadId);
+  for (const task of projection.subagents.toReversed()) {
+    const child = task.remoteChild;
+    if (child === undefined) continue;
+    const key = `${child.environmentId}:${child.threadId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const shell = childOf(child);
+    if (
+      task.completedAt !== null &&
+      remoteShells.get(child.environmentId)?.live === true &&
+      shell !== undefined &&
+      delegatedChildIsWorking(shell)
+    ) {
+      reopened.add(task.id);
+    }
+  }
+  return projection.subagents.flatMap((task) => {
+    const child = task.remoteChild;
+    if (child === undefined) return [];
+    const again = reopened.has(task.id);
+    const runtime = projectedSubagentsToRuntime([task])[0];
+    const timing = runtime === undefined ? null : timingOf(runtime);
+    const status = again ? "running" : task.status;
+    const title = childOf(child)?.title ?? task.title ?? null;
+    const lineage: LineageRow = {
+      threadId: child.threadId,
+      title: title === null ? null : formatSubagentDisplayTitle(title),
+      status,
+      kind: "subagent",
+      group: isFinishedAgentStatus(status) ? "previous" : "active",
+      stop: null,
+      workflow: null,
+      // A reopened task runs again; its recorded times belong to the earlier run.
+      agent:
+        timing === null
+          ? null
+          : again
+            ? { status: "running", startedAt: null, completedAt: null }
+            : timing,
+      remote: { environmentId: child.environmentId, label: child.label },
+    };
+    return [{ lineage, reopened: again }];
+  });
+}
+
+/** Rows whose titles the projection lacks, for one `getThreadTitles` lookup; remote ones aside. */
 export const untitledLineage = (relations: ThreadRelations) =>
-  relations.lineage.flatMap((row) => (row.title === null ? [row.threadId] : []));
+  relations.lineage.flatMap((row) =>
+    row.title === null && row.remote === null ? [row.threadId] : [],
+  );
 
 export const ContextWindow = Schema.Struct({
   usedTokens: Schema.Number,

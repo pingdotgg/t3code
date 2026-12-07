@@ -3258,6 +3258,16 @@ const ThreadViewBase = Html.component({
                         return ThreadViewMessage.PressedRunScript({ command: event.command });
                       case "RequestedOpenThread":
                         return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
+                      case "RequestedOpenRemoteThread":
+                        return ThreadViewMessage.ForwardedOpenThread({
+                          thread: { environmentId: event.environmentId, threadId: event.threadId },
+                        });
+                      // apps/web opens a remote task read through the link in the panel.
+                      case "RequestedOpenLinkedThread":
+                        return ThreadViewMessage.PressedOpenLinkedThread({
+                          target: event.target,
+                          intent: "panel",
+                        });
                       case "RequestedOpenSideChat":
                         return ThreadViewMessage.PressedSideChat({ threadId: event.threadId });
                       case "RequestedShowPreview":

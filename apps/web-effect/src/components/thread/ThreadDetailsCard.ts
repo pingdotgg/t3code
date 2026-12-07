@@ -96,7 +96,8 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { storedDiffSelection } from "../panel/diffSelection.ts";
-import { PanelAsk } from "../panel/panelRequest.ts";
+import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
+import { LiveLinkedThreadOpen, linkedThreadOpenOf } from "./sideThreadOpen.ts";
 import { ScriptIcon } from "../settings/DataProjects.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import {
@@ -272,6 +273,13 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   ToggledLineageGroup: { group: Schema.String },
   PressedShowMoreLineage: { group: Schema.String },
   PressedLineageRow: { threadId: ThreadId },
+  /** apps/web RemoteSubagentRow: a remote task's thread opens there, or read through the link. */
+  PressedRemoteLineageRow: {
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    label: Schema.String,
+    title: Schema.String,
+  },
   PressedSideChatRow: { threadId: ThreadId },
   CompletedAction: {},
   FailedAction: { message: Schema.String },
@@ -310,6 +318,10 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
   RequestedOpenChanges: {},
   RequestedRunScript: { command: Schema.String },
   RequestedOpenThread: { threadId: ThreadId },
+  /** A remote task's thread on an environment this client is connected to: open it there. */
+  RequestedOpenRemoteThread: { environmentId: EnvironmentId, threadId: ThreadId },
+  /** A remote task's thread, read-only through this environment's link, in the right panel. */
+  RequestedOpenLinkedThread: { target: LinkedThreadTarget },
   /** A side chat opens in the right panel, as apps/web's details card opens it. */
   RequestedOpenSideChat: { threadId: ThreadId },
   FailedAction: { message: Schema.String },
@@ -679,6 +691,8 @@ interface Fetched {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly relations: ThreadRelations | null;
   readonly facts: ThreadFacts | null;
+  /** How a remote task's thread opens from here: on its machine, or read through the link. */
+  readonly remoteOpenMode: (environmentId: EnvironmentId) => "direct" | "linked";
   /** apps/web's defaults until client settings answer. */
   readonly itemSettings: ThreadDetailsItemSettings;
   /** The thread's whole pull request and issue lists show; kept per thread. */
@@ -701,6 +715,7 @@ interface CardQueries {
   readonly facts: AsyncResult.AsyncResult<ThreadFacts, ClientError>;
   readonly remoteOpen: AsyncResult.AsyncResult<typeof LiveRemoteOpen.success.Type, never>;
   readonly remoteEditors: AsyncResult.AsyncResult<ReadonlyArray<EditorId>, never>;
+  readonly linkedOpens: Component.KeyedResults<typeof LiveLinkedThreadOpen>;
 }
 
 type CardStep = Component.Update<
@@ -754,6 +769,7 @@ const shownOf = (
   model: Model,
   queries: CardQueries,
   expanded: Pick<Fetched, "pullRequestsExpanded" | "issuesExpanded">,
+  viaEnvironmentId: EnvironmentId,
 ): Shown => ({
   ...model,
   ...expanded,
@@ -765,6 +781,8 @@ const shownOf = (
   keybindings: keybindingsOf(queries.config),
   relations: valueOf(queries.relations),
   facts: valueOf(queries.facts),
+  remoteOpenMode: (environmentId) =>
+    linkedThreadOpenOf(queries.linkedOpens, viaEnvironmentId, environmentId).mode,
   itemSettings: itemSettingsFrom(valueOf(queries.settings)),
 });
 
@@ -859,6 +877,19 @@ export const ThreadDetailsCard = Html.component({
     },
     remoteEditors: { query: GetRemoteCapableEditors, args: () => ({}), restore: false },
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // Where each remote task's thread opens: on its machine, or through this one's link.
+    linkedOpens: {
+      queryMany: LiveLinkedThreadOpen,
+      args: ({ props, queries }) =>
+        [
+          ...new Set(
+            (valueOf(queries.relations)?.lineage ?? []).flatMap((row) =>
+              row.remote === null ? [] : [row.remote.environmentId],
+            ),
+          ),
+        ].map((environmentId) => ({ viaEnvironmentId: props.environmentId, environmentId })),
+      restore: false,
+    },
     relations: {
       query: LiveThreadRelations,
       args: ({ props }) =>
@@ -994,9 +1025,10 @@ export const ThreadDetailsCard = Html.component({
             )
           : $,
       PressedRunScript: ($, { id }) => {
-        const script = projectScripts(shownOf($.model, $.queries, $.reads), $.props).find(
-          (entry) => entry.id === id,
-        );
+        const script = projectScripts(
+          shownOf($.model, $.queries, $.reads, $.props.environmentId),
+          $.props,
+        ).find((entry) => entry.id === id);
         const step = $.evolve({ menu: null });
         return script === undefined
           ? step
@@ -1169,6 +1201,26 @@ export const ThreadDetailsCard = Html.component({
         }),
       PressedLineageRow: ($, { threadId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedOpenThread({ threadId })),
+      PressedRemoteLineageRow: ($, { environmentId, threadId, label, title }) => {
+        const open = linkedThreadOpenOf(
+          $.queries.linkedOpens,
+          $.props.environmentId,
+          environmentId,
+        );
+        return $.emit(
+          open.mode === "direct"
+            ? ThreadDetailsCardEvents.RequestedOpenRemoteThread({ environmentId, threadId })
+            : ThreadDetailsCardEvents.RequestedOpenLinkedThread({
+                target: {
+                  viaEnvironmentId: $.props.environmentId,
+                  environmentId,
+                  threadId,
+                  label: open.label ?? label,
+                  title,
+                },
+              }),
+        );
+      },
       PressedSideChatRow: ($, { threadId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedOpenSideChat({ threadId })),
       CompletedAction: ($) => $,
@@ -1328,7 +1380,7 @@ export const ThreadDetailsCard = Html.component({
     view: (h, card) => {
       const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
-      const model = shownOf(card, h.queries, h.reads);
+      const model = shownOf(card, h.queries, h.reads, h.props.environmentId);
       const status = model.status;
       const taskFolder = valueOf(h.queries.taskFolder);
       // apps/web: a task folder's plain project directory can sit inside someone else's repository.
@@ -1650,6 +1702,7 @@ export const ThreadDetailsCard = Html.component({
         GetRemoteCapableEditors.layer,
         LiveClientSettings.layer,
         LiveThreadRelations.layer,
+        LiveLinkedThreadOpen.layer,
         LiveThreadFacts.layer,
         LiveThreadTaskList.layer,
         LivePreviewServers.layer,
@@ -2431,7 +2484,71 @@ function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
   );
 }
 
+/**
+ * apps/web RemoteSubagentRow: a task delegated to a linked environment, "on" it with its compact
+ * timer; it opens its thread there, or read-only through this environment's link.
+ */
+function remoteLineageRow(
+  h: H,
+  m: M,
+  row: LineageRow,
+  remote: { readonly environmentId: EnvironmentId; readonly label: string },
+  model: Shown,
+) {
+  const failed = row.status === "failed";
+  const title = row.title ?? m(msg("Subagent"));
+  const hint =
+    model.remoteOpenMode(remote.environmentId) === "linked"
+      ? m(msg`Read the thread on ${{ label: remote.label }}`)
+      : m(msg`Open on ${{ label: remote.label }}`);
+  const elapsed =
+    row.agent !== null && !failed && deriveSubagentElapsedMs(row.agent, 0) !== null
+      ? row.agent
+      : null;
+  return h.li
+    .key(`remote:${remote.environmentId}:${row.threadId}`)
+    .class("group relative flex h-8 items-center rounded-lg")
+    .children(
+      PlainButton(h, {
+        onPress: ThreadDetailsCardMessage.PressedRemoteLineageRow({
+          environmentId: remote.environmentId,
+          threadId: row.threadId,
+          label: remote.label,
+          title,
+        }),
+      })
+        .class(ROW)
+        .attr("title", `${title}\n${hint}`)
+        .children(
+          statusGlyph(h, Bot, row.status),
+          h.span
+            .class("min-w-0 flex-1")
+            .children(
+              h.span
+                .class("block truncate text-left text-sm font-medium leading-4 text-foreground/85")
+                .children(title),
+            ),
+          h.span
+            .class(
+              `flex max-w-1/2 shrink-0 gap-1 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"}`,
+            )
+            .children(
+              h.span.class("truncate").children(m(msg`on ${{ label: remote.label }}`)),
+              h.span
+                .class("shrink-0 tabular-nums")
+                .children(
+                  "· ",
+                  elapsed !== null
+                    ? AgentElapsed(h, { key: "elapsed", props: { ...elapsed, compact: true } })
+                    : statusLabel(row.status, m),
+                ),
+            ),
+        ),
+    );
+}
+
 function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
+  if (row.remote !== null) return remoteLineageRow(h, m, row, row.remote, model);
   const failed = row.status === "failed" || row.status === "error";
   const sideChat = row.group === "sideChats";
   const glyph = sideChat
