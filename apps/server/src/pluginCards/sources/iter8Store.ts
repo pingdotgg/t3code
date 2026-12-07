@@ -316,6 +316,26 @@ const toSession = (
   return { ownerId: id, agent, label, cwd, state, pageIds, instanceId };
 };
 
+export const readLiveOwnerLabels = Effect.fn("PluginCards.iter8.readLiveOwnerLabels")(function* (
+  dbPath: string,
+): Effect.fn.Return<ReadonlySet<string>> {
+  const found = yield* readStore(dbPath, (db) =>
+    // The definition of a live owner must match the gone_reason rule in toSession.
+    db
+      .prepare(`
+      SELECT owners.label FROM owners
+      WHERE owners.gone_reason IS NULL
+        AND EXISTS (SELECT 1 FROM pages WHERE pages.owner_id = owners.id)
+    `)
+      .all(),
+  );
+  const labels = new Set<string>();
+  for (const { label } of found ?? []) {
+    if (typeof label === "string") labels.add(label);
+  }
+  return labels;
+});
+
 export const readInstanceSnapshot = Effect.fn("PluginCards.iter8.readInstanceSnapshot")(function* (
   instance: Iter8InstanceHome,
 ) {

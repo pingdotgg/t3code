@@ -127,6 +127,7 @@ import * as ProcessRunner from "./processRunner.ts";
 import * as PluginCards from "./pluginCards/core/PluginCards.ts";
 import * as InitiativeBoard from "./pluginCards/live/InitiativeBoard.ts";
 import * as Iter8Review from "./iter8/Iter8Review.ts";
+import * as Iter8SessionKeepAlive from "./iter8/Iter8SessionKeepAlive.ts";
 import * as JarvisCli from "./jarvis/JarvisCli.ts";
 import * as JarvisToday from "./jarvis/JarvisToday.ts";
 import * as ClaudeSessionRegistry from "./cliSessions/ClaudeSessionRegistry.ts";
@@ -685,6 +686,7 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 // The orchestrator, turn start and the effect worker's fibers read the holds at construction.
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(CliSessionSync.layerHolds),
+  Layer.provide(Iter8SessionKeepAlive.layer),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
