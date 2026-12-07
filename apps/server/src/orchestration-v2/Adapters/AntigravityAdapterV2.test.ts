@@ -1812,8 +1812,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly runtimeMode?: "full-access" | "approval-required";
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onPromptWireSettled?: () => Effect.Effect<void>;
+    readonly onPromptCallback?: () => Effect.Effect<void>;
     readonly onPromptErrorCallback?: () => Effect.Effect<void>;
     readonly onUsageOutcomeCheck?: () => Effect.Effect<void>;
+    readonly onPostSettleUsageOutcomeCheck?: () => Effect.Effect<void>;
     readonly onSessionUpdateInPermit?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => Effect.Effect<void>;
@@ -2105,12 +2107,18 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...(options?.onPromptWireSettled === undefined
               ? {}
               : { afterPromptWireSettled: options.onPromptWireSettled }),
+            ...(options?.onPromptCallback === undefined
+              ? {}
+              : { afterPromptCallback: options.onPromptCallback }),
             ...(options?.onPromptErrorCallback === undefined
               ? {}
               : { afterPromptErrorCallback: options.onPromptErrorCallback }),
             ...(options?.onUsageOutcomeCheck === undefined
               ? {}
               : { afterUsageOutcomeCheck: options.onUsageOutcomeCheck }),
+            ...(options?.onPostSettleUsageOutcomeCheck === undefined
+              ? {}
+              : { afterPostSettleUsageOutcomeCheck: options.onPostSettleUsageOutcomeCheck }),
             ...(options?.onSessionUpdateInPermit === undefined
               ? {}
               : { onSessionUpdateInPermit: options.onSessionUpdateInPermit }),
@@ -5725,6 +5733,486 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
           "completed",
           "rolling back rejected Steer B must decrement Steer C's watcher offsets so Steer C recovers silently",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves a bounded pre-intervening-turn wake failure when a detached usage_update runs before continuation attach",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-detached-bounded-usage-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const serviceUnavailable = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 503, Message: Service unavailable, Status: 503 Service Unavailable",
+        );
+        const turnCReached = yield* Deferred.make<void>();
+        const turnCRelease = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const postSettleUsageChecks = yield* Queue.unbounded<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPostSettleUsageOutcomeCheck: () =>
+              Queue.offer(postSettleUsageChecks, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt, send }) =>
+              attempt === 1
+                ? Effect.succeed({ stopReason: "end_turn" as const })
+                : Effect.gen(function* () {
+                    yield* Deferred.succeed(turnCReached, undefined);
+                    const result = yield* Deferred.await(turnCRelease);
+                    yield* send({
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "Turn C answered." },
+                    });
+                    yield* send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+                    return result;
+                  }),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-detached-bounded-steer-b"),
+            text: "Steer B",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        appendStatusSteps([[17, 3, badGateway]]);
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+        });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "interrupted",
+        );
+        // Detached wake queues a continuation.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command finished.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Wake reply." },
+        });
+        yield* opened.send(opened.usage);
+        yield* Queue.take(postSettleUsageChecks);
+        assert.lengthOf(opened.offers, 1);
+        // Ordinary Turn C settles on the wire, bounding B's tentative watcher before Turn C.
+        yield* opened.startTurn(2, false, "Ordinary Turn C");
+        yield* Deferred.await(turnCReached);
+        yield* Deferred.succeed(turnCRelease, { stopReason: "end_turn" });
+        const turnCDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnCTerminal = turnCDone.at(-1);
+        assert.equal(turnCTerminal?.type === "turn.terminal" && turnCTerminal.status, "completed");
+        // BEFORE Continuation D attaches, B's USER_INPUT + 503 commit while Turn C's input is
+        // still uncommitted, and a detached usage_update runs on Turn C's post-settle watcher.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer B")],
+          [17, 3, serviceUnavailable],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Detached pre-C wake chunk." },
+        });
+        yield* opened.send(opened.usage);
+        yield* Queue.take(postSettleUsageChecks);
+        // Now Turn C's USER_INPUT and reply commit, then Continuation D attaches.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Ordinary Turn C")],
+          [15, 3, Buffer.from("Turn C reply.")],
+        ]);
+        yield* opened.startTurn(3, true);
+        yield* TestClock.adjust("3 seconds");
+        const turnDDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnDTerminal = turnDDone.at(-1);
+        assert.equal(
+          turnDTerminal?.type === "turn.terminal" && turnDTerminal.status,
+          "failed",
+          "a detached pre-ownership usage_update before continuation attach must not overwrite B's bounded failure watcher",
+        );
+        if (turnDTerminal?.type === "turn.terminal") {
+          assert.equal(turnDTerminal.failure?.code, "503 Service Unavailable");
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not drop an inserted cancelled steer when an earlier uncommitted steer's rejection is delayed",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-delayed-earlier-reject-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const steerCGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerDStarted = yield* Deferred.make<void>();
+        const steerDGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const promptCallbacks = yield* Queue.unbounded<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptCallback: () => Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Deferred.succeed(steerBStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerBGate)),
+                );
+              }
+              if (attempt === 2) {
+                return Deferred.succeed(steerCStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerCGate)),
+                );
+              }
+              return Deferred.succeed(steerDStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(steerDGate)),
+              );
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        yield* Queue.take(promptCallbacks);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // Steer B never inserts; its rejection callback is delayed until after Steer C cancels.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-delayed-reject-b"),
+            text: "Steer B delayed reject",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-delayed-reject-c"),
+            text: "Steer C inserted then cancelled",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-delayed-reject-d"),
+            text: "Steer D clean reply",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerDStarted);
+        // SQLite records C's input + C's 502 + D's input + D's clean reply (no row for B).
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer C inserted then cancelled")],
+          [17, 3, badGateway],
+          [14, 3, Buffer.from("Steer D clean reply")],
+          [15, 3, Buffer.from("Steer D finished.")],
+        ]);
+        // C settles as cancelled BEFORE B's delayed rejection arrives.
+        yield* Deferred.succeed(steerCGate, { stopReason: "cancelled" });
+        yield* Queue.take(promptCallbacks);
+        // Now B's delayed rejection arrives.
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        // Finish the background command and settle D cleanly; D must not inherit C's 502.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* Deferred.succeed(steerDGate, { stopReason: "end_turn" });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "completed",
+          "Steer D must align to its own USER_INPUT after C's 502 instead of rolling back inserted C",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "disambiguates identical consecutive prompts when an earlier rejection never inserted and a later distinct prompt commits",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-identical-consecutive-reject-",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const steerBRejectionHandled = yield* Deferred.make<void>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const steerCGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerDStarted = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptErrorCallback: () =>
+              Deferred.succeed(steerBRejectionHandled, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Deferred.succeed(steerBStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerBGate)),
+                );
+              }
+              if (attempt === 2) {
+                return Deferred.succeed(steerCStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerCGate)),
+                );
+              }
+              return Deferred.succeed(steerDStarted, undefined).pipe(Effect.andThen(Effect.never));
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // B and C both send identical "continue"; only C inserts, followed by distinct D.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-identical-b"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-identical-c"),
+            text: "continue",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        // Only C's "continue" is written before B rejects (so a point-in-time probe would falsely claim C's row).
+        appendStatusSteps([
+          [14, 3, Buffer.from("continue")],
+          [15, 3, Buffer.from("Steer C finished.")],
+        ]);
+        yield* Deferred.fail(
+          steerBGate,
+          EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
+        );
+        yield* Deferred.await(steerBRejectionHandled);
+        yield* Deferred.succeed(steerCGate, { stopReason: "end_turn" });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Distinct Steer D hangs on the wire while SQLite commits D's input + reply.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-identical-d"),
+            text: "Distinct prompt D",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerDStarted);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Distinct prompt D")],
+          [15, 3, Buffer.from("Steer D finished.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* TestClock.adjust("15 minutes");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "completed",
+          "distinct prompt D must disambiguate identical consecutive prompts B (rejected) and C (inserted)",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not prematurely roll back a cancelled prompt whose delayed SQLite writes arrive while the next prompt is unanswered",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-delayed-cancelled-write-",
+        );
+        const steerBStarted = yield* Deferred.make<void>();
+        const steerBGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerCStarted = yield* Deferred.make<void>();
+        const promptCallbacks = yield* Queue.unbounded<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onPromptCallback: () => Queue.offer(promptCallbacks, undefined).pipe(Effect.asVoid),
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Deferred.succeed(steerBStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerBGate)),
+                );
+              }
+              return Deferred.succeed(steerCStarted, undefined).pipe(Effect.andThen(Effect.never));
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        yield* Queue.take(promptCallbacks);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        // Steer B dispatches and settles as cancelled BEFORE its SQLite rows commit.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-delayed-cancel-b"),
+            text: "Steer B delayed write",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerBStarted);
+        yield* Deferred.succeed(steerBGate, { stopReason: "cancelled" });
+        yield* Queue.take(promptCallbacks);
+        // Steer C dispatches and remains unanswered while B's delayed rows commit to SQLite.
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-delayed-cancel-c"),
+            text: "Steer C unanswered",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(steerCStarted);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer B delayed write")],
+          [15, 3, Buffer.from("Steer B delayed reply.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Done.", exit_code: 0 },
+        });
+        yield* TestClock.adjust("15 minutes");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "failed",
+          "delayed SQLite writes from a cancelled prompt must not falsely complete an unanswered subsequent prompt",
         );
       }).pipe(Effect.provide(layerSession)),
   );

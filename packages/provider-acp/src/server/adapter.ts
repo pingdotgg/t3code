@@ -511,10 +511,12 @@ type AcpPromptOutcomeCheck = ((
   ) => Effect.Effect<number | undefined>;
   readonly noteSubsequentPrompt?: () => (() => void) | undefined;
   readonly notePriorPromptRejected?: () => void;
-  readonly checkPromptInserted?: (
-    promptText: AcpUnanchoredPromptNeedle,
-    subsequentPromptTexts?: ReadonlyArray<AcpUnanchoredPromptNeedle>,
-  ) => Effect.Effect<"inserted" | "absent" | "inconclusive">;
+  readonly attachPromptSequence?: (attach: {
+    readonly entries: ReadonlyArray<AcpPromptSequenceEntry>;
+    readonly targetIndex: number;
+    readonly extraCompletionPromptCount?: number;
+    readonly anchorAtSelfBaseline?: boolean;
+  }) => void;
 };
 
 const unwrapOutcomeCheck = (
@@ -997,11 +999,18 @@ const unanchoredPromptTextNeedle = (
   return candidates.length === 1 ? candidates[0]! : candidates;
 };
 
+export interface AcpPromptSequenceEntry {
+  readonly needle: AcpUnanchoredPromptNeedle;
+  maybeRejected: boolean;
+  confirmedAbsent: boolean;
+}
+
 interface AcpPendingPromptCountCommit {
   readonly dispatched: Deferred.Deferred<void, never>;
   readonly abortedBeforeSend: Deferred.Deferred<void, never>;
   readonly markLatestDispatched: () => void;
   readonly promptNeedle?: AcpUnanchoredPromptNeedle;
+  readonly sequenceEntry: AcpPromptSequenceEntry;
   readonly rollbackNotedBaselines?: () => void;
   readonly dependentWatchers: Set<AcpPromptOutcomeCheck>;
   rejected: boolean;
@@ -1011,7 +1020,9 @@ interface AcpPendingPromptCountCommit {
     countFromSessionStart: boolean;
     sentPromptCount: number;
     unanchoredPromptTexts: Array<AcpUnanchoredPromptNeedle>;
+    unanchoredPromptEntries: Array<AcpPromptSequenceEntry>;
     ambiguousCompletionPromptCount: number;
+    sequenceEntries: Array<AcpPromptSequenceEntry> | undefined;
   }) => void;
 }
 
@@ -1020,6 +1031,7 @@ const makePromptCountCommit = (input: {
   readonly abortedBeforeSend: Deferred.Deferred<void, never>;
   readonly markLatestDispatched: () => void;
   readonly promptNeedle?: AcpUnanchoredPromptNeedle;
+  readonly sequenceEntry: AcpPromptSequenceEntry;
   readonly rollbackNotedBaselines?: () => void;
   readonly apply: AcpPendingPromptCountCommit["apply"];
 }): AcpPendingPromptCountCommit => ({
@@ -1035,8 +1047,10 @@ interface AcpPromptCountAnchor {
   readonly countFromSessionStart: boolean;
   readonly sentPromptCount: number;
   readonly unanchoredPromptTexts: ReadonlyArray<AcpUnanchoredPromptNeedle>;
+  readonly unanchoredPromptEntries?: ReadonlyArray<AcpPromptSequenceEntry>;
   readonly ambiguousCompletionPromptCount: number;
   readonly countedCommits?: ReadonlyArray<AcpPendingPromptCountCommit>;
+  readonly sequenceEntries?: Array<AcpPromptSequenceEntry>;
 }
 
 export interface AcpAdapterV2Flavor {
@@ -1066,6 +1080,10 @@ export interface AcpAdapterV2Flavor {
       readonly unanchoredPriorPromptTexts?: ReadonlyArray<AcpUnanchoredPromptNeedle>;
       readonly extraCompletionPromptCount?: number;
       readonly freezeBaselines?: ReadonlyArray<AcpPromptOutcomeCheck>;
+      readonly promptSequence?: {
+        readonly entries: ReadonlyArray<AcpPromptSequenceEntry>;
+        readonly targetIndex: number;
+      };
     },
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
@@ -1571,6 +1589,7 @@ export interface AcpAdapterV2Options {
     readonly afterPromptCallback?: () => Effect.Effect<void>;
     readonly afterPromptErrorCallback?: () => Effect.Effect<void>;
     readonly afterUsageOutcomeCheck?: () => Effect.Effect<void>;
+    readonly afterPostSettleUsageOutcomeCheck?: () => Effect.Effect<void>;
     readonly beforeOutcomeRetry?: () => Effect.Effect<void>;
     readonly onAwaitWakeReplay?: () => Effect.Effect<void>;
     readonly onInterruptBeforeAmbiguousDrain?: () => Effect.Effect<void>;
@@ -2888,6 +2907,10 @@ interface ActiveAcpTurn {
   sentPromptCount: number;
   /** Trimmed prompt texts dispatched before any usable baseline or fresh-session anchor existed. */
   readonly unanchoredPromptTexts: Array<AcpUnanchoredPromptNeedle>;
+  /** Prompt-sequence entries matching `unanchoredPromptTexts` so maybe-rejected flags survive re-anchoring. */
+  readonly unanchoredPromptEntries: Array<AcpPromptSequenceEntry>;
+  /** Shared live prompt sequence after `promptCountBaseline` (or session start) for check-time alignment. */
+  sequenceEntries: Array<AcpPromptSequenceEntry> | undefined;
   /** Prompts reconciled only via ambiguous text match; preserved conservatively for completion ownership. */
   ambiguousCompletionPromptCount: number;
   /** Deferred prompt-count updates applied only once the corresponding prompt actually reaches the runtime. */
@@ -4289,6 +4312,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly unanchoredPriorPromptTexts?: ReadonlyArray<AcpUnanchoredPromptNeedle>;
           readonly extraCompletionPromptCount?: number;
           readonly freezeBaselines?: ReadonlyArray<AcpPromptOutcomeCheck>;
+          readonly promptSequence?: {
+            readonly entries: ReadonlyArray<AcpPromptSequenceEntry>;
+            readonly targetIndex: number;
+          };
         }) => {
           const hasAnchoredPrior =
             watchOptions !== undefined &&
@@ -4313,6 +4340,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             watchOptions !== undefined &&
             watchOptions.freezeBaselines !== undefined &&
             watchOptions.freezeBaselines.length > 0;
+          const hasPromptSequence =
+            hasAnchoredPrior &&
+            watchOptions?.promptSequence !== undefined &&
+            watchOptions.promptSequence.entries.length > 0;
           return hasAnchoredPrior || hasUnanchoredPrior || hasExtraCompletion || hasFreezeBaselines
             ? {
                 ...(hasAnchoredPrior
@@ -4340,6 +4371,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? { extraCompletionPromptCount: watchOptions!.extraCompletionPromptCount! }
                   : {}),
                 ...(hasFreezeBaselines ? { freezeBaselines: watchOptions!.freezeBaselines! } : {}),
+                ...(hasPromptSequence ? { promptSequence: watchOptions!.promptSequence! } : {}),
               }
             : undefined;
         };
@@ -4354,6 +4386,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const countedCommits =
             anchor.countedCommits !== undefined && anchor.countedCommits.length > 0
               ? { countedCommits: anchor.countedCommits }
+              : {};
+          const promptSequence =
+            anchor.sequenceEntries !== undefined && anchor.sequenceEntries.length > 0
+              ? {
+                  promptSequence: {
+                    entries: anchor.sequenceEntries,
+                    targetIndex: anchor.sequenceEntries.length,
+                  },
+                }
               : {};
           if (anchor.baseline !== undefined || anchor.countFromSessionStart) {
             if (
@@ -4372,6 +4413,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : {}),
               ...extraCompletion,
               ...countedCommits,
+              ...promptSequence,
             };
           }
           if (
@@ -4395,11 +4437,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (entry.rejected) return;
           entry.rejected = true;
           entry.settled = true;
+          entry.sequenceEntry.confirmedAbsent = true;
           entry.rollbackNotedBaselines?.();
           for (const watcher of entry.dependentWatchers) {
             watcher.notePriorPromptRejected?.();
           }
           entry.dependentWatchers.clear();
+        };
+        const markPromptCountCommitMaybeRejected = (
+          context: ActiveAcpTurn,
+          abortedBeforeSend: Deferred.Deferred<void, never>,
+        ) => {
+          for (const entry of context.appliedPromptCountCommits) {
+            if (entry.abortedBeforeSend === abortedBeforeSend) {
+              entry.sequenceEntry.maybeRejected = true;
+              entry.settled = true;
+              entry.dependentWatchers.clear();
+            }
+          }
+          for (const entry of context.pendingPromptCountCommits) {
+            if (entry.abortedBeforeSend === abortedBeforeSend) {
+              entry.sequenceEntry.maybeRejected = true;
+              entry.settled = true;
+              entry.dependentWatchers.clear();
+            }
+          }
         };
         const settlePromptCountCommit = (
           context: ActiveAcpTurn,
@@ -4511,9 +4573,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   unanchoredPromptTexts: [
                     ...context.initialPromptCountAnchor.unanchoredPromptTexts,
                   ],
+                  ...(context.initialPromptCountAnchor.unanchoredPromptEntries === undefined
+                    ? {}
+                    : {
+                        unanchoredPromptEntries: [
+                          ...context.initialPromptCountAnchor.unanchoredPromptEntries,
+                        ],
+                      }),
                   ambiguousCompletionPromptCount:
                     context.initialPromptCountAnchor.ambiguousCompletionPromptCount,
                   ...(countedCommits === undefined ? {} : { countedCommits }),
+                  ...(context.initialPromptCountAnchor.sequenceEntries === undefined
+                    ? {}
+                    : { sequenceEntries: context.initialPromptCountAnchor.sequenceEntries }),
                 }
             : context.promptCountBaseline !== undefined ||
                 context.countFromSessionStart ||
@@ -4532,8 +4604,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     },
                   ),
                   unanchoredPromptTexts: [...context.unanchoredPromptTexts],
+                  ...(context.unanchoredPromptEntries.length > 0
+                    ? { unanchoredPromptEntries: [...context.unanchoredPromptEntries] }
+                    : {}),
                   ambiguousCompletionPromptCount: context.ambiguousCompletionPromptCount,
                   ...(countedCommits === undefined ? {} : { countedCommits }),
+                  ...(context.sequenceEntries === undefined
+                    ? {}
+                    : { sequenceEntries: context.sequenceEntries }),
                 }
               : null;
           return { anyPromptWasDispatched, anchor };
@@ -4547,7 +4625,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             countFromSessionStart: base?.countFromSessionStart ?? false,
             sentPromptCount: base?.sentPromptCount ?? 0,
             unanchoredPromptTexts: [...(base?.unanchoredPromptTexts ?? [])],
+            unanchoredPromptEntries: [...(base?.unanchoredPromptEntries ?? [])],
             ambiguousCompletionPromptCount: base?.ambiguousCompletionPromptCount ?? 0,
+            sequenceEntries: base?.sequenceEntries,
           };
           for (const entry of commits) {
             entry.apply(target);
@@ -4583,7 +4663,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             countFromSessionStart: context.countFromSessionStart,
             sentPromptCount: context.sentPromptCount,
             unanchoredPromptTexts: [...context.unanchoredPromptTexts],
+            unanchoredPromptEntries: [...context.unanchoredPromptEntries],
             ambiguousCompletionPromptCount: context.ambiguousCompletionPromptCount,
+            sequenceEntries: context.sequenceEntries,
           };
           const activePending: Array<AcpPendingPromptCountCommit> = [];
           for (const entry of context.pendingPromptCountCommits) {
@@ -4610,8 +4692,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               },
             ),
             unanchoredPromptTexts: projected.unanchoredPromptTexts,
+            ...(projected.unanchoredPromptEntries.length > 0
+              ? { unanchoredPromptEntries: projected.unanchoredPromptEntries }
+              : {}),
             ambiguousCompletionPromptCount: projected.ambiguousCompletionPromptCount,
             ...(countedCommits === undefined ? {} : { countedCommits }),
+            ...(projected.sequenceEntries === undefined
+              ? {}
+              : { sequenceEntries: projected.sequenceEntries }),
           };
         });
         const rollbackRejectedPromptCountCommit = Effect.fnUntraced(function* (
@@ -4649,7 +4737,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.unanchoredPromptTexts.length,
                   ...rebuilt.unanchoredPromptTexts,
                 );
+                context.unanchoredPromptEntries.splice(
+                  0,
+                  context.unanchoredPromptEntries.length,
+                  ...rebuilt.unanchoredPromptEntries,
+                );
                 context.ambiguousCompletionPromptCount = rebuilt.ambiguousCompletionPromptCount;
+                context.sequenceEntries = rebuilt.sequenceEntries;
                 context.hasDispatchedPromptToRuntime = context.appliedPromptCountCommits.length > 0;
               }
               yield* syncDispatchedPromptCounts(context);
@@ -4689,6 +4783,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly extraCompletionPromptCount?: number;
             readonly freezeBaselines?: ReadonlyArray<AcpPromptOutcomeCheck>;
             readonly countedCommits?: ReadonlyArray<AcpPendingPromptCountCommit>;
+            readonly promptSequence?: {
+              readonly entries: ReadonlyArray<AcpPromptSequenceEntry>;
+              readonly targetIndex: number;
+            };
           },
         ): Effect.fn.Return<AcpPromptOutcomeCheck | undefined> {
           const watch = flavor.watchPromptOutcome;
@@ -4729,7 +4827,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               countFromSessionStart: false,
               sentPromptCount: 0,
               unanchoredPromptTexts: [],
+              unanchoredPromptEntries: [],
               ambiguousCompletionPromptCount: 0,
+              sequenceEntries: [],
             });
             return preDispatchBaseline;
           }
@@ -4784,8 +4884,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         };
         const hasPreservedContinuationWork = Effect.fnUntraced(function* (sessionId: string) {
-          const bufferedFailure = (yield* Ref.get(bufferedWakeState)).failure;
-          if (bufferedFailure !== null && bufferedFailure.sessionId === sessionId) {
+          const bufferedState = yield* Ref.get(bufferedWakeState);
+          if (
+            (bufferedState.failure !== null && bufferedState.failure.sessionId === sessionId) ||
+            (bufferedState.tentativeMainFailure !== null &&
+              bufferedState.tentativeMainFailure.sessionId === sessionId)
+          ) {
             return true;
           }
           return Array.from(pendingPostSettleOutcomeChecks).some(
@@ -4938,6 +5042,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly tentative?: boolean;
             readonly ownUserInputCheck?: AcpPromptOutcomeCheck;
           } | null;
+          readonly tentativeMainFailure: {
+            readonly sessionId: string;
+            readonly failure: AcpPromptOutcomeFailure;
+            readonly check: AcpPromptOutcomeCheck;
+            readonly ownUserInputCheck: AcpPromptOutcomeCheck;
+          } | null;
           readonly stepBound: {
             readonly sessionId: string;
             readonly stepIndex: number;
@@ -4945,6 +5055,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         }>({
           generation: 0,
           failure: null,
+          tentativeMainFailure: null,
           stepBound: null,
         });
         const collectAmbiguousFreezeBaselines = Effect.fnUntraced(function* (
@@ -4972,10 +5083,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               pushCandidate(entry.check);
             }
           }
-          const bufferedFailure = (yield* Ref.get(bufferedWakeState)).failure;
+          const bufferedState = yield* Ref.get(bufferedWakeState);
+          const bufferedFailure = bufferedState.failure;
           if (bufferedFailure !== null && bufferedFailure.sessionId === sessionId) {
             pushCandidate(bufferedFailure.ownUserInputCheck);
             pushCandidate(bufferedFailure.ownUserInputCheck?.upperBoundCheck);
+          }
+          const bufferedTentativeMain = bufferedState.tentativeMainFailure;
+          if (bufferedTentativeMain !== null && bufferedTentativeMain.sessionId === sessionId) {
+            pushCandidate(bufferedTentativeMain.check);
+            pushCandidate(bufferedTentativeMain.ownUserInputCheck);
+            pushCandidate(bufferedTentativeMain.ownUserInputCheck.upperBoundCheck);
           }
           if (extra !== undefined) {
             for (const candidate of extra) {
@@ -5005,15 +5123,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Ref.update(bufferedWakeState, (current) => ({
               generation: current.generation + 1,
               failure: null,
+              tentativeMainFailure: null,
               stepBound: null,
             })),
           ),
         );
         const consumeBufferedWakeFailure = Ref.modify(bufferedWakeState, (current) => [
-          { generation: current.generation, failure: current.failure },
+          {
+            generation: current.generation,
+            failure: current.failure,
+            tentativeMainFailure: current.tentativeMainFailure,
+          },
           {
             generation: current.generation + 1,
             failure: null,
+            tentativeMainFailure: null,
             stepBound: null,
           },
         ]);
@@ -5045,6 +5169,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           recordOptions?: {
             readonly expectedGeneration?: number;
             readonly tentative?: boolean;
+            readonly check?: AcpPromptOutcomeCheck;
             readonly ownUserInputCheck?: AcpPromptOutcomeCheck;
           },
         ) =>
@@ -5056,6 +5181,51 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return [undefined, current] as const;
             }
             const existing = current.failure;
+            const existingBounded =
+              existing !== null &&
+              existing.sessionId === sessionId &&
+              existing.ownUserInputCheck?.boundedBeforeUserInput === true;
+            if (existingBounded && recordOptions?.tentative === true) {
+              if (
+                recordOptions.ownUserInputCheck !== undefined &&
+                recordOptions.ownUserInputCheck.boundedBeforeUserInput !== true &&
+                recordOptions.check !== undefined
+              ) {
+                return [
+                  failure,
+                  {
+                    ...current,
+                    tentativeMainFailure: {
+                      sessionId,
+                      failure,
+                      check: recordOptions.check,
+                      ownUserInputCheck: recordOptions.ownUserInputCheck,
+                    },
+                  },
+                ] as const;
+              }
+              if (
+                recordOptions.ownUserInputCheck !== undefined &&
+                sameOutcomeCheckIdentity(
+                  existing.ownUserInputCheck,
+                  recordOptions.ownUserInputCheck,
+                )
+              ) {
+                return [
+                  failure,
+                  {
+                    ...current,
+                    failure: {
+                      sessionId,
+                      failure,
+                      tentative: true,
+                      ownUserInputCheck: recordOptions.ownUserInputCheck,
+                    },
+                  },
+                ] as const;
+              }
+              return [undefined, current] as const;
+            }
             const shouldReplace =
               existing === null ||
               existing.sessionId !== sessionId ||
@@ -5079,6 +5249,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ? {}
                     : { ownUserInputCheck: recordOptions.ownUserInputCheck }),
                 },
+                ...(recordOptions?.tentative !== true ||
+                existing === null ||
+                existing.sessionId !== sessionId
+                  ? { tentativeMainFailure: null }
+                  : {}),
               },
             ] as const;
           });
@@ -9917,21 +10092,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) => {
           if (
             turn.capturedWakeFailure !== undefined &&
-            turn.capturedWakeFailureOwnershipCheck?.boundedBeforeUserInput === true &&
-            ownershipCheck?.boundedBeforeUserInput !== true
+            turn.capturedWakeFailureOwnershipCheck?.boundedBeforeUserInput === true
           ) {
-            if (
-              ownershipCheck !== undefined &&
-              matchesActiveOutcomeCheck(turn, check, promptSequence)
-            ) {
-              turn.tentativeMainOutcomeFailure = {
-                check,
-                promptSequence,
-                failure,
-                ownershipCheck,
-              };
+            if (ownershipCheck?.boundedBeforeUserInput !== true) {
+              if (
+                ownershipCheck !== undefined &&
+                matchesActiveOutcomeCheck(turn, check, promptSequence)
+              ) {
+                turn.tentativeMainOutcomeFailure = {
+                  check,
+                  promptSequence,
+                  failure,
+                  ownershipCheck,
+                };
+              }
+              return;
             }
-            return;
+            if (!sameOutcomeCheckIdentity(turn.capturedWakeFailureOwnershipCheck, ownershipCheck)) {
+              return;
+            }
           }
           if (turn.capturedWakeFailure === undefined || turn.capturedWakeFailureTentative) {
             turn.capturedWakeFailure = failure;
@@ -9940,81 +10119,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             turn.capturedWakeFailureOwnershipSuperseded = false;
           }
         };
-        const collectSubsequentCommitPromptNeedles = (
-          context: ActiveAcpTurn,
-          abortedBeforeSend: Deferred.Deferred<void, never>,
-        ): ReadonlyArray<AcpUnanchoredPromptNeedle> => {
-          const allCommits = [
-            ...context.appliedPromptCountCommits,
-            ...context.pendingPromptCountCommits,
-          ];
-          const targetIdx = allCommits.findIndex(
-            (entry) => entry.abortedBeforeSend === abortedBeforeSend,
-          );
-          if (targetIdx === -1) return [];
-          const needles: Array<AcpUnanchoredPromptNeedle> = [];
-          for (let i = targetIdx + 1; i < allCommits.length; i += 1) {
-            const needle = allCommits[i]!.promptNeedle;
-            if (needle !== undefined) {
-              needles.push(needle);
-            }
-          }
-          return needles;
-        };
-        const probeConfirmedPreInsertionRejection = Effect.fnUntraced(function* (
-          context: ActiveAcpTurn,
-          track: {
-            readonly abortedBeforeSend: Deferred.Deferred<void, never>;
-            readonly rejectProbeCheck?: AcpPromptOutcomeCheck;
-            readonly promptNeedle?: AcpUnanchoredPromptNeedle;
-            readonly rollbackNotedBaselines?: () => void;
-          },
-        ): Effect.fn.Return<boolean> {
-          const probeCheck = track.rejectProbeCheck;
-          if (
-            (yield* Deferred.isDone(track.abortedBeforeSend)) ||
-            probeCheck === undefined ||
-            probeCheck.baselineUnavailable === true ||
-            probeCheck.ownUserInputIndex === undefined
-          ) {
-            return false;
-          }
-          const unwrappedProbe = unwrapOutcomeCheck(probeCheck);
-          let confirmed = false;
-          if (
-            unwrappedProbe?.checkPromptInserted !== undefined &&
-            track.promptNeedle !== undefined
-          ) {
-            const subsequentNeedles = collectSubsequentCommitPromptNeedles(
-              context,
-              track.abortedBeforeSend,
-            );
-            const insertedStatus = yield* Effect.interruptible(
-              unwrappedProbe
-                .checkPromptInserted(track.promptNeedle, subsequentNeedles)
-                .pipe(Effect.timeout(Duration.millis(500))),
-            ).pipe(Effect.catchCause(() => Effect.succeed("inconclusive" as const)));
-            confirmed = insertedStatus === "absent";
-          } else {
-            let observedOwnInput: number | undefined = undefined;
-            const probe = yield* checkTurnOutcomeRaw(
-              context,
-              boundOutcomeCheckToOwnUserInputIfNeeded(probeCheck),
-              {
-                timeout: Duration.millis(500),
-                onOwnUserInputIndex: (stepIndex) => {
-                  observedOwnInput = stepIndex;
-                },
-              },
-            );
-            confirmed = probe !== "inconclusive" && observedOwnInput === undefined;
-          }
-          if (confirmed) {
-            yield* Deferred.succeed(track.abortedBeforeSend, undefined);
-            track.rollbackNotedBaselines?.();
-          }
-          return confirmed;
-        });
         const triggerDeferredUsageOutcomeCheck = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
         ) {
@@ -10474,6 +10578,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                     yield* recordBufferedWakeFailure(checkInput.sessionId, recordedFailure, {
                       expectedGeneration: pendingEntry.wakeGeneration,
+                      check: checkInput.wakeOutcomeCheck,
                       ...(preReplacementOwnership
                         ? {
                             tentative: true,
@@ -10500,6 +10605,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       pendingPostSettleOutcomeChecks.delete(pendingEntry);
                       pendingEntry.attachedTo?.delete(pendingEntry);
                     }),
+                  ),
+                  Effect.andThen(
+                    () => options.testHooks?.afterPostSettleUsageOutcomeCheck?.() ?? Effect.void,
                   ),
                   Effect.ignore,
                 ),
@@ -17842,9 +17950,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly promptDispatchTrack?: {
               readonly dispatched: Deferred.Deferred<void, never>;
               readonly abortedBeforeSend: Deferred.Deferred<void, never>;
-              readonly rejectProbeCheck?: AcpPromptOutcomeCheck;
-              readonly promptNeedle?: AcpUnanchoredPromptNeedle;
-              readonly rollbackNotedBaselines?: () => void;
             };
           },
         ): Effect.Effect<void> => {
@@ -17883,149 +17988,454 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
             Effect.tap(() => options.testHooks?.afterPromptWireSettled?.() ?? Effect.void),
             Effect.flatMap((result) =>
-              Effect.gen(function* () {
-                const confirmedCancelledBeforeInsertion =
-                  result.stopReason === "cancelled" && settle.promptDispatchTrack !== undefined
-                    ? yield* probeConfirmedPreInsertionRejection(
+              runRuntimeCallbackAtGeneration(
+                settle.generation,
+                Effect.gen(function* () {
+                  if (settle.promptDispatchTrack !== undefined) {
+                    const abortedBeforeSend = yield* Deferred.isDone(
+                      settle.promptDispatchTrack.abortedBeforeSend,
+                    );
+                    const wasDispatched = yield* Deferred.isDone(
+                      settle.promptDispatchTrack.dispatched,
+                    );
+                    if (abortedBeforeSend || !wasDispatched) {
+                      yield* rollbackRejectedPromptCountCommit(
                         context,
-                        settle.promptDispatchTrack,
-                      )
-                    : false;
-                yield* runRuntimeCallbackAtGeneration(
-                  settle.generation,
-                  Effect.gen(function* () {
-                    if (settle.promptDispatchTrack !== undefined) {
-                      if (confirmedCancelledBeforeInsertion) {
-                        yield* rollbackRejectedPromptCountCommit(
-                          context,
-                          settle.promptDispatchTrack.abortedBeforeSend,
-                        );
-                      } else {
-                        yield* syncDispatchedPromptCounts(context);
-                        settlePromptCountCommit(
-                          context,
-                          settle.promptDispatchTrack.abortedBeforeSend,
-                        );
-                      }
+                        settle.promptDispatchTrack.abortedBeforeSend,
+                      );
+                    } else if (result.stopReason === "cancelled") {
+                      yield* syncDispatchedPromptCounts(context);
+                      markPromptCountCommitMaybeRejected(
+                        context,
+                        settle.promptDispatchTrack.abortedBeforeSend,
+                      );
+                    } else {
+                      yield* syncDispatchedPromptCounts(context);
+                      settlePromptCountCommit(
+                        context,
+                        settle.promptDispatchTrack.abortedBeforeSend,
+                      );
                     }
-                    // Record delivery only for this runtime: a replacement can reuse the session id.
-                    // Grok cancels locally, refusals discard the prompt, and errors need a retry.
-                    // Native compaction sends no prompt, and the compacted session needs the notes.
-                    if (settle.compactSession !== undefined) {
-                      yield* markSessionCompacted(context.nativeThreadId);
-                    } else if (
-                      result.stopReason !== "cancelled" &&
-                      result.stopReason !== "refusal" &&
-                      result.stopReason !== "error"
+                  }
+                  // Record delivery only for this runtime: a replacement can reuse the session id.
+                  // Grok cancels locally, refusals discard the prompt, and errors need a retry.
+                  // Native compaction sends no prompt, and the compacted session needs the notes.
+                  if (settle.compactSession !== undefined) {
+                    yield* markSessionCompacted(context.nativeThreadId);
+                  } else if (
+                    result.stopReason !== "cancelled" &&
+                    result.stopReason !== "refusal" &&
+                    result.stopReason !== "error"
+                  ) {
+                    const promptParts = settle.promptParts;
+                    yield* Ref.update(promptInstructionStates, (current) => {
+                      if (promptParts?.instructionState === undefined) return current;
+                      const updated = new Map(current);
+                      updated.set(context.nativeThreadId, promptParts.instructionState);
+                      return updated;
+                    });
+                    yield* Ref.update(promptRuntimeInstructions, (current) => {
+                      if (promptParts?.runtimeInstructions === undefined) return current;
+                      const updated = new Map(current);
+                      updated.set(context.nativeThreadId, promptParts.runtimeInstructions);
+                      return updated;
+                    });
+                    if (
+                      !context.interrupted &&
+                      !(context.finalized && context.finalizedStatus !== "completed")
                     ) {
-                      const promptParts = settle.promptParts;
-                      yield* Ref.update(promptInstructionStates, (current) => {
-                        if (promptParts?.instructionState === undefined) return current;
-                        const updated = new Map(current);
-                        updated.set(context.nativeThreadId, promptParts.instructionState);
-                        return updated;
-                      });
-                      yield* Ref.update(promptRuntimeInstructions, (current) => {
-                        if (promptParts?.runtimeInstructions === undefined) return current;
-                        const updated = new Map(current);
-                        updated.set(context.nativeThreadId, promptParts.runtimeInstructions);
-                        return updated;
-                      });
-                      if (
-                        !context.interrupted &&
-                        !(context.finalized && context.finalizedStatus !== "completed")
-                      ) {
-                        if (settle.appContext !== undefined) {
-                          yield* commitAcpAppContext({
-                            context,
-                            entries: settle.appContext.entries,
-                            compactionMarker: settle.appContext.compactionMarker,
-                            sequence: settle.appContext.sequence,
-                          });
-                        }
-                      } else {
-                        rollbackOfferedAppContext();
+                      if (settle.appContext !== undefined) {
+                        yield* commitAcpAppContext({
+                          context,
+                          entries: settle.appContext.entries,
+                          compactionMarker: settle.appContext.compactionMarker,
+                          sequence: settle.appContext.sequence,
+                        });
                       }
-                      yield* Ref.update(compactionMarkers, (current) => {
-                        if (promptParts?.instructionState === undefined) return current;
-                        const observedMarker = promptParts.compactionMarker;
-                        if (
-                          observedMarker === undefined ||
-                          current.get(context.nativeThreadId) !== observedMarker
-                        )
-                          return current;
-                        const updated = new Map(current);
-                        updated.delete(context.nativeThreadId);
-                        return updated;
-                      });
                     } else {
                       rollbackOfferedAppContext();
                     }
-                    if (
-                      !context.finalized &&
-                      context.failedPreSteerPrompt?.sequence === sequence &&
-                      context.failedPreSteerPrompt.wireSettled !== null
-                    ) {
-                      yield* clearFailedPreSteerPrompt(context);
-                    }
-                    if (context.finalized || followsAgentWorkState || superseded()) return;
-                    const settleDeadline =
-                      (yield* Clock.currentTimeMillis) +
-                      Duration.toMillis(PROMPT_OUTCOME_CHECK_TIMEOUT);
-                    const remainingSettleBudget = Effect.map(Clock.currentTimeMillis, (now) => {
-                      const remaining = settleDeadline - now;
-                      return remaining > 0 ? Duration.millis(remaining) : undefined;
+                    yield* Ref.update(compactionMarkers, (current) => {
+                      if (promptParts?.instructionState === undefined) return current;
+                      const observedMarker = promptParts.compactionMarker;
+                      if (
+                        observedMarker === undefined ||
+                        current.get(context.nativeThreadId) !== observedMarker
+                      )
+                        return current;
+                      const updated = new Map(current);
+                      updated.delete(context.nativeThreadId);
+                      return updated;
                     });
-                    const needsPrimaryOutcomeCheck =
-                      settle.checkPromptOutcome !== undefined &&
-                      !context.interrupted &&
-                      result.stopReason !== "error" &&
-                      result.stopReason !== "cancelled";
-                    if (context.pendingAmbiguousPreAttachWake.length > 0) {
-                      const replayCutoffDeadline = needsPrimaryOutcomeCheck
-                        ? settleDeadline - WATCH_BASELINE_BUDGET_RESERVE_MS
-                        : settleDeadline;
-                      const remainingAmbiguousResolveBudget = Effect.map(
-                        Clock.currentTimeMillis,
-                        (now) => {
-                          const remaining = replayCutoffDeadline - now;
-                          return remaining > 0 ? Duration.millis(remaining) : undefined;
+                  } else {
+                    rollbackOfferedAppContext();
+                  }
+                  if (
+                    !context.finalized &&
+                    context.failedPreSteerPrompt?.sequence === sequence &&
+                    context.failedPreSteerPrompt.wireSettled !== null
+                  ) {
+                    yield* clearFailedPreSteerPrompt(context);
+                  }
+                  if (context.finalized || followsAgentWorkState || superseded()) return;
+                  const settleDeadline =
+                    (yield* Clock.currentTimeMillis) +
+                    Duration.toMillis(PROMPT_OUTCOME_CHECK_TIMEOUT);
+                  const remainingSettleBudget = Effect.map(Clock.currentTimeMillis, (now) => {
+                    const remaining = settleDeadline - now;
+                    return remaining > 0 ? Duration.millis(remaining) : undefined;
+                  });
+                  const needsPrimaryOutcomeCheck =
+                    settle.checkPromptOutcome !== undefined &&
+                    !context.interrupted &&
+                    result.stopReason !== "error" &&
+                    result.stopReason !== "cancelled";
+                  if (context.pendingAmbiguousPreAttachWake.length > 0) {
+                    const replayCutoffDeadline = needsPrimaryOutcomeCheck
+                      ? settleDeadline - WATCH_BASELINE_BUDGET_RESERVE_MS
+                      : settleDeadline;
+                    const remainingAmbiguousResolveBudget = Effect.map(
+                      Clock.currentTimeMillis,
+                      (now) => {
+                        const remaining = replayCutoffDeadline - now;
+                        return remaining > 0 ? Duration.millis(remaining) : undefined;
+                      },
+                    );
+                    const resolveBudget = yield* remainingAmbiguousResolveBudget;
+                    if (resolveBudget !== undefined) {
+                      yield* resolvePendingAmbiguousPreAttachWake(
+                        context,
+                        Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
+                        {
+                          remainingBudget: remainingAmbiguousResolveBudget,
+                          ...(!context.interrupted && result.stopReason !== "cancelled"
+                            ? { retryDelays: ["25 millis", "50 millis", "100 millis"] as const }
+                            : {}),
                         },
                       );
-                      const resolveBudget = yield* remainingAmbiguousResolveBudget;
-                      if (resolveBudget !== undefined) {
-                        yield* resolvePendingAmbiguousPreAttachWake(
+                    }
+                    if (context.finalized || superseded()) return;
+                  }
+                  // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
+                  const initialOutcomeBudget =
+                    settle.checkPromptOutcome === undefined ||
+                    context.interrupted ||
+                    result.stopReason === "error" ||
+                    result.stopReason === "cancelled"
+                      ? undefined
+                      : yield* remainingSettleBudget;
+                  let observedSettleOwnUserInputIndex: number | undefined = undefined;
+                  const settleTracksOwnUserInput = turnTracksOwnUserInput(context);
+                  const outcome =
+                    initialOutcomeBudget === undefined
+                      ? undefined
+                      : yield* checkTurnOutcomeFiltered(
                           context,
-                          Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
+                          settle.checkPromptOutcome!,
                           {
-                            remainingBudget: remainingAmbiguousResolveBudget,
-                            ...(!context.interrupted && result.stopReason !== "cancelled"
-                              ? { retryDelays: ["25 millis", "50 millis", "100 millis"] as const }
+                            result,
+                            timeout: initialOutcomeBudget,
+                            ...(settleTracksOwnUserInput
+                              ? {
+                                  onOwnUserInputIndex: (stepIndex: number) => {
+                                    observedSettleOwnUserInputIndex = stepIndex;
+                                  },
+                                }
+                              : {}),
+                            ...(context.providerRetry?.confirmOnOutcome === true
+                              ? { reportProgress: true }
                               : {}),
                           },
+                          remainingSettleBudget,
                         );
+                  if (context.finalized || superseded()) return;
+                  let confirmedProgress = outcome === "completed";
+                  let hiddenFailure =
+                    outcome === "completed" || outcome === "inconclusive" ? undefined : outcome;
+                  const revalidateSettleOutcomeFailure = Effect.fnUntraced(function* (
+                    candidateFailure: AcpPromptOutcomeFailure | undefined,
+                  ): Effect.fn.Return<
+                    | { readonly _tag: "aborted" }
+                    | {
+                        readonly _tag: "done";
+                        readonly failure: AcpPromptOutcomeFailure | undefined;
+                        readonly inconclusive: boolean;
                       }
-                      if (context.finalized || superseded()) return;
-                    }
-                    // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
-                    const initialOutcomeBudget =
+                  > {
+                    let currentFailure = candidateFailure;
+                    if (
+                      !settleTracksOwnUserInput ||
                       settle.checkPromptOutcome === undefined ||
-                      context.interrupted ||
-                      result.stopReason === "error" ||
-                      result.stopReason === "cancelled"
-                        ? undefined
-                        : yield* remainingSettleBudget;
-                    let observedSettleOwnUserInputIndex: number | undefined = undefined;
-                    const settleTracksOwnUserInput = turnTracksOwnUserInput(context);
-                    const outcome =
-                      initialOutcomeBudget === undefined
+                      currentFailure?.evidenceId === undefined
+                    ) {
+                      return { _tag: "done", failure: currentFailure, inconclusive: false };
+                    }
+                    if (
+                      observedSettleOwnUserInputIndex === undefined &&
+                      settle.checkPromptOutcome.ownUserInputIndex !== undefined
+                    ) {
+                      const ownInputBudget = yield* remainingSettleBudget;
+                      if (ownInputBudget !== undefined) {
+                        observedSettleOwnUserInputIndex = yield* Effect.interruptible(
+                          settle.checkPromptOutcome
+                            .ownUserInputIndex()
+                            .pipe(Effect.timeout(ownInputBudget)),
+                        ).pipe(Effect.catchCause(() => Effect.undefined));
+                      }
+                      if (context.finalized || superseded()) return { _tag: "aborted" };
+                    }
+                    if (
+                      observedSettleOwnUserInputIndex !== undefined &&
+                      currentFailure.evidenceId <= observedSettleOwnUserInputIndex
+                    ) {
+                      const followUpBudget = yield* remainingSettleBudget;
+                      if (followUpBudget === undefined) {
+                        observedSettleOwnUserInputIndex = undefined;
+                        return { _tag: "done", failure: currentFailure, inconclusive: true };
+                      }
+                      const followUp = yield* checkTurnOutcomeFiltered(
+                        context,
+                        settle.checkPromptOutcome,
+                        {
+                          result,
+                          timeout: followUpBudget,
+                          onOwnUserInputIndex: (stepIndex) => {
+                            observedSettleOwnUserInputIndex = stepIndex;
+                          },
+                          ...(context.providerRetry?.confirmOnOutcome === true
+                            ? { reportProgress: true }
+                            : {}),
+                        },
+                        remainingSettleBudget,
+                      );
+                      if (context.finalized || superseded()) return { _tag: "aborted" };
+                      if (followUp === "inconclusive") {
+                        observedSettleOwnUserInputIndex = undefined;
+                        return { _tag: "done", failure: currentFailure, inconclusive: true };
+                      }
+                      confirmedProgress = confirmedProgress || followUp === "completed";
+                      currentFailure =
+                        followUp === "completed" ||
+                        (followUp?.evidenceId !== undefined &&
+                          followUp.evidenceId <= observedSettleOwnUserInputIndex)
+                          ? undefined
+                          : followUp;
+                    }
+                    return { _tag: "done", failure: currentFailure, inconclusive: false };
+                  });
+                  let unresolvedSettleFailure: AcpPromptOutcomeFailure | undefined = undefined;
+                  const preReplacementCandidate =
+                    hiddenFailure !== undefined &&
+                    hiddenFailure.evidenceId !== undefined &&
+                    result.stopReason === "end_turn" &&
+                    settleTracksOwnUserInput &&
+                    settle.checkPromptOutcome?.ownUserInputIndex !== undefined &&
+                    observedSettleOwnUserInputIndex === undefined &&
+                    defersFinalizeForBackgroundWork &&
+                    !context.interrupted;
+                  let preReplacementPendingReply = false;
+                  let preReplacementProbeReturnedIdle = false;
+                  if (
+                    preReplacementCandidate &&
+                    !hasDeferredBackgroundWork(context) &&
+                    flavor.hasPendingReply !== undefined
+                  ) {
+                    const preReplacementProbeBudget = probeBudgetWithReserve(
+                      settleDeadline - (yield* Clock.currentTimeMillis),
+                      true,
+                    );
+                    if (preReplacementProbeBudget !== undefined) {
+                      preReplacementPendingReply =
+                        (yield* checkPendingReplyStatus(context, preReplacementProbeBudget)) ===
+                        "pending";
+                    }
+                    if (context.finalized || superseded()) return;
+                    if (!preReplacementPendingReply) {
+                      preReplacementProbeReturnedIdle = true;
+                      const recheckBudget = yield* remainingSettleBudget;
+                      if (recheckBudget !== undefined && settle.checkPromptOutcome !== undefined) {
+                        const rechecked = yield* checkTurnOutcomeFiltered(
+                          context,
+                          settle.checkPromptOutcome,
+                          {
+                            result,
+                            timeout: recheckBudget,
+                            onOwnUserInputIndex: (stepIndex) => {
+                              observedSettleOwnUserInputIndex = stepIndex;
+                            },
+                            ...(context.providerRetry?.confirmOnOutcome === true
+                              ? { reportProgress: true }
+                              : {}),
+                          },
+                          remainingSettleBudget,
+                        );
+                        if (context.finalized || superseded()) return;
+                        confirmedProgress = confirmedProgress || rechecked === "completed";
+                        if (rechecked === "completed" || rechecked === undefined) {
+                          hiddenFailure = undefined;
+                        } else if (rechecked !== "inconclusive") {
+                          hiddenFailure = rechecked;
+                        }
+                        const revalidated = yield* revalidateSettleOutcomeFailure(hiddenFailure);
+                        if (revalidated._tag === "aborted") return;
+                        if (revalidated.inconclusive) {
+                          unresolvedSettleFailure = revalidated.failure;
+                          hiddenFailure = undefined;
+                        } else {
+                          hiddenFailure = revalidated.failure;
+                        }
+                      }
+                    }
+                  } else if (
+                    preReplacementCandidate &&
+                    !hasDeferredBackgroundWork(context) &&
+                    flavor.hasPendingReply === undefined
+                  ) {
+                    const revalidated = yield* revalidateSettleOutcomeFailure(hiddenFailure);
+                    if (revalidated._tag === "aborted") return;
+                    if (revalidated.inconclusive) {
+                      unresolvedSettleFailure = revalidated.failure;
+                      hiddenFailure = undefined;
+                    } else {
+                      hiddenFailure = revalidated.failure;
+                    }
+                  }
+                  const preReplacementHeldOpenFailure =
+                    preReplacementCandidate &&
+                    hiddenFailure !== undefined &&
+                    (hasDeferredBackgroundWork(context) || preReplacementPendingReply);
+                  if (hiddenFailure !== undefined && !preReplacementHeldOpenFailure) {
+                    if (
+                      settle.checkPromptOutcome !== undefined &&
+                      matchesActiveOutcomeCheck(context, settle.checkPromptOutcome, sequence)
+                    ) {
+                      context.lastCheckedOutcomeFailure = {
+                        check: settle.checkPromptOutcome,
+                        promptSequence: sequence,
+                        failure: hiddenFailure,
+                      };
+                    }
+                    yield* settleHiddenOutcomeFailure(
+                      context,
+                      hiddenFailure,
+                      settle.generation,
+                      settleDeadline,
+                    );
+                    return;
+                  }
+                  if (
+                    preReplacementHeldOpenFailure &&
+                    hiddenFailure !== undefined &&
+                    settle.checkPromptOutcome !== undefined
+                  ) {
+                    recordTentativeMainFailure(
+                      context,
+                      settle.checkPromptOutcome,
+                      sequence,
+                      hiddenFailure,
+                      settle.checkPromptOutcome,
+                    );
+                  }
+                  const failure = context.interrupted
+                    ? undefined
+                    : stopReasonFailure(result.stopReason, result.error);
+                  const status =
+                    failure !== undefined
+                      ? "failed"
+                      : result.stopReason === "cancelled"
+                        ? context.interrupted
+                          ? "interrupted"
+                          : "cancelled"
+                        : "completed";
+                  if (defersFinalizeForBackgroundWork && !context.interrupted) {
+                    context.promptSettled = true;
+                    context.promptSettledStatus = status;
+                    for (const [taskId, completion] of context.backgroundCommands) {
+                      if (completion === null) continue;
+                      yield* finishRegisteredBackgroundTool({ taskId, ...completion });
+                    }
+                  }
+                  if (failure !== undefined) {
+                    yield* terminalizeOpenForegroundTools(context, "failed");
+                    // Unlike an RPC failure, the agent survives an idle error, so its
+                    // background tools and subagents keep reporting to this run.
+                    yield* finalizeTurn(context, "failed", failure, {
+                      childTurnsContinue: hasSurvivingBackgroundWork(context),
+                      budgetDeadline: settleDeadline,
+                    });
+                    return;
+                  }
+                  yield* reconcileOutlivingSubagents(context, {
+                    remainingBudget: remainingSettleBudget,
+                  });
+                  if (context.finalized) return;
+                  const deferredBackgroundWork =
+                    defersFinalizeForBackgroundWork &&
+                    !context.interrupted &&
+                    hasDeferredBackgroundWork(context);
+                  const shouldProbePendingReply =
+                    !preReplacementPendingReply &&
+                    !preReplacementProbeReturnedIdle &&
+                    !deferredBackgroundWork &&
+                    defersFinalizeForBackgroundWork &&
+                    status === "completed" &&
+                    !context.interrupted &&
+                    flavor.hasPendingReply !== undefined;
+                  const reservePostProbeOutcome =
+                    settle.checkPromptOutcome !== undefined && !context.interrupted;
+                  const pendingReplyBudget = shouldProbePendingReply
+                    ? probeBudgetWithReserve(
+                        settleDeadline - (yield* Clock.currentTimeMillis),
+                        reservePostProbeOutcome,
+                      )
+                    : undefined;
+                  const pendingReply =
+                    preReplacementPendingReply ||
+                    (pendingReplyBudget === undefined
+                      ? false
+                      : (yield* checkPendingReplyStatus(context, pendingReplyBudget)) ===
+                        "pending");
+                  const shouldProbePendingSteerReply =
+                    !pendingReply &&
+                    deferredBackgroundWork &&
+                    status === "completed" &&
+                    !context.interrupted &&
+                    (context.pendingPromptSteers.length > 0 ||
+                      context.providerRetry?.confirmOnOutcome === true) &&
+                    flavor.hasPendingReply !== undefined;
+                  const pendingSteerReplyBudget = shouldProbePendingSteerReply
+                    ? probeBudgetWithReserve(
+                        settleDeadline - (yield* Clock.currentTimeMillis),
+                        reservePostProbeOutcome &&
+                          context.providerRetry?.confirmOnOutcome === true &&
+                          confirmedProgress,
+                      )
+                    : undefined;
+                  const pendingSteerReply =
+                    pendingSteerReplyBudget === undefined
+                      ? false
+                      : (yield* checkPendingReplyStatus(context, pendingSteerReplyBudget)) ===
+                        "pending";
+                  if (context.finalized || superseded()) return;
+                  if (
+                    settle.checkPromptOutcome !== undefined &&
+                    !context.interrupted &&
+                    ((shouldProbePendingReply && !pendingReply) ||
+                      (shouldProbePendingSteerReply &&
+                        !pendingSteerReply &&
+                        context.providerRetry?.confirmOnOutcome === true &&
+                        confirmedProgress))
+                  ) {
+                    const postProbeBudget = yield* remainingSettleBudget;
+                    const postProbeOutcome =
+                      postProbeBudget === undefined
                         ? undefined
                         : yield* checkTurnOutcomeFiltered(
                             context,
-                            settle.checkPromptOutcome!,
+                            settle.checkPromptOutcome,
                             {
                               result,
-                              timeout: initialOutcomeBudget,
+                              timeout: postProbeBudget,
                               ...(settleTracksOwnUserInput
                                 ? {
                                     onOwnUserInputIndex: (stepIndex: number) => {
@@ -18040,454 +18450,146 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             remainingSettleBudget,
                           );
                     if (context.finalized || superseded()) return;
-                    let confirmedProgress = outcome === "completed";
-                    let hiddenFailure =
-                      outcome === "completed" || outcome === "inconclusive" ? undefined : outcome;
-                    const revalidateSettleOutcomeFailure = Effect.fnUntraced(function* (
-                      candidateFailure: AcpPromptOutcomeFailure | undefined,
-                    ): Effect.fn.Return<
-                      | { readonly _tag: "aborted" }
-                      | {
-                          readonly _tag: "done";
-                          readonly failure: AcpPromptOutcomeFailure | undefined;
-                          readonly inconclusive: boolean;
-                        }
-                    > {
-                      let currentFailure = candidateFailure;
-                      if (
-                        !settleTracksOwnUserInput ||
-                        settle.checkPromptOutcome === undefined ||
-                        currentFailure?.evidenceId === undefined
-                      ) {
-                        return { _tag: "done", failure: currentFailure, inconclusive: false };
-                      }
-                      if (
-                        observedSettleOwnUserInputIndex === undefined &&
-                        settle.checkPromptOutcome.ownUserInputIndex !== undefined
-                      ) {
-                        const ownInputBudget = yield* remainingSettleBudget;
-                        if (ownInputBudget !== undefined) {
-                          observedSettleOwnUserInputIndex = yield* Effect.interruptible(
-                            settle.checkPromptOutcome
-                              .ownUserInputIndex()
-                              .pipe(Effect.timeout(ownInputBudget)),
-                          ).pipe(Effect.catchCause(() => Effect.undefined));
-                        }
-                        if (context.finalized || superseded()) return { _tag: "aborted" };
-                      }
-                      if (
-                        observedSettleOwnUserInputIndex !== undefined &&
-                        currentFailure.evidenceId <= observedSettleOwnUserInputIndex
-                      ) {
-                        const followUpBudget = yield* remainingSettleBudget;
-                        if (followUpBudget === undefined) {
-                          observedSettleOwnUserInputIndex = undefined;
-                          return { _tag: "done", failure: currentFailure, inconclusive: true };
-                        }
-                        const followUp = yield* checkTurnOutcomeFiltered(
-                          context,
-                          settle.checkPromptOutcome,
-                          {
-                            result,
-                            timeout: followUpBudget,
-                            onOwnUserInputIndex: (stepIndex) => {
-                              observedSettleOwnUserInputIndex = stepIndex;
-                            },
-                            ...(context.providerRetry?.confirmOnOutcome === true
-                              ? { reportProgress: true }
-                              : {}),
-                          },
-                          remainingSettleBudget,
-                        );
-                        if (context.finalized || superseded()) return { _tag: "aborted" };
-                        if (followUp === "inconclusive") {
-                          observedSettleOwnUserInputIndex = undefined;
-                          return { _tag: "done", failure: currentFailure, inconclusive: true };
-                        }
-                        confirmedProgress = confirmedProgress || followUp === "completed";
-                        currentFailure =
-                          followUp === "completed" ||
-                          (followUp?.evidenceId !== undefined &&
-                            followUp.evidenceId <= observedSettleOwnUserInputIndex)
-                            ? undefined
-                            : followUp;
-                      }
-                      return { _tag: "done", failure: currentFailure, inconclusive: false };
-                    });
-                    let unresolvedSettleFailure: AcpPromptOutcomeFailure | undefined = undefined;
-                    const preReplacementCandidate =
-                      hiddenFailure !== undefined &&
-                      hiddenFailure.evidenceId !== undefined &&
+                    confirmedProgress = confirmedProgress || postProbeOutcome === "completed";
+                    const rawPostProbeFailure =
+                      postProbeOutcome === "completed" || postProbeOutcome === "inconclusive"
+                        ? undefined
+                        : postProbeOutcome;
+                    const revalidatedPostProbe =
+                      yield* revalidateSettleOutcomeFailure(rawPostProbeFailure);
+                    if (revalidatedPostProbe._tag === "aborted") return;
+                    if (revalidatedPostProbe.inconclusive) {
+                      unresolvedSettleFailure = revalidatedPostProbe.failure;
+                    }
+                    const postProbeFailure = revalidatedPostProbe.inconclusive
+                      ? undefined
+                      : revalidatedPostProbe.failure;
+                    const postProbePreReplacementHeldOpen =
+                      postProbeFailure !== undefined &&
+                      postProbeFailure.evidenceId !== undefined &&
                       result.stopReason === "end_turn" &&
                       settleTracksOwnUserInput &&
-                      settle.checkPromptOutcome?.ownUserInputIndex !== undefined &&
+                      settle.checkPromptOutcome.ownUserInputIndex !== undefined &&
                       observedSettleOwnUserInputIndex === undefined &&
-                      defersFinalizeForBackgroundWork &&
-                      !context.interrupted;
-                    let preReplacementPendingReply = false;
-                    let preReplacementProbeReturnedIdle = false;
-                    if (
-                      preReplacementCandidate &&
-                      !hasDeferredBackgroundWork(context) &&
-                      flavor.hasPendingReply !== undefined
-                    ) {
-                      const preReplacementProbeBudget = probeBudgetWithReserve(
-                        settleDeadline - (yield* Clock.currentTimeMillis),
-                        true,
-                      );
-                      if (preReplacementProbeBudget !== undefined) {
-                        preReplacementPendingReply =
-                          (yield* checkPendingReplyStatus(context, preReplacementProbeBudget)) ===
-                          "pending";
-                      }
-                      if (context.finalized || superseded()) return;
-                      if (!preReplacementPendingReply) {
-                        preReplacementProbeReturnedIdle = true;
-                        const recheckBudget = yield* remainingSettleBudget;
-                        if (
-                          recheckBudget !== undefined &&
-                          settle.checkPromptOutcome !== undefined
-                        ) {
-                          const rechecked = yield* checkTurnOutcomeFiltered(
-                            context,
-                            settle.checkPromptOutcome,
-                            {
-                              result,
-                              timeout: recheckBudget,
-                              onOwnUserInputIndex: (stepIndex) => {
-                                observedSettleOwnUserInputIndex = stepIndex;
-                              },
-                              ...(context.providerRetry?.confirmOnOutcome === true
-                                ? { reportProgress: true }
-                                : {}),
-                            },
-                            remainingSettleBudget,
-                          );
-                          if (context.finalized || superseded()) return;
-                          confirmedProgress = confirmedProgress || rechecked === "completed";
-                          if (rechecked === "completed" || rechecked === undefined) {
-                            hiddenFailure = undefined;
-                          } else if (rechecked !== "inconclusive") {
-                            hiddenFailure = rechecked;
-                          }
-                          const revalidated = yield* revalidateSettleOutcomeFailure(hiddenFailure);
-                          if (revalidated._tag === "aborted") return;
-                          if (revalidated.inconclusive) {
-                            unresolvedSettleFailure = revalidated.failure;
-                            hiddenFailure = undefined;
-                          } else {
-                            hiddenFailure = revalidated.failure;
-                          }
-                        }
-                      }
-                    } else if (
-                      preReplacementCandidate &&
-                      !hasDeferredBackgroundWork(context) &&
-                      flavor.hasPendingReply === undefined
-                    ) {
-                      const revalidated = yield* revalidateSettleOutcomeFailure(hiddenFailure);
-                      if (revalidated._tag === "aborted") return;
-                      if (revalidated.inconclusive) {
-                        unresolvedSettleFailure = revalidated.failure;
-                        hiddenFailure = undefined;
-                      } else {
-                        hiddenFailure = revalidated.failure;
-                      }
-                    }
-                    const preReplacementHeldOpenFailure =
-                      preReplacementCandidate &&
-                      hiddenFailure !== undefined &&
-                      (hasDeferredBackgroundWork(context) || preReplacementPendingReply);
-                    if (hiddenFailure !== undefined && !preReplacementHeldOpenFailure) {
-                      if (
-                        settle.checkPromptOutcome !== undefined &&
-                        matchesActiveOutcomeCheck(context, settle.checkPromptOutcome, sequence)
-                      ) {
+                      deferredBackgroundWork;
+                    if (postProbeFailure !== undefined && !postProbePreReplacementHeldOpen) {
+                      if (matchesActiveOutcomeCheck(context, settle.checkPromptOutcome, sequence)) {
                         context.lastCheckedOutcomeFailure = {
                           check: settle.checkPromptOutcome,
                           promptSequence: sequence,
-                          failure: hiddenFailure,
+                          failure: postProbeFailure,
                         };
                       }
                       yield* settleHiddenOutcomeFailure(
                         context,
-                        hiddenFailure,
+                        postProbeFailure,
                         settle.generation,
                         settleDeadline,
                       );
                       return;
                     }
-                    if (
-                      preReplacementHeldOpenFailure &&
-                      hiddenFailure !== undefined &&
-                      settle.checkPromptOutcome !== undefined
-                    ) {
+                    if (postProbePreReplacementHeldOpen && postProbeFailure !== undefined) {
                       recordTentativeMainFailure(
                         context,
                         settle.checkPromptOutcome,
                         sequence,
-                        hiddenFailure,
+                        postProbeFailure,
                         settle.checkPromptOutcome,
                       );
                     }
-                    const failure = context.interrupted
-                      ? undefined
-                      : stopReasonFailure(result.stopReason, result.error);
-                    const status =
-                      failure !== undefined
-                        ? "failed"
-                        : result.stopReason === "cancelled"
-                          ? context.interrupted
-                            ? "interrupted"
-                            : "cancelled"
-                          : "completed";
-                    if (defersFinalizeForBackgroundWork && !context.interrupted) {
-                      context.promptSettled = true;
-                      context.promptSettledStatus = status;
-                      for (const [taskId, completion] of context.backgroundCommands) {
-                        if (completion === null) continue;
-                        yield* finishRegisteredBackgroundTool({ taskId, ...completion });
-                      }
+                  }
+                  if (unresolvedSettleFailure !== undefined) {
+                    if (settle.checkPromptOutcome !== undefined) {
+                      context.unresolvedMainOwnershipFailure = {
+                        check: settle.checkPromptOutcome,
+                        promptSequence: sequence,
+                        failure: unresolvedSettleFailure,
+                      };
                     }
-                    if (failure !== undefined) {
-                      yield* terminalizeOpenForegroundTools(context, "failed");
-                      // Unlike an RPC failure, the agent survives an idle error, so its
-                      // background tools and subagents keep reporting to this run.
-                      yield* finalizeTurn(context, "failed", failure, {
-                        childTurnsContinue: hasSurvivingBackgroundWork(context),
-                        budgetDeadline: settleDeadline,
-                      });
-                      return;
-                    }
-                    yield* reconcileOutlivingSubagents(context, {
-                      remainingBudget: remainingSettleBudget,
-                    });
-                    if (context.finalized) return;
-                    const deferredBackgroundWork =
-                      defersFinalizeForBackgroundWork &&
-                      !context.interrupted &&
-                      hasDeferredBackgroundWork(context);
-                    const shouldProbePendingReply =
-                      !preReplacementPendingReply &&
-                      !preReplacementProbeReturnedIdle &&
-                      !deferredBackgroundWork &&
-                      defersFinalizeForBackgroundWork &&
-                      status === "completed" &&
-                      !context.interrupted &&
-                      flavor.hasPendingReply !== undefined;
-                    const reservePostProbeOutcome =
-                      settle.checkPromptOutcome !== undefined && !context.interrupted;
-                    const pendingReplyBudget = shouldProbePendingReply
-                      ? probeBudgetWithReserve(
-                          settleDeadline - (yield* Clock.currentTimeMillis),
-                          reservePostProbeOutcome,
-                        )
-                      : undefined;
-                    const pendingReply =
-                      preReplacementPendingReply ||
-                      (pendingReplyBudget === undefined
-                        ? false
-                        : (yield* checkPendingReplyStatus(context, pendingReplyBudget)) ===
-                          "pending");
-                    const shouldProbePendingSteerReply =
-                      !pendingReply &&
-                      deferredBackgroundWork &&
-                      status === "completed" &&
-                      !context.interrupted &&
-                      (context.pendingPromptSteers.length > 0 ||
-                        context.providerRetry?.confirmOnOutcome === true) &&
-                      flavor.hasPendingReply !== undefined;
-                    const pendingSteerReplyBudget = shouldProbePendingSteerReply
-                      ? probeBudgetWithReserve(
-                          settleDeadline - (yield* Clock.currentTimeMillis),
-                          reservePostProbeOutcome &&
-                            context.providerRetry?.confirmOnOutcome === true &&
-                            confirmedProgress,
-                        )
-                      : undefined;
-                    const pendingSteerReply =
-                      pendingSteerReplyBudget === undefined
-                        ? false
-                        : (yield* checkPendingReplyStatus(context, pendingSteerReplyBudget)) ===
-                          "pending";
-                    if (context.finalized || superseded()) return;
                     if (
-                      settle.checkPromptOutcome !== undefined &&
-                      !context.interrupted &&
-                      ((shouldProbePendingReply && !pendingReply) ||
-                        (shouldProbePendingSteerReply &&
-                          !pendingSteerReply &&
-                          context.providerRetry?.confirmOnOutcome === true &&
-                          confirmedProgress))
+                      context.capturedWakeFailureOwnershipCheck?.boundedBeforeUserInput !== true &&
+                      (context.capturedWakeFailure === undefined ||
+                        context.capturedWakeFailureTentative)
                     ) {
-                      const postProbeBudget = yield* remainingSettleBudget;
-                      const postProbeOutcome =
-                        postProbeBudget === undefined
-                          ? undefined
-                          : yield* checkTurnOutcomeFiltered(
-                              context,
-                              settle.checkPromptOutcome,
-                              {
-                                result,
-                                timeout: postProbeBudget,
-                                ...(settleTracksOwnUserInput
-                                  ? {
-                                      onOwnUserInputIndex: (stepIndex: number) => {
-                                        observedSettleOwnUserInputIndex = stepIndex;
-                                      },
-                                    }
-                                  : {}),
-                                ...(context.providerRetry?.confirmOnOutcome === true
-                                  ? { reportProgress: true }
-                                  : {}),
-                              },
-                              remainingSettleBudget,
-                            );
-                      if (context.finalized || superseded()) return;
-                      confirmedProgress = confirmedProgress || postProbeOutcome === "completed";
-                      const rawPostProbeFailure =
-                        postProbeOutcome === "completed" || postProbeOutcome === "inconclusive"
-                          ? undefined
-                          : postProbeOutcome;
-                      const revalidatedPostProbe =
-                        yield* revalidateSettleOutcomeFailure(rawPostProbeFailure);
-                      if (revalidatedPostProbe._tag === "aborted") return;
-                      if (revalidatedPostProbe.inconclusive) {
-                        unresolvedSettleFailure = revalidatedPostProbe.failure;
-                      }
-                      const postProbeFailure = revalidatedPostProbe.inconclusive
-                        ? undefined
-                        : revalidatedPostProbe.failure;
-                      const postProbePreReplacementHeldOpen =
-                        postProbeFailure !== undefined &&
-                        postProbeFailure.evidenceId !== undefined &&
-                        result.stopReason === "end_turn" &&
-                        settleTracksOwnUserInput &&
-                        settle.checkPromptOutcome.ownUserInputIndex !== undefined &&
-                        observedSettleOwnUserInputIndex === undefined &&
-                        deferredBackgroundWork;
-                      if (postProbeFailure !== undefined && !postProbePreReplacementHeldOpen) {
-                        if (
-                          matchesActiveOutcomeCheck(context, settle.checkPromptOutcome, sequence)
-                        ) {
-                          context.lastCheckedOutcomeFailure = {
-                            check: settle.checkPromptOutcome,
-                            promptSequence: sequence,
-                            failure: postProbeFailure,
-                          };
-                        }
-                        yield* settleHiddenOutcomeFailure(
-                          context,
-                          postProbeFailure,
-                          settle.generation,
-                          settleDeadline,
-                        );
-                        return;
-                      }
-                      if (postProbePreReplacementHeldOpen && postProbeFailure !== undefined) {
-                        recordTentativeMainFailure(
-                          context,
-                          settle.checkPromptOutcome,
-                          sequence,
-                          postProbeFailure,
-                          settle.checkPromptOutcome,
-                        );
-                      }
+                      context.capturedWakeFailure = unresolvedSettleFailure;
+                      context.capturedWakeFailureTentative = true;
+                      context.capturedWakeFailureOwnershipCheck = settle.checkPromptOutcome;
+                      context.capturedWakeFailureOwnershipSuperseded = true;
                     }
-                    if (unresolvedSettleFailure !== undefined) {
-                      if (settle.checkPromptOutcome !== undefined) {
-                        context.unresolvedMainOwnershipFailure = {
-                          check: settle.checkPromptOutcome,
-                          promptSequence: sequence,
-                          failure: unresolvedSettleFailure,
-                        };
-                      }
-                      if (
-                        context.capturedWakeFailureOwnershipCheck?.boundedBeforeUserInput !==
-                          true &&
-                        (context.capturedWakeFailure === undefined ||
-                          context.capturedWakeFailureTentative)
-                      ) {
-                        context.capturedWakeFailure = unresolvedSettleFailure;
-                        context.capturedWakeFailureTentative = true;
-                        context.capturedWakeFailureOwnershipCheck = settle.checkPromptOutcome;
-                        context.capturedWakeFailureOwnershipSuperseded = true;
-                      }
-                    }
-                    const holdForUnresolvedSettleFailure =
-                      unresolvedSettleFailure !== undefined &&
-                      defersFinalizeForBackgroundWork &&
-                      !context.interrupted &&
-                      status === "completed";
-                    if (deferredBackgroundWork || pendingReply || holdForUnresolvedSettleFailure) {
-                      if (yield* Ref.get(runtimeRestartRequired)) {
-                        yield* failHeldTurnOnRuntimeExit(context);
-                        return;
-                      }
-                      if (
-                        status === "completed" &&
-                        !pendingReply &&
-                        !pendingSteerReply &&
-                        !holdForUnresolvedSettleFailure &&
-                        (context.providerRetry?.confirmOnOutcome !== true || confirmedProgress)
-                      ) {
-                        context.tentativeFailedReplyClosed = false;
-                      }
-                      if (
-                        status === "completed" &&
-                        deferredBackgroundWork &&
-                        !pendingSteerReply &&
-                        !holdForUnresolvedSettleFailure &&
-                        (context.providerRetry?.confirmOnOutcome !== true || confirmedProgress)
-                      ) {
-                        yield* emitProviderRetry(context, "completed");
-                      }
-                      if (!pendingReply && !pendingSteerReply && !holdForUnresolvedSettleFailure) {
-                        yield* settlePendingPromptSteers(context, status);
-                      }
-                      yield* closeTextStreams(context);
-                      yield* schedulePostSettleHoldExpiry(context);
-                      if (pendingReply || pendingSteerReply) {
-                        context.replyOpen = true;
-                        context.steerBoundary?.onReplyResumed?.();
-                      }
-                      if (pendingReply || holdForUnresolvedSettleFailure) {
-                        yield* scheduleDeferredFinalize(context);
-                      }
-                      yield* (
-                        options.testHooks?.afterPromptSettledWithBackgroundWork?.() ?? Effect.void
-                      );
+                  }
+                  const holdForUnresolvedSettleFailure =
+                    unresolvedSettleFailure !== undefined &&
+                    defersFinalizeForBackgroundWork &&
+                    !context.interrupted &&
+                    status === "completed";
+                  if (deferredBackgroundWork || pendingReply || holdForUnresolvedSettleFailure) {
+                    if (yield* Ref.get(runtimeRestartRequired)) {
+                      yield* failHeldTurnOnRuntimeExit(context);
                       return;
                     }
-                    if (status === "cancelled") {
-                      // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
-                      context.promptSettled = true;
-                      context.promptSettledStatus = status;
-                      const generation = context.backgroundFinalizeGeneration;
-                      yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
-                        Effect.andThen(
-                          Effect.suspend(() =>
-                            context.finalized || context.backgroundFinalizeGeneration !== generation
-                              ? Effect.void
-                              : finalizeTurn(context, status),
-                          ),
+                    if (
+                      status === "completed" &&
+                      !pendingReply &&
+                      !pendingSteerReply &&
+                      !holdForUnresolvedSettleFailure &&
+                      (context.providerRetry?.confirmOnOutcome !== true || confirmedProgress)
+                    ) {
+                      context.tentativeFailedReplyClosed = false;
+                    }
+                    if (
+                      status === "completed" &&
+                      deferredBackgroundWork &&
+                      !pendingSteerReply &&
+                      !holdForUnresolvedSettleFailure &&
+                      (context.providerRetry?.confirmOnOutcome !== true || confirmedProgress)
+                    ) {
+                      yield* emitProviderRetry(context, "completed");
+                    }
+                    if (!pendingReply && !pendingSteerReply && !holdForUnresolvedSettleFailure) {
+                      yield* settlePendingPromptSteers(context, status);
+                    }
+                    yield* closeTextStreams(context);
+                    yield* schedulePostSettleHoldExpiry(context);
+                    if (pendingReply || pendingSteerReply) {
+                      context.replyOpen = true;
+                      context.steerBoundary?.onReplyResumed?.();
+                    }
+                    if (pendingReply || holdForUnresolvedSettleFailure) {
+                      yield* scheduleDeferredFinalize(context);
+                    }
+                    yield* (
+                      options.testHooks?.afterPromptSettledWithBackgroundWork?.() ?? Effect.void
+                    );
+                    return;
+                  }
+                  if (status === "cancelled") {
+                    // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
+                    context.promptSettled = true;
+                    context.promptSettledStatus = status;
+                    const generation = context.backgroundFinalizeGeneration;
+                    yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
+                      Effect.andThen(
+                        Effect.suspend(() =>
+                          context.finalized || context.backgroundFinalizeGeneration !== generation
+                            ? Effect.void
+                            : finalizeTurn(context, status),
                         ),
-                        Effect.forkIn(sessionScope),
-                        Effect.asVoid,
-                      );
-                      return;
-                    }
-                    yield* finalizeTurn(context, status, undefined, {
-                      ...(unresolvedSettleFailure === undefined
-                        ? { budgetDeadline: settleDeadline }
-                        : {}),
-                      ...(context.providerRetry?.confirmOnOutcome === true && !confirmedProgress
-                        ? { providerRetryUnconfirmed: true }
-                        : {}),
-                    });
-                  }),
-                );
-              }).pipe(
+                      ),
+                      Effect.forkIn(sessionScope),
+                      Effect.asVoid,
+                    );
+                    return;
+                  }
+                  yield* finalizeTurn(context, status, undefined, {
+                    ...(unresolvedSettleFailure === undefined
+                      ? { budgetDeadline: settleDeadline }
+                      : {}),
+                    ...(context.providerRetry?.confirmOnOutcome === true && !confirmedProgress
+                      ? { providerRetryUnconfirmed: true }
+                      : {}),
+                  });
+                }),
+              ).pipe(
                 Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
                 Effect.asVoid,
               ),
@@ -18506,19 +18608,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   !Cause.hasInterruptsOnly(cause) &&
                   Result.isSuccess(errorForRejectionProbe) &&
                   errorForRejectionProbe.success._tag === "AcpRequestError";
-                const confirmedPreInsertionRejection =
-                  rejectedByAgent && settle.promptDispatchTrack !== undefined
-                    ? yield* probeConfirmedPreInsertionRejection(
-                        context,
-                        settle.promptDispatchTrack,
-                      )
-                    : false;
                 yield* runRuntimeCallbackAtGeneration(
                   settle.generation,
                   Effect.gen(function* () {
                     if (settle.promptDispatchTrack !== undefined) {
-                      if (confirmedPreInsertionRejection) {
+                      const abortedBeforeSend = yield* Deferred.isDone(
+                        settle.promptDispatchTrack.abortedBeforeSend,
+                      );
+                      const wasDispatched = yield* Deferred.isDone(
+                        settle.promptDispatchTrack.dispatched,
+                      );
+                      if (
+                        abortedBeforeSend ||
+                        (!wasDispatched && !Cause.hasInterruptsOnly(cause))
+                      ) {
                         yield* rollbackRejectedPromptCountCommit(
+                          context,
+                          settle.promptDispatchTrack.abortedBeforeSend,
+                        );
+                      } else if (rejectedByAgent) {
+                        yield* syncDispatchedPromptCounts(context);
+                        markPromptCountCommitMaybeRejected(
                           context,
                           settle.promptDispatchTrack.abortedBeforeSend,
                         );
@@ -19062,6 +19172,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 countFromSessionStart: false,
                 sentPromptCount: 0,
                 unanchoredPromptTexts: [],
+                unanchoredPromptEntries: [],
+                sequenceEntries: undefined,
                 ambiguousCompletionPromptCount: 0,
                 pendingPromptCountCommits: [],
                 appliedPromptCountCommits: [],
@@ -19156,6 +19268,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         nonResumable,
                         {
                           expectedGeneration: snapshotGeneration,
+                          check: entry.check,
                           ...(entryPreReplacementOwnership
                             ? {
                                 tentative: true,
@@ -19257,20 +19370,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       replacementFailure = stripOutcomeResumeWith(rechecked);
                     }
                   }
-                  yield* Ref.update(bufferedWakeState, (current) =>
-                    current.generation === snapshotGeneration && current.failure === bufferedEntry
-                      ? {
-                          ...current,
-                          failure:
-                            replacementFailure === undefined
-                              ? null
-                              : {
-                                  sessionId: bufferedEntry.sessionId,
-                                  failure: replacementFailure,
-                                },
-                        }
-                      : current,
-                  );
+                  yield* Ref.update(bufferedWakeState, (current) => {
+                    if (
+                      current.generation !== snapshotGeneration ||
+                      current.failure !== bufferedEntry
+                    ) {
+                      return current;
+                    }
+                    if (replacementFailure !== undefined) {
+                      return {
+                        ...current,
+                        failure: {
+                          sessionId: bufferedEntry.sessionId,
+                          failure: replacementFailure,
+                        },
+                        tentativeMainFailure: null,
+                      };
+                    }
+                    const promoted =
+                      current.tentativeMainFailure !== null &&
+                      current.tentativeMainFailure.sessionId === bufferedEntry.sessionId
+                        ? current.tentativeMainFailure
+                        : null;
+                    return {
+                      ...current,
+                      failure:
+                        promoted === null
+                          ? null
+                          : {
+                              sessionId: promoted.sessionId,
+                              failure: stripOutcomeResumeWith(promoted.failure),
+                              tentative: true,
+                              ownUserInputCheck: promoted.ownUserInputCheck,
+                            },
+                      tentativeMainFailure: null,
+                    };
+                  });
                   if (replacementFailure !== undefined) {
                     newlyRecordedFailure = replacementFailure;
                   }
@@ -19348,6 +19483,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                 }
                 if (outcome === "completed") {
+                  yield* Ref.update(bufferedWakeState, (current) =>
+                    current.generation === snapshotGeneration &&
+                    current.tentativeMainFailure !== null &&
+                    current.tentativeMainFailure.sessionId === requestedSessionId &&
+                    (sameOutcomeCheckIdentity(
+                      current.tentativeMainFailure.check,
+                      previousOutcomeCheck.check,
+                    ) ||
+                      sameOutcomeCheckIdentity(
+                        current.tentativeMainFailure.ownUserInputCheck,
+                        wakeOwnershipCheckOf(previousOutcomeCheck.check),
+                      ))
+                      ? { ...current, tentativeMainFailure: null }
+                      : current,
+                  );
                   if (existingBufferedFailure?.tentative === true) {
                     if (
                       existingBufferedFailure.ownUserInputCheck !== undefined &&
@@ -19383,6 +19533,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       return [undefined, state] as const;
                     }
                     const current = state.failure;
+                    const currentBounded =
+                      current !== null &&
+                      current.sessionId === requestedSessionId &&
+                      current.ownUserInputCheck?.boundedBeforeUserInput === true;
+                    if (currentBounded && snapshotPreReplacementOwnership) {
+                      const strippedCurrent = stripOutcomeResumeWith(current.failure);
+                      return [
+                        nonResumable,
+                        {
+                          ...state,
+                          failure:
+                            strippedCurrent === current.failure
+                              ? current
+                              : { ...current, failure: strippedCurrent },
+                          tentativeMainFailure: {
+                            sessionId: requestedSessionId,
+                            failure: nonResumable,
+                            check: previousOutcomeCheck.check,
+                            ownUserInputCheck:
+                              boundOutcomeCheckToOwnUserInputIfNeeded(previousOwnershipSource),
+                          },
+                        },
+                      ] as const;
+                    }
                     const shouldReplace =
                       current === null ||
                       current.sessionId !== requestedSessionId ||
@@ -19409,6 +19583,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 }
                               : {}),
                           },
+                          ...(!snapshotPreReplacementOwnership ||
+                          current === null ||
+                          current.sessionId !== requestedSessionId
+                            ? { tentativeMainFailure: null }
+                            : {}),
                         },
                       ] as const;
                     }
@@ -19425,6 +19604,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             },
                           },
                     ] as const;
+                  });
+                }
+                if (outcome !== "inconclusive" && snapshotOwnUserInputIndex !== undefined) {
+                  yield* Ref.update(bufferedWakeState, (current) => {
+                    const tentativeMain = current.tentativeMainFailure;
+                    if (
+                      current.generation !== snapshotGeneration ||
+                      tentativeMain === null ||
+                      tentativeMain.sessionId !== requestedSessionId ||
+                      tentativeMain.failure.evidenceId === undefined ||
+                      tentativeMain.failure.evidenceId > snapshotOwnUserInputIndex! ||
+                      tentativeMain.ownUserInputCheck.boundedBeforeUserInput === true ||
+                      !sameOutcomeCheckIdentity(
+                        tentativeMain.ownUserInputCheck,
+                        wakeOwnershipCheckOf(previousOutcomeCheck.check),
+                      )
+                    ) {
+                      return current;
+                    }
+                    return { ...current, tentativeMainFailure: null };
                   });
                 }
                 if (
@@ -19518,6 +19717,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           : undefined;
                         yield* recordBufferedWakeFailure(requestedSessionId, nonResumable, {
                           expectedGeneration: currentWakeGeneration,
+                          check: entry.check,
                           ...(entryPreReplacementOwnership
                             ? {
                                 tentative: true,
@@ -19547,43 +19747,82 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   pendingPostSettleOutcomeChecks.delete(entry);
                 }
                 yield* Ref.update(bufferedWakeState, (state) => {
-                  if (state.failure === null || state.failure.sessionId !== requestedSessionId) {
-                    return state;
+                  let nextFailure = state.failure;
+                  if (nextFailure !== null && nextFailure.sessionId === requestedSessionId) {
+                    const strippedFailure = stripOutcomeResumeWith(nextFailure.failure);
+                    const existingOwnCheck = nextFailure.ownUserInputCheck;
+                    noteEarlierUpperBound(existingOwnCheck);
+                    if (existingOwnCheck?.boundedBeforeUserInput === true) {
+                      noteEarlierUpperBound(existingOwnCheck.upperBoundCheck);
+                    }
+                    const nextOwnCheck =
+                      existingOwnCheck === undefined
+                        ? undefined
+                        : existingOwnCheck.boundedBeforeUserInput === true
+                          ? existingOwnCheck
+                          : nextFailure.tentative === true &&
+                              upperBoundCheck !== undefined &&
+                              upperBoundCheck.baselineUnavailable !== true
+                            ? boundOutcomeCheckBeforeUserInput(
+                                boundOutcomeCheckToOwnUserInputIfNeeded(existingOwnCheck),
+                                upperBoundCheck,
+                              )
+                            : undefined;
+                    if (
+                      strippedFailure !== nextFailure.failure ||
+                      nextOwnCheck !== existingOwnCheck
+                    ) {
+                      const { ownUserInputCheck: _droppedOwnUserInputCheck, ...remainingFailure } =
+                        nextFailure;
+                      nextFailure = {
+                        ...remainingFailure,
+                        failure: strippedFailure,
+                        ...(nextOwnCheck === undefined ? {} : { ownUserInputCheck: nextOwnCheck }),
+                      };
+                    }
                   }
-                  const strippedFailure = stripOutcomeResumeWith(state.failure.failure);
-                  const existingOwnCheck = state.failure.ownUserInputCheck;
-                  noteEarlierUpperBound(existingOwnCheck);
-                  if (existingOwnCheck?.boundedBeforeUserInput === true) {
-                    noteEarlierUpperBound(existingOwnCheck.upperBoundCheck);
-                  }
-                  const nextOwnCheck =
-                    existingOwnCheck === undefined
-                      ? undefined
-                      : existingOwnCheck.boundedBeforeUserInput === true
-                        ? existingOwnCheck
-                        : state.failure.tentative === true &&
-                            upperBoundCheck !== undefined &&
+                  let nextTentativeMain = state.tentativeMainFailure;
+                  if (
+                    nextTentativeMain !== null &&
+                    nextTentativeMain.sessionId === requestedSessionId
+                  ) {
+                    const strippedMainFailure = stripOutcomeResumeWith(nextTentativeMain.failure);
+                    const existingMainOwnCheck = nextTentativeMain.ownUserInputCheck;
+                    noteEarlierUpperBound(existingMainOwnCheck);
+                    if (existingMainOwnCheck.boundedBeforeUserInput === true) {
+                      noteEarlierUpperBound(existingMainOwnCheck.upperBoundCheck);
+                    }
+                    const nextMainOwnCheck =
+                      existingMainOwnCheck.boundedBeforeUserInput === true
+                        ? existingMainOwnCheck
+                        : upperBoundCheck !== undefined &&
                             upperBoundCheck.baselineUnavailable !== true
                           ? boundOutcomeCheckBeforeUserInput(
-                              boundOutcomeCheckToOwnUserInputIfNeeded(existingOwnCheck),
+                              boundOutcomeCheckToOwnUserInputIfNeeded(existingMainOwnCheck),
                               upperBoundCheck,
                             )
-                          : undefined;
+                          : existingMainOwnCheck;
+                    if (
+                      strippedMainFailure !== nextTentativeMain.failure ||
+                      nextMainOwnCheck !== existingMainOwnCheck
+                    ) {
+                      nextTentativeMain = {
+                        ...nextTentativeMain,
+                        failure: strippedMainFailure,
+                        ownUserInputCheck: nextMainOwnCheck,
+                      };
+                    }
+                  }
                   if (
-                    strippedFailure === state.failure.failure &&
-                    nextOwnCheck === existingOwnCheck
+                    nextFailure === state.failure &&
+                    nextTentativeMain === state.tentativeMainFailure
                   ) {
                     return state;
                   }
-                  const { ownUserInputCheck: _droppedOwnUserInputCheck, ...remainingFailure } =
-                    state.failure;
                   return {
                     ...state,
-                    failure: {
-                      ...remainingFailure,
-                      failure: strippedFailure,
-                      ...(nextOwnCheck === undefined ? {} : { ownUserInputCheck: nextOwnCheck }),
-                    },
+                    failure: nextFailure,
+                    tentativeMainFailure: nextTentativeMain,
                   };
                 });
               });
@@ -19646,6 +19885,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.countFromSessionStart = matchedAnchor.countFromSessionStart;
                     context.sentPromptCount = matchedAnchor.sentPromptCount;
                     context.unanchoredPromptTexts.push(...matchedAnchor.unanchoredPromptTexts);
+                    context.unanchoredPromptEntries.push(
+                      ...(matchedAnchor.unanchoredPromptEntries ??
+                        matchedAnchor.unanchoredPromptTexts.map((needle) => ({
+                          needle,
+                          maybeRejected: false,
+                          confirmedAbsent: false,
+                        }))),
+                    );
+                    context.sequenceEntries = matchedAnchor.sequenceEntries;
                     context.ambiguousCompletionPromptCount =
                       matchedAnchor.ambiguousCompletionPromptCount;
                   }
@@ -19656,6 +19904,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts?.prompt,
                       promptParts?.renderedPromptText,
                     );
+                    const initialSequenceEntry: AcpPromptSequenceEntry = {
+                      needle: initialPromptNeedle,
+                      maybeRejected: false,
+                      confirmedAbsent: false,
+                    };
                     const markInitialDispatched = () => {
                       if (!context.hasReplacementPrompt) {
                         context.latestPromptDispatched = true;
@@ -19666,6 +19919,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         rollback();
                       }
                     };
+                    const matchedAnchorUnanchoredEntries =
+                      matchedAnchor?.unanchoredPromptEntries ??
+                      matchedAnchor?.unanchoredPromptTexts.map((needle) => ({
+                        needle,
+                        maybeRejected: false,
+                        confirmedAbsent: false,
+                      })) ??
+                      [];
                     if (
                       initialTurnCheck !== undefined &&
                       initialTurnCheck.baselineUnavailable !== true
@@ -19682,11 +19943,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         (matchedAnchor.baseline !== undefined ||
                           matchedAnchor.countFromSessionStart)
                       ) {
+                        const keptChain = matchedAnchor.sequenceEntries ?? [];
+                        const entryIndex = keptChain.length;
+                        keptChain.push(initialSequenceEntry);
+                        unwrappedTurnCheck?.attachPromptSequence?.({
+                          entries: keptChain,
+                          targetIndex: entryIndex,
+                          extraCompletionPromptCount: matchedAnchor.ambiguousCompletionPromptCount,
+                        });
                         context.pendingPromptCountCommits.push(
                           makePromptCountCommit({
                             dispatched: context.promptDispatched,
                             abortedBeforeSend: context.initialPromptAbortedBeforeSend,
                             promptNeedle: initialPromptNeedle,
+                            sequenceEntry: initialSequenceEntry,
                             markLatestDispatched: markInitialDispatched,
                             rollbackNotedBaselines: rollbackInitialNotedBaselines,
                             apply: (target) => {
@@ -19698,8 +19968,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 target.unanchoredPromptTexts.length,
                                 ...matchedAnchor.unanchoredPromptTexts,
                               );
+                              target.unanchoredPromptEntries.splice(
+                                0,
+                                target.unanchoredPromptEntries.length,
+                                ...matchedAnchorUnanchoredEntries,
+                              );
                               target.ambiguousCompletionPromptCount =
                                 matchedAnchor.ambiguousCompletionPromptCount;
+                              target.sequenceEntries = keptChain;
                             },
                           }),
                         );
@@ -19721,11 +19997,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 matchedAnchor.unanchoredPromptTexts.length - keptCount,
                               )
                             : [];
+                        const keptEntries =
+                          keptCount > 0
+                            ? matchedAnchorUnanchoredEntries.slice(
+                                matchedAnchorUnanchoredEntries.length - keptCount,
+                              )
+                            : [];
+                        const freshChain: Array<AcpPromptSequenceEntry> = [
+                          ...keptEntries,
+                          initialSequenceEntry,
+                        ];
+                        unwrappedTurnCheck?.attachPromptSequence?.({
+                          entries: freshChain,
+                          targetIndex: keptEntries.length,
+                          extraCompletionPromptCount:
+                            matchedAnchor.ambiguousCompletionPromptCount + matchedCount,
+                          anchorAtSelfBaseline: true,
+                        });
                         context.pendingPromptCountCommits.push(
                           makePromptCountCommit({
                             dispatched: context.promptDispatched,
                             abortedBeforeSend: context.initialPromptAbortedBeforeSend,
                             promptNeedle: initialPromptNeedle,
+                            sequenceEntry: initialSequenceEntry,
                             markLatestDispatched: markInitialDispatched,
                             rollbackNotedBaselines: rollbackInitialNotedBaselines,
                             apply: (target) => {
@@ -19737,8 +20031,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 target.unanchoredPromptTexts.length,
                                 ...keptTexts,
                               );
+                              target.unanchoredPromptEntries.splice(
+                                0,
+                                target.unanchoredPromptEntries.length,
+                                ...keptEntries,
+                              );
                               target.ambiguousCompletionPromptCount =
                                 matchedAnchor.ambiguousCompletionPromptCount + matchedCount;
+                              target.sequenceEntries = freshChain;
                             },
                           }),
                         );
@@ -19747,11 +20047,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           0,
                           outstandingCompletionPrior - outstandingPrior,
                         );
+                        const freshChain: Array<AcpPromptSequenceEntry> = [initialSequenceEntry];
+                        unwrappedTurnCheck?.attachPromptSequence?.({
+                          entries: freshChain,
+                          targetIndex: 0,
+                          extraCompletionPromptCount: remainingAmbiguousCompletion,
+                          anchorAtSelfBaseline: true,
+                        });
                         context.pendingPromptCountCommits.push(
                           makePromptCountCommit({
                             dispatched: context.promptDispatched,
                             abortedBeforeSend: context.initialPromptAbortedBeforeSend,
                             promptNeedle: initialPromptNeedle,
+                            sequenceEntry: initialSequenceEntry,
                             markLatestDispatched: markInitialDispatched,
                             rollbackNotedBaselines: rollbackInitialNotedBaselines,
                             apply: (target) => {
@@ -19759,17 +20067,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               target.countFromSessionStart = false;
                               target.sentPromptCount = 1;
                               target.unanchoredPromptTexts.length = 0;
+                              target.unanchoredPromptEntries.length = 0;
                               target.ambiguousCompletionPromptCount = remainingAmbiguousCompletion;
+                              target.sequenceEntries = freshChain;
                             },
                           }),
                         );
                       }
                     } else if (wasFreshUnstartedSession) {
+                      const freshChain: Array<AcpPromptSequenceEntry> = [initialSequenceEntry];
                       context.pendingPromptCountCommits.push(
                         makePromptCountCommit({
                           dispatched: context.promptDispatched,
                           abortedBeforeSend: context.initialPromptAbortedBeforeSend,
                           promptNeedle: initialPromptNeedle,
+                          sequenceEntry: initialSequenceEntry,
                           markLatestDispatched: markInitialDispatched,
                           rollbackNotedBaselines: rollbackInitialNotedBaselines,
                           apply: (target) => {
@@ -19777,7 +20089,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             target.countFromSessionStart = true;
                             target.sentPromptCount = 1;
                             target.unanchoredPromptTexts.length = 0;
+                            target.unanchoredPromptEntries.length = 0;
                             target.ambiguousCompletionPromptCount = 0;
+                            target.sequenceEntries = freshChain;
                           },
                         }),
                       );
@@ -19785,11 +20099,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       matchedAnchor !== null &&
                       (matchedAnchor.baseline !== undefined || matchedAnchor.countFromSessionStart)
                     ) {
+                      const keptChain = matchedAnchor.sequenceEntries ?? [];
+                      keptChain.push(initialSequenceEntry);
                       context.pendingPromptCountCommits.push(
                         makePromptCountCommit({
                           dispatched: context.promptDispatched,
                           abortedBeforeSend: context.initialPromptAbortedBeforeSend,
                           promptNeedle: initialPromptNeedle,
+                          sequenceEntry: initialSequenceEntry,
                           markLatestDispatched: markInitialDispatched,
                           rollbackNotedBaselines: rollbackInitialNotedBaselines,
                           apply: (target) => {
@@ -19801,8 +20118,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               target.unanchoredPromptTexts.length,
                               ...matchedAnchor.unanchoredPromptTexts,
                             );
+                            target.unanchoredPromptEntries.splice(
+                              0,
+                              target.unanchoredPromptEntries.length,
+                              ...matchedAnchorUnanchoredEntries,
+                            );
                             target.ambiguousCompletionPromptCount =
                               matchedAnchor.ambiguousCompletionPromptCount;
+                            target.sequenceEntries = keptChain;
                           },
                         }),
                       );
@@ -19822,11 +20145,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         keptCount > 0
                           ? matchedAnchorTexts.slice(matchedAnchorTexts.length - keptCount)
                           : [];
+                      const keptEntries =
+                        keptCount > 0
+                          ? matchedAnchorUnanchoredEntries.slice(
+                              matchedAnchorUnanchoredEntries.length - keptCount,
+                            )
+                          : [];
+                      const freshChain: Array<AcpPromptSequenceEntry> = [
+                        ...keptEntries,
+                        initialSequenceEntry,
+                      ];
+                      unwrappedFresh?.attachPromptSequence?.({
+                        entries: freshChain,
+                        targetIndex: keptEntries.length,
+                        extraCompletionPromptCount:
+                          (matchedAnchor?.ambiguousCompletionPromptCount ?? 0) + matchedCount,
+                        anchorAtSelfBaseline: true,
+                      });
                       context.pendingPromptCountCommits.push(
                         makePromptCountCommit({
                           dispatched: context.promptDispatched,
                           abortedBeforeSend: context.initialPromptAbortedBeforeSend,
                           promptNeedle: initialPromptNeedle,
+                          sequenceEntry: initialSequenceEntry,
                           markLatestDispatched: markInitialDispatched,
                           rollbackNotedBaselines: rollbackInitialNotedBaselines,
                           apply: (target) => {
@@ -19838,8 +20179,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               target.unanchoredPromptTexts.length,
                               ...keptTexts,
                             );
+                            target.unanchoredPromptEntries.splice(
+                              0,
+                              target.unanchoredPromptEntries.length,
+                              ...keptEntries,
+                            );
                             target.ambiguousCompletionPromptCount =
                               (matchedAnchor?.ambiguousCompletionPromptCount ?? 0) + matchedCount;
+                            target.sequenceEntries = freshChain;
                           },
                         }),
                       );
@@ -19849,6 +20196,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           dispatched: context.promptDispatched,
                           abortedBeforeSend: context.initialPromptAbortedBeforeSend,
                           promptNeedle: initialPromptNeedle,
+                          sequenceEntry: initialSequenceEntry,
                           markLatestDispatched: markInitialDispatched,
                           rollbackNotedBaselines: rollbackInitialNotedBaselines,
                           apply: (target) => {
@@ -19858,8 +20206,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               ...(matchedAnchor?.unanchoredPromptTexts ?? []),
                               initialPromptNeedle,
                             );
+                            target.unanchoredPromptEntries.splice(
+                              0,
+                              target.unanchoredPromptEntries.length,
+                              ...matchedAnchorUnanchoredEntries,
+                              initialSequenceEntry,
+                            );
                             target.ambiguousCompletionPromptCount =
                               matchedAnchor?.ambiguousCompletionPromptCount ?? 0;
+                            target.sequenceEntries = undefined;
                           },
                         }),
                       );
@@ -19929,11 +20284,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.unanchoredPromptTexts.push(
                         ...previousPromptCountAnchor.unanchoredPromptTexts,
                       );
+                      context.unanchoredPromptEntries.push(
+                        ...(previousPromptCountAnchor.unanchoredPromptEntries ??
+                          previousPromptCountAnchor.unanchoredPromptTexts.map((needle) => ({
+                            needle,
+                            maybeRejected: false,
+                            confirmedAbsent: false,
+                          }))),
+                      );
+                      context.sequenceEntries = previousPromptCountAnchor.sequenceEntries;
                       context.ambiguousCompletionPromptCount =
                         previousPromptCountAnchor.ambiguousCompletionPromptCount;
                     }
-                    const { generation: consumedGeneration, failure: capturedWakeFailure } =
-                      yield* consumeBufferedWakeFailure;
+                    const {
+                      generation: consumedGeneration,
+                      failure: capturedWakeFailure,
+                      tentativeMainFailure: capturedTentativeMainFailure,
+                    } = yield* consumeBufferedWakeFailure;
                     if (
                       capturedWakeFailure !== null &&
                       capturedWakeFailure.sessionId === requestedSessionId
@@ -19942,6 +20309,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.capturedWakeFailureTentative = capturedWakeFailure.tentative === true;
                       context.capturedWakeFailureOwnershipCheck =
                         capturedWakeFailure.ownUserInputCheck;
+                    }
+                    if (
+                      capturedTentativeMainFailure !== null &&
+                      capturedTentativeMainFailure.sessionId === requestedSessionId &&
+                      sameOutcomeCheckIdentity(
+                        capturedTentativeMainFailure.check,
+                        context.latestOutcomeCheck,
+                      )
+                    ) {
+                      context.tentativeMainOutcomeFailure = {
+                        check: capturedTentativeMainFailure.check,
+                        promptSequence: context.promptSequence,
+                        failure: capturedTentativeMainFailure.failure,
+                        ownershipCheck: capturedTentativeMainFailure.ownUserInputCheck,
+                      };
                     }
                     for (const entry of Array.from(pendingPostSettleOutcomeChecks)) {
                       if (
@@ -19972,9 +20354,38 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             const resolvedEntryOwnership = entryPreReplacementOwnership
                               ? resolveEntryOwnershipCheck(entry)
                               : undefined;
-                            context.capturedWakeFailure = recordedFailure;
-                            context.capturedWakeFailureTentative = entryPreReplacementOwnership;
-                            context.capturedWakeFailureOwnershipCheck = resolvedEntryOwnership;
+                            if (entryPreReplacementOwnership) {
+                              recordTentativeMainFailure(
+                                context,
+                                entry.check,
+                                context.promptSequence,
+                                recordedFailure,
+                                resolvedEntryOwnership,
+                              );
+                            } else {
+                              const matchesLatest = sameOutcomeCheckIdentity(
+                                entry.check,
+                                context.latestOutcomeCheck,
+                              );
+                              if (
+                                context.capturedWakeFailureOwnershipCheck
+                                  ?.boundedBeforeUserInput !== true ||
+                                !matchesLatest
+                              ) {
+                                context.capturedWakeFailure = recordedFailure;
+                                context.capturedWakeFailureTentative = false;
+                                context.capturedWakeFailureOwnershipCheck = undefined;
+                                context.capturedWakeFailureOwnershipSuperseded = false;
+                              }
+                              if (matchesLatest) {
+                                context.tentativeMainOutcomeFailure = undefined;
+                                context.lastCheckedOutcomeFailure = {
+                                  check: entry.check,
+                                  promptSequence: context.promptSequence,
+                                  failure: recordedFailure,
+                                };
+                              }
+                            }
                           }
                         } else {
                           entry.attachedTo = context.pendingUsageOutcomeChecks;
@@ -20100,7 +20511,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     preserveBufferedContinuation ||
                     wakeStateBefore.bufferedCount > 0 ||
                     wakeStateBefore.hasUnawaitedChecks;
-                  if (hasBufferedWake || (yield* Ref.get(bufferedWakeState)).failure !== null) {
+                  const bufferedStateBeforeSnapshot = yield* Ref.get(bufferedWakeState);
+                  if (
+                    hasBufferedWake ||
+                    bufferedStateBeforeSnapshot.failure !== null ||
+                    bufferedStateBeforeSnapshot.tentativeMainFailure !== null
+                  ) {
                     yield* snapshotBufferedWakeFailure(remainingPreWatchHandoffBudget, {
                       reservedForWatch: needsHandoffWatchReserve,
                     });
@@ -20132,10 +20548,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     applyWakeEvidenceBound(bufferedBeforeWatch);
                     lastReconciledWakeFailure = bufferedBeforeWatch;
                   }
-                  const bufferedAfterWatch = (yield* Ref.get(bufferedWakeState)).failure;
+                  const bufferedStateAfterWatch = yield* Ref.get(bufferedWakeState);
+                  const bufferedAfterWatch = bufferedStateAfterWatch.failure;
                   if (
                     hasBufferedWake ||
                     bufferedAfterWatch?.tentative === true ||
+                    bufferedStateAfterWatch.tentativeMainFailure !== null ||
                     (bufferedAfterWatch !== null &&
                       bufferedAfterWatch.sessionId === requestedSessionId &&
                       bufferedAfterWatch.failure !== lastReconciledWakeFailure)
@@ -20180,9 +20598,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         bufferedStateAtCommit.failure.sessionId === requestedSessionId
                           ? bufferedStateAtCommit.failure.failure
                           : undefined;
+                      const finalBufferedTentativeMain =
+                        bufferedStateAtCommit.tentativeMainFailure !== null &&
+                        bufferedStateAtCommit.tentativeMainFailure.sessionId === requestedSessionId
+                          ? bufferedStateAtCommit.tentativeMainFailure.failure
+                          : undefined;
                       const finalBufferedStepBound = bufferedStateAtCommit.stepBound;
                       if (finalBufferedFailure !== undefined) {
                         applyWakeEvidenceBound(finalBufferedFailure);
+                      }
+                      if (finalBufferedTentativeMain !== undefined) {
+                        applyWakeEvidenceBound(finalBufferedTentativeMain);
                       }
                       if (
                         finalBufferedStepBound !== null &&
@@ -20250,7 +20676,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     Effect.gen(function* () {
                       const hasBufferedWake =
                         preserveBufferedContinuation || (yield* bufferedWakeCount) > 0;
-                      if (hasBufferedWake || (yield* Ref.get(bufferedWakeState)).failure !== null) {
+                      const bufferedStateFallbackSnapshot = yield* Ref.get(bufferedWakeState);
+                      if (
+                        hasBufferedWake ||
+                        bufferedStateFallbackSnapshot.failure !== null ||
+                        bufferedStateFallbackSnapshot.tentativeMainFailure !== null
+                      ) {
                         yield* snapshotBufferedWakeFailure(remainingPreWatchHandoffBudget, {
                           skipPendingDrain: true,
                           reservedForWatch: needsHandoffWatchReserve,
@@ -20269,10 +20700,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           finalCheck,
                         );
                       }
-                      const bufferedAfterFinalWatch = (yield* Ref.get(bufferedWakeState)).failure;
+                      const bufferedStateAfterFinalWatch = yield* Ref.get(bufferedWakeState);
+                      const bufferedAfterFinalWatch = bufferedStateAfterFinalWatch.failure;
                       if (
                         hasBufferedWake ||
                         bufferedAfterFinalWatch?.tentative === true ||
+                        bufferedStateAfterFinalWatch.tentativeMainFailure !== null ||
                         (bufferedAfterFinalWatch !== null &&
                           bufferedAfterFinalWatch.sessionId === requestedSessionId &&
                           bufferedAfterFinalWatch.failure !== lastReconciledWakeFailure)
@@ -20290,7 +20723,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         bufferedStateAtFallbackCommit.failure.sessionId === requestedSessionId
                           ? bufferedStateAtFallbackCommit.failure.failure
                           : undefined;
+                      const finalBufferedFallbackTentativeMain =
+                        bufferedStateAtFallbackCommit.tentativeMainFailure !== null &&
+                        bufferedStateAtFallbackCommit.tentativeMainFailure.sessionId ===
+                          requestedSessionId
+                          ? bufferedStateAtFallbackCommit.tentativeMainFailure.failure
+                          : undefined;
                       applyWakeEvidenceBound(finalBufferedFallbackFailure);
+                      applyWakeEvidenceBound(finalBufferedFallbackTentativeMain);
                       const finalBufferedStepBound = bufferedStateAtFallbackCommit.stepBound;
                       if (
                         finalBufferedStepBound !== null &&
@@ -20738,23 +21178,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   promptDispatchTrack: {
                     dispatched: context.promptDispatched,
                     abortedBeforeSend: context.initialPromptAbortedBeforeSend,
-                    promptNeedle: unanchoredPromptTextNeedle(
-                      promptParts?.userText ?? turnInput.message.text,
-                      promptParts?.prompt,
-                      promptParts?.renderedPromptText,
-                    ),
-                    ...(checkPromptOutcome !== undefined
-                      ? { rejectProbeCheck: checkPromptOutcome }
-                      : {}),
-                    ...(initialBaselineRollbacks.length > 0
-                      ? {
-                          rollbackNotedBaselines: () => {
-                            for (const rollback of initialBaselineRollbacks) {
-                              rollback();
-                            }
-                          },
-                        }
-                      : {}),
                   },
                 },
               ).pipe(Effect.forkIn(sessionScope));
@@ -20766,9 +21189,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   : runtimeCallbackPermit
                       .withPermit(
                         Effect.gen(function* () {
-                          if (!initialPromptForked && initialBaselineRollbacks.length > 0) {
-                            for (const rollback of initialBaselineRollbacks) {
-                              rollback();
+                          if (!initialPromptForked) {
+                            if (initialBaselineRollbacks.length > 0) {
+                              for (const rollback of initialBaselineRollbacks) {
+                                rollback();
+                              }
+                            }
+                            if (turnContext !== null) {
+                              yield* Deferred.succeed(
+                                turnContext.initialPromptAbortedBeforeSend,
+                                undefined,
+                              );
+                              yield* syncDispatchedPromptCounts(turnContext);
                             }
                           }
                           const isInterrupted = Cause.hasInterruptsOnly(exit.cause);
@@ -20944,6 +21376,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     : undefined,
                                 );
                               }
+                              if (turnContext.tentativeMainOutcomeFailure !== undefined) {
+                                const restoredTentativeMain =
+                                  turnContext.tentativeMainOutcomeFailure;
+                                turnContext.tentativeMainOutcomeFailure = undefined;
+                                yield* recordBufferedWakeFailure(
+                                  requestedSessionId,
+                                  restoredTentativeMain.failure,
+                                  {
+                                    tentative: true,
+                                    check: restoredTentativeMain.check,
+                                    ownUserInputCheck: restoredTentativeMain.ownershipCheck,
+                                  },
+                                );
+                              }
                               for (const entry of adoptedPostSettleEntries.splice(0)) {
                                 turnContext.pendingUsageOutcomeChecks.delete(entry);
                                 entry.attachedTo = null;
@@ -20972,14 +21418,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     yield* recordBufferedWakeFailure(
                                       requestedSessionId,
                                       nonResumable,
-                                      entryPreReplacementOwnership
-                                        ? {
-                                            tentative: true,
-                                            ...(resolvedEntryOwnershipCheck === undefined
-                                              ? {}
-                                              : { ownUserInputCheck: resolvedEntryOwnershipCheck }),
-                                          }
-                                        : undefined,
+                                      {
+                                        check: entry.check,
+                                        ...(entryPreReplacementOwnership
+                                          ? {
+                                              tentative: true,
+                                              ...(resolvedEntryOwnershipCheck === undefined
+                                                ? {}
+                                                : {
+                                                    ownUserInputCheck: resolvedEntryOwnershipCheck,
+                                                  }),
+                                            }
+                                          : {}),
+                                      },
                                     );
                                   }
                                 } else {
@@ -22208,7 +22659,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         noteSteerBaseline(entry.upperBoundCheck);
                       }
                     }
-                    const currentBufferedOnSteer = (yield* Ref.get(bufferedWakeState)).failure;
+                    const bufferedOnSteer = yield* Ref.get(bufferedWakeState);
+                    const currentBufferedOnSteer = bufferedOnSteer.failure;
                     if (
                       currentBufferedOnSteer !== null &&
                       currentBufferedOnSteer.sessionId === context.nativeThreadId
@@ -22220,6 +22672,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         noteSteerBaseline(currentBufferedOnSteer.ownUserInputCheck.upperBoundCheck);
                       }
                     }
+                    const currentBufferedTentativeMainOnSteer =
+                      bufferedOnSteer.tentativeMainFailure;
+                    if (
+                      currentBufferedTentativeMainOnSteer !== null &&
+                      currentBufferedTentativeMainOnSteer.sessionId === context.nativeThreadId
+                    ) {
+                      noteSteerBaseline(currentBufferedTentativeMainOnSteer.check);
+                      noteSteerBaseline(currentBufferedTentativeMainOnSteer.ownUserInputCheck);
+                      if (
+                        currentBufferedTentativeMainOnSteer.ownUserInputCheck
+                          .boundedBeforeUserInput === true
+                      ) {
+                        noteSteerBaseline(
+                          currentBufferedTentativeMainOnSteer.ownUserInputCheck.upperBoundCheck,
+                        );
+                      }
+                    }
                     // The steer prompt carries the turn on, also past a prompt that already settled.
                     context.turnOutcomeCheck = turnStartOutcomeCheck(
                       context.turnOutcomeCheck,
@@ -22229,15 +22698,100 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.hasReplacementPrompt = true;
                     context.latestPromptDispatched = false;
                     const steerPromptNeedle = unanchoredPromptTextNeedle(text, steerPrompt);
+                    const steerSequenceEntry: AcpPromptSequenceEntry = {
+                      needle: steerPromptNeedle,
+                      maybeRejected: false,
+                      confirmedAbsent: false,
+                    };
                     const capturedSteerOutcomeCheck = effectiveOutcomeCheck;
                     const capturedReusedFallback = reusedPriorWatcherFallback;
                     const capturedPreviousCheck = previousOutcomeCheck;
                     const admittedSteerSequence = context.promptSequence + 1;
+                    const projectedBeforeSteer = replayPromptCountCommits(
+                      context.initialPromptCountAnchor,
+                      [...context.appliedPromptCountCommits, ...context.pendingPromptCountCommits],
+                    );
+                    let anchoredSteerChain: Array<AcpPromptSequenceEntry> | undefined = undefined;
+                    let reanchoredSteerChain: Array<AcpPromptSequenceEntry> | undefined = undefined;
+                    if (
+                      projectedBeforeSteer.promptCountBaseline !== undefined ||
+                      projectedBeforeSteer.countFromSessionStart
+                    ) {
+                      anchoredSteerChain = projectedBeforeSteer.sequenceEntries ?? [];
+                      const steerTargetIndex = anchoredSteerChain.length;
+                      anchoredSteerChain.push(steerSequenceEntry);
+                      if (
+                        !capturedReusedFallback &&
+                        capturedSteerOutcomeCheck !== undefined &&
+                        capturedSteerOutcomeCheck.baselineUnavailable !== true
+                      ) {
+                        unwrapOutcomeCheck(capturedSteerOutcomeCheck)?.attachPromptSequence?.({
+                          entries: anchoredSteerChain,
+                          targetIndex: steerTargetIndex,
+                          extraCompletionPromptCount:
+                            projectedBeforeSteer.ambiguousCompletionPromptCount,
+                        });
+                      }
+                    } else if (
+                      !capturedReusedFallback &&
+                      capturedSteerOutcomeCheck !== undefined &&
+                      capturedSteerOutcomeCheck.baselineUnavailable !== true
+                    ) {
+                      const unwrappedCheck = unwrapOutcomeCheck(capturedSteerOutcomeCheck);
+                      const remainingUnanchored =
+                        unwrappedCheck?.remainingUnanchoredPriorPromptCount;
+                      const matchedCount =
+                        remainingUnanchored !== undefined &&
+                        remainingUnanchored < projectedBeforeSteer.unanchoredPromptEntries.length
+                          ? projectedBeforeSteer.unanchoredPromptEntries.length -
+                            remainingUnanchored
+                          : 0;
+                      const keptEntries =
+                        matchedCount > 0
+                          ? projectedBeforeSteer.unanchoredPromptEntries.slice(matchedCount)
+                          : [...projectedBeforeSteer.unanchoredPromptEntries];
+                      reanchoredSteerChain = [...keptEntries, steerSequenceEntry];
+                      unwrappedCheck?.attachPromptSequence?.({
+                        entries: reanchoredSteerChain,
+                        targetIndex: keptEntries.length,
+                        extraCompletionPromptCount:
+                          projectedBeforeSteer.ambiguousCompletionPromptCount + matchedCount,
+                        anchorAtSelfBaseline: true,
+                      });
+                    } else if (
+                      capturedReusedFallback &&
+                      capturedPreviousCheck !== undefined &&
+                      capturedPreviousCheck.baselineUnavailable !== true &&
+                      capturedPreviousCheck.freshPostSettle === true
+                    ) {
+                      const unwrappedFresh = unwrapOutcomeCheck(capturedPreviousCheck);
+                      const remainingUnanchored =
+                        unwrappedFresh?.remainingUnanchoredPriorPromptCount;
+                      const matchedCount =
+                        remainingUnanchored !== undefined &&
+                        remainingUnanchored < projectedBeforeSteer.unanchoredPromptEntries.length
+                          ? projectedBeforeSteer.unanchoredPromptEntries.length -
+                            remainingUnanchored
+                          : 0;
+                      const keptEntries =
+                        matchedCount > 0
+                          ? projectedBeforeSteer.unanchoredPromptEntries.slice(matchedCount)
+                          : [...projectedBeforeSteer.unanchoredPromptEntries];
+                      reanchoredSteerChain = [...keptEntries, steerSequenceEntry];
+                      unwrappedFresh?.attachPromptSequence?.({
+                        entries: reanchoredSteerChain,
+                        targetIndex: keptEntries.length,
+                        extraCompletionPromptCount:
+                          projectedBeforeSteer.ambiguousCompletionPromptCount + matchedCount,
+                        anchorAtSelfBaseline: true,
+                      });
+                    }
                     context.pendingPromptCountCommits.push(
                       makePromptCountCommit({
                         dispatched,
                         abortedBeforeSend: steerAbortedBeforeSend,
                         promptNeedle: steerPromptNeedle,
+                        sequenceEntry: steerSequenceEntry,
                         markLatestDispatched: () => {
                           if (context.promptSequence === admittedSteerSequence) {
                             context.latestPromptDispatched = true;
@@ -22258,6 +22812,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             target.countFromSessionStart
                           ) {
                             target.sentPromptCount += 1;
+                            if (anchoredSteerChain !== undefined) {
+                              target.sequenceEntries = anchoredSteerChain;
+                            }
                           } else if (
                             !capturedReusedFallback &&
                             capturedSteerOutcomeCheck !== undefined &&
@@ -22276,7 +22833,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 target.unanchoredPromptTexts.length - remainingUnanchored;
                               target.ambiguousCompletionPromptCount += matchedCount;
                               target.unanchoredPromptTexts.splice(0, matchedCount);
+                              target.unanchoredPromptEntries.splice(0, matchedCount);
                             }
+                            if (reanchoredSteerChain === undefined) {
+                              reanchoredSteerChain = [
+                                ...target.unanchoredPromptEntries,
+                                steerSequenceEntry,
+                              ];
+                              unwrappedCheck?.attachPromptSequence?.({
+                                entries: reanchoredSteerChain,
+                                targetIndex: target.unanchoredPromptEntries.length,
+                                extraCompletionPromptCount: target.ambiguousCompletionPromptCount,
+                                anchorAtSelfBaseline: true,
+                              });
+                            }
+                            target.sequenceEntries = reanchoredSteerChain;
                           } else if (
                             capturedReusedFallback &&
                             capturedPreviousCheck !== undefined &&
@@ -22296,9 +22867,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 target.unanchoredPromptTexts.length - remainingUnanchored;
                               target.ambiguousCompletionPromptCount += matchedCount;
                               target.unanchoredPromptTexts.splice(0, matchedCount);
+                              target.unanchoredPromptEntries.splice(0, matchedCount);
                             }
+                            if (reanchoredSteerChain === undefined) {
+                              reanchoredSteerChain = [
+                                ...target.unanchoredPromptEntries,
+                                steerSequenceEntry,
+                              ];
+                              unwrappedFresh?.attachPromptSequence?.({
+                                entries: reanchoredSteerChain,
+                                targetIndex: target.unanchoredPromptEntries.length,
+                                extraCompletionPromptCount: target.ambiguousCompletionPromptCount,
+                                anchorAtSelfBaseline: true,
+                              });
+                            }
+                            target.sequenceEntries = reanchoredSteerChain;
                           } else if (flavor.watchPromptOutcome !== undefined) {
                             target.unanchoredPromptTexts.push(steerPromptNeedle);
+                            target.unanchoredPromptEntries.push(steerSequenceEntry);
                           }
                         },
                       }),
@@ -22576,19 +23162,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         promptDispatchTrack: {
                           dispatched,
                           abortedBeforeSend: steerAbortedBeforeSend,
-                          promptNeedle: steerPromptNeedle,
-                          ...(!reusedPriorWatcherFallback && effectiveOutcomeCheck !== undefined
-                            ? { rejectProbeCheck: effectiveOutcomeCheck }
-                            : {}),
-                          ...(steerBaselineRollbacks.length > 0
-                            ? {
-                                rollbackNotedBaselines: () => {
-                                  for (const rollback of steerBaselineRollbacks) {
-                                    rollback();
-                                  }
-                                },
-                              }
-                            : {}),
                         },
                       },
                     ).pipe(Effect.forkIn(sessionScope));
