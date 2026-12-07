@@ -3,7 +3,7 @@ import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { ThreadPullRequestLink } from "@t3tools/contracts";
+import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -125,6 +125,8 @@ export function pullRequestBadge(
     readonly pullRequest?: { readonly number: number; readonly url: string } | null | undefined;
   },
   m: M,
+  /** The live summary of the pull request read without a current link, once its host answered. */
+  live: Pick<PullRequestSummary, "state" | "isDraft" | "title"> | null = null,
 ): PullRequestBadgePresentation | null {
   const links = thread.pullRequests ?? [];
   const badge = resolveThreadPullRequestBadge(links);
@@ -143,7 +145,11 @@ export function pullRequestBadge(
   const target = current ?? thread.pullRequest ?? null;
   if (target === null) return null;
   const term = termOf(target.url);
-  const snapshot = current?.snapshot ?? null;
+  const snapshot =
+    current?.snapshot ??
+    (current === null && live !== null
+      ? { state: live.state, isDraft: live.isDraft === true, title: live.title }
+      : null);
   const state: BadgeState | null =
     snapshot === null
       ? null

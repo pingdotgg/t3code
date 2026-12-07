@@ -5,6 +5,8 @@ import {
   ProjectId,
   ProjectSearchContentsError,
   type ProviderInstanceId,
+  type PullRequestRef,
+  type PullRequestSummary,
   SourceControlProviderKind,
   ScopedThreadRef,
   ThreadId,
@@ -159,6 +161,7 @@ const SIDEBAR_FAILURES = {
   searchContents: "Content search failed",
   removeWorktree: "Remove worktree failed",
   refreshVcsStatus: "Refresh Git status failed",
+  pullRequestSummary: "Could not load the pull request",
 } as const;
 /* oxlint-enable t3code/no-untranslated-copy */
 
@@ -185,6 +188,7 @@ export class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>
       "searchContents",
       "removeWorktree",
       "refreshVcsStatus",
+      "pullRequestSummary",
     ]),
     cause: Schema.Defect(),
   },
@@ -315,6 +319,10 @@ export class SidebarApi extends Context.Service<
         readonly titlesOnly?: boolean | undefined;
       },
     ) => Effect.Effect<ThreadSearchResults, SidebarError>;
+    /** A pull request's live summary from its host, as apps/web's linked pull request detail. */
+    readonly pullRequestSummary: (
+      ref: PullRequestRef,
+    ) => Effect.Effect<PullRequestSummary, SidebarError>;
     readonly copyText: (text: string) => Effect.Effect<void, ClipboardWriteError>;
     /**
      * Copies `text` with T3's context fragment beside it, so pasting into a composer makes a chip,
@@ -625,6 +633,14 @@ const make = Effect.gen(function* () {
         threads,
         ...unlisted,
       };
+    }),
+    pullRequestSummary: Effect.fn("SidebarApi.pullRequestSummary")(function* (ref: PullRequestRef) {
+      const client = yield* rpc.client;
+      return yield* client[WS_METHODS.pullRequestsSummary](ref).pipe(
+        Effect.mapError(
+          (cause) => new SidebarRequestError({ operation: "pullRequestSummary", cause }),
+        ),
+      );
     }),
     copyText: copyToClipboard,
     copyWithContext,

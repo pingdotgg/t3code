@@ -1,5 +1,6 @@
 import { UiSchema } from "effect/ui";
 import type {
+  ThreadLinkedPullRequest,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
@@ -167,7 +168,17 @@ export const ThreadItem = Schema.Struct({
   titleRegenerating: Schema.optional(Schema.Boolean),
   goalActive: Schema.optional(Schema.Boolean),
   pullRequest: Schema.optional(
-    Schema.NullOr(Schema.Struct({ number: Schema.Number, url: Schema.String })),
+    Schema.NullOr(
+      Schema.Struct({
+        number: Schema.Number,
+        url: Schema.String,
+        /** Where the reference is read from, for its live summary; older rows lack them. */
+        projectId: Schema.optional(ProjectId),
+        repository: Schema.optional(Schema.String),
+        /** The thread's own link, or the one found for its branch. */
+        source: Schema.optional(Schema.Literals(["linked", "branch"])),
+      }),
+    ),
   ),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
@@ -464,8 +475,20 @@ export function extractServerSummary(config: ServerConfig): ServerSummary {
 }
 
 const shellPullRequest = (
-  pr: { readonly number: number; readonly url: string } | null | undefined,
-) => (pr == null ? null : { number: pr.number, url: pr.url });
+  linked: ThreadLinkedPullRequest | null | undefined,
+  branch: ThreadLinkedPullRequest | null | undefined,
+) => {
+  const pr = linked ?? branch;
+  return pr == null
+    ? null
+    : {
+        number: pr.number,
+        url: pr.url,
+        projectId: pr.projectId,
+        repository: pr.repository,
+        source: linked == null ? ("branch" as const) : ("linked" as const),
+      };
+};
 
 type ShellProject = OrchestrationV2ShellSnapshot["projects"][number];
 type ShellThread = OrchestrationV2ShellSnapshot["threads"][number];
@@ -554,7 +577,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   lastErrorClass: thread.lastErrorClass ?? null,
   titleRegenerating: thread.titleRegeneration != null,
   goalActive: thread.goal != null,
-  pullRequest: shellPullRequest(thread.linkedPullRequest ?? thread.branchPullRequest),
+  pullRequest: shellPullRequest(thread.linkedPullRequest, thread.branchPullRequest),
   ...((thread.providerInstanceHistory?.length ?? 0) > 0
     ? { providerInstanceHistory: thread.providerInstanceHistory }
     : {}),

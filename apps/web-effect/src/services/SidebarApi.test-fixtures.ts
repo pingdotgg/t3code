@@ -71,6 +71,10 @@ export const layerMemory = Layer.succeed(SidebarApi, {
     yield* Effect.void;
     return { matches: [], threads: [] } satisfies ThreadSearchResults;
   }),
+  // The memory machine has no source control host to ask.
+  pullRequestSummary: Effect.fn("SidebarApiMemory.pullRequestSummary")(function* () {
+    return yield* new SidebarRequestError({ operation: "pullRequestSummary", cause: "no host" });
+  }),
   copyText: memoryNoop,
   copyWithContext: memoryNoop,
   environmentInfo: Stream.make({

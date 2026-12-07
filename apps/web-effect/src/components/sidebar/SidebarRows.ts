@@ -7,7 +7,7 @@ import {
   type SidebarRowToken,
   type StoredSidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { View } from "effect/ui";
+import { Mount, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg, n, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -40,7 +40,13 @@ import {
 import { Button, LucideIcon, PlainButton, PreviewCard, Spinner, Tooltip } from "../../ui/index.ts";
 import { sameThreadRef } from "../../model.ts";
 import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, type IssueState, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type IssueState,
+  type PullRequestSummary,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { Icons } from "../Icons.ts";
 import { ProjectAvatar, ProviderGlyph, SearchMatchExcerpt, sidebarTip } from "./sidebarVisuals.ts";
 import { hostPressureOf, threadHostPressureNote } from "./hostPressure.ts";
@@ -76,6 +82,7 @@ import {
 import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarSchema.ts";
 import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
+import { LeaseRowNearViewport } from "./sidebarRowLease.ts";
 import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPullRequestBadge.ts";
 
 const BADGE_CLASS =
@@ -272,6 +279,8 @@ export interface RowContext {
   readonly derived: SidebarDerived;
   readonly nowMs: number;
   readonly m: M;
+  /** The live summary of a thread's pull request read without a current link, once answered. */
+  readonly livePullRequestOf: (thread: SidebarThread) => PullRequestSummary | null;
 }
 
 /**
@@ -315,6 +324,8 @@ export interface RowView {
   readonly runningTerminals: ReadonlyArray<string>;
   /** Its linked issues' combined live state, once known. */
   readonly issueState: IssueState | null;
+  /** Its pull request's live summary from the host, when it has no current link. */
+  readonly livePullRequest: PullRequestSummary | null;
 }
 
 let lastStoredLayout: StoredSidebarRowLayout | undefined;
@@ -379,6 +390,7 @@ export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: num
     ),
     runningTerminals: runningTerminalsFor(model.runningTerminals, key),
     issueState: linkedIssueState(thread.environmentId, thread.issues ?? [], model.issueStates),
+    livePullRequest: ctx.livePullRequestOf(thread),
   };
 }
 
@@ -771,6 +783,7 @@ export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpInd
     view.hostPressureNote,
     view.runningTerminals,
     view.issueState,
+    view.livePullRequest,
   );
 }
 
@@ -802,6 +815,7 @@ function drawCard(
   hostPressureNote: string | null,
   runningTerminals: ReadonlyArray<string>,
   issueState: IssueState | null,
+  livePullRequest: PullRequestSummary | null,
 ) {
   return drawThreadCard(h, thread, {
     m,
@@ -829,6 +843,7 @@ function drawCard(
     hostPressureNote,
     runningTerminals,
     issueState,
+    livePullRequest,
   });
 }
 
@@ -1194,8 +1209,10 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
     isSelected: view.isSelected,
   });
   const pinned = thread.pinned === true;
-  const prBadge = pullRequestBadge(thread, m);
-  return trackRowFocus(h.li, threadKey(thread.ref))
+  const prBadge = pullRequestBadge(thread, m, view.livePullRequest);
+  const row = trackRowFocus(h.li, threadKey(thread.ref));
+  const lease = rowLease(thread);
+  return (lease === null ? row : row.onMount(lease))
     .key(threadKey(thread.ref))
     .attr("data-thread-item", threadKey(thread.ref))
     .class("list-none py-0.5")
@@ -1265,6 +1282,17 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
         ),
     );
 }
+
+/**
+ * A row whose pull request may be read live holds apps/web's lease while near the list's visible
+ * part, so only rows the user can reach read it.
+ */
+const rowLease = (thread: SidebarThread) =>
+  thread.pullRequest == null
+    ? null
+    : LeaseRowNearViewport({}).pipe(
+        Mount.map((near) => SidebarMessage.ChangedRowLease({ row: threadKey(thread.ref), near })),
+      );
 
 /** The one-line row for working, snoozed and settled rows. */
 export function SlimRow(
@@ -1615,9 +1643,10 @@ function SearchPullRequestNumber(
   thread: SidebarThread,
   query: string,
   settled: boolean,
+  live: PullRequestSummary | null,
 ) {
   if (!pullRequestMatchesSearchQuery(thread, query)) return null;
-  const badge = pullRequestBadge(thread, m);
+  const badge = pullRequestBadge(thread, m, live);
   if (badge === null) return null;
   return h.span
     .attr("aria-label", badge.label)
@@ -1758,7 +1787,9 @@ export function SearchResultRow(
           h.span
             .attr("id", `${id}-pr`)
             .class("contents")
-            .children(SearchPullRequestNumber(h, m, thread, options.query, settled)),
+            .children(
+              SearchPullRequestNumber(h, m, thread, options.query, settled, view.livePullRequest),
+            ),
           h.span
             .class("min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums")
             .children(view.age),
@@ -1769,7 +1800,8 @@ export function SearchResultRow(
             .children(SearchMatchExcerpt(h, m, options.match)),
       ),
     );
-  return h.li
+  const lease = rowLease(thread);
+  return (lease === null ? h.li : h.li.onMount(lease))
     .key(`search:${key}`)
     .attr("role", "presentation")
     .class("list-none")

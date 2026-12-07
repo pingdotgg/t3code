@@ -26,6 +26,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  ProjectId,
   RunId,
   type SidebarProjectSortOrder,
   ScopedProjectRef,
@@ -85,6 +86,11 @@ export const SidebarThread = Schema.Struct({
         number: Schema.Number,
         url: Schema.String,
         state: Schema.optional(Schema.String),
+        /** Where the reference is read from, for its live summary; older rows lack them. */
+        projectId: Schema.optional(ProjectId),
+        repository: Schema.optional(Schema.String),
+        /** The thread's own link, or the one found for its branch. */
+        source: Schema.optional(Schema.Literals(["linked", "branch"])),
       }),
     ),
   ),

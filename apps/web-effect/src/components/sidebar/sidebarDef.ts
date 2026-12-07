@@ -16,6 +16,11 @@ import {
   THREAD_SEARCH_MULTI_ENV_DEBOUNCE,
 } from "../../queries/SearchThreadMessages.ts";
 import { searchEnvironmentLabels } from "./sidebarDerive.ts";
+import { sidebarThreadOf } from "./sidebarLogic.ts";
+import { leasedPullRequestArgs } from "./sidebarRowLease.ts";
+import { LivePullRequestSummary } from "../../queries/LivePullRequestSummary.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { AsyncResult } from "effect/reactivity";
 import { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
 // Two letters reach the server only for titles below the older-settled cut.
@@ -89,6 +94,26 @@ export const SidebarDef = Html.component({
         const args = messageSearchArgs(props, model);
         return args.length > 1 ? args : [];
       },
+    },
+    // apps/web's row lease: only rows near the list's visible part read their pull request live.
+    livePullRequests: {
+      queryMany: LivePullRequestSummary,
+      args: ({ model, props, queries }) => {
+        const answered = [...queries.messageSearch, ...queries.messageSearchAcross].flatMap(
+          ({ result }) =>
+            AsyncResult.isSuccess(result) ? result.value.threads.map(sidebarThreadOf) : [],
+        );
+        const leased = new Set(model.leasedRows);
+        if (props.selectedThread !== null) leased.add(threadKey(props.selectedThread));
+        if (model.searchHighlight !== null) leased.add(model.searchHighlight);
+        return leasedPullRequestArgs({
+          threads: [...props.threads, ...model.olderSettled.threads, ...answered],
+          leased,
+          search: model.search,
+          configs: queries.configs,
+        });
+      },
+      restore: false,
     },
     // The primary server's keymap, which the sidebar's shortcuts and their labels follow.
     config: {

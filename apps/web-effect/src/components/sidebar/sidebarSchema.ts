@@ -178,6 +178,11 @@ export const SidebarModel = Schema.Struct({
   searchHighlight: Schema.NullOr(Schema.String),
   /** The order message results show in, held once the arrow keys move or every machine answered. */
   messageOrder: Schema.NullOr(MessageOrder),
+  /**
+   * Rows near the list's visible part, by `threadKey`: apps/web's row lease, which only they hold
+   * for live reads such as their pull request's status.
+   */
+  leasedRows: Schema.Array(Schema.String),
   /** The search result a file drag is over, by `threadKey`. */
   searchFileDrop: Schema.NullOr(Schema.String),
   searchHistoryOpen: Schema.Boolean,
@@ -340,6 +345,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   AnsweredMessageSearch: {},
   /** The pointer moved over a search result, which takes the highlight. */
   HighlightedSearchResult: { thread: ScopedThreadRef },
+  ChangedRowLease: { row: Schema.String, near: Schema.Boolean },
   EnteredSearchResultFileDrop: { thread: ScopedThreadRef },
   LeftSearchResultFileDrop: { thread: ScopedThreadRef },
   /** The settle window passed while a machine was still answering `query`. */

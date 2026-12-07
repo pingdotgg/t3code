@@ -1,4 +1,11 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  GitRefName,
+  ProjectId,
+  ProviderInstanceId,
+  type PullRequestRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -691,3 +698,76 @@ it.effect("search results are apps/web's result rows: options with the PR, age a
     ),
   ),
 );
+
+/** The memory SidebarApi, whose host answers every pull request as merged, recording each read. */
+const answersMerged = (asked: Array<PullRequestRef>) =>
+  Layer.effect(
+    SidebarApi.SidebarApi,
+    Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
+      SidebarApi.SidebarApi.of({
+        ...memory,
+        pullRequestSummary: (ref) =>
+          Effect.sync(() => {
+            asked.push(ref);
+            return {
+              provider: "github" as const,
+              projectId: ref.projectId,
+              repository: ref.repository,
+              number: ref.number,
+              title: "Port the sidebar",
+              url: `https://github.com/${ref.repository}/pull/${ref.number}`,
+              state: "merged" as const,
+              headBranch: GitRefName.make("t3code/port-the-sidebar"),
+              baseBranch: GitRefName.make("main"),
+              updatedAt: "2026-11-26T03:00:00.000Z",
+            };
+          }),
+      }),
+    ),
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
+
+it.effect("a row's branch pull request shows its live status from the host, as apps/web", () => {
+  const asked: Array<PullRequestRef> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The open thread holds its row's lease, so its pull request is read live: merged, not pending.
+    yield* play
+      .expect(HtmlLocator.role("link", { name: /^PR #142 - Merged: Port the sidebar/ }))
+      .toExist();
+    assert.deepStrictEqual(asked, [
+      {
+        projectId: ProjectId.make("proj-1"),
+        repository: "pingdotgg/t3code",
+        number: 142,
+        host: "github.com",
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              projects: shell.projects,
+              threads: [
+                {
+                  ...thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+                  pullRequest: {
+                    number: 142,
+                    url: "https://github.com/pingdotgg/t3code/pull/142",
+                    projectId: ProjectId.make("proj-1"),
+                    repository: "pingdotgg/t3code",
+                    source: "branch",
+                  },
+                },
+              ],
+            },
+          },
+          url: "/threads/thread-1",
+          sidebarApi: answersMerged(asked),
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
