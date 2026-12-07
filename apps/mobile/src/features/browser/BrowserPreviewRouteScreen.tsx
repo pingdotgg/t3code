@@ -3,7 +3,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
+import { iter8PageAddress, normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -12,6 +12,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
+import { Notice } from "../../components/ui/Notice";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { m } from "../../i18n/messages";
 import { useAppForeground } from "../../lib/appState";
@@ -91,6 +92,9 @@ function BrowserPreviewScreen({
   const foreground = useAppForeground();
   const [selectedTabId, setSelectedTabId] = useState(initialTabId);
   const [pictureInPicture, setPictureInPicture] = useState(NO_PICTURE_IN_PICTURE);
+  const [dismissedNoticeTabIds, setDismissedNoticeTabIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
@@ -99,6 +103,10 @@ function BrowserPreviewScreen({
   const pdfUri =
     tab?.navStatus._tag === "Success" ? previewPdfAssetUrl(tab.navStatus.url, httpBaseUrl) : null;
   const tabId = tab?.tabId ?? null;
+  const showIter8Notice =
+    tab !== null &&
+    iter8PageAddress(browserTabUrl(tab)) !== null &&
+    !dismissedNoticeTabIds.has(tab.tabId);
   if (tabId !== null && tabId !== selectedTabId) {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(tabId);
@@ -198,34 +206,48 @@ function BrowserPreviewScreen({
           ),
         }}
       >
-        {({ onScrollDirection }) =>
-          tab ? (
-            live ? (
-              <PreviewStreamWebView
-                key={`stream:${tab.tabId}`}
-                environmentId={environmentId}
-                threadId={threadId}
-                tabId={tab.tabId}
-                pdfUri={pdfUri}
-                ref={streamRef}
-                interactive
-                background={themeVariables["--color-sheet-solid"]}
-                onPictureInPicture={onPictureInPicture}
-                onStreamingChange={setStreaming}
-                onScrollDirection={onScrollDirection}
-                onControl={(control) => setCanControl(control?.controller === "you")}
-              />
+        {({ onScrollDirection }) => (
+          <>
+            {showIter8Notice && tab ? (
+              <View className="px-4 pb-3">
+                <Notice
+                  message={gt(
+                    "Review notes for this page are added from RuCode on desktop or the web, where the review opens beside the chat.",
+                  )}
+                  icon="info.circle"
+                  onDismiss={() => setDismissedNoticeTabIds((ids) => new Set(ids).add(tab.tabId))}
+                  dismissLabel={gt("Dismiss")}
+                />
+              </View>
+            ) : null}
+            {tab ? (
+              live ? (
+                <PreviewStreamWebView
+                  key={`stream:${tab.tabId}`}
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  tabId={tab.tabId}
+                  pdfUri={pdfUri}
+                  ref={streamRef}
+                  interactive
+                  background={themeVariables["--color-sheet-solid"]}
+                  onPictureInPicture={onPictureInPicture}
+                  onStreamingChange={setStreaming}
+                  onScrollDirection={onScrollDirection}
+                  onControl={(control) => setCanControl(control?.controller === "you")}
+                />
+              ) : (
+                <View className="flex-1" />
+              )
             ) : (
-              <View className="flex-1" />
-            )
-          ) : (
-            <View className="flex-1 items-center justify-center">
-              {focused && foreground ? (
-                <AppActivityIndicator color={themeVariables["--color-icon"]} />
-              ) : null}
-            </View>
-          )
-        }
+              <View className="flex-1 items-center justify-center">
+                {focused && foreground ? (
+                  <AppActivityIndicator color={themeVariables["--color-icon"]} />
+                ) : null}
+              </View>
+            )}
+          </>
+        )}
       </BrowserChrome>
     </SafeAreaView>
   );

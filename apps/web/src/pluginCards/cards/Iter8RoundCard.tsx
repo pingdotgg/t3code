@@ -1,31 +1,69 @@
 import { T, useGT, useMessages, Var } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
+import { useEffect, useEffectEvent } from "react";
 
-import { useOpenLink } from "~/browser/useOpenLink";
+import { type OpenIter8ReviewResult, useOpenIter8Review } from "~/iter8/openIter8Review";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 import { PluginCardShell } from "../core/PluginCardShell";
 import type { PluginCardRendererProps } from "../core/types";
-import { isOpenablePage, noteMeta, pageLabel, pageUrl } from "./iter8GittyCards.logic";
+import {
+  claimPageAutoOpen,
+  isOpenablePage,
+  isPageOpenedCard,
+  noteMeta,
+  pageLabel,
+  pageUrl,
+} from "./iter8GittyCards.logic";
 import { PluginCardActionButton } from "./shared/PluginCardActionButton";
 
-export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"iter8.round">) {
+export function Iter8RoundCard({
+  card,
+  createdAt,
+  threadRef,
+}: PluginCardRendererProps<"iter8.round">) {
   const gt = useGT();
   const messages = useMessages();
   const data = card.data;
-  const openLink = useOpenLink(threadRef);
+  const openReview = useOpenIter8Review(threadRef);
+  const pageOpened = isPageOpenedCard(card);
+
+  const reportUnopened = (result: OpenIter8ReviewResult) => {
+    if (result.kind === "opened") return;
+    toastManager.add({
+      type: "error",
+      title: gt("Could not open the page"),
+      description:
+        result.kind === "failed"
+          ? result.message
+          : result.reason === "no-preview"
+            ? gt("No preview is available in this thread.")
+            : gt("This is not an iter8 page address."),
+    });
+  };
 
   const openPage = () => {
-    openLink(pageUrl(data.page, data.pagePath)).catch((error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: gt("Could not open the page"),
-        description: error instanceof Error ? error.message : undefined,
+    void openReview(pageUrl(data.page, data.pagePath)).then(reportUnopened, (error: unknown) => {
+      reportUnopened({
+        kind: "failed",
+        message: error instanceof Error ? error.message : gt("The page could not be opened."),
       });
     });
   };
+
+  // An unavailable preview stays quiet here: nobody asked for the page, and the button explains itself.
+  const openOnArrival = useEffectEvent(() => {
+    if (!claimPageAutoOpen(card, createdAt, Date.now())) return;
+    void openReview(pageUrl(data.page, data.pagePath)).then((result) => {
+      if (result.kind === "failed") reportUnopened(result);
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- docks the review in the side panel, outside React, when a freshly published page's card mounts
+  useEffect(() => {
+    openOnArrival();
+  }, []);
 
   return (
     <div className="@container/iter8-round">
@@ -33,6 +71,11 @@ export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"ite
         label={gt("Review round")}
         title={
           <span className="inline-flex min-w-0 items-center gap-x-3">
+            {pageOpened ? (
+              <span className="min-w-0 truncate">
+                {gt("Review of {page}", { page: pageLabel(data.page, data.pagePath) })}
+              </span>
+            ) : null}
             <span className="shrink-0">{gt("Round {round}", { round: data.round })}</span>
             <span className="shrink-0 font-normal text-muted-foreground">
               {data.notes.length === 0
@@ -41,7 +84,7 @@ export function Iter8RoundCard({ card, threadRef }: PluginCardRendererProps<"ite
                     count: data.notes.length,
                   })}
             </span>
-            {isOpenablePage(data.page) ? (
+            {isOpenablePage(data.page) && !pageOpened ? (
               <span className="min-w-0 truncate font-normal text-muted-foreground">
                 <T>
                   on <Var>{pageLabel(data.page, data.pagePath)}</Var>
