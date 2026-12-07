@@ -13945,5 +13945,7 @@
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
   "92482884b20a2264": "Cancelar configurações da thread",
   "6981a79a41fb2188": "Salvar",
-  "58ca2fa0558f5710": "Concluído"
+  "58ca2fa0558f5710": "Concluído",
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
 }

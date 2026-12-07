@@ -2369,8 +2369,9 @@ function ComposerPromptEditorTiptapInner(
             {isEmpty && contextRecords.size === 0 && placeholder ? (
               <div
                 data-composer-placeholder=""
+                dir="auto"
                 className={cn(
-                  "pointer-events-none relative text-placeholder [grid-area:1/1]",
+                  "pointer-events-none relative text-start text-placeholder [grid-area:1/1]",
                   COMPOSER_TEXT_CLASS_NAME,
                 )}
               >
