@@ -6596,6 +6596,115 @@ describe("watchAntigravityPromptOutcome", () => {
         postCompact404?.resumeWith,
         "compacting B's bounds must not trigger a 404 resume from an earlier ambiguous planner response",
       );
+
+      // A stale concurrent watcher preparing with an outdated targetIndex (without targetEntry)
+      // must neither mutate another admitted entry's capture floor nor compact on a truncated slice.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const staleRaceBaseA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const staleRaceEntryA = {
+        needle: "stale-race-prompt-a",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const staleRaceChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [staleRaceEntryA],
+      };
+      staleRaceBaseA.attachPromptSequence!({
+        chain: staleRaceChain,
+        targetEntry: staleRaceEntryA,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      const staleRaceEntryB = {
+        needle: "continue",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const staleRaceBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        staleRaceBaseA,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: staleRaceBaseA,
+          promptSequence: { chain: staleRaceChain, targetIndex: 1 },
+        },
+      );
+      staleRaceChain.entries.push(staleRaceEntryB);
+      staleRaceBCheck.attachPromptSequence!({
+        chain: staleRaceChain,
+        targetEntry: staleRaceEntryB,
+        targetIndex: 1,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      // C's stale watcher still captures with targetIndex=1 after B was admitted and committed.
+      yield* watchAntigravityPromptOutcome(profileDirectory, resumedEdgeSessionId, staleRaceBaseA, {
+        priorPromptCount: 1,
+        promptCountBaseline: staleRaceBaseA,
+        promptSequence: { chain: staleRaceChain, targetIndex: 1 },
+      });
+      assert.equal(
+        staleRaceChain.baseIndex,
+        0,
+        "stale concurrent watcher with truncated targetIndex must not compact the chain",
+      );
+      // C retries with the updated targetIndex=2.
+      const staleRaceEntryC = {
+        needle: "continue",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const staleRaceCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        staleRaceBaseA,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: staleRaceBaseA,
+          promptSequence: { chain: staleRaceChain, targetIndex: 2 },
+        },
+      );
+      staleRaceChain.entries.push(staleRaceEntryC);
+      staleRaceCCheck.attachPromptSequence!({
+        chain: staleRaceChain,
+        targetEntry: staleRaceEntryC,
+        targetIndex: 2,
+      });
+      staleRaceEntryA.settled = true;
+      staleRaceEntryA.maybeRejected = true;
+      staleRaceEntryB.settled = true;
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const staleRaceBIdx = yield* staleRaceBCheck.ownUserInputIndex!();
+      const staleRaceCIdx = yield* staleRaceCCheck.ownUserInputIndex!();
+      assert.isDefined(staleRaceBIdx, "B must keep its own earlier row after C's stale capture");
+      assert.isDefined(staleRaceCIdx, "C must resolve its own row instead of losing it to B");
+      assert.isAbove(
+        staleRaceCIdx!,
+        staleRaceBIdx!,
+        "B must own row 1 and C must own row 3 when A refused without inserting",
+      );
+      assert.equal(
+        yield* staleRaceCCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+        "C must complete cleanly after B's capture floor stays uncorrupted by C's stale capture",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -3335,6 +3335,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     readonly freezeBaselines?: ReadonlyArray<unknown>;
     readonly promptSequence?: {
       readonly chain: PromptSequenceChain;
+      readonly targetEntry?: PromptSequenceEntry;
       readonly targetIndex: number;
     };
   },
@@ -3674,6 +3675,23 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 Math.min(chain.entries.length, sequenceInput!.targetIndex - chain.baseIndex),
               );
               const priorSlice = chain.entries.slice(0, localPriorEnd);
+              const tailCanMatchPriorRows = (priorRows: ReadonlyArray<AlignmentRow>): boolean => {
+                if (localPriorEnd >= chain.entries.length || priorRows.length === 0) return false;
+                const tailEntries = chain.entries.slice(localPriorEnd);
+                const { prepared: tailPrepared } = prepareSequenceEntries(tailEntries);
+                const tailMinRowIndexes = buildEntryMinRowIndexes(tailEntries);
+                for (let i = 0; i < tailPrepared.length; i += 1) {
+                  const prep = tailPrepared[i]!;
+                  const minRowIdx = tailMinRowIndexes[i]!;
+                  for (let j = 0; j < priorRows.length; j += 1) {
+                    const row = priorRows[j]!;
+                    if (row.idx > minRowIdx && canMatchPreparedSequenceEntry(prep, row)) {
+                      return true;
+                    }
+                  }
+                }
+                return false;
+              };
               const resolveShiftedPrior = (
                 entries: ReadonlyArray<PromptSequenceEntry>,
                 prepared: ReadonlyArray<PreparedSequenceEntry>,
@@ -3733,6 +3751,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                   const effectiveCommitted = Math.max(0, m - only.w);
                   if (lastEntryMatched) {
                     if (
+                      !tailCanMatchPriorRows(priorRows) &&
                       m >= effectiveChainExtraCompletion &&
                       chain.frozenAtReanchor !== true &&
                       compactSizeForThreshold >= CLEAN_PREFIX_COMPACT_THRESHOLD &&
@@ -3866,6 +3885,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 const fwd = buildSequenceForwardDp(activePrefix, m, canMatch);
                 const bwd = buildSequenceBackwardDp(activePrefix, m, canMatch);
                 if (
+                  !tailCanMatchPriorRows(priorRows) &&
                   effectiveChainExtraCompletion === 0 &&
                   chain.frozenAtReanchor !== true &&
                   priorRows.length < rowLimit &&
@@ -4250,12 +4270,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   };
   const initialTargetEntry =
     initialSequenceChain !== undefined
-      ? initialSequenceChain.entries[
+      ? (watchOptions!.promptSequence!.targetEntry ??
+        initialSequenceChain.entries[
           watchOptions!.promptSequence!.targetIndex - initialSequenceChain.baseIndex
-        ]
+        ])
       : undefined;
-  if (initialTargetEntry !== undefined) {
-    initialTargetEntry.minRowIndex = maxDefined(initialTargetEntry.minRowIndex, startIndex);
+  if (watchOptions?.promptSequence?.targetEntry !== undefined) {
+    watchOptions.promptSequence.targetEntry.minRowIndex = maxDefined(
+      watchOptions.promptSequence.targetEntry.minRowIndex,
+      startIndex,
+    );
   }
   const selfBaseline: PromptBaseline = {
     root: before.root,
@@ -4433,11 +4457,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     if (attach.chain.anchorStartIndex === undefined || attach.anchorAtSelfBaseline === true) {
       attach.chain.anchorStartIndex = resolvedAnchor;
     }
-    const attachedTargetEntry =
-      attach.targetEntry ?? attach.chain.entries[attach.targetIndex - attach.chain.baseIndex];
-    if (attachedTargetEntry !== undefined) {
-      attachedTargetEntry.minRowIndex = maxDefined(
-        attachedTargetEntry.minRowIndex,
+    if (attach.targetEntry !== undefined) {
+      attach.targetEntry.minRowIndex = maxDefined(
+        attach.targetEntry.minRowIndex,
         selfBaseline.startIndex,
       );
     }
