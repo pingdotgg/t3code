@@ -10,6 +10,7 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
@@ -33,6 +34,8 @@ export interface HeldIssuePage {
   readonly nextCursors: IssueListCursors;
   /** Why the last "Load more" failed, until a retry succeeds or a new first page arrives. */
   readonly moreFailure: string | null;
+  /** Why "Load more" last failed for each cursor it asked for, so only that tracker says so. */
+  readonly moreFailures: Readonly<Record<string, string>>;
   /** The last "Load more" failed, whole or for a scope that keeps its cursor: only a retry asks again. */
   readonly moreFailed: boolean;
   /** How many pages "Load more" laid over the first page, per cursor. */
@@ -54,6 +57,7 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
     moreErrors: [],
     nextCursors: answer.nextCursors,
     moreFailure: null,
+    moreFailures: {},
     moreFailed: false,
     depth: {},
     rereading: null,
@@ -85,6 +89,35 @@ export function holdIssuePages(
     );
   }
   return next;
+}
+
+/** Applies settled continuations against the first pages available at the time of the write. */
+export function applyIssueContinuations(
+  pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  list: string,
+  continuations: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly page: HeldIssuePage;
+    readonly result: IssueListResult | { readonly failure: string };
+    readonly cursors?: IssueListCursors;
+  }>,
+): ReadonlyMap<EnvironmentId, HeldIssuePage> {
+  const held = holdIssuePages(answers, pages, list);
+  let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
+  for (const { environmentId, page, result, cursors } of continuations) {
+    const current = held.get(environmentId);
+    if (
+      current?.list === page.list &&
+      current.answer === page.answer &&
+      current.rereading === null &&
+      current.nextCursors === page.nextCursors
+    ) {
+      updated ??= new Map(pages);
+      updated.set(environmentId, continueIssuePage(current, result, cursors));
+    }
+  }
+  return updated ?? pages;
 }
 
 /** Reads the pages "Load more" had reached again under the newer first page, so they show what changed. */
@@ -138,6 +171,10 @@ export function issueCursorsForHost(cursors: IssueListCursors, host: string): Is
   return Object.fromEntries(Object.entries(cursors).filter(([key]) => key.startsWith(`${host} `)));
 }
 
+export function issueMoreFailureForHost(page: HeldIssuePage, host: string): string | null {
+  return Object.entries(issueCursorsForHost(page.moreFailures, host))[0]?.[1] ?? null;
+}
+
 /**
  * Lays the next page over the rows held; a failure keeps them and says why. `asked` is the
  * cursors the page was asked to carry on: only those move, and what an earlier continuation
@@ -148,7 +185,11 @@ export function continueIssuePage(
   next: IssueListResult | { readonly failure: string },
   asked: IssueListCursors = page.nextCursors,
 ): HeldIssuePage {
-  if ("failure" in next) return { ...page, moreFailure: next.failure, moreFailed: true };
+  if ("failure" in next) {
+    const failed = Object.fromEntries(Object.keys(asked).map((key) => [key, next.failure]));
+    const moreFailures = { ...page.moreFailures, ...failed };
+    return { ...page, moreFailure: next.failure, moreFailures, moreFailed: true };
+  }
   const moreErrors = page.moreErrors.filter((more) => !more.asked.some((key) => key in asked));
   if (next.errors.length > 0) moreErrors.push({ asked: Object.keys(asked), errors: next.errors });
   return {
@@ -162,6 +203,9 @@ export function continueIssuePage(
       ...next.nextCursors,
     },
     moreFailure: null,
+    moreFailures: Object.fromEntries(
+      Object.entries(page.moreFailures).filter(([key]) => !(key in asked)),
+    ),
     // A scope that failed keeps its cursor, so the page failed even though the request answered.
     moreFailed: next.errors.length > 0,
     depth: {
@@ -195,6 +239,7 @@ export function groupIssues(
     }
   >();
   const listed = new Set<string>();
+  const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
     for (const tracker of page.answer.trackers) {
@@ -233,7 +278,13 @@ export function groupIssues(
       const group =
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
-      group?.errors.push({ ...error, environmentId });
+      const repository = project?.repositoryIdentity?.canonicalKey ?? error.projectTitle;
+      const reportedKey = `${repository}\n${error.message}`;
+      const reportedBy = reported.get(reportedKey) ?? environmentId;
+      // One environment can fail a repository's scopes separately (a fork and its upstream).
+      if (!group || reportedBy !== environmentId) continue;
+      reported.set(reportedKey, environmentId);
+      group.errors.push({ ...error, environmentId });
     }
   }
   for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
@@ -305,4 +356,32 @@ export function issueFilterScopes(
     }
   }
   return scopes;
+}
+
+/** The issue list's label and assignee filters, shared by the list and its filter pickers. */
+export interface IssueListFilters {
+  readonly labels: ReadonlyArray<string>;
+  /** Kept with the name the picker showed, so the chip can say who without the candidates. */
+  readonly assignee: { readonly login: string; readonly name: string | null } | null;
+}
+
+/** The picks the listed scopes no longer offer, which a picker still lists so they can be removed. */
+export function unofferedIssueFilters(
+  filters: IssueListFilters,
+  offered: {
+    readonly labels: ReadonlyArray<{ readonly name: string }>;
+    readonly assignees: ReadonlyArray<{ readonly login: string }>;
+  },
+): IssueListFilters {
+  const login = filters.assignee?.login;
+  return {
+    labels: filters.labels.filter((name) => !offered.labels.some((label) => label.name === name)),
+    assignee: offered.assignees.some((actor) => actor.login === login) ? null : filters.assignee,
+  };
+}
+
+/** A pasted wall of text searches by its start rather than failing the server's 200-unit limit. */
+export function issueSearchQuery(typed: string): string {
+  const trimmed = typed.trim();
+  return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
 }

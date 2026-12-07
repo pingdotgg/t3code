@@ -46,8 +46,8 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
   const byName = new Map<string, { durations: number[]; interrupted: number; failures: number }>();
   let spanCount = 0;
   let skippedLineCount = 0;
-  let firstEndMs = Infinity;
-  let lastEndMs = -Infinity;
+  let firstEndNanos: bigint | undefined;
+  let lastEndNanos: bigint | undefined;
   let firstPrintedMs = Infinity;
   let lastPrintedMs = -Infinity;
 
@@ -71,9 +71,13 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
     if (beforeWindow) return;
 
     spanCount += 1;
-    firstEndMs = Math.min(firstEndMs, endMs);
-    lastEndMs = Math.max(lastEndMs, endMs);
-    // Printed dates use the exact value while float bounds feed the rate.
+    // Epoch nanoseconds exceed float precision, so rate bounds stay exact until subtracted.
+    const endNanos =
+      typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano
+        : BigInt(Math.round(span.endTimeUnixNano));
+    if (firstEndNanos === undefined || endNanos < firstEndNanos) firstEndNanos = endNanos;
+    if (lastEndNanos === undefined || endNanos > lastEndNanos) lastEndNanos = endNanos;
     const printedMs =
       typeof span.endTimeUnixNano === "bigint" ? Number(span.endTimeUnixNano / 1_000_000n) : endMs;
     firstPrintedMs = Math.min(firstPrintedMs, printedMs);
@@ -92,7 +96,7 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
   };
 
   const finish = () => {
-    const minutes = (lastEndMs - firstEndMs) / 60_000;
+    const minutes = Number((lastEndNanos ?? 0n) - (firstEndNanos ?? 0n)) / 60_000_000_000;
     const spans = [...byName]
       .map(([name, { durations, interrupted, failures }]) => {
         const sorted = durations.toSorted((left, right) => left - right);
@@ -129,7 +133,7 @@ const formatSkippedLines = (count: number) =>
 const formatMs = (ms: number) =>
   Math.round(ms) < 1_000 ? `${Math.round(ms)}ms` : `${Math.round(ms / 100) / 10}s`;
 
-export function formatTraceSummary(
+function formatTraceSummary(
   summary: ReturnType<ReturnType<typeof makeTraceSpanSummary>["finish"]>,
   limit: number,
 ) {

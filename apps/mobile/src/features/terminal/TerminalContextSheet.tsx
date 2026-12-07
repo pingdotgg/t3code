@@ -78,7 +78,7 @@ export function TerminalContextSheet(props: {
     }
   };
   return (
-    <Sheet title={gt("Terminal output")} onClose={props.onClose}>
+    <Sheet title={gt`Terminal output`} onClose={props.onClose}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         data={lines}
@@ -104,7 +104,7 @@ export function TerminalContextSheet(props: {
             <View className={`overflow-hidden bg-card-alt${edge}`}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Line {number}: {line}", { number: index + 1, line })}
+                accessibilityLabel={gt`Line ${{ number: index + 1 }}: ${{ line }}`}
                 accessibilityState={{ selected }}
                 onPress={() => selectLine(index)}
                 className={
@@ -130,7 +130,7 @@ export function TerminalContextSheet(props: {
           </Text>
         ) : null}
         <Button
-          label={gt("Attach selected output")}
+          label={gt`Attach selected output`}
           tone="primary"
           fullWidth
           disabled={!selectedText.trim() || tooLarge}

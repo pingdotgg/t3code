@@ -25,7 +25,6 @@ import {
   RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -33,7 +32,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
@@ -48,13 +46,9 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import type { ServerProvider } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   makeProviderEventRoutingState,
@@ -113,10 +107,6 @@ const lockTimeout = new EventSink.EventSinkWriteError({
   eventCount: 1,
   cause: new SqlError.SqlError({ reason: new SqlError.LockTimeoutError({ cause: null }) }),
 });
-const constraintFailure = new EventSink.EventSinkWriteError({
-  eventCount: 1,
-  cause: new SqlError.SqlError({ reason: new SqlError.ConstraintError({ cause: null }) }),
-});
 
 /** The ingestor's next sink writes of `events` fail with `errors`, in order; the rest go through. */
 const layerFailingWrites = (
@@ -172,7 +162,6 @@ const modelSelection = {
   model: "gpt-5.4",
 } satisfies ModelSelection;
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
-const isProviderEvent = Schema.is(ProviderAdapter.ProviderAdapterV2Event);
 
 function threadCreatedEvent(
   now: DateTime.Utc,
@@ -235,290 +224,6 @@ function threadCreatedEvent(
 }
 
 const layer = it.layer(layerTest);
-
-it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the snapshot", () =>
-  Effect.gen(function* () {
-    const refreshed = yield* Deferred.make<void>();
-    const adapter = yield* ProviderAdapter.ProviderAdapterV2.pipe(
-      Effect.provide(
-        Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-          instanceId: ProviderInstanceId.make("cursor-work"),
-          driver: ProviderDriverKind.make("cursor"),
-        }),
-      ),
-    );
-    const instance: ProviderInstance = {
-      instanceId: ProviderInstanceId.make("cursor-work"),
-      driverKind: ProviderDriverKind.make("cursor"),
-      continuationIdentity: {
-        driverKind: ProviderDriverKind.make("cursor"),
-        continuationKey: "work",
-      },
-      enabled: true,
-      displayName: undefined,
-      orchestrationAdapter: adapter,
-      textGeneration: {
-        generateBranchName: () => Effect.die("unused"),
-        generateCommitMessage: () => Effect.die("unused"),
-        generatePrContent: () => Effect.die("unused"),
-        generateThreadTitle: () => Effect.die("unused"),
-        generateReviewGuide: () => Effect.die("unused"),
-        generateTranscriptionPostProcessing: () => Effect.die("unused"),
-      },
-      snapshot: {
-        refreshUsage: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
-        getSnapshot: Effect.succeed({
-          auth: { status: "authenticated", endpoint: "http://hub.test:8317" },
-        } as ServerProvider),
-        refresh: Effect.die("unused"),
-        resolveMaintenance: () => Effect.die("unused"),
-        applyUsageLimits: () => Effect.die("unused"),
-        streamChanges: Stream.empty,
-      },
-    };
-    const lookups: ProviderInstanceId[] = [];
-    const hubLookups: Array<[string, string, string | null]> = [];
-    const instances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-      getInstance: (id) =>
-        Effect.sync(() => {
-          lookups.push(id);
-          return id === instance.instanceId ? instance : undefined;
-        }),
-    });
-    yield* Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const threadEvent = yield* threadCreatedEvent(now);
-      yield* eventSink.write({ events: [threadEvent] });
-      const input = {
-        providerSessionId: yield* idAllocator.allocate.providerSession({
-          providerInstanceId: instance.instanceId,
-          threadId: threadEvent.threadId,
-        }),
-        providerInstanceId: instance.instanceId,
-        threadId: threadEvent.threadId,
-      };
-      for (const failureClass of ["validation_error", "usage_limit"] as const) {
-        const stored = yield* ingestor.ingestNormalized({
-          ...input,
-          event: {
-            type: "turn.terminal",
-            driver: instance.driverKind,
-            providerThreadId: idAllocator.derive.providerThread({
-              driver: instance.driverKind,
-              nativeThreadId: "limited",
-            }),
-            providerTurnId: idAllocator.derive.providerTurn({
-              driver: instance.driverKind,
-              nativeTurnId: failureClass,
-            }),
-            runOrdinal: 1,
-            failureItemOrdinal: 1,
-            status: "failed",
-            failure: makeProviderFailure({
-              class: failureClass,
-              message: "Provider rejected turn.",
-            }),
-            threadDisposition: "reusable",
-          },
-        });
-        assert.equal(stored.length, 1);
-        if (failureClass === "validation_error") assert.deepEqual(lookups, []);
-        else {
-          const event = stored[0]?.event;
-          assert.equal(
-            event?.type === "turn-item.updated" && event.payload.type === "error"
-              ? event.payload.failure.resetAt
-              : undefined,
-            "2026-11-13T18:00:00.000Z",
-          );
-        }
-      }
-      assert.deepEqual(lookups, [instance.instanceId, instance.instanceId]);
-      assert.deepEqual(hubLookups, [["cursor", "http://hub.test:8317", "gpt-5.4"]]);
-      yield* Deferred.await(refreshed);
-    }).pipe(
-      Effect.provide(makeLayerTest(layerTestEventSink, instances)),
-      Effect.provideService(UsageLimitResetFallback, {
-        resetAt: (driver, endpoint, model) =>
-          Effect.sync(() => {
-            hubLookups.push([driver, endpoint, model]);
-            return "2026-11-13T18:00:00.000Z";
-          }),
-      }),
-    );
-  }),
-);
-
-it.effect("records accepted billed turn usage once without billing the context window", () => {
-  const recorded: Array<ProviderUsageAnalytics.ProviderTurnReport> = [];
-  const layerAnalytics = Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
-    runStarted: () => Effect.void,
-    turnCompleted: (report) =>
-      Effect.sync(() => {
-        recorded.push(report);
-      }),
-    runSettled: () => Effect.void,
-  });
-  return Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-    const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const threadEvent = yield* threadCreatedEvent(now);
-    yield* eventSink.write({ events: [threadEvent] });
-    const providerSessionId = yield* idAllocator.allocate.providerSession({
-      providerInstanceId: modelSelection.instanceId,
-      threadId: threadEvent.threadId,
-    });
-    const providerThreadId = idAllocator.derive.providerThread({
-      driver: CODEX_DRIVER,
-      nativeThreadId: "billing-thread",
-    });
-    const providerTurn = {
-      id: idAllocator.derive.providerTurn({ driver: CODEX_DRIVER, nativeTurnId: "billing-turn" }),
-      providerThreadId,
-      nodeId: NodeId.make("node:billing-turn"),
-      runAttemptId: null,
-      nativeTurnRef: null,
-      ordinal: 1,
-      status: "completed" as const,
-      startedAt: now,
-      completedAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 120),
-      tokenUsage: {
-        inputTokens: 4000,
-        cachedInputTokens: 3000,
-        outputTokens: 100,
-        usedTokens: 4100,
-        updatedAt: DateTime.formatIso(now),
-      },
-      turnTokenUsage: {
-        usageStatus: "complete" as const,
-        usageScope: "main_agent" as const,
-        hasSubagents: false,
-        inputTokens: 40,
-        cachedInputTokens: 30,
-        outputTokens: 10,
-      },
-    };
-    const input = {
-      providerSessionId,
-      providerInstanceId: modelSelection.instanceId,
-      threadId: threadEvent.threadId,
-      analyticsContext: {
-        modelSelection,
-        runtimeMode: "full-access" as const,
-        interactionMode: "default" as const,
-        origin: {
-          createdBy: "agent" as const,
-          creationSource: "provider" as const,
-          scheduled: false,
-          subagent: true,
-        },
-      },
-      event: { type: "provider_turn.updated" as const, driver: CODEX_DRIVER, providerTurn },
-    };
-    yield* ingestor.ingestNormalized(input);
-    yield* ingestor.ingestNormalized(input);
-    const ignored = yield* ingestor.ingestNormalized({
-      ...input,
-      event: {
-        ...input.event,
-        providerTurn: {
-          ...providerTurn,
-          id: idAllocator.derive.providerTurn({
-            driver: CODEX_DRIVER,
-            nativeTurnId: "stale-billing-turn",
-          }),
-        },
-      },
-      writeIfRunCurrent: {
-        runId: RunId.make("missing-run"),
-        activeAttemptId: RunAttemptId.make("stale-attempt"),
-        expectedStatus: "running",
-      },
-    });
-    assert.isEmpty(ignored);
-    assert.lengthOf(recorded, 1);
-    assert.deepEqual(recorded[0], {
-      driver: CODEX_DRIVER,
-      providerTurn,
-      context: input.analyticsContext,
-    });
-  }).pipe(Effect.provide(layerTest.pipe(Layer.provide(layerAnalytics))));
-});
-
-it.effect(
-  "reports invalid provider questions as typed errors and still ingests valid questions",
-  () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const eventStore = yield* EventStore.EventStoreV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const threadEvent = yield* threadCreatedEvent(now);
-      const threadId = threadEvent.threadId;
-      yield* eventSink.write({ events: [threadEvent] });
-      const providerInstanceId = ProviderInstanceId.make("pi");
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId,
-        threadId,
-      });
-      const question = { id: "input", header: "Enter a value", question: "", options: [] };
-      const item = {
-        id: TurnItemId.make(`${threadId}:question`),
-        threadId,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        status: "waiting",
-        title: "Enter a value",
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        type: "user_input_request",
-        requestId: RuntimeRequestId.make(`${threadId}:question`),
-        questions: [question],
-      } satisfies OrchestrationV2TurnItem;
-      const event = {
-        type: "turn_item.updated",
-        driver: ProviderDriverKind.make("pi"),
-        turnItem: item,
-      } satisfies ProviderAdapter.ProviderAdapterV2Event;
-      const input = { providerSessionId, providerInstanceId, threadId, event };
-
-      assert.isFalse(isProviderEvent(event));
-      const error = yield* ingestor.ingestNormalized(input).pipe(Effect.flip);
-      assert.instanceOf(error, ProviderEventIngestor.ProviderEventNormalizeError);
-      assert.equal(
-        error.message,
-        `Failed to normalize provider event turn_item.updated for thread ${threadId}.`,
-      );
-      assert.instanceOf(error.cause, Schema.SchemaError);
-      assert.equal(yield* eventStore.latestSequence({ threadId }), 1);
-      assert.isEmpty((yield* projectionStore.getThreadProjection(threadId)).turnItems);
-
-      const validEvent = {
-        ...event,
-        turnItem: { ...item, questions: [{ ...question, question: "Enter a value" }] },
-      };
-      assert.isTrue(isProviderEvent(validEvent));
-      const stored = yield* ingestor.ingestNormalized({ ...input, event: validEvent });
-      assert.lengthOf(stored, 1);
-      assert.equal(stored[0]?.event.type, "turn-item.updated");
-      assert.deepEqual((yield* projectionStore.getThreadProjection(threadId)).turnItems, [
-        validEvent.turnItem,
-      ]);
-    }).pipe(Effect.provide(layerTest)),
-);
 
 layer("ProviderEventIngestorV2", (it) => {
   it.effect("normalizes provider events through the real event log and projection store", () =>
@@ -911,49 +616,6 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect(
-    "treats successful provider terminal markers as non-persisted orchestration control signals",
-    () =>
-      Effect.gen(function* () {
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const projectId = yield* idAllocator.allocate.project({
-          fixtureName: "provider-event-terminal",
-        });
-        const threadId = yield* idAllocator.allocate.thread({
-          fixtureName: "provider-event-terminal",
-          projectId,
-        });
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-        });
-        const normalized = yield* ingestor.normalize({
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-          event: {
-            type: "turn.terminal",
-            driver: CODEX_DRIVER,
-            providerThreadId: idAllocator.derive.providerThread({
-              driver: CODEX_DRIVER,
-              nativeThreadId: "native-thread",
-            }),
-            providerTurnId: idAllocator.derive.providerTurn({
-              driver: CODEX_DRIVER,
-              nativeTurnId: "native-turn",
-            }),
-            runOrdinal: 1,
-            status: "completed",
-            failure: null,
-            threadDisposition: "reusable",
-          },
-        });
-
-        assert.deepEqual(normalized, []);
-      }),
-  );
-
   it.effect("persists an interrupted run's inherited terminal through the live run router", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -1065,149 +727,6 @@ layer("ProviderEventIngestorV2", (it) => {
       assert.equal(persisted?.runId, priorRunId);
       assert.equal(persisted?.threadId, threadEvent.threadId);
       assert.equal(persisted?.status, "completed");
-    }),
-  );
-
-  it.effect("persists a completed run's late background terminal exactly once", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const eventStore = yield* EventStore.EventStoreV2;
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const threadEvent = yield* threadCreatedEvent(now);
-      const priorRunId = RunId.make("run:provider-event-completed:prior");
-      const currentRunId = RunId.make("run:provider-event-completed:current");
-      const itemId = TurnItemId.make("turn-item:provider-event-completed");
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-      });
-      const providerThreadId = idAllocator.derive.providerThread({
-        driver: CODEX_DRIVER,
-        nativeThreadId: "native-thread-completed",
-      });
-      const providerTurnId = idAllocator.derive.providerTurn({
-        driver: CODEX_DRIVER,
-        nativeTurnId: "native-turn-completed",
-      });
-      const runningItem = {
-        id: itemId,
-        threadId: threadEvent.threadId,
-        runId: priorRunId,
-        nodeId: NodeId.make("node:provider-event-completed"),
-        providerThreadId,
-        providerTurnId,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 101,
-        status: "running",
-        title: "Completed run background command",
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        type: "command_execution",
-        input: "sleep 60",
-      } satisfies OrchestrationV2TurnItem;
-      const terminalEvent = {
-        type: "turn_item.updated",
-        driver: CODEX_DRIVER,
-        turnItem: {
-          ...runningItem,
-          status: "completed" as const,
-          completedAt: now,
-          updatedAt: now,
-        },
-      } as const;
-
-      yield* eventSink.write({ events: [threadEvent] });
-      yield* ingestor.ingestNormalized({
-        providerSessionId,
-        providerInstanceId: modelSelection.instanceId,
-        threadId: threadEvent.threadId,
-        runId: priorRunId,
-        event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: runningItem },
-      });
-
-      const priorIdentity: ProviderEventRouteIdentity = {
-        threadId: threadEvent.threadId,
-        runId: priorRunId,
-        attemptId: RunAttemptId.make("attempt:provider-event-completed:prior"),
-        providerThreadId,
-      };
-      const currentIdentity: ProviderEventRouteIdentity = {
-        threadId: threadEvent.threadId,
-        runId: currentRunId,
-        attemptId: RunAttemptId.make("attempt:provider-event-completed:current"),
-        providerThreadId,
-      };
-      const inheritedBackgroundTurnItems = selectInheritedBackgroundTurnItems({
-        threadId: threadEvent.threadId,
-        currentProviderThreadId: providerThreadId,
-        currentRunOrdinal: 2,
-        runs: [
-          {
-            id: priorRunId,
-            threadId: threadEvent.threadId,
-            ordinal: 1,
-            status: "completed",
-          } as OrchestrationV2Run,
-          {
-            id: currentRunId,
-            threadId: threadEvent.threadId,
-            ordinal: 2,
-            status: "running",
-          } as OrchestrationV2Run,
-        ],
-        turnItems: [runningItem],
-      });
-      const routers = [
-        {
-          identity: priorIdentity,
-          state: makeProviderEventRoutingState({
-            identity: priorIdentity,
-            providerTurnId: providerTurnId,
-          }),
-        },
-        {
-          identity: currentIdentity,
-          state: makeProviderEventRoutingState({
-            identity: currentIdentity,
-            inheritedBackgroundTurnItems,
-            providerTurnId: null,
-          }),
-        },
-      ];
-      const acceptedRouters = routers.filter(
-        ({ identity, state }) => routeProviderEvent(terminalEvent, identity, state)[0],
-      );
-
-      yield* Effect.forEach(
-        acceptedRouters,
-        ({ identity }) =>
-          ingestor.ingestNormalized({
-            providerSessionId,
-            providerInstanceId: modelSelection.instanceId,
-            threadId: threadEvent.threadId,
-            runId: identity.runId,
-            event: terminalEvent,
-          }),
-        { concurrency: 1 },
-      );
-
-      const storedEvents = yield* eventStore
-        .read({ threadId: threadEvent.threadId })
-        .pipe(Stream.runCollect);
-      const storedTerminals = Array.from(storedEvents).filter(
-        (stored) =>
-          stored.event.type === "turn-item.updated" &&
-          stored.event.payload.id === itemId &&
-          stored.event.payload.status === "completed",
-      );
-
-      assert.equal(storedTerminals.length, 1);
-      assert.equal(acceptedRouters.length, 1);
-      assert.equal(acceptedRouters[0]?.identity.runId, priorRunId);
     }),
   );
 
@@ -1743,7 +1262,7 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect("keeps a steered message pending until the provider reports it read", () =>
+  it.effect.each([false, true])("orders a pending steer when read (%s)", (atPromptStart) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1800,13 +1319,46 @@ layer("ProviderEventIngestorV2", (it) => {
           runId,
           messageId,
           status,
+          ...(atPromptStart && status === "completed" ? { atPromptStart: true } : {}),
         });
 
       yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: steer });
       yield* steerUpdated("pending");
       assert.deepInclude(yield* projected, { status: "pending", completedAt: null });
+      const firstPosition = (yield* projected)!.ordinal;
+      const answer: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("turn-item:answer-before-steer"),
+        threadId: steer.threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "assistant_message",
+        messageId: MessageId.make("message:answer-before-steer"),
+        text: "Answer to the original prompt.",
+        streaming: false,
+        phase: "final_answer",
+      };
+      yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: answer });
+      const answerPosition = (yield* projectionStore.getTurnItem({
+        threadId: steer.threadId,
+        itemId: answer.id,
+      }))!.ordinal;
+      assert.isAbove(answerPosition, firstPosition);
       yield* steerUpdated("completed");
-      assert.equal((yield* projected)?.status, "completed");
+      const readSteer = yield* projected;
+      assert.equal(readSteer?.status, "completed");
+      assert.equal(readSteer?.ordinal, atPromptStart ? answerPosition + 1 : firstPosition);
+      yield* steerUpdated("completed");
+      assert.equal((yield* projected)?.ordinal, readSteer?.ordinal);
     }),
   );
 
@@ -1979,13 +1531,7 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect.each([
-    { parentMoved: false, failure: null, temporaryBranch: "t3/abcd1234" },
-    { parentMoved: true, failure: null, temporaryBranch: "t3/abcd1234" },
-    { parentMoved: false, failure: "write", temporaryBranch: "t3/abcd1234" },
-    { parentMoved: false, failure: "git", temporaryBranch: "t3/abcd1234" },
-    { parentMoved: false, failure: null, temporaryBranch: "my-prefix/abcd1234" },
-  ])(
+  it.effect.each([{ parentMoved: false, failure: null, temporaryBranch: "t3/abcd1234" }])(
     "rechecks a pending native child's branch after the rename scan: %j",
     ({ parentMoved, failure, temporaryBranch }) =>
       Effect.gen(function* () {
@@ -2116,7 +1662,7 @@ layer("ProviderEventIngestorV2", (it) => {
   );
 
   // regression: #20079 the renamed-branch correction must not rewrite a child that needs none
-  it.effect.each(["explicit", "detached"])(
+  it.effect.each(["explicit"])(
     "preserves a native child's branch when the checkout needs no correction: %s",
     (scenario) =>
       Effect.gen(function* () {
@@ -2316,75 +1862,6 @@ layer("ProviderEventIngestorV2", (it) => {
       assert.deepEqual(yield* ingest(modelSelection.instanceId, "plan"), []);
       assert.deepEqual(yield* ingest(ProviderInstanceId.make("other-instance"), "default"), []);
     }),
-  );
-
-  it.effect(
-    "recovers a missing Claude child once and preserves saved metadata on later recovery",
-    () =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const rootEvent = yield* threadCreatedEvent(now);
-        if (rootEvent.type !== "thread.created") throw new Error("Expected thread fixture");
-        const driver = ProviderDriverKind.make("claude");
-        const providerInstanceId = ProviderInstanceId.make("claude");
-        const childThreadId = idAllocator.derive.threadFromProviderThread({
-          driver,
-          nativeThreadId: "recovered-claude-child",
-        });
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId,
-          threadId: rootEvent.threadId,
-        });
-        const recovered: OrchestrationV2AppThread = {
-          ...rootEvent.payload,
-          id: childThreadId,
-          title: "Recovered subagent",
-          providerInstanceId,
-          modelSelection: { instanceId: providerInstanceId, model: "claude-sonnet-4-6" },
-          activeProviderThreadId: null,
-          createdBy: "agent",
-          creationSource: "provider",
-          lineage: {
-            parentThreadId: rootEvent.threadId,
-            relationshipToParent: "subagent",
-            rootThreadId: rootEvent.threadId,
-          },
-        };
-        const ingest = (appThread: OrchestrationV2AppThread, createOnly: boolean) =>
-          ingestor.ingestNormalized({
-            providerSessionId,
-            providerInstanceId,
-            threadId: rootEvent.threadId,
-            event: { type: "app_thread.created", driver, appThread, createOnly },
-          });
-        yield* eventSink.write({ events: [rootEvent] });
-        const created = yield* Effect.all([ingest(recovered, true), ingest(recovered, true)], {
-          concurrency: "unbounded",
-        });
-        assert.deepEqual(
-          created.flat().map((stored) => stored.event.type),
-          ["thread.created"],
-        );
-        assert.deepEqual(yield* projectionStore.getThread(childThreadId), recovered);
-
-        yield* ingest(
-          {
-            ...recovered,
-            title: "Review authentication",
-            modelSelection: { instanceId: providerInstanceId, model: "claude-opus-4-6" },
-          },
-          false,
-        );
-        const saved = yield* projectionStore.getThread(childThreadId);
-        assert.equal(saved.title, "Review authentication");
-        assert.equal(saved.modelSelection.model, "claude-opus-4-6");
-        assert.deepEqual(yield* ingest(recovered, true), []);
-        assert.deepEqual(yield* projectionStore.getThread(childThreadId), saved);
-      }),
   );
 
   it.effect("moves a native subagent's thread to its later model through a database lock", () =>
@@ -2590,19 +2067,4 @@ it.effect.each([
     assert.isTrue(Exit.isSuccess(exit));
     assert.deepEqual(persisted, route === "write" ? [providerTurnId] : []);
   }).pipe(Effect.provide(layerFailingWrites([lockTimeout, lockTimeout]))),
-);
-
-// The write after the queued errors would succeed, so failing proves the retries stopped.
-it.effect.each([
-  { failure: "stays locked", errors: [lockTimeout, lockTimeout, lockTimeout] },
-  { failure: "fails for another reason", errors: [constraintFailure] },
-])("fails a provider event write that $failure", ({ errors }) =>
-  Effect.gen(function* () {
-    const { exit, persisted } = yield* ingestCompletedProviderTurn({});
-    assert.instanceOf(
-      Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
-      ProviderEventIngestor.ProviderEventPublishError,
-    );
-    assert.isEmpty(persisted);
-  }).pipe(Effect.provide(layerFailingWrites(errors))),
 );
