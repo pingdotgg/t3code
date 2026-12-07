@@ -81,6 +81,7 @@ export function TerminalContextSheet(props: {
     <Sheet title={gt`Terminal output`} onClose={props.onClose}>
       <LegendList
         renderScrollComponent={NativeScrollView}
+        nestedScrollEnabled
         data={lines}
         keyExtractor={(_line, index) => String(index)}
         extraData={{ range, anchor }}
