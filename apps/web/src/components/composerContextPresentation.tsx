@@ -431,7 +431,7 @@ function previewAnnotationTooltip(
   return lines.join("\n");
 }
 
-const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true };
+const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
   const messages = useMessages();
