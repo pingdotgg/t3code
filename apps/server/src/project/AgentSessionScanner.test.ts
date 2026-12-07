@@ -1572,6 +1572,59 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("imports a WSL project's session that Claude Code for Windows recorded", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-windows-profile-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-wsl-");
+        const sharePath = `\\\\wsl$\\ubuntu${workspace.replaceAll("/", "\\")}`;
+        const sessionId = "windows-claude-session";
+        const contents = [
+          {
+            type: "user",
+            cwd: sharePath,
+            sessionId,
+            timestamp: "2026-08-24T10:00:00.000Z",
+            message: { role: "user", content: "Hello from Windows" },
+          },
+          {
+            type: "assistant",
+            sessionId,
+            timestamp: "2026-08-24T10:01:00.000Z",
+            message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+          },
+        ]
+          .map((record) => encodeTranscriptRecord(record))
+          .join("\n");
+        yield* writeTranscript({
+          filePath: path.join(
+            claudeHomePath,
+            "projects",
+            "--wsl-Ubuntu-proj",
+            `${sessionId}.jsonl`,
+          ),
+          contents,
+          mtimeMs: nowMs - 60 * 60 * 1000,
+        });
+
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...process.env,
+            WSL_DISTRO_NAME: "Ubuntu",
+          }),
+        );
+
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual([sessionId]);
+      }),
+    );
+
     it.effect("repeated imports reach older transcripts behind already-imported ones", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
