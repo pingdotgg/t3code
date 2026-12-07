@@ -681,6 +681,58 @@ describe("pools", () => {
     ).toEqual(["weekly", "weekly:secondary"]);
   });
 
+  it("humanizes extra instances whose display name matches the driver default without naming unnamed defaults", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const limits = { checkedAt, windows: [window] };
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [
+                provider({
+                  driver: antigravity,
+                  instanceId: ProviderInstanceId.make("antigravity"),
+                  displayName: "Antigravity",
+                  usageLimits: limits,
+                }),
+                provider({
+                  driver: antigravity,
+                  instanceId: ProviderInstanceId.make("antigravity_2"),
+                  displayName: "Antigravity",
+                  usageLimits: limits,
+                }),
+                provider({
+                  driver: antigravity,
+                  instanceId: ProviderInstanceId.make("antigravity_3"),
+                  displayName: "Work",
+                  usageLimits: limits,
+                }),
+                provider({
+                  instanceId: ProviderInstanceId.make("codex"),
+                  usageLimits: limits,
+                }),
+                provider({
+                  instanceId: ProviderInstanceId.make("codex_2"),
+                  usageLimits: limits,
+                }),
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    expect(accounts.map((account) => [account.key, account.displayName])).toEqual([
+      ["env-a:antigravity", "Antigravity"],
+      ["env-a:antigravity_2", "Antigravity 2"],
+      ["env-a:antigravity_3", "Work"],
+      ["env-a:codex", null],
+      ["env-a:codex_2", "Codex 2"],
+    ]);
+  });
+
   it("weights pooled Codex quota and resets by each account's plan capacity", () => {
     const [pool] = collectLimitPools(
       collectLimitAccounts(
@@ -1097,6 +1149,11 @@ describe("/usage-limits", () => {
       [
         selected,
         provider({
+          instanceId: ProviderInstanceId.make("codex_2"),
+          displayName: "Codex",
+          usageLimits: limits,
+        }),
+        provider({
           instanceId: ProviderInstanceId.make("codex-work"),
           displayName: "Work",
           usageLimits: { ...limits, resetCredits: { availableCount: 2 } },
@@ -1113,6 +1170,7 @@ describe("/usage-limits", () => {
     expect(report?.createdAt).toBe("2026-09-03T12:00:00.000Z");
     expect(report?.accounts.map((account) => account.id)).toEqual([
       "codex",
+      "codex_2",
       "codex-work",
       "hub:oss",
     ]);
@@ -1121,10 +1179,14 @@ describe("/usage-limits", () => {
       email: selected.auth.email,
     });
     expect(report?.accounts[1]).toMatchObject({
+      displayName: "Codex 2",
+      label: "Codex 2 [codex_2]",
+    });
+    expect(report?.accounts[2]).toMatchObject({
       displayName: "Work",
       limits: { resetCredits: { availableCount: 2 } },
     });
-    expect(report?.accounts[2]).toMatchObject({
+    expect(report?.accounts[3]).toMatchObject({
       label: "Accounts · oss",
       sourceLabel: "CLI Proxy",
       plan: "Codex OSS",

@@ -20,9 +20,9 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   const instance =
     account.displayName?.trim() ||
     (String(account.instanceId) !== String(account.driver) ? account.instanceId : "");
-  return instance && instance.toLowerCase() !== driver.toLowerCase()
-    ? `${driver} · ${instance}`
-    : driver;
+  if (!instance || instance.toLowerCase() === driver.toLowerCase()) return driver;
+  if (instance.toLowerCase().startsWith(`${driver.toLowerCase()} `)) return instance;
+  return `${driver} · ${instance}`;
 }
 
 function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {

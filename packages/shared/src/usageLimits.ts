@@ -9,6 +9,7 @@ import {
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
+  defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -23,6 +24,30 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
+
+function humanizeInstanceId(slug: string): string {
+  return slug
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function resolveLimitDisplayName(
+  provider: Pick<ServerProvider, "instanceId" | "driver" | "displayName">,
+): string | null {
+  const trimmed = provider.displayName?.trim() || null;
+  const defaultLabel =
+    PROVIDER_DISPLAY_NAMES[provider.driver] ?? humanizeInstanceId(provider.driver);
+  if (
+    provider.instanceId !== defaultInstanceIdForDriver(provider.driver) &&
+    (!trimmed || trimmed.toLowerCase() === defaultLabel.toLowerCase())
+  ) {
+    const humanized = humanizeInstanceId(provider.instanceId);
+    if (humanized.length > 0) return humanized;
+  }
+  return trimmed;
+}
 
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
@@ -432,7 +457,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
-        displayName: provider.displayName?.trim() || null,
+        displayName: resolveLimitDisplayName(provider),
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,
@@ -1128,10 +1153,11 @@ export function collectProviderUsageLimits(
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;
     const orderedLimits = withOrderedWindows(provider.driver, limits);
+    const displayName = resolveLimitDisplayName(provider);
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
-      label: `${provider.displayName?.trim() || String(provider.driver)} [${provider.instanceId}]`,
+      label: `${displayName ?? String(provider.driver)} [${provider.instanceId}]`,
       ...(provider.auth.label ? { plan: provider.auth.label } : {}),
       instanceId: provider.instanceId,
       resetCreditInput:
@@ -1142,7 +1168,7 @@ export function collectProviderUsageLimits(
               creditId: hubCreditId,
             }
           : { instanceId: credits?.provider.instanceId ?? provider.instanceId },
-      ...(provider.displayName ? { displayName: provider.displayName } : {}),
+      ...(displayName ? { displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
       ...(provider.auth.email ? { email: provider.auth.email } : {}),
       limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
