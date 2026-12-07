@@ -49,6 +49,8 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  shellStatusAtom: environmentShell.statusAtom,
+  removedAtAtom: environmentShell.removedAtAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 });
 /** Counts the app's returns from the background; `App.tsx` adds them. */
@@ -115,6 +117,8 @@ const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: steadyShells.snapshotAtom,
+  shellStatusAtom: environmentShell.statusAtom,
+  removedAtAtom: environmentShell.removedAtAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 });
 export const steadyNavigationThreadShellsAtom = steadyNavigationShells.navigationThreadShellsAtom;

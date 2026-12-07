@@ -984,6 +984,8 @@ function modelReconciliationHarness(
     catalogValueAtom,
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => visibleSnapshotAtom,
+    shellStatusAtom: () => Atom.make("live" as const),
+    removedAtAtom: () => Atom.make(new Map<ThreadId, number>()),
     hiddenThreadTagsAtom: () => Atom.make(null),
   });
   const selectedShell = shells.threadShellAtom({ environmentId, threadId: selectedThreadId });
