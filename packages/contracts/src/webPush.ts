@@ -8,9 +8,32 @@ export type WebPushNotificationKind = typeof WebPushNotificationKind.Type;
 
 const Base64Url = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
 
+// The browsers' push services. The server posts to no other host, so a client
+// allowed to subscribe cannot make it send requests into its own network.
+const PUSH_SERVICE_HOSTS = [
+  /^fcm\.googleapis\.com$/,
+  /^updates\.push\.services\.mozilla\.com$/,
+  /^(?:[a-z0-9-]+\.)*push\.apple\.com$/,
+  /^(?:[a-z0-9-]+\.)*notify\.windows\.com$/,
+];
+
+export function isPushServiceEndpoint(endpoint: string): boolean {
+  if (!URL.canParse(endpoint)) return false;
+  const url = new URL(endpoint);
+  return (
+    url.protocol === "https:" &&
+    url.port === "" &&
+    PUSH_SERVICE_HOSTS.some((host) => host.test(url.hostname))
+  );
+}
+
 export const WebPushSubscribeInput = Schema.Struct({
-  /** The browser's push endpoint; the server only posts to https endpoints. */
-  endpoint: Schema.String.check(Schema.isPattern(/^https:\/\//)),
+  /** The browser's push endpoint, at one of the browsers' push services. */
+  endpoint: Schema.String.check(
+    Schema.makeFilter(
+      (endpoint) => isPushServiceEndpoint(endpoint) || "not a browser push service",
+    ),
+  ),
   keys: Schema.Struct({ p256dh: Base64Url, auth: Base64Url }),
   /** Names the device in the server's list, such as the browser and platform. */
   label: TrimmedNonEmptyString,
