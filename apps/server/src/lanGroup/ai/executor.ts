@@ -366,12 +366,13 @@ export const makeExecutor = Effect.gen(function* () {
   });
 
   /**
-   * The member whose AI handed the job out; null when this machine cannot tell (the group AI
-   * of a group it only joined).
+   * The member whose AI handed the job out, as the host says; null when a job from before it
+   * said so is the group AI's in a group this machine only joined.
    */
   const dispatcherOwner = Effect.fn("LanGroupJobs.dispatcherOwner")(function* (job: LanGroupJob) {
     const dispatchedBy = job.origin?.dispatchedBy;
     if (dispatchedBy === undefined) return null;
+    if (job.dispatcherOwnerId !== undefined) return job.dispatcherOwnerId;
     if (dispatchedBy.type === "member-ai") return dispatchedBy.memberId;
     return (yield* bus.isHosted(job.groupId)) ? yield* bus.ownerMemberId(job.groupId) : null;
   });

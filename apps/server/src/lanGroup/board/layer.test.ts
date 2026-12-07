@@ -1084,6 +1084,31 @@ it.layer(layer)("LanGroupBoard", (it) => {
     }),
   );
 
+  it.effect("gives a draft's work the files its asker sent with the message", () =>
+    Effect.gen(function* () {
+      const board = yield* LanGroupBoard;
+      const groupId = LanGroupId.make("group-draft-files");
+      const draft = yield* board.createDraft(groupId, {
+        title: "Fix the export",
+        requestedBy: OWNER,
+        sourceMessageId: "msg-plan" as LanGroupMessageId,
+        tasks: [work("fix", { type: "group-ai" }), review("check", ["fix"])],
+      });
+      yield* board.handleCommand(caller(groupId, OWNER), {
+        type: "draft.confirm",
+        draftId: draft.id,
+      });
+      const { tasks } = yield* board.snapshot(groupId);
+      assert.deepStrictEqual(
+        tasks.map((task) => [task.title, task.attachments?.map((file) => file.id)]),
+        [
+          ["Task fix", [SHEET.id]],
+          ["Task check", []],
+        ],
+      );
+    }),
+  );
+
   it.effect("keeps a review with a person when it is edited", () =>
     Effect.gen(function* () {
       const { board, groupId, idOf } = yield* confirmedPlan("edit-review");

@@ -147,6 +147,14 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
       baseBranch: baseBranchOf(task, tasks),
       attachments: task.attachments ?? [],
       origin: task.origin ?? null,
+      ...(task.origin == null
+        ? {}
+        : {
+            dispatcherOwnerId:
+              task.origin.dispatchedBy.type === "member-ai"
+                ? task.origin.dispatchedBy.memberId
+                : group.ownerMemberId,
+          }),
       aiModel: task.aiModel ?? null,
       roundKind: roundKindOf(task),
       offeredAt: at,

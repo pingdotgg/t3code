@@ -416,6 +416,15 @@ const make = Effect.gen(function* () {
         }
         const problem = draftProblem(draft.tasks, members);
         if (problem !== null) return yield* boardError("invalid", problem);
+        // The work goes with the files its asker sent with the message the draft came from.
+        const source =
+          draft.sourceMessageId === null
+            ? null
+            : yield* bus.getMessage(groupId, draft.sourceMessageId);
+        const files =
+          source?.author.type === "member" && source.author.memberId === draft.requestedBy
+            ? (source.attachments ?? [])
+            : [];
         const ids = new Map<string, LanGroupTaskId>();
         for (const entry of draft.tasks) {
           ids.set(entry.ref, LanGroupTaskId.make(yield* newId("task")));
@@ -439,7 +448,7 @@ const make = Effect.gen(function* () {
           returnReason: null,
           progress: null,
           sourceMessageId: draft.sourceMessageId,
-          attachments: [],
+          attachments: entry.kind === "work" ? files : [],
           origin: null,
           aiModel: null,
           roundKind: "first",

@@ -351,6 +351,11 @@ export const LanGroupJob = Schema.Struct({
   attachments: Schema.optional(Schema.Array(LanGroupAttachment)),
   /** Set when another AI handed the task out; the approval rules treat that AI as the requester. */
   origin: Schema.optional(Schema.NullOr(LanGroupTaskOrigin)),
+  /**
+   * With `origin`: the member whose AI handed it out, the group owner for the group AI, which a
+   * machine that only joined the group cannot tell by itself.
+   */
+  dispatcherOwnerId: Schema.optional(LanGroupMemberId),
   /** The assignee's own pick when they handed their task to their AI. */
   aiModel: Schema.optional(Schema.NullOr(ModelSelection)),
   roundKind: Schema.optional(LanGroupRoundKind),

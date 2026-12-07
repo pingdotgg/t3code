@@ -1631,6 +1631,20 @@ it.effect("asks before taking work another AI handed out, unless its owner is tr
       yield* ai.drain;
       assert.strictEqual(world.launches.length, 2);
 
+      // In a group this machine joined, the host names the group AI's owner, whom I trust here.
+      const fromGroupAi = { ...ORIGIN, dispatchedBy: { type: "group-ai" as const } };
+      yield* ai.personal.update({
+        ...settings,
+        groups: [groupEntry({ trustedDispatchers: [OWNER] })],
+      });
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: otherTask("task-from-group-ai", { origin: fromGroupAi, dispatcherOwnerId: OWNER }),
+      });
+      yield* ai.drain;
+      assert.strictEqual(world.launches.length, 3);
+      yield* ai.personal.update({ ...settings, groups: [] });
+
       // The group AI trusts whom its owner listed for it.
       world.hosted = true;
       world.groupAiProject = PROJECT;
@@ -1643,7 +1657,7 @@ it.effect("asks before taking work another AI handed out, unless its owner is tr
         job: otherTask("task-group-1", { ai: { type: "group-ai" }, origin: lisiOrigin }),
       });
       yield* ai.drain;
-      assert.strictEqual(world.launches.length, 2);
+      assert.strictEqual(world.launches.length, 3);
       world.group = {
         ...world.group,
         groupAi: { ...world.group.groupAi, trustedDispatchers: [LISI] },
@@ -1653,7 +1667,7 @@ it.effect("asks before taking work another AI handed out, unless its owner is tr
         job: otherTask("task-group-2", { ai: { type: "group-ai" }, origin: lisiOrigin }),
       });
       yield* ai.drain;
-      assert.strictEqual(world.launches.length, 3);
+      assert.strictEqual(world.launches.length, 4);
     }),
   ),
 );
