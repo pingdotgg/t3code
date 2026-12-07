@@ -276,6 +276,33 @@ export class PrefetchPullRequest extends Command.Service<PrefetchPullRequest>()(
 }
 
 /**
+ * apps/web's tab intent: the pointer resting on a tab that shows the activity, or focus reaching
+ * it, reads the activity ahead of the press. Null cancels a rest the pointer left.
+ */
+export class PrefetchPullRequestActivity extends Command.Service<PrefetchPullRequestActivity>()(
+  "pullRequests/PrefetchPullRequestActivity",
+  {
+    args: { reference: Schema.NullOr(PullRequestRefArgs) },
+    success: Component.Noop,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<GetPullRequestActivity>();
+      return ({ reference }) =>
+        reference === null
+          ? Effect.succeed(Component.noop)
+          : Effect.sleep("150 millis").pipe(
+              Effect.andThen(GetPullRequestActivity.prefetch({ reference })),
+              Effect.provide(context),
+              Effect.as(Component.noop),
+            );
+    }),
+  ).pipe(Layer.provide(GetPullRequestActivity.layer));
+}
+
+/**
  * Re-reads everything the panel shows. With `dropHostCache`, as Refresh does, the server drops
  * its cached copy first, so the answer is the host's current one.
  */

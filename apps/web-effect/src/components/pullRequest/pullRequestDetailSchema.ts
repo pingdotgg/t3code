@@ -143,6 +143,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ReceivedRefreshSignal: {},
   RequestedFinishReviewFromGuide: {},
   SelectedTab: { tab: DetailTab },
+  /** The pointer rests on a tab, or focus reaches it; null when the pointer leaves the tabs. */
+  PointedAtTab: { tab: Schema.NullOr(DetailTab) },
   PressedRefresh: {},
   PressedRetry: {},
   PressedLoadNewCommits: {},

@@ -121,6 +121,8 @@ export const SegmentedControl = <M, V extends string>(
     readonly onChange: (value: V) => M | undefined;
     readonly size?: ToggleSize | undefined;
     readonly disabled?: boolean | undefined;
+    /** The pointer resting on, or focus reaching, a segment; null when the pointer leaves it. */
+    readonly onIntent?: ((value: V | null) => M | undefined) | undefined;
   },
 ) =>
   KitToggleGroup(h, {
@@ -148,7 +150,11 @@ export const SegmentedControl = <M, V extends string>(
               value: option.value,
               variant: "segmented",
               size: options.size ?? "segmented",
-            }).children(option.label),
+            })
+              .on("pointerenter", () => options.onIntent?.(option.value))
+              .on("focus", () => options.onIntent?.(option.value))
+              .on("pointerleave", () => options.onIntent?.(null))
+              .children(option.label),
           ),
         ),
   });

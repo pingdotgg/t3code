@@ -37,3 +37,21 @@ it("a panel opened on Guide reads the activity only once another tab opens, as a
   s.send(PullRequestDetailPanelMessage.SelectedTab({ tab: "guide" }));
   assert.isTrue(readsActivity());
 });
+
+it("resting on a tab that shows the activity reads it ahead of the press, as apps/web", () => {
+  const s = Story.start(PullRequestDetailPanel, { reference, theme: "dark", initialTab: "guide" })
+    .keepPending(ReadPullRequestCommentDraft)
+    .keepPending("detail")
+    .keepPending("stack")
+    .keepPending("linked")
+    .keepPending("guides")
+    .keepPending("config");
+  const prefetched = () =>
+    s.pending
+      .filter(({ command }) => command.name === "pullRequests/PrefetchPullRequestActivity")
+      .map(({ command }) => command.args);
+  s.send(PullRequestDetailPanelMessage.PointedAtTab({ tab: "guide" }));
+  assert.deepStrictEqual(prefetched(), []);
+  s.send(PullRequestDetailPanelMessage.PointedAtTab({ tab: "timeline" }));
+  assert.deepStrictEqual(prefetched(), [{ reference }]);
+});

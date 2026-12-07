@@ -72,6 +72,7 @@ import {
   LoadPullRequestCandidates,
   LoadThreadReplies,
   pullRequestDetailQueries,
+  PrefetchPullRequestActivity,
   PullRequestWrite,
   ReloadPullRequest,
   WritePullRequest,
@@ -634,6 +635,15 @@ export const PullRequestDetailPanel = Html.component({
         });
         return tab === $.model.tab ? step : step.emit(Events.ChangedTab({ tab }));
       },
+      // apps/web's handleTabIntent: a tab that shows the activity reads it ahead of the press.
+      PointedAtTab: ($, { tab }) =>
+        tab !== null && (tab === "guide" || $.model.activityWanted)
+          ? $
+          : $.run(
+              PrefetchPullRequestActivity.make({
+                reference: tab === null ? null : $.props.reference,
+              }),
+            ),
       ToggledTimelineGroup: ($, { key }) =>
         $.evolve({
           openTimelineGroups: (open) =>
@@ -1188,6 +1198,7 @@ export const PullRequestDetailPanel = Html.component({
               (tab) => ({ value: tab.value, label: m(tab.label) }),
             ),
             onChange: (tab) => Msg.SelectedTab({ tab }),
+            onIntent: (tab) => Msg.PointedAtTab({ tab }),
           }),
           tab === "summary"
             ? h.span
@@ -1401,6 +1412,7 @@ export const PullRequestDetailPanel = Html.component({
     Component.provide(pullRequestDetailQueries),
     Component.provide(LiveServerConfig.layer),
     Component.provide(ReloadPullRequest.layer),
+    Component.provide(PrefetchPullRequestActivity.layer),
     Component.provide(CheckPullRequestHead.layer),
     Component.provide(WritePullRequest.layer),
     Component.provide(LoadPullRequestCandidates.layer),
