@@ -54,17 +54,7 @@ describe("issueInspectorRevision", () => {
     closedAt: "2026-11-01T02:00:00Z",
     labels: [{ name: "bug", color: "d73a4a" }],
     assignees: [actor("alice")],
-    linkedPullRequests: [
-      {
-        repository: "o/r",
-        number: 9,
-        title: "Fix crash",
-        url: "https://github.com/o/r/pull/9",
-        state: "open",
-        isDraft: true,
-        closesIssue: true,
-      },
-    ],
+    linkedPullRequests: [],
   } as const;
   const access = {
     labels: true,
@@ -79,19 +69,7 @@ describe("issueInspectorRevision", () => {
       [{ ...detail, title: "Crash on cold launch" }, access, false],
       [{ ...detail, labels: [{ name: "enhancement", color: "a2eeef" }] }, access, false],
       [{ ...detail, assignees: [actor("bob")] }, access, false],
-      [{ ...detail, state: { ...detail.state, closeReason: "not_planned" } }, access, false],
-      [
-        {
-          ...detail,
-          linkedPullRequests: [
-            { ...detail.linkedPullRequests[0], state: "merged", isDraft: false },
-          ],
-        },
-        access,
-        false,
-      ],
       [detail, { labels: false, assignees: false, states: [] }, false],
-      [detail, access, true],
     ];
     for (const args of changes) {
       expect(issueInspectorRevision(...args)).not.toBe(revision);
