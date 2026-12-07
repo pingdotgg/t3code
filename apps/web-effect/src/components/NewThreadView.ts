@@ -292,8 +292,6 @@ export const draftTerminalProps = (environmentId: EnvironmentId, threadId: Threa
   threadId,
   environmentId,
 });
-export const draftTerminalScope = (environmentId: EnvironmentId, threadId: ThreadId) =>
-  scopedThreadKey({ environmentId, threadId });
 
 /** Storage key prefix of draft sessions; the sidebar lists and discards drafts by it. */
 export const DRAFT_SESSION_STORAGE_PREFIX = "t3code.effect.draftSession.";
@@ -511,6 +509,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   },
   MintedDraft: { draftId: DraftId },
   MintedDraftThread: { threadId: ThreadId },
+  ReportedThread: { thread: Schema.NullOr(ScopedThreadRef) },
   ReceivedOperateAccess: { environmentId: EnvironmentId, granted: Schema.Boolean },
   PressedToggleTerminal: {},
   PressedToggleRightPanel: {},
@@ -551,6 +550,8 @@ export const NewThreadEvents = UiSchema.TaggedEnum({
   RequestedAddProject: {},
   /** The header's project crumb: a fresh draft in that project, as apps/web's. */
   RequestedNewThreadInProject: { project: ScopedProjectRef },
+  /** The thread the draft starts as, which App scopes the page's toasts to, as apps/web's. */
+  ChangedThread: { thread: Schema.NullOr(ScopedThreadRef) },
 });
 export type NewThreadEvents = typeof NewThreadEvents.Type;
 
@@ -2577,6 +2578,7 @@ export const NewThreadViewNoDeps = Html.component({
     MintedDraft: ($, { draftId }) =>
       $.run(Router.replace(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop)),
     MintedDraftThread: ($, { threadId }) => $.evolve({ draftThreadId: threadId }),
+    ReportedThread: ($, { thread }) => $.emit(NewThreadEvents.ChangedThread({ thread })),
     ReceivedOperateAccess: ($, { environmentId, granted }) =>
       $.evolve({ operateGranted: { environmentId, granted } }),
     PressedToggleTerminal: ($) => {
@@ -2750,7 +2752,14 @@ export const NewThreadViewNoDeps = Html.component({
       automaticEnvironmentOf(model, props, facts, balancing) &&
       model.loadBalancedEnvironmentId === null;
     const held = model.heldSend;
+    const thread =
+      model.draftThreadId === null
+        ? null
+        : { environmentId: model.selectedEnvironmentId, threadId: model.draftThreadId };
     return [
+      Subscription.make("thread", thread === null ? "" : scopedThreadKey(thread), () =>
+        Stream.succeed(NewThreadMessage.ReportedThread({ thread })),
+      ),
       Subscription.make("operate-access", model.selectedEnvironmentId, (environmentId) =>
         Stream.fromEffect(
           Environments.sessionGrantsScopeOnceConnected(
@@ -4491,23 +4500,18 @@ export const NewThreadViewNoDeps = Html.component({
         terminalOpen &&
           project !== undefined &&
           draftThreadId !== null &&
-          // apps/web scopes the draft page's toasts to the draft's thread, as a thread's are.
-          Toast.ScopedOwner(h, {
+          TerminalDrawer(h, {
             key: `term:${draftThreadId}`,
-            props: { scope: draftTerminalScope(model.selectedEnvironmentId, draftThreadId) },
-            view: () =>
-              TerminalDrawer(h, {
-                props: {
-                  ...draftTerminalProps(model.selectedEnvironmentId, draftThreadId),
-                  cwd: project.workspaceRoot,
-                  ...(h.props.theme === undefined ? {} : { theme: h.props.theme }),
-                  keybindings,
-                },
-                onEmit: (event) =>
-                  event._tag === "RequestedClose"
-                    ? NewThreadMessage.PressedToggleTerminal()
-                    : undefined,
-              }),
+            props: {
+              ...draftTerminalProps(model.selectedEnvironmentId, draftThreadId),
+              cwd: project.workspaceRoot,
+              ...(h.props.theme === undefined ? {} : { theme: h.props.theme }),
+              keybindings,
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedClose"
+                ? NewThreadMessage.PressedToggleTerminal()
+                : undefined,
           }),
       );
 

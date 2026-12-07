@@ -977,6 +977,13 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             return AppMessage.RequestedAddProject();
           case "RequestedNewThreadInProject":
             return AppMessage.RequestedNewThreadInProject({ project: event.project });
+          case "ChangedThread":
+            return route._tag === "Draft"
+              ? AppMessage.ChangedDraftThread({
+                  draftId: route.params.draftId,
+                  thread: event.thread,
+                })
+              : undefined;
           default:
             return undefined;
         }

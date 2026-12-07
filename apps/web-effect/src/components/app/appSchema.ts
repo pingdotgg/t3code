@@ -81,6 +81,8 @@ export const AppModel = Schema.Struct({
   /** The environments the Usage page adds up; `null` is all of them. */
   usageEnvironmentIds: Schema.NullOr(Schema.Array(EnvironmentId)),
   lastActiveThread: Schema.NullOr(ScopedThreadRef),
+  /** The thread the open draft starts as, as its page reports it; its toasts are scoped to it. */
+  draftThread: Schema.NullOr(Schema.Struct({ draftId: Schema.String, thread: ScopedThreadRef })),
   /** The ThreadView keys (`threadKey`) kept mounted off-screen, newest first. */
   keptThreadViews: Schema.Array(ScopedThreadRef),
   theme: Schema.Literals(["dark", "light"]),
@@ -140,6 +142,7 @@ export type AppModel = typeof AppModel.Type;
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  ChangedDraftThread: { draftId: Schema.String, thread: Schema.NullOr(ScopedThreadRef) },
   PaintedRoute: { key: Schema.String },
   ChangedLocale: { locale: Schema.String },
   CheckedAuth: {

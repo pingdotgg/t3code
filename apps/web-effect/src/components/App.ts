@@ -530,6 +530,7 @@ export const AppNoDeps = Html.component({
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
+        draftThread: null,
         theme: stored.appearance,
         palette: stored.paletteId,
         overlayOpen: false,
@@ -561,6 +562,8 @@ export const AppNoDeps = Html.component({
     update: {
       PaintedRoute: ($, { key }) =>
         key === $.model.paintedRoute ? $ : $.evolve({ paintedRoute: key }),
+      ChangedDraftThread: ($, { draftId, thread }) =>
+        $.evolve({ draftThread: thread === null ? null : { draftId, thread } }),
       ChangedRoute: ($, { route }) => {
         const redirect = redirectOf(route);
         if (redirect !== null) {
@@ -1713,8 +1716,14 @@ export const AppNoDeps = Html.component({
         panels: panelStoresOf(h.reads),
         keybindings: keybindingsOf(h.queries.config),
       };
-      // Thread-scoped toasts show while their thread is the open one.
-      const activeThread = activeThreadOf(model);
+      // Thread-scoped toasts show while their thread is the open one; a draft's is the thread it
+      // starts as, as apps/web's useActiveThreadRefFromRoute.
+      const activeThread =
+        model.route._tag === "Draft"
+          ? model.draftThread?.draftId === model.route.params.draftId
+            ? model.draftThread.thread
+            : null
+          : activeThreadOf(model);
       const activeThreadScope = activeThread === null ? null : scopedThreadKey(activeThread);
       const animationMs = Option.match(AsyncResult.value(h.queries.clientSettings), {
         onNone: () => 0,
