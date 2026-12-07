@@ -523,6 +523,8 @@ function SearchMatchExcerpt(props: {
         fontWeight="medium"
         color={isUser ? tone.secondary : (tone.status ?? theme.online)}
         numberOfLines={1}
+        // The segments of a snippet meet at spaces, and core-text gives a trailing space no width.
+        iosRenderer="label"
         layout={{ flexShrink: 0 }}
         style={props.style}
       >
@@ -537,6 +539,7 @@ function SearchMatchExcerpt(props: {
           fontWeight={part.highlighted ? "bold" : "regular"}
           color={part.highlighted ? tone.foreground : (tone.status ?? tone.muted)}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flexShrink: part.highlighted ? 0 : 1 }}
           style={props.style}
         >
@@ -959,6 +962,7 @@ function defaultThreadCard(
             fontSize={13}
             color={error.color}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={FLEX_ONE_LAYOUT}
             style={fadeStyle}
           >
@@ -978,6 +982,7 @@ function defaultThreadCard(
               fontSize={13}
               color={tone.tertiary}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={FLEX_SHRINK_ONE_LAYOUT}
               style={fadeStyle}
             >
@@ -1034,6 +1039,7 @@ function defaultThreadCard(
                 fontSize={12}
                 color={tone.tertiary}
                 numberOfLines={1}
+                iosRenderer="core-text"
                 ellipsizeMode="tail"
                 layout={PROVIDER_NAME_LAYOUT}
                 style={fadeStyle}
@@ -1432,6 +1438,7 @@ function ThreadListRowView(props: ThreadRowData) {
             fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
             color={tone.status ?? (inFolder ? tone.foreground : tone.muted)}
             numberOfLines={1}
+            iosRenderer="core-text"
             style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
           >
             {thread.title}
