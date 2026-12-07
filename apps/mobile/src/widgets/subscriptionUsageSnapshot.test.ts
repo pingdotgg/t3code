@@ -250,4 +250,40 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers).toHaveLength(1);
     expect(snapshot.providers[0]?.windows.map((entry) => entry.label)).toEqual(["API", "Auto"]);
   });
+  it("retains Cursor Total window when a pooled account only reports Total", () => {
+    const splitCursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-split"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "split@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "totalPercentUsed", kind: "monthly", label: "Total", usedPercent: 50 },
+          { id: "autoPercentUsed", kind: "monthly", label: "Auto", usedPercent: 20 },
+          { id: "apiPercentUsed", kind: "monthly", label: "API", usedPercent: 80 },
+        ],
+      },
+    });
+    const totalOnlyCursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-total"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "total@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "totalPercentUsed", kind: "monthly", label: "Total", usedPercent: 30 }],
+      },
+    });
+
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations([splitCursor, totalOnlyCursor]),
+      deepLink,
+      Infinity,
+    );
+    expect(snapshot.providers).toHaveLength(1);
+    expect(snapshot.providers[0]?.windows.map((entry) => entry.label)).toEqual([
+      "API",
+      "Total",
+      "Auto",
+    ]);
+  });
 });
