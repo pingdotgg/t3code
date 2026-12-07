@@ -106,6 +106,12 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 /**
+ * A model picked in the sheet but not yet applied, with any options changed on it: the checkmark
+ * applies it and closing discards it, as in apps/mobile. Runtime and the applied model's own
+ * options still apply at once.
+ */
+const pendingAtom = Atom.make<ModelSelection | null>(null).pipe(Atom.keepAlive);
+/**
  * The folded iPhone Duo's sheet has its search field in the bar, under the title. The sheet keeps
  * the bar it opened with, so this is read as it opens, not followed through a fold.
  */
@@ -635,8 +641,20 @@ function ModelPickerContent() {
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
-  const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
-  const current = draftTarget ? draftCurrent : threadPicks.current;
+  const appliedSelection = draftTarget ? draftTarget.selection : threadPicks.selection;
+  const applied = draftTarget ? draftCurrent : threadPicks.current;
+  const pendingSelection = useAtomValue(pendingAtom);
+  const pending =
+    pendingSelection === null
+      ? null
+      : (options.find(
+          (option) =>
+            option.selection.instanceId === pendingSelection.instanceId &&
+            option.selection.model === pendingSelection.model,
+        ) ?? null);
+  // The sheet shows the picked model and its options until they are applied or discarded.
+  const selection = pending ? pendingSelection : appliedSelection;
+  const current = pending ?? applied;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
@@ -703,16 +721,9 @@ function ModelPickerContent() {
     actionsRef.current = {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
       selectModel: (option) => {
-        if (target === null) return;
-        const nextSelection =
-          option.key === current?.key && selection ? selection : option.selection;
-        if (isDraftTarget(target)) {
-          appAtomRegistry.set(targetAtom, { ...target, selection: nextSelection });
-          target.onSelectModel(nextSelection);
-          return;
-        }
-        // The same model keeps its options; another model starts from its own defaults.
-        selectThreadModel(target, nextSelection);
+        if (target === null || option.key === current?.key) return;
+        // Back to the applied model drops the pick; another model starts from its own defaults.
+        appAtomRegistry.set(pendingAtom, option.key === applied?.key ? null : option.selection);
       },
       toggleLegacy: (providerKey) => {
         const next = new Set(appAtomRegistry.get(expandedLegacyAtom));
@@ -742,6 +753,10 @@ function ModelPickerContent() {
       setOption: (id, value) => {
         if (target === null || !selection) return;
         const nextSelection = withOption(selection, id, value);
+        if (pending) {
+          appAtomRegistry.set(pendingAtom, nextSelection);
+          return;
+        }
         if (isDraftTarget(target)) {
           appAtomRegistry.set(targetAtom, { ...target, selection: nextSelection });
           target.onSelectModel(nextSelection);
@@ -1036,11 +1051,25 @@ let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
+/** Applies the model picked in the sheet, with any options changed on it. */
+function confirmModelSheet(): void {
+  const target = appAtomRegistry.get(targetAtom);
+  const selection = appAtomRegistry.get(pendingAtom);
+  if (target === null || selection === null) return;
+  if (isDraftTarget(target)) {
+    appAtomRegistry.set(targetAtom, { ...target, selection });
+    target.onSelectModel(selection);
+    return;
+  }
+  selectThreadModel(target, selection);
+}
+
 function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
+  appAtomRegistry.set(pendingAtom, null);
   appAtomRegistry.set(searchInBarAtom, readIOSChromePosture() === "duo-folded");
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -1057,6 +1086,7 @@ function presentModelSheet(target: PickerTarget): void {
     mNow(msg("Find a model")),
     (text) => appAtomRegistry.set(queryAtom, text),
     () => appAtomRegistry.set(queryAtom, ""),
+    confirmModelSheet,
   );
 }
 

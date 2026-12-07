@@ -325,6 +325,8 @@ patchedDependencies:
   nitro-ui-cli@0.3.0: patches/nitro-ui-cli@0.3.0.patch
   nitro-ui-renderer@0.3.0: patches/nitro-ui-renderer@0.3.0.patch
   nitro-ui-navigation@0.3.0: patches/nitro-ui-navigation@0.3.0.patch
+  # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
+  nitro-ui-dev@0.3.0: patches/nitro-ui-dev@0.3.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
