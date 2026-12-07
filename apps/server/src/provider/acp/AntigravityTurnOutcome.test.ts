@@ -7050,6 +7050,342 @@ describe("watchAntigravityPromptOutcome", () => {
         2,
         "error exclusion boundary for explicit target C must stay pinned to C's row",
       );
+
+      // Delta-only lookups must stay stable after compaction across a confirmed-absent slot
+      // (16 settled entries A..P with B confirmedAbsent and a 503 between C and D).
+      const compactedDeltaSessionId = "session-compacted-delta-absent";
+      const compactedDeltaDbPath = path.join(conversations, `${compactedDeltaSessionId}.db`);
+      let compactedDeltaNextIdx = 0;
+      const writeCompactedDeltaSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(compactedDeltaDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(compactedDeltaNextIdx, type, status, payload);
+            compactedDeltaNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeCompactedDeltaSteps([]);
+      const compactedDelta503 = errorPayload(
+        "Error 503, Message: Service Unavailable, Status: 503 Service Unavailable, Details: []",
+      );
+      const compactedDeltaEntries = Array.from({ length: 16 }, (_, idx) => ({
+        needle: `compacted-delta-${idx}`,
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: idx === 1,
+      }));
+      const compactedDeltaChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: compactedDeltaEntries,
+      };
+      const compactedDeltaCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        compactedDeltaSessionId,
+      );
+      compactedDeltaCheckA.attachPromptSequence!({
+        chain: compactedDeltaChain,
+        targetEntry: compactedDeltaEntries[0]!,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      const compactedDeltaRows: Array<readonly [number, number, Uint8Array | null]> = [];
+      let compactedRowC = -1;
+      let compactedRowD = -1;
+      for (let i = 0; i < 16; i += 1) {
+        if (i === 1) continue;
+        if (i === 2) compactedRowC = compactedDeltaRows.length;
+        if (i === 3) compactedRowD = compactedDeltaRows.length;
+        compactedDeltaRows.push([USER_INPUT, 3, Buffer.from(`compacted-delta-${i}`)]);
+        if (i === 2) {
+          compactedDeltaRows.push([ERROR_MESSAGE, 3, compactedDelta503]);
+        } else {
+          compactedDeltaRows.push([PLANNER_RESPONSE, 3, reply]);
+        }
+      }
+      writeCompactedDeltaSteps(compactedDeltaRows);
+      assert.equal(compactedDeltaChain.baseIndex, 0);
+      assert.equal(
+        yield* compactedDeltaCheckA.ownUserInputIndex!(2),
+        compactedRowC,
+        "initial delta-2 lookup from A must select C's row and compact the settled prefix",
+      );
+      assert.isAbove(
+        compactedDeltaChain.baseIndex,
+        2,
+        "16-entry clean chain must compact past C on the first lookup",
+      );
+      assert.equal(
+        yield* compactedDeltaCheckA.ownUserInputIndex!(2),
+        compactedRowC,
+        "repeated post-compaction delta-2 lookup from A must still select C (not D)",
+      );
+      assert.isUndefined(
+        yield* compactedDeltaCheckA.ownUserInputIndex!(1),
+        "post-compaction delta-1 lookup for confirmed-absent B must remain undefined",
+      );
+      assert.equal(
+        yield* compactedDeltaCheckA.errorExclusionIndex!(1),
+        0,
+        "post-compaction delta-1 error exclusion for absent B must stay pinned to A's row",
+      );
+      assert.equal(
+        failureOf(
+          yield* compactedDeltaCheckA(
+            { stopReason: "end_turn" },
+            { boundErrorToOwnUserInput: true, userInputOffsetDelta: 2 },
+          ),
+        )?.failure.code,
+        "503 Service Unavailable",
+        "post-compaction delta-2 check must still catch C's 503 instead of skipping past D",
+      );
+      assert.equal(
+        yield* compactedDeltaCheckA.ownUserInputIndex!(3),
+        compactedRowD,
+        "post-compaction delta-3 lookup must still resolve D's exact row",
+      );
+
+      // Retained confirmed-absent fallback entry on an uncompacted chain [X, A, absent B, C]
+      // must compute A's proven predecessor boundary so B never inherits X's older 502.
+      const absentPredSessionId = "session-absent-predecessor-boundary";
+      const absentPredDbPath = path.join(conversations, `${absentPredSessionId}.db`);
+      let absentPredNextIdx = 0;
+      const writeAbsentPredSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(absentPredDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(absentPredNextIdx, type, status, payload);
+            absentPredNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeAbsentPredSteps([]);
+      const absentPredEntryX = {
+        needle: "pred-x",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const absentPredEntryA = {
+        needle: "pred-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const absentPredEntryB = {
+        needle: "pred-b-absent",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: true,
+      };
+      const absentPredEntryC = {
+        needle: "pred-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const absentPredChain = {
+        anchorStartIndex: -1 as number | undefined,
+        baseIndex: 0,
+        entries: [absentPredEntryX, absentPredEntryA, absentPredEntryB, absentPredEntryC],
+      };
+      // Watcher for A captured before X committed (startIndex === -1).
+      const absentPredCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        absentPredSessionId,
+      );
+      absentPredCheckA.attachPromptSequence!({
+        chain: absentPredChain,
+        targetEntry: absentPredEntryA,
+        targetIndex: 1,
+      });
+      writeAbsentPredSteps([
+        [USER_INPUT, 3, Buffer.from("pred-x")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("pred-a")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("pred-c")],
+      ]);
+      assert.equal(absentPredChain.baseIndex, 0);
+      assert.isUndefined(
+        yield* absentPredCheckA.ownUserInputIndex!(1, {
+          targetSequenceEntry: absentPredEntryB,
+        }),
+        "retained confirmed-absent B must keep ownUserInputIndex undefined",
+      );
+      assert.equal(
+        yield* absentPredCheckA.errorExclusionIndex!(1, {
+          targetSequenceEntry: absentPredEntryB,
+        }),
+        2,
+        "retained confirmed-absent B must compute A's row as its predecessor boundary",
+      );
+      assert.isUndefined(
+        failureOf(
+          yield* absentPredCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              userInputOffsetDelta: 1,
+              targetSequenceEntry: absentPredEntryB,
+            },
+          ),
+        ),
+        "bounded check for retained absent B must exclude X's 502 before A",
+      );
+      // Verify the aligned path (when A is still unsettled) also excludes X's 502.
+      absentPredEntryA.settled = false;
+      assert.equal(
+        yield* absentPredCheckA.errorExclusionIndex!(1, {
+          targetSequenceEntry: absentPredEntryB,
+        }),
+        2,
+        "aligned check for retained confirmed-absent B must still compute A's predecessor boundary",
+      );
+      assert.isUndefined(
+        failureOf(
+          yield* absentPredCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              userInputOffsetDelta: 1,
+              targetSequenceEntry: absentPredEntryB,
+            },
+          ),
+        ),
+        "aligned bounded check for retained absent B must still exclude X's 502 before A",
+      );
+
+      // Failed alignment (e.g. unrecognized payload on D) must not fall back to raw
+      // positional offsets that recount confirmed-absent B and shift C onto D's row.
+      const failedAlignAbsentSessionId = "session-failed-align-absent-fallback";
+      const failedAlignAbsentDbPath = path.join(conversations, `${failedAlignAbsentSessionId}.db`);
+      let failedAlignAbsentNextIdx = 0;
+      const writeFailedAlignAbsentSteps = (
+        rows: ReadonlyArray<readonly [number, number, Uint8Array | null]>,
+      ) => {
+        const database = new NodeSqlite.DatabaseSync(failedAlignAbsentDbPath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          );
+          for (const [type, status, payload] of rows) {
+            insert.run(failedAlignAbsentNextIdx, type, status, payload);
+            failedAlignAbsentNextIdx += 1;
+          }
+        } finally {
+          database.close();
+        }
+      };
+      writeFailedAlignAbsentSteps([]);
+      const failAlignEntryA = {
+        needle: "fail-align-a",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const failAlignEntryB = {
+        needle: "fail-align-b-absent",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: true,
+      };
+      const failAlignEntryC = {
+        needle: "fail-align-c",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const failAlignEntryD = {
+        needle: "fail-align-d-expected",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const failAlignChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [failAlignEntryA, failAlignEntryB, failAlignEntryC, failAlignEntryD],
+      };
+      const failAlignCheckA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        failedAlignAbsentSessionId,
+      );
+      failAlignCheckA.attachPromptSequence!({
+        chain: failAlignChain,
+        targetEntry: failAlignEntryA,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      writeFailedAlignAbsentSteps([
+        [USER_INPUT, 3, Buffer.from("fail-align-a")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("fail-align-c")],
+        [ERROR_MESSAGE, 3, compactedDelta503],
+        [USER_INPUT, 3, Buffer.from("unrecognized-d-payload")],
+      ]);
+      assert.isUndefined(
+        yield* failAlignCheckA.ownUserInputIndex!(2, {
+          targetSequenceEntry: failAlignEntryC,
+        }),
+        "failed alignment with unsettled C before D must leave C's ownership unresolved instead of claiming D's row",
+      );
+      assert.equal(
+        yield* failAlignCheckA.errorExclusionIndex!(2, {
+          targetSequenceEntry: failAlignEntryC,
+        }),
+        0,
+        "failed alignment must still preserve A's clean predecessor boundary before C",
+      );
+      assert.equal(
+        failureOf(
+          yield* failAlignCheckA(
+            { stopReason: "end_turn" },
+            {
+              boundErrorToOwnUserInput: true,
+              userInputOffsetDelta: 2,
+              targetSequenceEntry: failAlignEntryC,
+            },
+          ),
+        )?.failure.code,
+        "503 Service Unavailable",
+        "failed alignment must not skip C's 503 by recounting confirmed-absent B and shifting to D",
+      );
+      // Once C itself is settled (only trailing D is ambiguous/unrecognized), positional fallback
+      // must preserve confirmed-absent B and resolve C's exact row (2, not 4).
+      failAlignEntryC.settled = true;
+      failAlignEntryD.maybeRejected = true;
+      assert.equal(
+        yield* failAlignCheckA.ownUserInputIndex!(2, {
+          targetSequenceEntry: failAlignEntryC,
+        }),
+        2,
+        "clean-prefix fallback after failed alignment on trailing D must skip absent B and select C",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
