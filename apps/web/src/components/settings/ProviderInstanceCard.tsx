@@ -70,6 +70,7 @@ import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
+import { ContextAgentAccountsSection } from "./ContextAgentAccountsSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
@@ -1564,6 +1565,13 @@ export function ProviderInstanceCard({
           instanceId={instanceId}
           provider={liveProvider}
           projects={acpProjects}
+          readOnly={readOnly}
+        />
+      ) : null}
+      {environmentId !== undefined && liveProvider?.driver === "contextAgent" ? (
+        <ContextAgentAccountsSection
+          environmentId={environmentId}
+          instanceId={instanceId}
           readOnly={readOnly}
         />
       ) : null}

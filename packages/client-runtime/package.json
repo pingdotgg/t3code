@@ -615,6 +615,10 @@
       "types": "./src/state/contextAgentBoard.ts",
       "default": "./src/state/contextAgentBoard.ts"
     },
+    "./state/context-agent-settings": {
+      "types": "./src/state/contextAgentSettings.ts",
+      "default": "./src/state/contextAgentSettings.ts"
+    },
     "./context-agent-board-presentation": {
       "types": "./src/contextAgentBoardPresentation.ts",
       "default": "./src/contextAgentBoardPresentation.ts"
