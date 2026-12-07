@@ -134,6 +134,8 @@ export const PreviewSurfaceProps = Schema.Struct({
   historyProjectKey: Schema.optional(Schema.String),
   /** The thread's project (`env:projectId`), under which captured favicons are kept. */
   faviconProjectKey: Schema.optional(Schema.String),
+  /** The host this device reaches the thread's environment at; null while not connected. */
+  environmentHostname: Schema.optional(Schema.NullOr(Schema.String)),
   /** The project scripts' `previewUrl`s, whose live servers a blank tab lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -540,6 +542,7 @@ export const PreviewSurfaceNoDeps = Html.component({
         $.props.faviconProjectKey ?? null,
         favicon,
         now,
+        $.props.environmentHostname ?? null,
       );
       return after === before
         ? $
@@ -1457,6 +1460,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                         props.threadId,
                         props.faviconProjectKey ?? null,
                         url,
+                        props.environmentHostname ?? null,
                       ),
                   }),
                 )

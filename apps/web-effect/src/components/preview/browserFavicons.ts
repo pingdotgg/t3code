@@ -94,6 +94,53 @@ const faviconKey = (
   }
 };
 
+/**
+ * apps/web's faviconStorageLocation: a page the environment serves on its own host is kept as
+ * `localhost`, with that host as an alias so the LAN address finds it too.
+ */
+const storageLocation = (
+  projectKey: string,
+  url: string,
+  environmentHostname: string | null,
+): { readonly key: string; readonly aliases: ReadonlyArray<string> } | null => {
+  const key = faviconKey(projectKey, url, environmentHostname);
+  if (key === null) return null;
+  if (environmentHostname === null) return { key, aliases: [] };
+  try {
+    const host = normalizeHostname(new URL(url).hostname);
+    const environmentHost = normalizeHostname(environmentHostname);
+    if (
+      environmentHost.length === 0 ||
+      (!isLocalLoopbackHost(host) && host !== "0.0.0.0" && host !== environmentHost)
+    ) {
+      return { key, aliases: [] };
+    }
+    return {
+      key,
+      aliases:
+        isLocalLoopbackHost(environmentHost) || environmentHost === "0.0.0.0"
+          ? []
+          : [environmentHost],
+    };
+  } catch {
+    return { key, aliases: [] };
+  }
+};
+
+/** apps/web's canCanonicalizeFaviconWithoutEnvironment: a loopback page needs no host. */
+const keyableWithoutEnvironment = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    const host = normalizeHostname(parsed.hostname);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      (isLocalLoopbackHost(host) || host === "0.0.0.0")
+    );
+  } catch {
+    return false;
+  }
+};
+
 /** A capture's origin key while its project is unknown (apps/web's pendingOriginKey). */
 const pendingOriginKey = (url: string) => faviconKey("pending", url)?.slice("pending ".length);
 
@@ -192,20 +239,35 @@ export const faviconsFromFile = (raw: string | null, now: number): BrowserFavico
     },
   });
 
-/** apps/web's recordFavicon: the newer capture wins; storage holds the forty newest. */
+/**
+ * apps/web's recordFavicon: the newer capture wins and its aliases lead; storage holds the forty
+ * newest.
+ */
 const withFavicon = (
   byKey: BrowserFaviconState["byKey"],
   key: string,
   favicon: DesktopPreviewFavicon,
+  aliases: ReadonlyArray<string>,
 ): BrowserFaviconState["byKey"] => {
   const existing = byKey[key];
-  if (existing !== undefined && favicon.capturedAt <= existing.capturedAt) return byKey;
+  const newer = favicon.capturedAt > (existing?.capturedAt ?? -1);
+  const nextAliases = [
+    ...new Set(
+      newer
+        ? [...aliases, ...(existing?.aliases ?? [])]
+        : [...(existing?.aliases ?? []), ...aliases],
+    ),
+  ].slice(0, BROWSER_FAVICON_MAX_ALIASES_PER_ENTRY);
+  const aliasesUnchanged =
+    nextAliases.length === (existing?.aliases?.length ?? 0) &&
+    nextAliases.every((alias, index) => alias === existing?.aliases?.[index]);
+  if (existing !== undefined && !newer && aliasesUnchanged) return byKey;
   return evictExcess({
     ...byKey,
     [key]: {
-      dataUrl: favicon.dataUrl,
-      capturedAt: favicon.capturedAt,
-      ...(existing?.aliases === undefined ? {} : { aliases: existing.aliases }),
+      dataUrl: newer || existing === undefined ? favicon.dataUrl : existing.dataUrl,
+      capturedAt: Math.max(favicon.capturedAt, existing?.capturedAt ?? -1),
+      ...(nextAliases.length > 0 ? { aliases: nextAliases } : {}),
     },
   });
 };
@@ -233,8 +295,10 @@ const withPending = (
 };
 
 /**
- * apps/web's recordFaviconForThread: a capture lands under the thread's project, or waits on the
- * thread until a capture arrives with the project known; the waiting ones land with it.
+ * apps/web's recordFaviconForThread: a capture lands under the thread's project, keyed with the
+ * host this device reaches the environment at (`null` while unknown), or waits on the thread until
+ * a capture arrives with both known; the waiting ones that can land then do. A loopback page needs
+ * no host.
  */
 export function recordFavicon(
   state: BrowserFaviconState,
@@ -242,22 +306,46 @@ export function recordFavicon(
   projectKey: string | null,
   favicon: DesktopPreviewFavicon,
   now: number,
+  environmentHostname: string | null,
 ): BrowserFaviconState {
-  if (!isStorableDataUrl(favicon.dataUrl) || !isValidCapturedAt(favicon.capturedAt, now)) {
+  if (
+    !isStorableDataUrl(favicon.dataUrl) ||
+    !isValidCapturedAt(favicon.capturedAt, now) ||
+    pendingOriginKey(favicon.pageUrl) === undefined
+  ) {
     return state;
   }
-  if (projectKey === null) {
-    const pendingByThread = withPending(state.pendingByThread, thread, favicon);
-    return pendingByThread === state.pendingByThread ? state : { ...state, pendingByThread };
-  }
-  const captures = [...Object.values(state.pendingByThread[thread] ?? {}), favicon];
+  // null: no host needed; undefined: the host is not known yet.
+  const hostFor = (capture: DesktopPreviewFavicon) =>
+    environmentHostname !== null
+      ? environmentHostname
+      : keyableWithoutEnvironment(capture.pageUrl)
+        ? null
+        : undefined;
   let byKey = state.byKey;
-  for (const capture of captures) {
-    const key = faviconKey(projectKey, capture.pageUrl);
-    if (key !== null) byKey = withFavicon(byKey, key, capture);
+  const land = (capture: DesktopPreviewFavicon): boolean => {
+    const hostname = hostFor(capture);
+    if (projectKey === null || hostname === undefined) return false;
+    if (!isStorableDataUrl(capture.dataUrl) || !isValidCapturedAt(capture.capturedAt, now)) {
+      return false;
+    }
+    const location = storageLocation(projectKey, capture.pageUrl, hostname);
+    if (location === null) return false;
+    byKey = withFavicon(byKey, location.key, capture, location.aliases);
+    return true;
+  };
+  let pendingByThread = state.pendingByThread;
+  const waiting = state.pendingByThread[thread];
+  if (projectKey !== null && waiting !== undefined) {
+    const remaining = Object.fromEntries(
+      Object.entries(waiting).filter(([, capture]) => !land(capture)),
+    );
+    const { [thread]: _landed, ...others } = pendingByThread;
+    pendingByThread =
+      Object.keys(remaining).length === 0 ? others : { ...others, [thread]: remaining };
   }
-  const { [thread]: _landed, ...pendingByThread } = state.pendingByThread;
-  return byKey === state.byKey && state.pendingByThread[thread] === undefined
+  if (!land(favicon)) pendingByThread = withPending(pendingByThread, thread, favicon);
+  return byKey === state.byKey && pendingByThread === state.pendingByThread
     ? state
     : { byKey, pendingByThread };
 }
@@ -271,8 +359,9 @@ export function faviconFor(
   thread: string,
   projectKey: string | null,
   url: string,
+  environmentHostname: string | null,
 ): string | null {
-  const key = projectKey === null ? null : faviconKey(projectKey, url);
+  const key = projectKey === null ? null : faviconKey(projectKey, url, environmentHostname);
   let stored = key === null ? undefined : state.byKey[key];
   if (stored === undefined && key !== null && projectKey !== null) {
     try {

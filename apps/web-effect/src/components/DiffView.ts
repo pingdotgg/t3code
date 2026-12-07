@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -43,6 +44,8 @@ import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { isShortcutBlockedByOpenLayer } from "./composer/promptEditor/typeToFocus.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
+import * as DesktopPreviewHost from "../services/desktop/DesktopPreviewHost.ts";
+import * as Environments from "../services/Environments.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
@@ -119,6 +122,7 @@ import {
   isSurfaceKind,
   launcherShortcut,
 } from "./panel/SurfaceLauncher.ts";
+import { CapturedFavicon } from "./preview/browserFavicons.ts";
 import { PreviewStart } from "./preview/PreviewStart.ts";
 import { PreviewSurface } from "./preview/PreviewSurface.ts";
 import { previewTabTitle } from "./preview/previewUrl.ts";
@@ -200,11 +204,51 @@ export const DiffViewProps = Schema.Struct({
   previewUrls: Schema.optional(Schema.Array(Schema.String)),
   /** apps/web's history project key: the project group the browser tabs' history is kept by. */
   historyProjectKey: Schema.optional(Schema.String),
+  /** A draft's project, which a thread reads from its relations: browser favicons are kept by it. */
+  projectId: Schema.optional(ProjectId),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
 
 const Surface = PanelSurface;
 type Surface = PanelSurface;
+
+const sameOrigin = (left: string, right: string) => {
+  const a = URL.parse(left);
+  const b = URL.parse(right);
+  return a !== null && b !== null && a.origin === b.origin;
+};
+
+/** apps/web's prepared connection host for `environmentId`, while it is connected. */
+const environmentHostname = (environmentId: EnvironmentId) =>
+  Stream.unwrap(
+    Effect.map(
+      Effect.serviceOption(Environments.Environments),
+      Option.match({
+        onNone: () => Stream.succeed<string | null>(null),
+        onSome: (environments) =>
+          environments.entries.pipe(
+            Stream.map(
+              (entries) =>
+                entries.find((entry) => entry.environmentId === environmentId)?.phase ===
+                "connected",
+            ),
+            Stream.changes,
+            Stream.mapEffect((connected) =>
+              connected
+                ? environments
+                    .rpc(environmentId)
+                    .resolveUrl("/")
+                    .pipe(
+                      Effect.map((url) => URL.parse(url)?.hostname ?? null),
+                      Effect.orElseSucceed(() => null),
+                    )
+                : Effect.succeed(null),
+            ),
+            Stream.changes,
+          ),
+      }),
+    ),
+  );
 
 const storedPanel = (props: DiffViewProps) =>
   storedJson(
@@ -253,6 +297,12 @@ export const DiffViewModel = Schema.Struct({
   ),
   /** Each device tab's "host · version", as its panel last reported, for the tab tooltip. */
   deviceDetails: Schema.Record(Schema.String, Schema.String),
+  /** The favicon the desktop captured for each browser tab's page, by preview tab id. */
+  tabFavicons: Schema.Record(Schema.String, CapturedFavicon),
+  /** Favicon sources that failed to load, which the tab strip skips as apps/web's FaviconImage. */
+  failedFavicons: Schema.Array(Schema.String),
+  /** The host this device reaches the thread's environment at, once connected. */
+  environmentHostname: Schema.NullOr(Schema.String),
   /** Closed tabs, most recent last, for `view.reopenClosed`. */
   /** The thread's pull request and issue links, for the Pull request and Linked items tabs. */
   relations: Schema.NullOr(ThreadRelations),
@@ -332,6 +382,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ChangedDeviceDetail: { id: Schema.String, detail: Schema.NullOr(Schema.String) },
   /** The device tab `id` opened a device, which gets its own tab (apps/web's openDevice). */
   OpenedDeviceTab: { id: Schema.String, target: DeviceTabTarget },
+  ChangedTabFavicon: { tabId: Schema.String, favicon: Schema.NullOr(CapturedFavicon) },
+  FailedTabFavicon: { src: Schema.String },
+  ChangedEnvironmentHostname: { hostname: Schema.NullOr(Schema.String) },
   FailedPreviewCommand: { message: Schema.String },
   SucceededClosePreview: { lastTab: Schema.Boolean, remember: Schema.NullOr(ClosedView) },
   /** Reopening put closed views back into this panel. */
@@ -1173,6 +1226,9 @@ export const DiffViewNoDeps = Html.component({
       sideChatStarting: false,
       sideChatTabs: {},
       deviceDetails: {},
+      tabFavicons: {},
+      failedFavicons: [],
+      environmentHostname: null,
       relations: null,
       linkDialogOpen: false,
       diffReveal: null,
@@ -1328,6 +1384,15 @@ export const DiffViewNoDeps = Html.component({
     DeletedSideChat: ($, { id }) => closeSurface($, id, "deleted"),
     ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
     ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
+    ChangedTabFavicon: ($, { tabId, favicon }) => {
+      const { [tabId]: _previous, ...others } = $.model.tabFavicons;
+      return $.evolve({ tabFavicons: favicon === null ? others : { ...others, [tabId]: favicon } });
+    },
+    FailedTabFavicon: ($, { src }) =>
+      $.model.failedFavicons.includes(src)
+        ? $
+        : $.evolve({ failedFavicons: [...$.model.failedFavicons, src] }),
+    ChangedEnvironmentHostname: ($, { hostname }) => $.evolve({ environmentHostname: hostname }),
     RequestedRevealFolder: ($, { path }) =>
       openSurface($, FILES_SURFACE).evolve({ filesReveal: path.endsWith("/") ? path : `${path}/` }),
     // apps/web's openPullRequest: each pull request in a tab of its own, the list kept.
@@ -1877,6 +1942,37 @@ export const DiffViewNoDeps = Html.component({
           ),
         ),
       ),
+      // apps/web's prepared connection host, which keys favicons of pages served on the LAN.
+      Subscription.make(
+        `environment-hostname:${props.environmentId}`,
+        environmentHostname(props.environmentId).pipe(
+          Stream.map((hostname) => DiffViewMessage.ChangedEnvironmentHostname({ hostname })),
+        ),
+      ),
+      // apps/web's tab strip shows the desktop's live favicon for each browser tab.
+      ...(props.onScreen === false
+        ? []
+        : shown.flatMap((surface) =>
+            surface.kind === "preview" && model.sessions[surface.path] !== undefined
+              ? [
+                  Subscription.make(`tab-favicon:${surface.path}`, threadId, () =>
+                    Stream.unwrap(
+                      Effect.map(
+                        Effect.serviceOption(DesktopPreviewHost.DesktopPreviewHost),
+                        Option.match({
+                          onNone: () => Stream.empty,
+                          onSome: (host) => host.tabFavicon(threadId, surface.path),
+                        }),
+                      ),
+                    ).pipe(
+                      Stream.map((favicon) =>
+                        DiffViewMessage.ChangedTabFavicon({ tabId: surface.path, favicon }),
+                      ),
+                    ),
+                  ),
+                ]
+              : [],
+          )),
       Subscription.make(
         "server-browser",
         Stream.unwrap(
@@ -1920,18 +2016,21 @@ export const DiffViewNoDeps = Html.component({
     };
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
+    // apps/web's readThreadProjectRef: the thread's project, else its draft's.
+    const faviconProjectId = model.relations?.projectId ?? props.projectId;
     const previewContext = {
       ...(props.historyProjectKey === undefined
         ? {}
         : { historyProjectKey: props.historyProjectKey }),
-      ...(model.relations === null
+      ...(faviconProjectId === undefined
         ? {}
         : {
             faviconProjectKey: scopedProjectKey({
               environmentId: props.environmentId,
-              projectId: model.relations.projectId,
+              projectId: faviconProjectId,
             }),
           }),
+      environmentHostname: model.environmentHostname,
       ...(props.previewUrls === undefined ? {} : { configuredUrls: props.previewUrls }),
     };
     const m = messagesFor(h.reads.i18n.locale);
@@ -1955,6 +2054,30 @@ export const DiffViewNoDeps = Html.component({
     };
     const icon = (node: Parameters<typeof LucideIcon>[1]) =>
       LucideIcon(h, node, { size: 12 }).attr("class", "pointer-events-none size-3 shrink-0");
+    // apps/web's PreviewFavicon: the desktop's capture for the shown page, else the public
+    // provider's icon for its host, else the globe.
+    const previewFavicon = (tabId: string) => {
+      const session = model.sessions[tabId];
+      const url = !session || session.navStatus._tag === "Idle" ? null : session.navStatus.url;
+      const captured = model.tabFavicons[tabId];
+      const capturedUrl =
+        captured !== undefined && url !== null && sameOrigin(captured.pageUrl, url)
+          ? captured.dataUrl
+          : null;
+      const src = [capturedUrl, faviconUrlForOrigin(url, 32)].find(
+        (source): source is string => source !== null && !model.failedFavicons.includes(source),
+      );
+      return src === undefined
+        ? icon(Globe2)
+        : h.img
+            .key(`favicon:${src}`)
+            .attr("src", src)
+            .attr("alt", "")
+            .attr("aria-hidden", "true")
+            .attr("draggable", "false")
+            .class("pointer-events-none size-3 shrink-0 rounded-sm object-contain")
+            .on("error", DiffViewMessage.FailedTabFavicon({ src }));
+    };
     const surfaceIcon = (surface: Surface) => {
       switch (surface.kind) {
         case "diff":
@@ -1974,6 +2097,7 @@ export const DiffViewNoDeps = Html.component({
         case "issue":
           return icon(CircleDot);
         case "preview":
+          return previewFavicon(surface.path);
         case "browser-new":
           return icon(Globe2);
         case "linked-thread":

@@ -4530,6 +4530,8 @@ export const NewThreadViewNoDeps = Html.component({
             threadId: model.draftThreadId,
             turnCount: 0,
             projectName: project.title,
+            // apps/web's readThreadProjectRef falls back to the draft's project.
+            projectId: project.id,
             historyProjectKey: historyProjectKeyOf(
               project,
               clientSettings === null

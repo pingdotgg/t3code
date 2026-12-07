@@ -41,6 +41,8 @@ export const PreviewStartProps = Schema.Struct({
   historyProjectKey: Schema.optional(Schema.String),
   /** The thread's project (`env:projectId`), under which captured favicons are kept. */
   faviconProjectKey: Schema.optional(Schema.String),
+  /** The host this device reaches the thread's environment at; null while not connected. */
+  environmentHostname: Schema.optional(Schema.NullOr(Schema.String)),
   /** The project scripts' `previewUrl`s, whose live servers this page lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -267,7 +269,13 @@ export const PreviewStartNoDeps = Html.component({
         now: Date.now(),
         m,
         faviconFor: (url) =>
-          faviconFor(h.reads.favicons, h.props.threadId, h.props.faviconProjectKey ?? null, url),
+          faviconFor(
+            h.reads.favicons,
+            h.props.threadId,
+            h.props.faviconProjectKey ?? null,
+            url,
+            h.props.environmentHostname ?? null,
+          ),
       }),
     );
   },

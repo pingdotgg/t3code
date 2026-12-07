@@ -1,4 +1,5 @@
 import {
+  type DesktopPreviewFavicon,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -14,8 +15,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { vi } from "vite-plus/test";
 
 import { Composer, ComposerProps } from "./components/Composer.ts";
+import { DiffView, DiffViewProps } from "./components/DiffView.ts";
 import type { SendPromptInput } from "./domain/composer/composerSchemas.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import * as DesktopPreviewHost from "./services/desktop/DesktopPreviewHost.ts";
@@ -26,6 +29,7 @@ import {
 } from "./components/preview/PreviewComposerInbox.ts";
 import { PreviewSurface, PreviewSurfaceProps } from "./components/preview/PreviewSurface.ts";
 import { I18n } from "./i18n/I18n.ts";
+import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { Toast } from "./ui/index.ts";
@@ -73,7 +77,10 @@ const annotation: PreviewAnnotationPayload = {
 
 // The desktop bridge's preview calls, for a tab this window draws in a webview. `pickVoices`
 // keeps the dictation each element pick was handed.
-const fakeHost = (pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = []) =>
+const fakeHost = (
+  pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = [],
+  favicon: DesktopPreviewFavicon | null = null,
+) =>
   Layer.succeed(
     DesktopPreviewHost.DesktopPreviewHost,
     DesktopPreviewHost.DesktopPreviewHost.of({
@@ -103,7 +110,8 @@ const fakeHost = (pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefin
       stopRecording: () => Effect.succeed(null),
       recording: () => Stream.make(false),
       pictureInPicture: () => Stream.make({ available: true, open: false }),
-      favicons: () => Stream.empty,
+      favicons: () => (favicon === null ? Stream.empty : Stream.make(favicon)),
+      tabFavicon: () => Stream.make(favicon),
       setPictureInPicture: () => Effect.void,
     }),
   );
@@ -122,6 +130,86 @@ const HostedPreview = Html.component({
       view: () => Toast.Provider(h, { children: [PreviewSurface(h, { props: h.props })] }),
     }),
 });
+
+const HostedPanel = Html.component({
+  name: "HostedPanel",
+  props: DiffViewProps,
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () => DiffView(h, { props: h.props }),
+              }),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+
+it.effect(
+  "a draft's browser keeps its captured favicon by the draft's project and shows it on the tab",
+  () => {
+    const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    const capture = { dataUrl, pageUrl: "http://localhost:5173/", capturedAt: 1_000 };
+    const values = new Map<string, string>();
+    return Effect.gen(function* () {
+      vi.stubGlobal("window", {
+        ...globalThis.window,
+        localStorage: {
+          get length() {
+            return values.size;
+          },
+          key: (index: number) => [...values.keys()][index] ?? null,
+          getItem: (key: string) => values.get(key) ?? null,
+          setItem: (key: string, value: string) => void values.set(key, value),
+          removeItem: (key: string) => void values.delete(key),
+          clear: () => values.clear(),
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const play = yield* HtmlPlay.make(HostedPanel, {
+        cwd: "/repo/acme",
+        files: [],
+        theme: "dark",
+        threadId: ThreadId.make("thread-draft-favicon"),
+        environmentId: memoryEnvironmentId,
+        // A draft has no thread on the server yet: its panel knows the draft's project.
+        projectId: ProjectId.make("project-draft"),
+      });
+      yield* play.click(HtmlLocator.role("button", { name: /^Browser/ }));
+      yield* play.click(Locator.text("localhost:5173"));
+      // apps/web's tab strip shows the desktop's capture for the page.
+      yield* play.expect(Locator.attr("src", dataUrl)).toExist();
+      // Kept as apps/web keeps it, under the draft's project rather than waiting on the thread.
+      // The environment's own host is kept as an alias, as apps/web's faviconStorageLocation.
+      assert.deepStrictEqual(JSON.parse(values.get("t3code:browser-favicons:v1") ?? "null"), {
+        state: {
+          byKey: {
+            [`${memoryEnvironmentId}:project-draft http://localhost:5173`]: {
+              dataUrl,
+              capturedAt: 1_000,
+              aliases: ["memory.test"],
+            },
+          },
+        },
+        version: 1,
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost([], capture))),
+    );
+  },
+);
 
 const HostedComposer = Html.component({
   name: "HostedComposer",
