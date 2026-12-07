@@ -119,6 +119,30 @@ export function openSettings<Name extends SettingsPageName>(
 }
 
 /**
+ * Opens Environments over the current tab, so Back returns to that tab. A detail column has no
+ * Back, so beside one, or while Settings is open, it opens as a Settings page instead.
+ */
+export function openEnvironments(
+  navigation: RootStackNavigation & {
+    readonly navigate: (
+      name: "SettingsEnvironments",
+      params: undefined,
+      options: { readonly pop: boolean },
+    ) => void;
+  },
+  detailColumn: boolean,
+) {
+  if (
+    detailColumn ||
+    rootStackState(navigation)?.routes.some((route) => route.name === "Settings")
+  ) {
+    openSettings(navigation, "SettingsEnvironments");
+  } else {
+    navigation.navigate("SettingsEnvironments", undefined, { pop: true });
+  }
+}
+
+/**
  * Closes a Settings page that finished its job. The first page beside the list is replaced with
  * `fallback` when the window has columns, since going back would leave the detail column empty.
  */
