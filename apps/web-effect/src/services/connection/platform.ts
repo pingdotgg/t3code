@@ -9,6 +9,7 @@ import {
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
   setRoutesInCatalog,
+  ThreadTriageOutboxStore,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
@@ -51,12 +52,13 @@ import { makeCatalog, platformCatalogBackend } from "./catalog.ts";
 import { currentClientMetadata } from "./clientMetadata.ts";
 import * as DesktopConnection from "./desktop.ts";
 import { makeBrowserPullRequestRoutingPermissions } from "./pullRequestRouting.ts";
+import { browserThreadTriageOutboxStore } from "./threadTriageOutbox.ts";
 
 const persistenceError =
   (operation: Persistence.ConnectionPersistenceError["operation"]) => (cause: unknown) =>
     new Persistence.ConnectionPersistenceError({ operation, message: String(cause) });
 
-const layerStorage = Layer.effectContext(
+export const layerStorage = Layer.effectContext(
   Effect.gen(function* () {
     const catalog = yield* makeCatalog(platformCatalogBackend());
     const targets = Persistence.ConnectionTargetStore.of({
@@ -180,6 +182,12 @@ const layerStorage = Layer.effectContext(
       Context.add(CredentialStore.ConnectionCredentialStore, credentials),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, tokens),
       Context.add(Persistence.EnvironmentCacheStore, cache),
+      Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
+      // Removing an environment drops the changes still queued for it, as apps/web.
+      Context.add(Persistence.EnvironmentOwnedDataCleanup, {
+        clear: (environmentId) =>
+          Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
+      }),
     );
   }),
 );
