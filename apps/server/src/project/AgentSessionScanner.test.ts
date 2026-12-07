@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -384,6 +385,62 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
           Effect.provideService(HostProcess.Environment, {
             ...process.env,
+            WSL_DISTRO_NAME: "Ubuntu",
+          }),
+        );
+
+        expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+      }),
+    );
+
+    it.effect("reads Claude Code for Windows sessions from the Windows profile by default", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const wslHome = yield* makeTempDir("t3code-wsl-home-");
+        const windowsProfile = yield* makeTempDir("t3code-windows-profile-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-wsl-");
+        const sharePath = `\\\\wsl.localhost\\Ubuntu${workspace.replaceAll("/", "\\")}`;
+        yield* writeTranscript({
+          filePath: path.join(windowsProfile, ".claude", "projects", "--wsl-proj", "a.jsonl"),
+          contents: claudeSessionLine(sharePath),
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+        const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
+          stdout,
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(code),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        });
+        const { CLAUDE_CONFIG_DIR: _, ...environment } = process.env;
+
+        const result = yield* runScan({
+          claudeHomePath: wslHome,
+          codexHomePath,
+          providerInstances: {
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: {},
+            },
+          },
+          processRunner: Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                input.command === "cmd.exe"
+                  ? output("C:\\Users\\me\r\n")
+                  : input.command === "wslpath" && input.args?.[1] === "C:\\Users\\me"
+                    ? output(`${windowsProfile}\n`)
+                    : output("", 1),
+              ),
+          }),
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, wslHome),
+          Effect.provideService(HostProcess.Environment, {
+            ...environment,
             WSL_DISTRO_NAME: "Ubuntu",
           }),
         );

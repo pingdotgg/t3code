@@ -1072,6 +1072,24 @@ export const make = Effect.gen(function* () {
     return mapped;
   });
 
+  // Claude Code for Windows keeps its sessions in the Windows profile, which only Windows can name.
+  let windowsProfile: string | null = null;
+  const resolveWindowsProfile = Effect.fnUntraced(function* () {
+    if (windowsProfile !== null || !wslDistroName) return windowsProfile;
+    const result = yield* processRunner
+      .run({
+        command: "cmd.exe",
+        args: ["/d", "/c", "echo", "%USERPROFILE%"],
+        timeout: GIT_FILE_READ_DEADLINE,
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(Effect.option);
+    const profile =
+      Option.isSome(result) && result.value.code === 0 ? result.value.stdout.trim() : "";
+    windowsProfile = isWindowsDrivePath(profile) ? yield* hostCwdPath(profile) : null;
+    return windowsProfile;
+  });
+
   const listDirectory = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
 
@@ -2024,6 +2042,7 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
+        const instanceHomes: Array<string> = [];
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -2041,6 +2060,13 @@ export const make = Effect.gen(function* () {
             config.value.homePath,
             environmentHome("CLAUDE_CONFIG_DIR"),
           );
+          const usesDefaultHome =
+            config.value.homePath.trim().length === 0 &&
+            !environmentHome("CLAUDE_CONFIG_DIR")?.trim();
+          const windowsProfilePath = usesDefaultHome ? yield* resolveWindowsProfile() : null;
+          if (windowsProfilePath !== null) {
+            instanceHomes.push(path.join(windowsProfilePath, ".claude"));
+          }
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
@@ -2057,10 +2083,12 @@ export const make = Effect.gen(function* () {
           homePath = layout.sharedHomePath;
         }
 
-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
-        if (seenHomes.has(homeKey)) continue;
-        seenHomes.add(homeKey);
-        homes.push({ homePath, providerInstanceId: instanceId });
+        for (const instanceHome of [homePath, ...instanceHomes]) {
+          const homeKey = `${source}\0${yield* directoryIdentity(instanceHome)}`;
+          if (seenHomes.has(homeKey)) continue;
+          seenHomes.add(homeKey);
+          homes.push({ homePath: instanceHome, providerInstanceId: instanceId });
+        }
       }
 
       const transcriptCandidates: Array<TranscriptCandidate> = [];
