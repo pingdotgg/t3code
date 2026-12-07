@@ -428,11 +428,8 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      // A retry confirming an import resends the bundle it named, so a checkout removed since
-      // cannot keep the move from confirming.
       const bundle =
-        handoff.sentBundle ??
-        (cwd === undefined
+        cwd === undefined
           ? undefined
           : yield* git
               .pack({
@@ -456,7 +453,13 @@ const make = Effect.gen(function* () {
                     })),
                   ),
                 ),
-              ));
+                // A retry still confirms the import it sent when the checkout is gone since.
+                Effect.catch((error) =>
+                  handoff.sentBundle === undefined
+                    ? Effect.fail(error)
+                    : Effect.succeed(handoff.sentBundle),
+                ),
+              );
       const importThere = forwarding.call(
         scope,
         ProjectToolkit.tools.t3_thread_import,
