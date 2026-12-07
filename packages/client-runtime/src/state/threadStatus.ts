@@ -27,6 +27,7 @@ export type ThreadListStatusInput = Pick<
   | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  readonly modelSelection?: EnvironmentThreadShell["modelSelection"] | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
@@ -79,7 +80,12 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
-    return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
+    if (thread.runtime.lastErrorClass !== "usage_limit") return "failed";
+    // A thread moved to another instance is no longer held by the one that ran out.
+    const moved =
+      thread.modelSelection !== undefined &&
+      thread.modelSelection.instanceId !== thread.runtime.providerInstanceId;
+    return moved ? "ready" : "limited";
   }
   return "ready";
 }

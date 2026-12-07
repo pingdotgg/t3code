@@ -186,4 +186,28 @@ describe("resolveThreadListStatus", () => {
       }),
     ).toBe("waiting");
   });
+
+  it("shows a usage limit only while the thread still picks the instance that ran out", () => {
+    const limited = {
+      ...idle,
+      runtime: {
+        ...runtime,
+        status: "failed" as const,
+        lastError: "limit",
+        lastErrorClass: "usage_limit" as const,
+      },
+    };
+    expect(
+      resolveThreadListStatus({
+        ...limited,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      }),
+    ).toBe("limited");
+    expect(
+      resolveThreadListStatus({
+        ...limited,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex-personal"), model: "gpt-5" },
+      }),
+    ).toBe("ready");
+  });
 });
