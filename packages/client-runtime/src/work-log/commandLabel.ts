@@ -61,7 +61,7 @@ function isPwshVersion(shell: string, parameter: string | null): boolean {
   return parameter === "version" && shell.startsWith("pwsh");
 }
 
-function powerShellParameter(token: string): string | null {
+export function powerShellParameter(token: string): string | null {
   if (!token.startsWith("-")) return null;
   const key = token.slice(1).toLowerCase();
   for (const [name, shortest, ...aliases] of POWERSHELL_PARAMETERS) {
