@@ -1347,10 +1347,12 @@ function ScheduledTaskDestination({
     currentThreadId: threadId,
     query,
   });
-  const search = query.trim().toLocaleLowerCase();
+  const search = query.trim().normalize("NFC").toLocaleLowerCase();
   const items: ReadonlyArray<string> = [
     ...(search ? [] : [NEW_THREAD_DESTINATION]),
-    ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(search) ? [threadId] : []),
+    ...(threadId !== null && currentLabel.normalize("NFC").toLocaleLowerCase().includes(search)
+      ? [threadId]
+      : []),
     ...threads.map((row) => row.id),
   ];
   const handleOpenChange = (next: boolean) => {

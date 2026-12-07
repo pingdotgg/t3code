@@ -421,14 +421,14 @@ export function scheduledTaskDestinationThreads(
     readonly query: string;
   },
 ): ReadonlyArray<EnvironmentThreadShell> {
-  const search = target.query.trim().toLocaleLowerCase();
+  const search = target.query.trim().normalize("NFC").toLocaleLowerCase();
   return filterSearchableThreads(threads)
     .filter(
       (thread) =>
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
-        thread.title.toLocaleLowerCase().includes(search),
+        thread.title.normalize("NFC").toLocaleLowerCase().includes(search),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
