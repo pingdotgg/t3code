@@ -79,7 +79,13 @@ function ChoiceRow(props: {
       style={{ opacity: props.disabled ? 0.5 : 1 }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+        >
           {props.label}
         </Text>
         {props.description ? (
