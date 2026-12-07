@@ -12,6 +12,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2PromptSuggestion,
   type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ProviderRef,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RestartCancelledBackgroundWork,
@@ -67,6 +68,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ProviderSessionKeepAlive from "./ProviderSessionKeepAlive.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -699,6 +701,8 @@ function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
+  readonly keepAlive?: ProviderSessionKeepAlive.ProviderSessionKeepAlive["Service"];
+  readonly beforeReadProviderThreads?: Effect.Effect<void, ProjectionStore.ProjectionStoreV2Error>;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -819,6 +823,25 @@ function layerTest(input: {
       ),
     ),
   );
+  const beforeReadProviderThreads = input.beforeReadProviderThreads;
+  const layerManagerProjectionStore =
+    beforeReadProviderThreads === undefined
+      ? layerTestStores
+      : Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.gen(function* () {
+            const store = yield* ProjectionStore.ProjectionStoreV2;
+            return ProjectionStore.ProjectionStoreV2.of({
+              ...store,
+              getThreadRecords: (threadId, fields, filter) => {
+                const read = store.getThreadRecords(threadId, fields, filter);
+                return fields.length === 1 && fields[0] === "providerThreads"
+                  ? beforeReadProviderThreads.pipe(Effect.andThen(read))
+                  : read;
+              },
+            });
+          }),
+        ).pipe(Layer.provide(layerTestStores));
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
@@ -840,8 +863,11 @@ function layerTest(input: {
           IdAllocator.layer,
           layerProviderEventIngestorTest,
           layerConfiguredMcpRegistry,
-          layerTestStores,
+          layerManagerProjectionStore,
           input.installationGateLayer ?? ProviderInstallationGate.layer,
+          ...(input.keepAlive === undefined
+            ? []
+            : [Layer.succeed(ProviderSessionKeepAlive.ProviderSessionKeepAlive, input.keepAlive)]),
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
         ),
@@ -2192,7 +2218,7 @@ it.effect.each([
   { resume: "native resume", supportsNativeResume: true, minutes: 2 },
   { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
 ])(
-  "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
+  "ProviderSessionManagerV2 without a keep-alive service releases an idle session with $resume after $minutes minutes",
   ({ supportsNativeResume, minutes }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -2220,6 +2246,323 @@ it.effect.each([
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));
       }).pipe(Effect.provide(layerTest({ state, capabilities })));
+    }),
+);
+
+const openKeepAliveThread = Effect.fnUntraced(function* (
+  name: string,
+  records: ReadonlyArray<"matching" | "null ref" | "foreign session"> = ["matching"],
+) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const now = yield* DateTime.now;
+  const threadId = ThreadId.make(`keep-alive-${name}`);
+  const providerSessionId = idAllocator.derive.providerSession({
+    providerInstanceId: modelSelection.instanceId,
+  });
+  const events = yield* Effect.forEach(records, (record) =>
+    Effect.gen(function* () {
+      const providerThread = makeProviderThread({
+        idAllocator,
+        threadId,
+        providerSessionId:
+          record === "foreign session"
+            ? idAllocator.derive.providerSession({
+                providerInstanceId: ProviderInstanceId.make("another-codex"),
+              })
+            : providerSessionId,
+        now,
+        nativeThreadId: `native-${name}-${record}`,
+      });
+      return {
+        id: yield* idAllocator.allocate.event({ threadId }),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload:
+          record === "null ref" ? { ...providerThread, nativeThreadRef: null } : providerThread,
+      } satisfies OrchestrationV2DomainEvent;
+    }),
+  );
+  yield* eventSink.write({
+    events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now }), ...events],
+  });
+  const runtime = yield* manager.open({
+    threadId,
+    providerSessionId,
+    modelSelection,
+    runtimePolicy,
+  });
+  return { manager, providerSessionId, runtime };
+});
+
+it.effect(
+  "ProviderSessionManagerV2 rechecks a keep-alive with the attached native refs and releases when it clears",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const reason = yield* Ref.make<string | null>("iter8 page");
+      const calls = yield* Ref.make<ReadonlyArray<ReadonlyArray<OrchestrationV2ProviderRef>>>([]);
+      yield* Effect.gen(function* () {
+        const { manager, providerSessionId, runtime } = yield* openKeepAliveThread("first", [
+          "matching",
+          "null ref",
+          "foreign session",
+        ]);
+        yield* openKeepAliveThread("second");
+        const subscription = yield* runtime.subscribeEvents!;
+        const expectedRefs = [
+          { driver: CODEX_DRIVER, nativeId: "native-first-matching", strength: "strong" },
+          { driver: CODEX_DRIVER, nativeId: "native-second-matching", strength: "strong" },
+        ] satisfies ReadonlyArray<OrchestrationV2ProviderRef>;
+
+        yield* TestClock.adjust(999);
+        assert.deepEqual(yield* Ref.get(calls), []);
+        yield* TestClock.adjust(1);
+        for (const expectedChecks of [1, 2, 3]) {
+          if (expectedChecks > 1) yield* TestClock.adjust("1 second");
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          assert.equal((yield* Ref.get(state)).closeCount, 0);
+          const recorded = yield* Ref.get(calls);
+          assert.lengthOf(recorded, expectedChecks);
+          assert.sameDeepMembers([...recorded[expectedChecks - 1]!], expectedRefs);
+        }
+
+        yield* Ref.set(reason, null);
+        yield* TestClock.adjust(999);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.lengthOf(yield* Ref.get(calls), 3);
+        yield* TestClock.adjust(1);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.lengthOf(yield* Ref.get(calls), 4);
+        const failure = yield* subscription.events.pipe(Stream.runDrain, Effect.flip);
+        assert.equal(failure._tag, "ProviderAdapterEventStreamError");
+        assert.propertyVal(failure, "cause", "Provider session released: idle_timeout.");
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            keepAlive: {
+              holdReason: ({ nativeThreads }) =>
+                Ref.update(calls, (previous) => [...previous, nativeThreads]).pipe(
+                  Effect.andThen(Ref.get(reason)),
+                ),
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect.each([
+  { maxIdlePinMs: 2000, releaseAtMs: 3000, checks: 3, reason: "iter8 page" },
+  { maxIdlePinMs: 1500, releaseAtMs: 3000, checks: 3, reason: "" },
+  { maxIdlePinMs: 0, releaseAtMs: 1000, checks: 1, reason: "iter8 page" },
+  { maxIdlePinMs: -1, releaseAtMs: 1000, checks: 1, reason: "iter8 page" },
+])(
+  'ProviderSessionManagerV2 releases a persistent keep-alive ("$reason") at $releaseAtMs ms with a $maxIdlePinMs ms pin budget',
+  ({ maxIdlePinMs, releaseAtMs, checks, reason }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const calls = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const { manager, providerSessionId } = yield* openKeepAliveThread("cap");
+        yield* TestClock.adjust(releaseAtMs - 1);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        assert.equal(yield* Ref.get(calls), checks - 1);
+        yield* TestClock.adjust(1);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.equal(yield* Ref.get(calls), checks);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            maxIdlePinMs,
+            keepAlive: {
+              holdReason: () => Ref.update(calls, (count) => count + 1).pipe(Effect.as(reason)),
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 restarts the keep-alive pin budget on provider activity", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const checks = yield* Ref.make(0);
+    const interrupted = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const { manager, providerSessionId, runtime } = yield* openKeepAliveThread("activity");
+      yield* TestClock.adjust("2 seconds");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      assert.equal(yield* Ref.get(checks), 2);
+
+      const subscription = yield* runtime.subscribeEvents!;
+      const event = {
+        type: "provider_session.updated",
+        driver: CODEX_DRIVER,
+        providerSession: { ...runtime.providerSession, status: "waiting" },
+      } as const;
+      yield* Queue.offer(
+        (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!,
+        event,
+      );
+      assert.deepEqual(yield* subscription.events.pipe(Stream.runHead), Option.some(event));
+      assert.isTrue(yield* Ref.get(interrupted));
+
+      yield* TestClock.adjust(2999);
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+      yield* TestClock.adjust(1);
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1000,
+          maxIdlePinMs: 2000,
+          keepAlive: {
+            holdReason: () =>
+              Ref.getAndUpdate(checks, (count) => count + 1).pipe(
+                Effect.flatMap((previous) =>
+                  previous === 1
+                    ? Effect.never.pipe(Effect.onInterrupt(() => Ref.set(interrupted, true)))
+                    : Effect.succeed("iter8 page"),
+                ),
+              ),
+          },
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { name: "no provider thread", records: [], calls: 0 },
+  { name: "a null native ref", records: ["null ref"], calls: 0 },
+  { name: "a native ref from another session", records: ["foreign session"], calls: 0 },
+  { name: "a null reason on the first check", records: ["matching"], calls: 1 },
+] as const)(
+  "ProviderSessionManagerV2 releases at the first idle timeout with $name",
+  ({ records, calls: expectedCalls }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const calls = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const { manager, providerSessionId } = yield* openKeepAliveThread("no-hold", records);
+        yield* TestClock.adjust(999);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal(yield* Ref.get(calls), 0);
+        yield* TestClock.adjust(1);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.equal(yield* Ref.get(calls), expectedCalls);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            keepAlive: {
+              holdReason: () =>
+                Ref.update(calls, (count) => count + 1).pipe(
+                  Effect.as(expectedCalls === 0 ? "iter8 page" : null),
+                ),
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect.each(["projection error", "projection defect", "hold defect", "hold throw"] as const)(
+  "ProviderSessionManagerV2 releases at the idle timeout after a keep-alive %s",
+  (failure) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const reads = yield* Ref.make(0);
+      const recordRead = Ref.update(reads, (count) => count + 1);
+      const readFailure =
+        failure === "projection error"
+          ? Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({
+                threadId: ThreadId.make("keep-alive-failure"),
+              }),
+            )
+          : failure === "projection defect"
+            ? Effect.die(new Error("projection defect"))
+            : Effect.void;
+      const armed = yield* Ref.make(false);
+      let calls = 0;
+      yield* Effect.gen(function* () {
+        const { manager, providerSessionId } = yield* openKeepAliveThread("failure");
+        yield* Ref.set(armed, true);
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.equal(yield* Ref.get(reads), 1);
+        assert.equal(calls, failure.startsWith("hold") ? 1 : 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            backgroundTasksEndWithProcess: false,
+            beforeReadProviderThreads: Ref.get(armed).pipe(
+              Effect.flatMap((active) =>
+                active ? recordRead.pipe(Effect.andThen(readFailure)) : Effect.void,
+              ),
+            ),
+            keepAlive: {
+              holdReason: () => {
+                calls++;
+                if (failure === "hold throw") throw new Error("hold throw");
+                return failure === "hold defect"
+                  ? Effect.die(new Error("hold defect"))
+                  : Effect.succeed("iter8 page");
+              },
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect.each(["pending", "clear", "defect"] as const)(
+  "ProviderSessionManagerV2 checks keep-alive after the background-work probe reports %s",
+  (probe) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const calls = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const { manager, providerSessionId } = yield* openKeepAliveThread("background");
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        assert.equal(yield* Ref.get(calls), probe === "pending" ? 0 : 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            hasPendingBackgroundWork:
+              probe === "defect"
+                ? Effect.die(new Error("background-work probe defect"))
+                : Effect.succeed(probe === "pending"),
+            keepAlive: {
+              holdReason: () =>
+                Ref.update(calls, (count) => count + 1).pipe(Effect.as("iter8 page")),
+            },
+          }),
+        ),
+      );
     }),
 );
 
@@ -5833,6 +6176,7 @@ it.effect.each([
   ({ keptOpen, archive }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const keepAliveCalls = yield* Ref.make(0);
       const unloads = yield* Queue.unbounded<string>();
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -5952,8 +6296,10 @@ it.effect.each([
           yield* subscription.events.pipe(Stream.runHead);
         }
 
+        yield* openKeepAliveThread("archive-anchor");
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "archive:native-delivered");
+        assert.equal(yield* Ref.get(keepAliveCalls), 0);
         if (archive !== "succeeds") {
           if (archive === "hangs") yield* TestClock.adjust("10 seconds");
           // An archive that never finished may have left the thread loaded.
@@ -5964,7 +6310,10 @@ it.effect.each([
         yield* eventSink.write({ events: [deliverPending!] });
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "archive:native-pending");
-        if (!keptOpen) assert.equal(yield* Queue.take(unloads), "close");
+        if (!keptOpen) {
+          assert.equal(yield* Queue.take(unloads), "close");
+          assert.equal(yield* Ref.get(keepAliveCalls), 1);
+        }
       });
 
       yield* effect.pipe(
@@ -5980,6 +6329,10 @@ it.effect.each([
                 : {}),
             // Another thread's work keeps the shared session open past the children's idle unloads.
             hasPendingBackgroundWork: Effect.succeed(keptOpen),
+            keepAlive: {
+              holdReason: () =>
+                Ref.update(keepAliveCalls, (count) => count + 1).pipe(Effect.as(null)),
+            },
           }),
         ),
       );

@@ -138,6 +138,7 @@ import * as IntentExecutor from "./dispatchPair/IntentExecutor.ts";
 import * as RestartGuard from "./dispatchPair/RestartGuard.ts";
 import * as RefereeReader from "./referee/RefereeReader.ts";
 import * as Iter8Review from "./iter8/Iter8Review.ts";
+import * as Iter8SessionKeepAlive from "./iter8/Iter8SessionKeepAlive.ts";
 import * as JarvisCli from "./jarvis/JarvisCli.ts";
 import * as JarvisToday from "./jarvis/JarvisToday.ts";
 import * as ClaudeSessionRegistry from "./cliSessions/ClaudeSessionRegistry.ts";
@@ -706,6 +707,7 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 // The orchestrator, turn start and the effect worker's fibers read the holds at construction.
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(CliSessionSync.layerHolds),
+  Layer.provide(Iter8SessionKeepAlive.layer),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),

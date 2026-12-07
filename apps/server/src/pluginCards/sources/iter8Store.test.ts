@@ -8,15 +8,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import { vi } from "vite-plus/test";
 
 import { probeIter8Service } from "../../iter8/iter8Instances.ts";
 import {
   readInstancePageAccess,
   readInstanceSnapshot,
+  readLiveOwnerLabels,
   readPageCard,
   readRoundForNote,
   resolveIter8DbPath,
 } from "./iter8Store.ts";
+
+vi.mock("node:sqlite", { spy: true });
 
 const DDL = {
   meta: `CREATE TABLE meta (
@@ -572,6 +576,85 @@ const tempStore = Effect.fnUntraced(function* () {
 });
 
 it.layer(NodeServices.layer)("iter8 store", (it) => {
+  it.effect.each([
+    {
+      name: "an idle owner with one attached page",
+      sql: "UPDATE owners SET busy = 0 WHERE id = 'own_a'",
+      expected: ["label-own_a"],
+    },
+    { name: "a busy owner with one attached page", sql: "", expected: ["label-own_a"] },
+    {
+      name: "an attached owner with a gone reason",
+      sql: "UPDATE owners SET gone_reason = 'exited' WHERE id = 'own_a'",
+      expected: [],
+    },
+    {
+      name: "an attached owner with an empty gone reason",
+      sql: "UPDATE owners SET gone_reason = '' WHERE id = 'own_a'",
+      expected: [],
+    },
+    {
+      name: "an owner with no pages",
+      sql: "DELETE FROM pages WHERE owner_id = 'own_a'",
+      expected: [],
+    },
+    {
+      name: "an owner whose only page is detached",
+      sql: "UPDATE pages SET owner_id = NULL WHERE owner_id = 'own_a'",
+      expected: [],
+    },
+    {
+      name: "multiple matching owners or pages with the same label",
+      sql: `UPDATE pages SET owner_id = 'own_a' WHERE id = 'pg3';
+        UPDATE pages SET owner_id = 'own_c' WHERE id = 'pg2';
+        UPDATE owners SET label = 'label-own_a' WHERE id = 'own_c'`,
+      expected: ["label-own_a"],
+    },
+    {
+      name: "an attached owner with a malformed label",
+      sql: "UPDATE owners SET label = x'00' WHERE id = 'own_a'",
+      expected: [],
+    },
+  ])("returns live owner labels for $name", ({ sql, expected }) =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* tempStore();
+      writeStore(dbPath);
+      if (sql !== "") {
+        using db = new NodeSqlite.DatabaseSync(dbPath, { enableForeignKeyConstraints: false });
+        db.exec(sql);
+      }
+      expect(yield* readLiveOwnerLabels(dbPath)).toEqual(new Set(expected));
+    }),
+  );
+
+  it.effect("returns an empty set for a missing database without creating it", () =>
+    Effect.gen(function* () {
+      const { fs, dbPath } = yield* tempStore();
+      expect(yield* readLiveOwnerLabels(dbPath)).toEqual(new Set());
+      expect(yield* fs.exists(dbPath)).toBe(false);
+    }),
+  );
+
+  it.effect("returns an empty set when the database cannot be queried", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* tempStore();
+      writeStore(dbPath, { omitTable: "pages" });
+      expect(yield* readLiveOwnerLabels(dbPath)).toEqual(new Set());
+    }),
+  );
+
+  it.effect("opens the database read-only and leaves its bytes unchanged", () =>
+    Effect.gen(function* () {
+      const { fs, dbPath } = yield* tempStore();
+      writeStore(dbPath);
+      const before = yield* fs.readFile(dbPath);
+      const open = vi.mocked(NodeSqlite.DatabaseSync).mockClear();
+      expect(yield* readLiveOwnerLabels(dbPath)).toEqual(new Set(["label-own_a"]));
+      expect(open).toHaveBeenCalledExactlyOnceWith(dbPath, { readOnly: true });
+      expect(yield* fs.readFile(dbPath)).toEqual(before);
+    }),
+  );
+
   it.effect("reads sessions, pages, rounds and notes as iter8 recorded them", () =>
     Effect.gen(function* () {
       const { dbPath, instance } = yield* tempStore();

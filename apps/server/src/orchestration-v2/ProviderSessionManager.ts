@@ -89,6 +89,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderSessionKeepAlive from "./ProviderSessionKeepAlive.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
@@ -493,6 +494,9 @@ export const layerWithOptions = (
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const keepAlive = yield* Effect.serviceOption(
+        ProviderSessionKeepAlive.ProviderSessionKeepAlive,
+      );
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
@@ -1762,6 +1766,27 @@ export const layerWithOptions = (
           ),
         );
 
+      const getKeepAliveReason = Effect.fn("ProviderSessionManager.getKeepAliveReason")(
+        function* (entry: LiveSessionEntry) {
+          if (Option.isNone(keepAlive)) return null;
+
+          const projections = yield* Effect.forEach(entry.attachedThreadIds, (threadId) =>
+            projectionStore.getThreadRecords(threadId, ["providerThreads"]),
+          );
+          const nativeThreads = projections.flatMap(({ providerThreads }) =>
+            providerThreads.flatMap(({ providerSessionId, nativeThreadRef }) =>
+              providerSessionId === entry.runtime.providerSessionId && nativeThreadRef !== null
+                ? [nativeThreadRef]
+                : [],
+            ),
+          );
+          return nativeThreads.length === 0
+            ? null
+            : yield* keepAlive.value.holdReason({ nativeThreads });
+        },
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -1779,13 +1804,15 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingWork =
-            (probedRuntime.hasPendingBackgroundWork === undefined
+          const hasPendingBackgroundWork =
+            probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
-                )) ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
+                );
+          // Closing now would skip the archive of a child whose parent has not taken its result.
+          const hasPendingDelegatedChildResult =
+            !hasPendingBackgroundWork &&
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
                 delegatedChildArchive(threadId).pipe(
@@ -1793,7 +1820,12 @@ export const layerWithOptions = (
                 ),
               ),
             );
-          if (hasPendingWork) {
+          const reason = hasPendingBackgroundWork
+            ? "background_work"
+            : hasPendingDelegatedChildResult
+              ? "delegated_child_result"
+              : yield* getKeepAliveReason(entry);
+          if (reason !== null) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             if (now - pinnedSinceMs < maxIdlePinMs) {
@@ -1816,6 +1848,7 @@ export const layerWithOptions = (
               }
               yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
                 providerSessionId: input.providerSessionId,
+                reason,
                 pinnedForMs: now - pinnedSinceMs,
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
@@ -1824,6 +1857,7 @@ export const layerWithOptions = (
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
+              reason,
               pinnedForMs: now - pinnedSinceMs,
             });
           }
