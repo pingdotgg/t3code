@@ -81,6 +81,8 @@ type HookToolCall =
 
 // Hooks read calls the way `t3 export turns` clips them.
 const HOOK_INPUT_LIMIT = 20_000;
+// Bounds a hook's stdin however many edits a turn makes.
+const HOOK_INPUT_TOTAL_LIMIT = 200_000;
 
 /** Server and tool of an MCP tool name in any provider's form: `mcp__s__t`, `mcp.s.t` or `s.t`. */
 export function mcpToolOf(name: string): { server: string; tool: string } | null {
@@ -93,13 +95,18 @@ export function mcpToolOf(name: string): { server: string; tool: string } | null
 const inputText = (value: unknown) =>
   (typeof value === "string" ? value : (JSON.stringify(value) ?? "")).slice(0, HOOK_INPUT_LIMIT);
 
-// Diff lines of one side, without the file headers.
-const diffSide = (diff: string | undefined, sign: "+" | "-") =>
-  (diff ?? "")
-    .split("\n")
-    .filter((line) => line.startsWith(sign) && !line.startsWith(sign.repeat(3)))
-    .map((line) => line.slice(1))
-    .join("\n");
+// Diff lines of one side. Only lines before a file's first hunk are headers, so a removed
+// `-- comment` or an added `++i` inside a hunk is content.
+const diffSide = (diff: string | undefined, sign: "+" | "-") => {
+  const lines: Array<string> = [];
+  let inHunk = false;
+  for (const line of (diff ?? "").split("\n")) {
+    if (line.startsWith("diff ")) inHunk = false;
+    else if (line.startsWith("@@")) inHunk = true;
+    else if (inHunk && line.startsWith(sign)) lines.push(line.slice(1));
+  }
+  return lines.join("\n");
+};
 
 /** The run's assistant texts within the hook input limit, the newest kept whole first. */
 export function assistantTextsOf(texts: ReadonlyArray<string>): Array<string> {
@@ -111,6 +118,20 @@ export function assistantTextsOf(texts: ReadonlyArray<string>): Array<string> {
     room -= text.length;
   }
   return kept;
+}
+
+/** The newest tool calls that fit in `room` characters of hook input, and how many did not. */
+export function toolCallsWithin(
+  calls: ReadonlyArray<HookToolCall>,
+  room: number,
+): { kept: Array<HookToolCall>; omitted: number } {
+  const kept: Array<HookToolCall> = [];
+  for (const call of calls.toReversed()) {
+    room -= JSON.stringify(call).length;
+    if (room < 0) break;
+    kept.unshift(call);
+  }
+  return { kept, omitted: calls.length - kept.length };
 }
 
 export function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
@@ -245,6 +266,13 @@ const make = Effect.gen(function* () {
           messageIds: [run.userMessageId],
         });
         const opening = started.messages.at(0);
+        const assistantTexts = assistantTextsOf(
+          records.messages.filter((message) => !message.streaming).map((message) => message.text),
+        );
+        const toolCalls = toolCallsWithin(
+          toolCallsOf(records.turnItems),
+          HOOK_INPUT_TOTAL_LIMIT - assistantTexts.join("").length,
+        );
         const input = hookInput({
           hook_event_name: "Stop",
           session_id: thread.id,
@@ -252,14 +280,14 @@ const make = Effect.gen(function* () {
           provider: thread.providerInstanceId,
           cwd,
           last_assistant_message: final.text,
-          assistant_texts: assistantTextsOf(
-            records.messages.filter((message) => !message.streaming).map((message) => message.text),
-          ),
+          assistant_texts: assistantTexts,
           // The message that started the run; created_by is "user" only when a person typed it.
           user_message:
             opening === undefined ? null : { text: opening.text, created_by: opening.createdBy },
           stop_hook_active: depth > 0,
-          tool_calls: toolCallsOf(records.turnItems),
+          tool_calls: toolCalls.kept,
+          // Older calls past the input budget, so a hook knows the list is not the whole turn.
+          tool_calls_omitted: toolCalls.omitted,
         });
         for (const command of hooks) {
           const reason = yield* runHook(command, input, cwd).pipe(

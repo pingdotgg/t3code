@@ -8,6 +8,7 @@ import {
   pushDepth,
   assistantTextsOf,
   toolCallsOf,
+  toolCallsWithin,
   turnCheckOf,
 } from "./TurnEndCheckReactor.ts";
 
@@ -96,12 +97,18 @@ it("hands an edit's added and removed text to the hooks from strings or a diff",
     {
       type: "file_change",
       fileName: "b.ts",
-      diffStr: "--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-gone\n+await post()\n same",
+      diffStr:
+        "--- a/b.ts\n+++ b/b.ts\n@@ -1,2 +1,2 @@\n--- old note\n-gone\n+++i;\n+await post()\n same",
     },
   ] as unknown as Parameters<typeof toolCallsOf>[0]);
   assert.deepStrictEqual(calls, [
     { type: "file_change", file: "a.ts", added: "fetch(url)", removed: "old" },
-    { type: "file_change", file: "b.ts", added: "await post()", removed: "gone" },
+    {
+      type: "file_change",
+      file: "b.ts",
+      added: "++i;\nawait post()",
+      removed: "-- old note\ngone",
+    },
   ]);
 });
 
@@ -110,4 +117,18 @@ it("keeps the newest assistant texts when the turn's texts pass the hook input l
   assert.strictEqual(texts.at(-1), "done");
   assert.strictEqual(texts.at(-2), "middle");
   assert.strictEqual(texts.join("").length, 20_000);
+});
+
+it("keeps the newest tool calls within the hook input's total budget", () => {
+  const edits = Array.from({ length: 200 }, (_, index) => ({
+    type: "file_change",
+    fileName: `f${index}.ts`,
+    oldStr: "x".repeat(20_000),
+    newStr: "y".repeat(20_000),
+  }));
+  const calls = toolCallsOf(edits as unknown as Parameters<typeof toolCallsOf>[0]);
+  const { kept, omitted } = toolCallsWithin(calls, 200_000);
+  assert.ok(JSON.stringify(kept).length <= 200_000);
+  assert.deepStrictEqual(kept.at(-1), calls.at(-1));
+  assert.strictEqual(kept.length + omitted, 200);
 });
