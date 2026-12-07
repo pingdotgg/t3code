@@ -65,6 +65,8 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
 }
 
 const FAILED_CHECK_RECHECK_DELAY = Duration.seconds(30);
+// Compared by identity, so a check or recovery that replaces it cancels the queued retry.
+type PendingRecheck = { readonly deferredFailure: boolean };
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 
@@ -153,8 +155,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     checked: false,
     published: true,
   });
-  // Compared by identity, so a check or recovery that replaces it cancels the queued retry.
-  type PendingRecheck = { readonly deferredFailure: boolean };
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make<PendingRecheck | null>(null);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
