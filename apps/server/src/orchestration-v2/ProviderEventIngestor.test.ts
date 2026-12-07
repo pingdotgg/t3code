@@ -1262,6 +1262,70 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
+  it.effect("keeps served tool-output image bytes out of event and projection payloads", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadEvent = yield* threadCreatedEvent(now);
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: threadEvent.threadId,
+      });
+      const pngBase64 = Buffer.alloc(200_000, 5).toString("base64");
+      const preview: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("turn-item:html-preview"),
+        threadId: threadEvent.threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__html_preview",
+        input: {},
+        output: {
+          content: [
+            { type: "text", text: '{"width":1200,"capturedHeight":916}' },
+            { type: "image", mimeType: "image/png", data: pngBase64 },
+          ],
+        },
+      };
+
+      yield* eventSink.write({ events: [threadEvent] });
+      yield* ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId: threadEvent.threadId,
+        event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: preview },
+      });
+
+      const storedEvents = yield* eventStore
+        .read({ threadId: threadEvent.threadId, eventType: "turn-item.updated" })
+        .pipe(Stream.runCollect);
+      const projected = yield* projectionStore.getTurnItem({
+        threadId: threadEvent.threadId,
+        itemId: preview.id,
+      });
+
+      assert.equal(
+        JSON.stringify(Array.from(storedEvents, (stored) => stored.event)).includes(pngBase64),
+        false,
+      );
+      assert.equal(JSON.stringify(projected).includes(pngBase64), false);
+    }),
+  );
+
   it.effect.each([false, true])("orders a pending steer when read (%s)", (atPromptStart) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
