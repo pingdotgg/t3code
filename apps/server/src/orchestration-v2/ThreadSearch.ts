@@ -277,11 +277,14 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
     }
   }
-  // Emphasis and code marks do not show in a thread either. A `**` beside a slash (a glob)
-  // or between spaces (`2 ** 10`) cannot be emphasis, so it stays.
+  // Emphasis and code marks do not show in a thread either. Code spans render literally, and a
+  // bare `**` beside a slash (a glob) or between spaces (`2 ** 10`) cannot be emphasis.
   const shown = text
     .slice(start, rawEnd)
-    .replace(/(?<![/\\\s])\*\*(?![/\\])|(?<![/\\])\*\*(?![/\\\s])|`+/g, "")
+    .replace(
+      /(`+)([\s\S]*?)\1|`+|(?<![/\\\s])\*\*(?![/\\])|(?<![/\\])\*\*(?![/\\\s])/g,
+      (_mark, ticks: string | undefined, code: string | undefined) => (ticks ? (code ?? "") : ""),
+    )
     .replace(/\s+/g, " ")
     .trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.

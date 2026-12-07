@@ -860,6 +860,10 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       ThreadSearch.buildSearchSnippet("Why is `2 ** 10` slow", 0),
       "Why is 2 ** 10 slow",
     );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Why is `2**10` slow, call `f(**kwargs)`", 0),
+      "Why is 2**10 slow, call f(**kwargs)",
+    );
     // Short text still moves a late match into view.
     assert.equal(snippet(`${"word ".repeat(20)}needle`, "needle"), "…word word word word needle");
   }),
