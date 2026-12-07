@@ -90,6 +90,8 @@ export const ProjectItem = Schema.Struct({
   environmentLabel: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.String,
   hasCustomTitle: Schema.optional(Schema.Boolean),
+  /** The project tracks folders, so a worktree thread may sit in a plain task folder. */
+  tracksFolders: Schema.optional(Schema.Boolean),
   repoName: Schema.optional(Schema.NullOr(Schema.String)),
   /** The repository the server resolved; the sidebar groups clones on several machines by it. */
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
@@ -124,6 +126,8 @@ export const ThreadItem = Schema.Struct({
   title: Schema.String,
   status: Schema.String,
   provider: ProviderInstanceId,
+  /** The provider instances the thread ran on before, for the hover card's "Handed off from". */
+  providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)),
   model: Schema.String,
   interactionMode: Schema.String,
   runtimeMode: Schema.String,
@@ -472,6 +476,7 @@ const projectShellProject = (environmentId: EnvironmentId, project: ShellProject
   title: project.title,
   ...(project.hasCustomTitle === undefined ? {} : { hasCustomTitle: project.hasCustomTitle }),
   repoName: project.repositoryIdentity?.displayName ?? null,
+  ...((project.trackedFolders?.length ?? 0) > 0 ? { tracksFolders: true } : {}),
   repositoryIdentity: project.repositoryIdentity ?? null,
   workspaceRoot: project.workspaceRoot,
   ...(project.faviconPath ? { faviconPath: project.faviconPath } : {}),
@@ -550,6 +555,9 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   titleRegenerating: thread.titleRegeneration != null,
   goalActive: thread.goal != null,
   pullRequest: shellPullRequest(thread.linkedPullRequest ?? thread.branchPullRequest),
+  ...((thread.providerInstanceHistory?.length ?? 0) > 0
+    ? { providerInstanceHistory: thread.providerInstanceHistory }
+    : {}),
   pullRequests: thread.pullRequests ?? [],
   issues: thread.issues ?? [],
   runningSubagents: (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent")

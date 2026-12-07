@@ -6,8 +6,10 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
   type ScopedProjectRef,
+  resolveEnvironmentMachineKind,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -74,7 +76,9 @@ import {
   SidebarHostPressureWarning,
 } from "./sidebar/SidebarHostPressureWarning.ts";
 import { hostPressureOf, threadHostPressureNote } from "./sidebar/hostPressure.ts";
-import { environmentRunningTerminals } from "./sidebar/sidebarTerminals.ts";
+import { environmentRunningTerminals, runningTerminalsFor } from "./sidebar/sidebarTerminals.ts";
+import { triggerModelName } from "./composer/modelOptions.ts";
+import { subagentBrand } from "./thread/SubagentHoverCard.ts";
 import { issueLinkKey, linkedIssueStates, linksToWatch } from "./sidebar/sidebarIssueStates.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
@@ -94,12 +98,13 @@ import {
 } from "./sidebar/StageBackdrop.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
 import { sameProjectRef, sameThreadRef } from "../model.ts";
-import { projectOf, threadOf } from "./sidebar/sidebarDerive.ts";
+import { projectOf, type SidebarDerived, threadOf } from "./sidebar/sidebarDerive.ts";
 import {
   environmentConnectionOf,
   includesProject,
   filterProjectsByQuery,
   includesThread,
+  type SidebarProject,
   type SidebarThread,
 } from "./sidebar/sidebarLogic.ts";
 import {
@@ -704,6 +709,86 @@ const historyButton = (
   });
 
 /** Opens a thread's menu, which the desktop shows as its native menu. */
+/** What the hover card draws for `thread`, from its machine's config as apps/web reads it. */
+function previewCardOptions(
+  h: { readonly props: SidebarProps; readonly queries: Parameters<typeof ctxOf>[2]["queries"] },
+  m: M,
+  model: SidebarModel,
+  derived: SidebarDerived,
+  thread: SidebarThread | undefined,
+  avatar: SidebarProject | undefined,
+) {
+  const environmentId = thread?.ref.environmentId;
+  const configResult = h.queries.configs.find(
+    ({ args }) => args.environmentId === environmentId,
+  )?.result;
+  const config =
+    configResult !== undefined && AsyncResult.isSuccess(configResult)
+      ? configResult.value
+      : undefined;
+  const providers = config?.providers ?? [];
+  const provider = providers.find((candidate) => candidate.instanceId === thread?.provider);
+  const model_ = provider?.models.find((candidate) => candidate.slug === thread?.model);
+  const nameOf = (instanceId: string) => {
+    const known = providers.find((candidate) => candidate.instanceId === instanceId);
+    return known === undefined ? instanceId : resolveProviderInstanceDisplayName(known);
+  };
+  const group = thread === undefined ? undefined : projectOf(derived, thread.groupProject);
+  return {
+    thread,
+    project: avatar,
+    projectLabel: group?.repoName ?? group?.title ?? null,
+    environmentLabel:
+      environmentId === undefined
+        ? null
+        : (model.environmentLabels[environmentId] ??
+          thread?.environmentLabel ??
+          h.props.environmentLabel ??
+          null),
+    machineKind: resolveEnvironmentMachineKind(config ?? null),
+    brand:
+      thread === undefined || provider === undefined
+        ? null
+        : subagentBrand(providers, {
+            providerInstanceId: thread.provider,
+            driver: provider.driver,
+            remote: null,
+          }),
+    modelLabel:
+      thread === undefined
+        ? ""
+        : model_ === undefined || provider === undefined
+          ? thread.model
+          : triggerModelName(model_, provider.driver),
+    previousProviders: (thread?.providerInstanceHistory ?? [])
+      .filter((instanceId) => instanceId !== thread?.provider)
+      .map(nameOf),
+    runningTerminals:
+      thread === undefined
+        ? 0
+        : runningTerminalsFor(model.runningTerminals, threadKey(thread.ref)).length,
+    hostPressureNote:
+      thread === undefined
+        ? null
+        : threadHostPressureNote(
+            hostPressureOf(model.hostPressures, thread.ref.environmentId),
+            thread.ref.threadId,
+            true,
+            m,
+          ),
+    checkout: {
+      cwd: thread?.worktreePath ?? avatar?.workspaceRoot ?? null,
+      tracksFolders: avatar?.tracksFolders === true,
+      comparedBranch:
+        thread === undefined
+          ? null
+          : (branchCheckOf(thread, avatar?.workspaceRoot)?.branch ?? null),
+    },
+    // apps/web lists linked pull requests once the thread's machine has answered.
+    listsPullRequests: config !== undefined,
+  };
+}
+
 const openedThreadMenu = (thread: ScopedThreadRef, x: number, y: number) =>
   SidebarDef.update(($) => {
     // Search results aren't selectable rows, so they always act on their own thread.
@@ -1526,9 +1611,6 @@ export const SidebarNoDeps = SidebarDef.make({
     const snoozeThread =
       model.snoozeMenuThread === null ? undefined : threadOf(derived, model.snoozeMenuThread);
 
-    const previewProvider = model.environment.providers.find(
-      (provider) => provider.instanceId === previewThread?.provider,
-    );
     const previewAvatar = previewThread
       ? avatarProject(
           previewThread,
@@ -2145,36 +2227,11 @@ export const SidebarNoDeps = SidebarDef.make({
                     : m(msg("Thread actions")),
             ),
           previewThread !== undefined || model.previewThread === null
-            ? ThreadPreviewCard(h, m, {
-                thread: previewThread,
-                project: previewAvatar,
-                branchCheck:
-                  previewThread === undefined
-                    ? null
-                    : branchCheckOf(previewThread, previewAvatar?.workspaceRoot),
-                projectLabel: previewThread
-                  ? (projectOf(derived, previewThread.groupProject)?.repoName ??
-                    projectOf(derived, previewThread.groupProject)?.title ??
-                    null)
-                  : null,
-                environmentLabel:
-                  previewThread?.environmentLabel ?? h.props.environmentLabel ?? null,
-                driver: previewProvider?.driver,
-                modelLabel: previewThread
-                  ? (previewProvider?.models.find((entry) => entry.slug === previewThread.model)
-                      ?.name ?? previewThread.model)
-                  : "",
-                dark: h.props.theme === "dark",
-                hostPressureNote:
-                  previewThread === undefined
-                    ? null
-                    : threadHostPressureNote(
-                        hostPressureOf(model.hostPressures, previewThread.ref.environmentId),
-                        previewThread.ref.threadId,
-                        true,
-                        m,
-                      ),
-              })
+            ? ThreadPreviewCard(
+                h,
+                m,
+                previewCardOptions(h, m, model, derived, previewThread, previewAvatar),
+              )
             : null,
           snoozeThread !== undefined &&
             SnoozePresetMenu(h, m, snoozeThread, currentSnoozePresets(new Date(derived.now), m)),

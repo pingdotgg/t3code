@@ -1,23 +1,22 @@
 import { Html } from "effect/ui/html";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  ArrowRightLeft,
   Check,
   CircleAlert,
   Folder,
-  FolderGit2,
-  TriangleAlert,
   FolderPlus,
-  GitBranch,
-  Laptop,
   Pin,
   PinOff,
   Search,
   Settings,
+  Terminal,
   Undo2,
 } from "lucide";
 
@@ -45,7 +44,6 @@ import {
   type SidebarProject,
   type SidebarThread,
 } from "./sidebarLogic.ts";
-import { formatWorktreePathForDisplay } from "../../lib/worktreeCleanup.ts";
 import type { SidebarMenuItem } from "./sidebarMenus.ts";
 import {
   draftCardHeightRem,
@@ -55,11 +53,13 @@ import {
   threadOfPreviewTrigger,
   threadPreviewTriggerId,
 } from "./SidebarRows.ts";
-import { MenuIcon, ProjectAvatar, ProviderGlyph, sidebarTip } from "./sidebarVisuals.ts";
+import { MenuIcon, ProjectAvatar, sidebarTip } from "./sidebarVisuals.ts";
 import type { SidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
 import { PullRequestMiniList } from "./sidebarLinkedItems.ts";
 import { draftRowId, ThreadRowRef, treeKeyOf } from "./sidebarTree.ts";
-import { SidebarBranchMismatch } from "./SidebarBranchMismatch.ts";
+import { SidebarPreviewCheckout } from "./SidebarBranchMismatch.ts";
+import { MachineIcon } from "../settings/AgentsMachineIcon.ts";
+import { type SubagentBrand, subagentMark } from "../thread/SubagentHoverCard.ts";
 import {
   SidebarMessage,
   type SidebarMenu,
@@ -605,7 +605,23 @@ export function SnoozePresetMenu(
 const PREVIEW_ROW = "flex min-w-0 items-center gap-2";
 const PREVIEW_TEXT = "min-w-0 truncate text-foreground/75";
 
-/** apps/web's ThreadHoverCard: a glass tooltip with the title over project, machine, branch and model. */
+/** apps/web's terminalProcessLabel. */
+const terminalProcessLabel = (count: number, m: M) =>
+  m(
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} terminal process running`,
+        other: part`${{ count }} terminal processes running`,
+      },
+    )}`,
+  );
+
+/**
+ * apps/web's SidebarThreadTooltip in its ThreadHoverCard: the title over project, machine,
+ * checkout, model, earlier providers, running terminals and the last error, with the linked
+ * pull requests below.
+ */
 export function ThreadPreviewCard(
   h: H,
   m: M,
@@ -615,20 +631,30 @@ export function ThreadPreviewCard(
     /** The row's project name; grouped rows draw their own project's icon beside the group's name. */
     readonly projectLabel: string | null;
     readonly environmentLabel: string | null;
-    readonly driver: string | undefined;
+    readonly machineKind: EnvironmentMachineKind;
+    /** The thread's provider instance as its machine names it; null when the machine doesn't know it. */
+    readonly brand: SubagentBrand | null;
     /** The model's display name from the server config, else its slug. */
     readonly modelLabel: string;
-    readonly dark: boolean;
+    /** The earlier providers' names, for "Handed off from". */
+    readonly previousProviders: ReadonlyArray<string>;
+    readonly runningTerminals: number;
     /** The machine-load note when this thread's agent is among the heaviest on a pressed host. */
     readonly hostPressureNote: string | null;
-    /** The checkout a local thread's branch is compared with, from `branchCheckOf`. */
-    readonly branchCheck: { readonly cwd: string; readonly branch: string } | null;
+    /** The folder the thread works in, read live while the card is open. */
+    readonly checkout: {
+      readonly cwd: string | null;
+      readonly tracksFolders: boolean;
+      /** A local thread's branch, compared with its project's checkout. */
+      readonly comparedBranch: string | null;
+    };
+    /** The thread's machine answered, so its pull requests are listed (apps/web's gate). */
+    readonly listsPullRequests: boolean;
   },
 ) {
-  const { thread, project } = options;
+  const { thread, project, brand } = options;
   const icon = (node: LucideIconNode) =>
     LucideIcon(h, node, { size: 12 }).attr("class", "size-3 shrink-0 stroke-muted-foreground");
-  const provider = ProviderGlyph(h, options.driver, options.dark);
   return PreviewCard.Root(h, {
     key: "thread-preview",
     props: {
@@ -669,64 +695,80 @@ export function ThreadPreviewCard(
                         .class("min-w-0 truncate text-xs leading-tight font-medium text-foreground")
                         .children(thread.title),
                       h.div.class("grid gap-1.5 pl-0.5 text-xs text-muted-foreground").children(
-                        project !== undefined &&
+                        options.projectLabel !== null &&
                           h.div
                             .class(PREVIEW_ROW)
                             .children(
-                              ProjectAvatar(h, project, 12),
-                              h.div
-                                .class(PREVIEW_TEXT)
-                                .children(options.projectLabel ?? project.title),
+                              project !== undefined && ProjectAvatar(h, project, 12),
+                              h.div.class(PREVIEW_TEXT).children(options.projectLabel),
                             ),
                         options.environmentLabel !== null &&
                           h.div
                             .class(PREVIEW_ROW)
                             .children(
-                              icon(Laptop),
+                              MachineIcon(h, options.machineKind, 12).attr(
+                                "class",
+                                "size-3 shrink-0 stroke-muted-foreground",
+                              ),
                               h.div.class(PREVIEW_TEXT).children(options.environmentLabel),
                             ),
-                        thread.branch &&
+                        SidebarPreviewCheckout(h, {
+                          key: `preview-checkout:${threadKey(thread.ref)}`,
+                          props: {
+                            environmentId: thread.ref.environmentId,
+                            cwd: options.checkout.cwd,
+                            branch: thread.branch,
+                            worktreePath: thread.worktreePath ?? null,
+                            tracksFolders: options.checkout.tracksFolders,
+                            comparedBranch: options.checkout.comparedBranch,
+                            hostPressureNote: options.hostPressureNote,
+                          },
+                        }),
+                        brand !== null &&
+                          h.div.class(PREVIEW_ROW).children(
+                            // apps/web shows the instance badge as a plain dot, and only in an accent.
+                            subagentMark(
+                              h,
+                              {
+                                ...brand,
+                                showBadge: brand.showBadge && brand.accentColor !== undefined,
+                              },
+                              { size: 12, badge: "dot" },
+                            ).class("opacity-60"),
+                            h.div
+                              .class(PREVIEW_TEXT)
+                              .children(
+                                brand.showBadge
+                                  ? `${options.modelLabel} · ${brand.displayName}`
+                                  : options.modelLabel,
+                              ),
+                          ),
+                        options.previousProviders.length > 0 &&
                           h.div
                             .class(PREVIEW_ROW)
                             .children(
-                              icon(GitBranch),
-                              h.div.class(PREVIEW_TEXT).children(thread.branch),
-                            ),
-                        thread.worktreePath &&
-                          h.div
-                            .class(PREVIEW_ROW)
-                            .children(
-                              icon(FolderGit2),
+                              icon(ArrowRightLeft),
                               h.div
                                 .class(PREVIEW_TEXT)
-                                .children(formatWorktreePathForDisplay(thread.worktreePath)),
+                                .children(
+                                  m(
+                                    msg`Handed off from ${{ providers: options.previousProviders.join(", ") }}`,
+                                  ),
+                                ),
                             ),
-                        options.hostPressureNote !== null &&
-                          h.div
-                            .class("flex min-w-0 items-start gap-2 text-warning")
-                            .children(
-                              LucideIcon(h, TriangleAlert, { size: 12 }).attr(
-                                "class",
-                                "mt-0.5 size-3 shrink-0 stroke-current",
-                              ),
-                              h.div
-                                .class("min-w-0 flex-1 wrap-break-word")
-                                .children(options.hostPressureNote),
-                            ),
-                        options.branchCheck !== null &&
-                          SidebarBranchMismatch(h, {
-                            key: `branch-mismatch:${threadKey(thread.ref)}`,
-                            props: {
-                              environmentId: thread.ref.environmentId,
-                              ...options.branchCheck,
-                            },
-                          }),
-                        provider !== null &&
+                        options.runningTerminals > 0 &&
                           h.div
                             .class(PREVIEW_ROW)
                             .children(
-                              provider.attr("class", "size-3 shrink-0 opacity-60"),
-                              h.div.class(PREVIEW_TEXT).children(options.modelLabel),
+                              LucideIcon(h, Terminal, { size: 12 })
+                                .attr("aria-hidden", "true")
+                                .attr(
+                                  "class",
+                                  "size-3 shrink-0 text-teal-600 dark:text-teal-300/90",
+                                ),
+                              h.div
+                                .class(PREVIEW_TEXT)
+                                .children(terminalProcessLabel(options.runningTerminals, m)),
                             ),
                         thread.lastError &&
                           h.div
@@ -750,7 +792,8 @@ export function ThreadPreviewCard(
                                 ),
                             ),
                       ),
-                      (thread.pullRequests?.length ?? 0) > 0 &&
+                      options.listsPullRequests &&
+                        (thread.pullRequests?.length ?? 0) > 0 &&
                         h.div
                           .class(
                             "border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground",

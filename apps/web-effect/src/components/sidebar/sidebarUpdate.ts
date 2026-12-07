@@ -351,7 +351,7 @@ interface Inputs {
     readonly configs: ReadonlyArray<{
       readonly args: { readonly environmentId: string };
       readonly result: AsyncResult.AsyncResult<
-        Pick<ServerConfig, "environment" | "settings" | "scratchWorkspaceRoot">,
+        Pick<ServerConfig, "environment" | "settings" | "scratchWorkspaceRoot" | "providers">,
         unknown
       >;
     }>;
