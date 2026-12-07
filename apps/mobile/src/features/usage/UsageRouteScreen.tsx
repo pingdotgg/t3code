@@ -804,7 +804,7 @@ function ProviderSection(props: {
               index > 0 && "border-t border-border-subtle",
             )}
           >
-            <View className="flex-row items-baseline justify-between gap-3">
+            <View className="flex-row items-center justify-between gap-3">
               <View className="flex-row items-center gap-2">
                 <View
                   className="size-2.5 rounded-full"
