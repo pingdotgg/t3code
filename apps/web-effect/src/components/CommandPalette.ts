@@ -125,6 +125,7 @@ import {
   PaletteRowRef,
 } from "./palette/ProjectContentSearch.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { fileMatchRanges, type MatchRange } from "./palette/filePickerMatches.ts";
 import { GetStoredDraft, promptLinksOf } from "./palette/palettePromptLinks.ts";
 import {
   type CoreThemeState,
@@ -974,10 +975,15 @@ function searchModeGroups(
   ) {
     return [];
   }
+  const ranges =
+    mode === "files" && /\S/.test(model.searchQuery) ? fileMatchRanges(model.searchQuery) : null;
   const items: ReadonlyArray<PaletteItem> = model.searchResults.map((result, index) => {
     const slash = result.path.lastIndexOf("/");
     const name = slash === -1 ? result.path : result.path.slice(slash + 1);
     return {
+      ...(ranges === null
+        ? {}
+        : { fuzzy: { label: ranges(name), description: ranges(result.path) } }),
       id:
         mode === "files"
           ? `files:${result.path}:${result.line}`
@@ -1900,6 +1906,24 @@ function RowLabel(h: Html.H<CommandPaletteMessage>, item: PaletteItem) {
   ];
 }
 
+/** apps/web's HighlightedFuzzyText: the matched characters bold over muted text. */
+function FuzzyText(
+  h: Html.H<CommandPaletteMessage>,
+  value: string,
+  ranges: ReadonlyArray<MatchRange>,
+) {
+  let cursor = 0;
+  const parts = ranges.flatMap(([start, end]) => {
+    const before = value.slice(cursor, start);
+    cursor = end;
+    return [
+      before,
+      h.strong.class("font-semibold text-foreground").children(value.slice(start, end)),
+    ];
+  });
+  return h.span.class("text-muted-foreground").children(parts, value.slice(cursor));
+}
+
 const metaDot = (h: Html.H<CommandPaletteMessage>) =>
   h.span.class("shrink-0 text-muted-foreground/50").children("·");
 
@@ -1993,11 +2017,15 @@ function PaletteRow(
         ? SearchMatchHintText(h, options.m, item.hint)
         : item.subtitle !== undefined
           ? ThreadSubtitleLine(h, options.m, item, item.subtitle, options.look)
-          : item.description;
+          : item.fuzzy !== undefined && item.description !== undefined
+            ? FuzzyText(h, item.description, item.fuzzy.description)
+            : item.description;
   const title =
-    item.status === undefined
-      ? RowLabel(h, item)
-      : [StatusPill(h, item.status), h.span.class("truncate").children(RowLabel(h, item))];
+    item.fuzzy !== undefined
+      ? FuzzyText(h, item.label, item.fuzzy.label)
+      : item.status === undefined
+        ? RowLabel(h, item)
+        : [StatusPill(h, item.status), h.span.class("truncate").children(RowLabel(h, item))];
   const titleClass =
     item.status === undefined
       ? "truncate text-sm text-foreground"

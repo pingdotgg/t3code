@@ -9,6 +9,7 @@ import {
   scoreThreadSearch,
   type SearchMatchHint,
 } from "@t3tools/shared/paletteSearch";
+import type { MatchRange } from "../palette/filePickerMatches.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -287,6 +288,13 @@ export interface PaletteItem {
   readonly description?: string | undefined;
   /** What search matches in place of `description`, when it differs from what the row shows. */
   readonly searchDescription?: string | undefined;
+  /** apps/web's file picker: the typed characters found in `label` and `description`, set bold. */
+  readonly fuzzy?:
+    | {
+        readonly label: ReadonlyArray<MatchRange>;
+        readonly description: ReadonlyArray<MatchRange>;
+      }
+    | undefined;
   /** A thread row's second line, apps/web's ThreadCommandSubtitle. */
   readonly subtitle?: ThreadSubtitle | undefined;
   /** A thread row's status before its title, apps/web's ThreadRowLeadingStatus pill. */

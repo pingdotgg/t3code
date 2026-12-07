@@ -207,3 +207,23 @@ it.effect("a query over the server's limit says so and doesn't search", () =>
       .toHaveCount(0);
   }),
 );
+
+it.effect("the file picker sets typed letters bold, an accented one whole when typed without", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(CommandPaletteNoDeps, props);
+    s.given((model) => ({
+      ...model,
+      submenu: "files",
+      query: "cafe",
+      searchQuery: "cafe",
+      searchResults: [{ path: "docs/café.md", line: 0, text: "", ranges: [] }],
+      searching: false,
+      activeIndex: 0,
+    }))
+      .keepPending("theme")
+      .keepPending("configs")
+      .keepPending("favicons")
+      .expect(Locator.and(Locator.tag("strong"), Locator.text("café")))
+      .toExist();
+  }),
+);
