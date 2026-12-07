@@ -20483,7 +20483,6 @@
     }
   ],
   "8bd6f07136317c8f": "选中的环境上没有提供方报告订阅限制。",
-  "87f5d0c61b335f38": "用已连接的账户在 ChatGPT 中查看用量。",
   "d57eef71f53204b9": "费用",
   "794c799ae95f95cd": "未定价",
   "f22f04439026c7a9": "token",
@@ -21468,5 +21467,6 @@
   "15cf1e5f6faf65ee": "没有匹配的声音。",
   "466fedece1f482ae": "模型",
   "b04d07a7e53f477b": "用于转写你的听写内容的 OpenRouter 模型。",
-  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts 文字转语音 朗读 语音 播放 Grok OpenRouter ElevenLabs",
+  "cca8316e14c28fbb": "ChatGPT 连接不会上报限额。断开连接会停止正在运行的对话。请在网页或桌面端设置中点击“断开连接”，选择“使用现有 CLI”，如有需要请先安装 Codex，并在该环境中使用 ChatGPT 登录。"
 }

@@ -4,6 +4,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  type ExternalUsageLink,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -646,7 +647,64 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+function ExternalUsageCard({
+  link,
+  embedded = false,
+}: {
+  readonly link: ExternalUsageLink;
+  readonly embedded?: boolean;
+}) {
+  const gt = useGT();
+  const showSharingExplanation =
+    link.subscriptionSharing || (link.url === CHATGPT_USAGE_URL && !link.message);
+  const Heading = embedded ? "h3" : "h2";
+  return (
+    <section
+      className={cn("flex flex-col gap-1", embedded ? "px-1 pt-1" : "rounded-xl border p-4")}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          {!embedded && link.url === CHATGPT_USAGE_URL ? (
+            <OpenAI className="size-4 shrink-0 self-center" aria-hidden="true" />
+          ) : null}
+          <Heading className="text-sm font-medium">{link.label}</Heading>
+          <span className="text-xs break-words text-muted-foreground">
+            · {link.accounts.join(", ")}
+          </span>
+        </div>
+        <Button
+          variant="ghost-muted"
+          size="xs"
+          onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+        >
+          {gt`Manage usage`}
+          <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+        </Button>
+      </div>
+      {showSharingExplanation ? (
+        <p className="text-xs text-muted-foreground">
+          <T>
+            ChatGPT connections do not report limits. Disconnect stops running threads. In web or
+            desktop settings, click Disconnect, choose Use existing CLI, install Codex if needed,
+            and sign in with ChatGPT on that environment.
+          </T>
+        </p>
+      ) : link.message ? (
+        <p className="text-xs text-muted-foreground">{link.message}</p>
+      ) : null}
+    </section>
+  );
+}
+
+function PoolSection({
+  pool,
+  externalLinks,
+  now,
+}: {
+  readonly pool: LimitPool;
+  readonly externalLinks: readonly ExternalUsageLink[];
+  readonly now: number;
+}) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
@@ -677,6 +735,9 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
           />
         );
       })}
+      {externalLinks.map((link) => (
+        <ExternalUsageCard key={link.url} link={link} embedded />
+      ))}
     </section>
   );
 }
@@ -696,6 +757,10 @@ export function UsageLimitsPooled({
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  const poolDrivers = new Set(pools.map((pool) => pool.driver));
+  const standaloneExternalLinks = externalLinks.filter(
+    (link) => link.driver === null || !poolDrivers.has(link.driver),
+  );
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
@@ -709,7 +774,11 @@ export function UsageLimitsPooled({
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
           <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
+            <PoolSection
+              pool={pool}
+              externalLinks={externalLinks.filter((link) => link.driver === pool.driver)}
+              now={now}
+            />
           </Fragment>
         ))}
       </SegmentPopoverContext>
@@ -751,38 +820,8 @@ export function UsageLimitsPooled({
           ))}
         </section>
       ))}
-      {externalLinks.map((link) => (
-        <section
-          key={link.url}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            {link.url === CHATGPT_USAGE_URL ? (
-              <OpenAI className="size-5 shrink-0" aria-hidden="true" />
-            ) : null}
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-sm font-medium">{link.label}</h2>
-              <p className="text-xs break-words text-muted-foreground">
-                {link.accounts.join(", ")}
-              </p>
-              {link.url === CHATGPT_USAGE_URL ? (
-                <p className="text-xs text-muted-foreground">
-                  <T>View usage in ChatGPT with your connected account.</T>
-                </p>
-              ) : link.message ? (
-                <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
-              ) : null}
-            </div>
-          </div>
-          <Button
-            variant="ghost-muted"
-            size="xs"
-            onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
-          >
-            {gt`Manage usage`}
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-          </Button>
-        </section>
+      {standaloneExternalLinks.map((link) => (
+        <ExternalUsageCard key={link.url} link={link} />
       ))}
       <LimitNotices notices={notices} />
     </div>
