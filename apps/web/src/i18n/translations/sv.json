@@ -22885,5 +22885,7 @@
   "0128d4d78d50b4cb": "Rakt upp",
   "e59a48527a6297e9": "Luta åt höger",
   "b69fdfdb9c6d0450": "Av",
-  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
+  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön."
 }

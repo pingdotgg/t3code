@@ -23111,5 +23111,7 @@
   "0128d4d78d50b4cb": "Gerade nach oben",
   "e59a48527a6297e9": "Nach rechts neigen",
   "b69fdfdb9c6d0450": "Aus",
-  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
+  "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
 }

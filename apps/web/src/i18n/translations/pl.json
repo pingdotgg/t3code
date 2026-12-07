@@ -24677,5 +24677,7 @@
   "0128d4d78d50b4cb": "Prosto w górę",
   "e59a48527a6297e9": "Przechyl w prawo",
   "b69fdfdb9c6d0450": "Wyłączone",
-  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
+  "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
+  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska."
 }

@@ -23052,5 +23052,7 @@
   "0128d4d78d50b4cb": "Para cima",
   "e59a48527a6297e9": "Inclinar à direita",
   "b69fdfdb9c6d0450": "Desativado",
-  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]]
+  "2ed5acf5fdb9f854": [["label"], ", ", ["time"]],
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
 }
