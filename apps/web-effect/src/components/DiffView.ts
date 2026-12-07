@@ -2232,6 +2232,9 @@ export const DiffViewNoDeps = Html.component({
           return DiffPanel(h, {
             key: surface.id,
             props: {
+              ...(props.onScreen === false || props.open === false || surface.id !== active?.id
+                ? { onScreen: false }
+                : {}),
               cwd: props.cwd,
               threadId,
               turnCount: props.turnCount ?? 0,

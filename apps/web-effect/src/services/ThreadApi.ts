@@ -1244,7 +1244,7 @@ const make = Effect.gen(function* () {
       ),
     refreshVcsStatus: (cwd) =>
       rpc.client.pipe(
-        Effect.flatMap((client) => client[WS_METHODS.vcsRefreshStatus]({ cwd })),
+        Effect.flatMap((client) => client[WS_METHODS.vcsRefreshStatus]({ cwd, omitResult: true })),
         Effect.ignore,
       ),
     runGitAction: Effect.fn("ThreadApi.runGitAction")(function* ({ cwd, threadId, action }) {

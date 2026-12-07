@@ -883,7 +883,7 @@ const make = Effect.gen(function* () {
     }),
     refreshVcsStatus: Effect.fn("SidebarApi.refreshVcsStatus")(function* (cwd: string) {
       const client = yield* rpc.client;
-      yield* client[WS_METHODS.vcsRefreshStatus]({ cwd }).pipe(
+      yield* client[WS_METHODS.vcsRefreshStatus]({ cwd, omitResult: true }).pipe(
         Effect.mapError(
           (cause) => new SidebarRequestError({ operation: "refreshVcsStatus", cause }),
         ),

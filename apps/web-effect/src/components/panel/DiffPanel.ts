@@ -165,6 +165,8 @@ export const DiffPanelProps = Schema.Struct({
   revealRequest: Schema.optional(Schema.NullOr(DiffRevealRequest)),
   /** The project's remote, which links a commit's SHA to its code host. */
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
+  /** False while the panel is closed or another tab is in front: its diffs are not read then. */
+  onScreen: Schema.optional(Schema.Boolean),
 });
 export type DiffPanelProps = typeof DiffPanelProps.Type;
 
@@ -1296,20 +1298,24 @@ export const DiffPanelNoDeps = Html.component({
     gitDiff: {
       query: DiffQueries.GitDiffStream,
       args: ({ model, props, queries, reads }) =>
-        gitComparisonOf(props, model, queries, ignoreWhitespaceOf(model, reads)) ?? undefined,
+        props.onScreen === false
+          ? undefined
+          : (gitComparisonOf(props, model, queries, ignoreWhitespaceOf(model, reads)) ?? undefined),
       onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
     },
     turnDiff: {
       query: DiffQueries.TurnDiffQuery,
       args: ({ model, props, reads }) =>
-        turnRangeOf(props, model, ignoreWhitespaceOf(model, reads)) ?? undefined,
+        props.onScreen === false
+          ? undefined
+          : (turnRangeOf(props, model, ignoreWhitespaceOf(model, reads)) ?? undefined),
       onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
     },
     images: {
       queryMany: DiffQueries.DiffImageUrlQuery,
       args: ({ model, props, queries }) => {
         const diff = shownDiff(props, model, queries);
-        if (diff === null || props.cwd.length === 0) return [];
+        if (diff === null || props.cwd.length === 0 || props.onScreen === false) return [];
         const reads = patchesByPath(queries.patches);
         return shownFiles(model, diff).visible.flatMap(({ id, patch }) => {
           const read = diff.lazy ? reads.get(patch.path) : undefined;
@@ -1337,13 +1343,15 @@ export const DiffPanelNoDeps = Html.component({
     patches: {
       queryMany: DiffQueries.FilePatchQuery,
       args: ({ model, props, queries, reads }) =>
-        patchArgs(
-          props,
-          model,
-          shownDiff(props, model, queries),
-          repositoriesOf(props, model, queries).gitCwd,
-          ignoreWhitespaceOf(model, reads),
-        ),
+        props.onScreen === false
+          ? []
+          : patchArgs(
+              props,
+              model,
+              shownDiff(props, model, queries),
+              repositoriesOf(props, model, queries).gitCwd,
+              ignoreWhitespaceOf(model, reads),
+            ),
       onChange: (_, changes) =>
         changes.some(({ result }) => settled(result))
           ? DiffPanelMessage.SettledFilePatch()
