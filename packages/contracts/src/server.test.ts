@@ -679,7 +679,7 @@ describe("sparse ServerSettings wire encoding", () => {
     const customSettings = {
       ...serverNormalizedDefault,
       defaultAutoPull: true,
-      enableProviderUpdateChecks: false,
+      enableProviderUpdateChecks: true,
       defaultThreadEnvMode: "worktree" as const,
       idleCompaction: "beforeCacheExpires" as const,
       compactIdleThreads: true,
@@ -857,7 +857,7 @@ describe("sparse ServerSettings wire encoding", () => {
       sparseSettings: { defaultAutoPull: true },
     });
     expect(compact.settings.defaultAutoPull).toBe(true);
-    expect(compact.settings.enableProviderUpdateChecks).toBe(true);
+    expect(compact.settings.enableProviderUpdateChecks).toBe(false);
     expect(compact).not.toHaveProperty("sparseSettings");
   });
 
