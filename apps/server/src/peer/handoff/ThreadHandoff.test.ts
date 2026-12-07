@@ -302,70 +302,97 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each(["branch diverged", "worktree unavailable"] as const)(
-  "a move refused because the %s releases the source thread",
-  (reason) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
-        const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
-        yield* link(a, b, "full-access");
-        yield* seedThread(a, laptopRepo);
-        if (reason === "branch diverged") {
-          // The box has its own commit on the branch the laptop's thread is on.
-          yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(
-            path.join(laptopRepo, "app.ts"),
-            "export const version = 2;\n",
-          );
-          yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
-          yield* git(boxRepo, ["add", "."]);
-          yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "main"]);
-        } else {
-          const checkoutParent = path.join(root, "blocked-checkout");
-          yield* fileSystem.writeFileString(checkoutParent, "not a directory");
-          yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
-        }
+/** The laptop's thread commits on fix/login, and the box has its own commit on that branch. */
+const divergeFixLogin = (laptopRepo: string, boxRepo: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+    yield* fileSystem.writeFileString(
+      path.join(laptopRepo, "app.ts"),
+      "export const version = 2;\n",
+    );
+    yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
+    yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+    yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
+    yield* git(boxRepo, ["add", "."]);
+    yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
+    yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+  });
 
-        const failed = yield* a.handoff
-          .start({ threadId, environmentId: box.environmentId })
-          .pipe(Effect.flip);
-        expect(failed.message).toContain(
-          reason === "branch diverged"
-            ? "commits the handed-off work lacks"
-            : "A checkout already sits where this one would go.",
-        );
-        const here = yield* a.orchestrator.getThreadProjection(threadId);
-        expect(here.thread.handoff).toMatchObject({ state: "failed" });
-        // A move that will not happen keeps nothing for a return.
-        expect(yield* git(laptopRepo, ["for-each-ref", "refs/t3code/"])).toBe("");
-        // Released: the thread takes turns here again.
-        yield* a.orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:send:after-failure"),
-          threadId,
-          messageId: MessageId.make("message:after-failure"),
-          text: "Keep going here then.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        // Nothing was created on the box.
-        expect(
-          (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
-            shell.title.includes("Flaky"),
-          ),
-        ).toEqual([]);
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
+/** Points the box's worktrees at a file, so no checkout can be created there. */
+const blockCheckouts = (b: Environment, root: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const checkoutParent = path.join(root, "blocked-checkout");
+    yield* fileSystem.writeFileString(checkoutParent, "not a directory");
+    yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
+  });
+
+it.live("a move onto a box whose branch moved on continues on a fresh branch there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
+      const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
+      yield* link(a, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* divergeFixLogin(laptopRepo, boxRepo);
+      const laptopTip = yield* git(laptopRepo, ["rev-parse", "HEAD"]);
+      const boxFix = yield* git(boxRepo, ["rev-parse", "fix/login"]);
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const there = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
+      expect(there.branch).toMatch(/^fix\/login-.{8}$/);
+      expect(yield* git(there.worktreePath ?? "", ["rev-parse", "HEAD"])).toBe(laptopTip);
+      // The box's own branch keeps its commit.
+      expect(yield* git(boxRepo, ["rev-parse", "fix/login"])).toBe(boxFix);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move refused because the worktree is unavailable releases the source thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
+      const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
+      yield* link(a, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* blockCheckouts(b, root);
+
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(failed.message).toContain("A checkout already sits where this one would go.");
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      // A move that will not happen keeps nothing for a return.
+      expect(yield* git(laptopRepo, ["for-each-ref", "refs/t3code/"])).toBe("");
+      // Released: the thread takes turns here again.
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:after-failure"),
+        threadId,
+        messageId: MessageId.make("message:after-failure"),
+        text: "Keep going here then.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      // Nothing was created on the box.
+      expect(
+        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+          shell.title.includes("Flaky"),
+        ),
+      ).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 /** What a server finds on restart after dying between sending an import and hearing back. */
@@ -397,25 +424,13 @@ const flakyThreadsOn = (environment: Environment) =>
 it.live("a departure restarted mid-import and then refused releases the source thread", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
       const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
       yield* link(a, b, "full-access");
       yield* seedThread(a, laptopRepo);
-      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-      yield* fileSystem.writeFileString(
-        path.join(laptopRepo, "app.ts"),
-        "export const version = 2;\n",
-      );
-      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
-      yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-      yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
-      yield* git(boxRepo, ["add", "."]);
-      yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
-      yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+      yield* blockCheckouts(b, root);
       yield* seedRestartedDeparture(a);
 
       yield* a.handoff.settle(threadId);
