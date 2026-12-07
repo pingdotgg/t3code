@@ -59,9 +59,13 @@ export function createEnvironmentShellSummaryAtom(input: {
 
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const state = get(input.shellStateValueAtom(environmentId));
-      hasSynchronizingShell ||= state.status === "synchronizing";
-      if (firstError === null) {
-        firstError = Option.getOrNull(state.error)?.message ?? null;
+      // Each retry leaves the shell synchronizing. A machine the workspace leaves out is not
+      // waited for; its cached rows still count.
+      if (!get(input.leftOutEnvironmentIdsAtom).has(environmentId)) {
+        hasSynchronizingShell ||= state.status === "synchronizing";
+        if (firstError === null) {
+          firstError = Option.getOrNull(state.error)?.message ?? null;
+        }
       }
       if (Option.isNone(state.snapshot)) {
         continue;
