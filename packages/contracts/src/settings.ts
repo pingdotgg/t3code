@@ -1451,6 +1451,20 @@ export const WorkspaceMcpSettings = Schema.Struct({
   token: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 });
 
+/**
+ * Which `mcpServers` entry feeds app pages, and which of its apps are hidden. Lock
+ * `mcpAppPages.hidden` to enforce a hide by policy.
+ */
+export const McpAppPagesSettings = Schema.Struct({
+  /** An `mcpServers` key; empty turns pages off. The entry's `enabled` governs agents only. */
+  server: Schema.Union([Schema.Literal(""), McpServerName]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("" as const)),
+  ),
+  /** App ids (tool-name prefix before "."). Hidden apps are listed but never opened or called. */
+  hidden: Schema.Array(TrimmedNonEmptyString).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type McpAppPagesSettings = typeof McpAppPagesSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1720,6 +1734,9 @@ export const ServerSettings = Schema.Struct({
   workspaceMcp: WorkspaceMcpSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed({ url: "", token: "" })),
   ),
+  mcpAppPages: McpAppPagesSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ server: "" as const, hidden: [] })),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -1743,6 +1760,7 @@ const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
 
 const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "storageCleanup",
+  "mcpAppPages",
   "agentFeedback",
   "cloudSpeechCredentials",
   "observability",
@@ -2361,6 +2379,12 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  mcpAppPages: Schema.optionalKey(
+    Schema.Struct({
+      server: Schema.optionalKey(McpAppPagesSettings.fields.server),
+      hidden: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

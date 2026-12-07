@@ -11,11 +11,13 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
-import { createAttachmentId } from "../attachmentStore.ts";
+import { createAttachmentId, createDeterministicAttachmentId } from "../attachmentStore.ts";
 
 const encoder = new TextEncoder();
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 function readMcpAppDocument(
   contents: ReadonlyArray<unknown>,
@@ -45,14 +47,23 @@ function readMcpAppDocument(
   return undefined;
 }
 
-export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (input: {
-  readonly attachmentsDir: string;
-  readonly threadId: ThreadId;
-  readonly server: string;
-  readonly tool: string;
-  readonly resourceUri: string;
-  readonly contents: ReadonlyArray<unknown>;
-}) {
+/**
+ * A thread's document gets a random id under the thread's segment, so thread deletion sweeps it.
+ * A page's is content-addressed under `pageSegment`: the same document keeps its id and file.
+ */
+export type McpAppSnapshotOwner =
+  | { readonly threadId: ThreadId }
+  | { readonly pageSegment: string };
+
+export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
+  input: McpAppSnapshotOwner & {
+    readonly attachmentsDir: string;
+    readonly server: string;
+    readonly tool: string;
+    readonly resourceUri: string;
+    readonly contents: ReadonlyArray<unknown>;
+  },
+) {
   if (!input.resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME)) return undefined;
   const document = readMcpAppDocument(input.contents, input.resourceUri);
   if (document === undefined) return undefined;
@@ -63,8 +74,18 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (in
     });
     return undefined;
   }
+  const ui = Predicate.isObject(document.meta) ? document.meta : {};
+  const csp = readMcpAppCsp(ui.csp);
+  const stored = injectMcpAppCsp(document.html, csp);
   // The `-html` suffix makes the asset route serve it as a sandboxed document.
-  const attachmentId = createAttachmentId(input.threadId, "html");
+  const attachmentId =
+    "threadId" in input
+      ? createAttachmentId(input.threadId, "html")
+      : createDeterministicAttachmentId(
+          input.pageSegment,
+          encodeJson([input.server, input.resourceUri, stored]),
+          "html",
+        );
   const filePath =
     attachmentId === null
       ? null
@@ -73,14 +94,16 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (in
           relativePath: `${attachmentId}.html`,
         });
   if (attachmentId === null || filePath === null) return undefined;
-  const html = document.html;
-  const ui = Predicate.isObject(document.meta) ? document.meta : {};
-  const csp = readMcpAppCsp(ui.csp);
   const fileSystem = yield* FileSystem.FileSystem;
-  // Failed or interrupted writes remove documents that thread deletion cannot yet find.
-  yield* fileSystem
-    .writeFileString(filePath, injectMcpAppCsp(html, csp))
-    .pipe(Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)));
+  const reuse =
+    !("threadId" in input) &&
+    (yield* fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => false)));
+  if (!reuse) {
+    // Failed or interrupted writes remove documents that thread deletion cannot yet find.
+    yield* fileSystem
+      .writeFileString(filePath, stored)
+      .pipe(Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)));
+  }
   const permissions = readMcpAppPermissions(ui.permissions);
   return {
     attachmentId,
