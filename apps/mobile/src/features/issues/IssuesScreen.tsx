@@ -136,6 +136,15 @@ export function IssuesScreen(
       animated: false,
     });
   });
+  const onScrollToTopRequest = workspace.onScrollToTopRequest;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to tab bar re-taps, which arrive outside React
+  useEffect(
+    () =>
+      onScrollToTopRequest("issues", () => {
+        void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: true });
+      }),
+    [onScrollToTopRequest, contentTopInset],
+  );
   const debouncedQuery = useDebouncedValue(issueSearchQuery(tab.query), 300);
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
   const [state, setState] = useState<IssueListState>("open");

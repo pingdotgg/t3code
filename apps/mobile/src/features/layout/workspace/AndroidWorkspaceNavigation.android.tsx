@@ -27,7 +27,7 @@ import {
 } from "./android-workspace-tabs";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
-import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -98,6 +98,7 @@ export function AndroidWorkspaceNavigation(props: {
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { panes } = useWorkspacePaneState();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const window = useWindowDimensions();
@@ -160,9 +161,10 @@ export function AndroidWorkspaceNavigation(props: {
           // that stack's current state.
           const rootState = rootNavigationRef.getRootState();
           // Like iOS, a re-tap over an open page only returns to the list; the next one scrolls it.
-          // Split view keeps the list in the sidebar, beside whatever page is open.
-          const listShown =
-            layout.usesSplitView || rootState?.routes[rootState.index]?.name === "Home";
+          // Split view keeps the list in the sidebar, beside whatever page is open, while it shows.
+          const listShown = layout.usesSplitView
+            ? panes.primarySidebarVisible
+            : rootState?.routes[rootState.index]?.name === "Home";
           if (tab !== "settings" && tab === selectedTab && listShown)
             workspace.requestScrollToTop(tab);
           if (tab !== "settings") workspace.dispatch({ type: "select", tab });

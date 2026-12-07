@@ -179,16 +179,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const environmentLabelsById = useSavedEnvironmentLabels();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const sidebarScrollGesture = useNativeGesture();
-  // iOS scrolls the threads list from HomeScreen; only the Android sidebar answers here.
-  const onScrollToTopRequest =
-    Platform.OS === "android" ? workspace?.onScrollToTopRequest : undefined;
+  const onScrollToTopRequest = workspace?.onScrollToTopRequest;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to tab bar re-taps, which arrive outside React
   useEffect(
     () =>
       onScrollToTopRequest?.("threads", () => {
-        void listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        void listRef.current?.scrollToOffset({
+          offset: Platform.OS === "ios" ? -barInset : 0,
+          animated: true,
+        });
       }),
-    [onScrollToTopRequest],
+    [onScrollToTopRequest, barInset],
   );
   const {
     archiveThread,
