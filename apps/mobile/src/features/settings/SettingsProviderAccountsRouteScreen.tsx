@@ -327,7 +327,7 @@ function ProviderAccount({
   function onMenuAction(id: string) {
     if (id === "signOut") signOut();
     else if (id === "removeAccount") {
-      if (!disabled && !active) removeAccount();
+      if (!pending && !active) removeAccount();
     }
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
@@ -339,6 +339,17 @@ function ProviderAccount({
     } else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
     else if (id === "change") startSignIn();
   }
+  // Removal does not depend on sign-in, so it stays reachable in every sign-in state.
+  const removeAccountActions: MenuAction[] = removable
+    ? [
+        {
+          id: "removeAccount",
+          title: gt`Remove`,
+          image: "trash",
+          attributes: { destructive: true, disabled: pending || active },
+        },
+      ]
+    : [];
   const accountActions: MenuAction[] = [
     ...removeActions,
     ...(canSignIn
@@ -369,16 +380,7 @@ function ProviderAccount({
           },
         ]
       : []),
-    ...(removable
-      ? [
-          {
-            id: "removeAccount",
-            title: gt`Remove`,
-            image: "trash",
-            attributes: { destructive: true, disabled: disabled || active },
-          },
-        ]
-      : []),
+    ...removeAccountActions,
   ];
   const trailing = pending ? (
     <View className="h-11 w-11 items-center justify-center">
@@ -454,6 +456,21 @@ function ProviderAccount({
       >
         <ProviderAccountSummary key={email} name={name} status={status} email={email} />
         {trailing}
+        {removable && !signedIn && !active && !pending ? (
+          <Menu
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={gt`${{ provider: name }} account options`}
+            title={name}
+            actions={removeAccountActions}
+            onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+          >
+            <ControlPill
+              icon="ellipsis"
+              accessibilityLabel={gt`${{ provider: name }} account options`}
+            />
+          </Menu>
+        ) : null}
       </View>
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
