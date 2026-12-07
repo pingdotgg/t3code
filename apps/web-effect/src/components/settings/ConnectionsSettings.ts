@@ -156,6 +156,7 @@ import {
   linkAddressPrefill,
   linkAddressTarget,
 } from "./connections/linkPrefill.ts";
+import { sparseSettingsReply } from "../../services/serverSettingsWire.ts";
 
 const LinkDraft = Schema.Struct({
   url: Schema.String,
@@ -353,7 +354,10 @@ class SetEnvironmentIcon extends Command.Service<SetEnvironmentIcon>()(
       return ({ environmentId, icon }) =>
         environments.rpc(environmentId).client.pipe(
           Effect.flatMap((client) =>
-            client[WS_METHODS.serverUpdateSettings]({ patch: { environmentIcon: icon } }),
+            client[WS_METHODS.serverUpdateSettings]({
+              patch: { environmentIcon: icon },
+              ...sparseSettingsReply,
+            }),
           ),
           Effect.asVoid,
           Effect.mapError(

@@ -80,6 +80,7 @@ import { isElectron } from "../lib/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
 import type * as T3Rpc from "./T3Rpc.ts";
+import { sparseSettingsReply } from "./serverSettingsWire.ts";
 
 /** client-runtime's ConnectionDiagnosis, each string a marked `msg` the view resolves. */
 export const ConnectionDiagnosisView = Schema.Struct({
@@ -897,6 +898,7 @@ const make = Effect.gen(function* () {
       const client = yield* rpc(environmentId).client;
       yield* client[WS_METHODS.serverUpdateSettings]({
         patch: { environmentName: label.trim() },
+        ...sparseSettingsReply,
       });
     }),
     pullRequestRouting: Stream.zipLatest(catalog, pullRequestRoutingPermissions.changes).pipe(
@@ -949,6 +951,8 @@ const make = Effect.gen(function* () {
 
 // The sessions' config subscription options; the server config state reuses that subscription.
 const serverConfigOptions = {
+  keybindingsOverridesOnly: true,
+  sparseSettings: true,
   environmentThemes: true,
   usageLimitSources: true,
   hostPressure: true,

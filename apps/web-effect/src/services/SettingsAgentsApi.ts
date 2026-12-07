@@ -60,6 +60,7 @@ import {
 } from "../domain/settings/AgentsServerConfig.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { sparseSettingsReply } from "./serverSettingsWire.ts";
 
 export interface AgentsDeviceConfigure {
   readonly enabled?: boolean;
@@ -540,7 +541,10 @@ const make = Effect.gen(function* () {
   ) {
     const client = yield* getClient;
     yield* serverConfig.saved(
-      client[WS_METHODS.serverUpdateSettings]({ patch: brandPatch(patch) }).pipe(
+      client[WS_METHODS.serverUpdateSettings]({
+        patch: brandPatch(patch),
+        ...sparseSettingsReply,
+      }).pipe(
         Effect.mapError(
           (cause) => new SettingsAgentsRequestError({ operation: "updateSettings", cause }),
         ),
@@ -556,6 +560,7 @@ const make = Effect.gen(function* () {
       client[WS_METHODS.serverUpdateSettings]({
         patch: {},
         providerInstanceMutation: mutation,
+        ...sparseSettingsReply,
       }).pipe(
         Effect.mapError(
           (cause) => new SettingsAgentsRequestError({ operation: "mutateProviderInstance", cause }),

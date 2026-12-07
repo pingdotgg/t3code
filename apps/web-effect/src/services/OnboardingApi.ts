@@ -52,6 +52,7 @@ import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { sparseSettingsReply } from "./serverSettingsWire.ts";
 
 /** What the pairing page needs to word itself: how this environment lets a browser in. */
 export interface PairingAuthInfo {
@@ -516,6 +517,7 @@ const make = Effect.gen(function* () {
       driver: provider?.driver ?? ProviderDriverKind.make(instanceId),
     };
     yield* client[WS_METHODS.serverUpdateSettings]({
+      ...sparseSettingsReply,
       patch: {},
       providerInstanceMutation: {
         operation: "upsert",
@@ -614,6 +616,7 @@ const make = Effect.gen(function* () {
       ),
       (provider) =>
         client[WS_METHODS.serverUpdateSettings]({
+          ...sparseSettingsReply,
           patch: {},
           providerInstanceMutation: {
             operation: "upsert",

@@ -53,6 +53,7 @@ import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { msg } from "gt-i18n";
 import { asText, withDetail } from "../i18n/messages.ts";
+import { keybindingOverridesReply, sparseSettingsReply } from "./serverSettingsWire.ts";
 
 const DATA_SETTINGS_KEYS = [
   "addProjectBaseDirectory",
@@ -822,7 +823,10 @@ const make = Effect.gen(function* () {
     patch: DataSettingsPatch,
   ) {
     const client = yield* getClient;
-    const next = yield* client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(
+    const next = yield* client[WS_METHODS.serverUpdateSettings]({
+      patch,
+      ...sparseSettingsReply,
+    }).pipe(
       Effect.mapError(
         (cause) => new SettingsDataRequestError({ operation: "updateSettings", cause }),
       ),
@@ -1144,7 +1148,11 @@ const make = Effect.gen(function* () {
     );
     if (input.key === null) {
       if (input.previousKey === null) return;
-      yield* client[WS_METHODS.serverRemoveKeybinding]({ key: input.previousKey, command }).pipe(
+      yield* client[WS_METHODS.serverRemoveKeybinding]({
+        key: input.previousKey,
+        command,
+        ...keybindingOverridesReply,
+      }).pipe(
         Effect.mapError(
           (cause) => new SettingsDataRequestError({ operation: "removeScriptShortcut", cause }),
         ),
@@ -1155,6 +1163,7 @@ const make = Effect.gen(function* () {
       key: input.key,
       command,
       ...(input.previousKey === null ? {} : { replace: { key: input.previousKey, command } }),
+      ...keybindingOverridesReply,
     }).pipe(
       Effect.mapError(
         (cause) => new SettingsDataRequestError({ operation: "saveScriptShortcut", cause }),

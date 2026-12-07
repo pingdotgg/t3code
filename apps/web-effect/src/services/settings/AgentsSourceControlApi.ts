@@ -34,6 +34,7 @@ import {
   type AgentsSourceControlPatch,
   type AgentsSourceControlSettings,
 } from "../../domain/settings/AgentsSourceControlModel.ts";
+import { sparseSettingsReply } from "../serverSettingsWire.ts";
 
 const SOURCE_CONTROL_REQUEST_LABELS = {
   saveSourceControlSettings: "Setting not saved",
@@ -241,6 +242,7 @@ export const make = Effect.gen(function* () {
       yield* serverConfig.saved(
         client[WS_METHODS.serverUpdateSettings]({
           patch: brandSourceControlPatch(patch),
+          ...sparseSettingsReply,
         }).pipe(
           Effect.mapError(
             (cause) =>

@@ -88,6 +88,7 @@ import * as Environments from "./Environments.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { keybindingOverridesReply, keybindingsOfReply } from "./serverSettingsWire.ts";
 
 class SettingsServerStateError extends Schema.TaggedError<SettingsServerStateError>()(
   "SettingsServerStateError",
@@ -1056,17 +1057,17 @@ const make = Effect.gen(function* () {
       input: ServerUpsertKeybindingInput,
     ) {
       const result = yield* request("upsertKeybinding", (client) =>
-        client[WS_METHODS.serverUpsertKeybinding](input),
+        client[WS_METHODS.serverUpsertKeybinding]({ ...input, ...keybindingOverridesReply }),
       );
-      return result.keybindings;
+      return keybindingsOfReply(result);
     }),
     removeKeybinding: Effect.fn("SettingsCoreApi.removeKeybinding")(function* (
       input: ServerRemoveKeybindingInput,
     ) {
       const result = yield* request("removeKeybinding", (client) =>
-        client[WS_METHODS.serverRemoveKeybinding](input),
+        client[WS_METHODS.serverRemoveKeybinding]({ ...input, ...keybindingOverridesReply }),
       );
-      return result.keybindings;
+      return keybindingsOfReply(result);
     }),
     openInEditor: Effect.fn("SettingsCoreApi.openInEditor")(function* (input: {
       readonly path: string;

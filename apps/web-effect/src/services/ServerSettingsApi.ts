@@ -16,6 +16,7 @@ import { asText } from "../i18n/messages.ts";
 import { errorMessage, type CoreServerState } from "../domain/settings/CoreSettingsDomain.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { sparseSettingsReply } from "./serverSettingsWire.ts";
 
 // One environment's server settings. The app root provides the primary's and
 // EnvironmentServices one per other environment, so a settings page scoped to a machine reads
@@ -88,7 +89,9 @@ const make = Effect.gen(function* () {
     ),
     updateServerSettings: Effect.fn("ServerSettingsApi.updateServerSettings")(function* (patch) {
       return yield* rpc.client.pipe(
-        Effect.flatMap((client) => client[WS_METHODS.serverUpdateSettings]({ patch })),
+        Effect.flatMap((client) =>
+          client[WS_METHODS.serverUpdateSettings]({ patch, ...sparseSettingsReply }),
+        ),
         Effect.mapError((cause) => new ServerSettingsUpdateError({ cause })),
       );
     }),
