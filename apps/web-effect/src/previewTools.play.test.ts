@@ -103,6 +103,7 @@ const fakeHost = (pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefin
       stopRecording: () => Effect.succeed(null),
       recording: () => Stream.make(false),
       pictureInPicture: () => Stream.make({ available: true, open: false }),
+      favicons: () => Stream.empty,
       setPictureInPicture: () => Effect.void,
     }),
   );

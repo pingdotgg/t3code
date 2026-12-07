@@ -99,6 +99,14 @@ import {
   StoredBrowserHistory,
   withAppsWebHistory,
 } from "./browserHistory.ts";
+import {
+  BrowserFavicons,
+  CapturedFavicon,
+  faviconFor,
+  recordFavicon,
+  saveFavicons,
+  StampFavicon,
+} from "./browserFavicons.ts";
 import { PreviewEmptyState } from "./PreviewEmptyState.ts";
 import { sortPreviewServers } from "./previewServers.ts";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable.ts";
@@ -124,6 +132,8 @@ export const PreviewSurfaceProps = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   /** apps/web's history project key: the project group whose browser history this tab uses. */
   historyProjectKey: Schema.optional(Schema.String),
+  /** The thread's project (`env:projectId`), under which captured favicons are kept. */
+  faviconProjectKey: Schema.optional(Schema.String),
   /** The project scripts' `previewUrl`s, whose live servers a blank tab lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -300,6 +310,9 @@ export const PreviewSurfaceModel = Schema.Struct({
 export type PreviewSurfaceModel = typeof PreviewSurfaceModel.Type;
 
 export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
+  /** The desktop captured the page's favicon. */
+  CapturedFavicon: { favicon: CapturedFavicon },
+  StampedFavicon: { favicon: CapturedFavicon, now: Schema.Number },
   /** The visits apps/web recorded for this history, on its first use here. */
   ImportedAppsWebHistory: { entries: Schema.Array(BrowserHistoryEntry) },
   UpdatedUrl: { value: Schema.String },
@@ -462,6 +475,7 @@ export const PreviewSurfaceNoDeps = Html.component({
   events: PreviewSurfaceEvents,
   reads: {
     i18n: I18n,
+    favicons: BrowserFavicons,
     history: {
       owner: StoredBrowserHistory,
       select: (_model, props) => browserHistoryKey(props.threadId, props.historyProjectKey),
@@ -511,6 +525,29 @@ export const PreviewSurfaceNoDeps = Html.component({
       ),
     ),
   update: {
+    CapturedFavicon: ($, { favicon }) =>
+      $.run(
+        StampFavicon.make({ favicon }).pipe(
+          Command.map((stamped) => PreviewSurfaceMessage.StampedFavicon(stamped)),
+        ),
+      ),
+    // apps/web's usePreviewBridge: each capture is kept for the thread's project.
+    StampedFavicon: ($, { favicon, now }) => {
+      const before = $.reads.favicons;
+      const after = recordFavicon(
+        before,
+        $.props.threadId,
+        $.props.faviconProjectKey ?? null,
+        favicon,
+        now,
+      );
+      return after === before
+        ? $
+        : $.run(
+            BrowserFavicons.set(after),
+            ...(after.byKey === before.byKey ? [] : [saveFavicons(after)]),
+          );
+    },
     ImportedAppsWebHistory: ($, { entries }) =>
       $.run(
         StoredBrowserHistory.set(
@@ -869,6 +906,16 @@ export const PreviewSurfaceNoDeps = Html.component({
     DismissedCapture: ($) => $.evolve({ capture: null, pickOutcome: null }),
   },
   subscriptions: ({ props, model }) => [
+    // apps/web's usePreviewBridge records each capture for the thread's project.
+    Subscription.make("favicons", [props.threadId, props.snapshot.tabId], ([threadId, tabId]) =>
+      Stream.unwrap(
+        Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
+          host
+            .favicons(threadId, tabId)
+            .pipe(Stream.map((favicon) => PreviewSurfaceMessage.CapturedFavicon({ favicon }))),
+        ),
+      ),
+    ),
     // A focused page swallows its own keys, so the desktop forwards these shortcuts as menu actions.
     Subscription.make("preview-menu-actions", props.snapshot.tabId, () =>
       Stream.unwrap(
@@ -1404,6 +1451,13 @@ export const PreviewSurfaceNoDeps = Html.component({
                       PreviewSurfaceMessage.PressedRemoveRecent({ url: next }),
                     now: Date.now(),
                     m,
+                    faviconFor: (url) =>
+                      faviconFor(
+                        h.reads.favicons,
+                        props.threadId,
+                        props.faviconProjectKey ?? null,
+                        url,
+                      ),
                   }),
                 )
               : null,

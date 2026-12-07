@@ -2,8 +2,10 @@ import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
@@ -11,6 +13,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
+import * as DesktopPreviewHost from "../../services/desktop/DesktopPreviewHost.ts";
 import { PreviewSurface, PreviewSurfaceProps } from "./PreviewSurface.ts";
 
 const threadId = ThreadId.make("thread-preview-surface");
@@ -117,4 +120,66 @@ it.effect("a blank tab offers the pages apps/web's tabs visited for the thread's
     yield* play.expect(Locator.text("Recently used")).toExist();
     yield* play.expect(Locator.text("Acme dashboard")).toExist();
   }).pipe(Effect.scoped, Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
+
+it.effect(
+  "a favicon the desktop captured shows on the page's recent row, kept as apps/web keeps it",
+  () =>
+    Effect.gen(function* () {
+      const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+      const values = new Map([
+        [
+          "t3code:browser-history:v1",
+          JSON.stringify({
+            state: {
+              byProjectKey: {
+                "github.com/acme/app": [
+                  { url: "http://localhost:5173/", lastVisitedAt: 100, title: "Acme dashboard" },
+                ],
+              },
+              projectKeyByThreadKey: {},
+            },
+            version: 1,
+          }),
+        ],
+      ]);
+      vi.stubGlobal("window", {
+        localStorage: {
+          get length() {
+            return values.size;
+          },
+          key: (index: number) => [...values.keys()][index] ?? null,
+          getItem: (key: string) => values.get(key) ?? null,
+          setItem: (key: string, value: string) => void values.set(key, value),
+          removeItem: (key: string) => void values.delete(key),
+          clear: () => values.clear(),
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      // The desktop's preview bridge reports the page's favicon with the tab's state.
+      const capturingHost = Layer.effect(
+        DesktopPreviewHost.DesktopPreviewHost,
+        Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
+          DesktopPreviewHost.DesktopPreviewHost.of({
+            ...host,
+            favicons: () =>
+              Stream.make({ dataUrl, pageUrl: "http://localhost:5173/", capturedAt: 1_000 }),
+          }),
+        ),
+      );
+      const play = yield* HtmlPlay.make(HostedPreview, {
+        threadId,
+        historyProjectKey: "github.com/acme/app",
+        faviconProjectKey: "local:project-acme",
+        snapshot: tab({ _tag: "Idle" }),
+        keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+      }).pipe(Effect.provide(capturingHost));
+      yield* play.expect(Locator.attr("src", dataUrl)).toExist();
+      assert.include(
+        values.get("t3code:browser-favicons:v1"),
+        JSON.stringify({
+          "local:project-acme http://localhost:5173": { dataUrl, capturedAt: 1_000 },
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
 );

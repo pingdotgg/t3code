@@ -1,5 +1,5 @@
 import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   chatShortcutContext,
   ShortcutValues,
@@ -1924,6 +1924,14 @@ export const DiffViewNoDeps = Html.component({
       ...(props.historyProjectKey === undefined
         ? {}
         : { historyProjectKey: props.historyProjectKey }),
+      ...(model.relations === null
+        ? {}
+        : {
+            faviconProjectKey: scopedProjectKey({
+              environmentId: props.environmentId,
+              projectId: model.relations.projectId,
+            }),
+          }),
       ...(props.previewUrls === undefined ? {} : { configuredUrls: props.previewUrls }),
     };
     const m = messagesFor(h.reads.i18n.locale);

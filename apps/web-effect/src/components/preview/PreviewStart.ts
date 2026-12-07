@@ -28,6 +28,7 @@ import {
   StoredBrowserHistory,
   withAppsWebHistory,
 } from "./browserHistory.ts";
+import { BrowserFavicons, faviconFor } from "./browserFavicons.ts";
 import { PreviewEmptyState } from "./PreviewEmptyState.ts";
 import { sortPreviewServers } from "./previewServers.ts";
 import { resolveAddressBar } from "./previewUrl.ts";
@@ -38,6 +39,8 @@ export const PreviewStartProps = Schema.Struct({
   profileId: Schema.String,
   /** apps/web's history project key: the project group whose browser history this tab uses. */
   historyProjectKey: Schema.optional(Schema.String),
+  /** The thread's project (`env:projectId`), under which captured favicons are kept. */
+  faviconProjectKey: Schema.optional(Schema.String),
   /** The project scripts' `previewUrl`s, whose live servers this page lists first. */
   configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -102,6 +105,7 @@ export const PreviewStartNoDeps = Html.component({
   events: PreviewStartEvents,
   reads: {
     i18n: I18n,
+    favicons: BrowserFavicons,
     history: {
       owner: StoredBrowserHistory,
       select: (_model, props) => browserHistoryKey(props.threadId, props.historyProjectKey),
@@ -262,6 +266,8 @@ export const PreviewStartNoDeps = Html.component({
         onRemoveRecent: (url) => PreviewStartMessage.PressedRemoveRecent({ url }),
         now: Date.now(),
         m,
+        faviconFor: (url) =>
+          faviconFor(h.reads.favicons, h.props.threadId, h.props.faviconProjectKey ?? null, url),
       }),
     );
   },
