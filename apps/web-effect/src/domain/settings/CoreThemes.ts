@@ -98,6 +98,25 @@ export const DEFAULT_CORE_THEME_STATE: CoreThemeState = {
 };
 
 export const STANDARD_THEME_ID = "t3-code";
+
+// apps/web's LEGACY_THEME_ID_ALIASES: ids older apps/web builds stored for today's built-ins.
+const LEGACY_THEME_ID_ALIASES: Readonly<Record<string, string>> = {
+  "t3-chat-dark": "t3-chat",
+  "t3-grove": "grove",
+  "t3-ocean": "ocean",
+  "t3-ember": "ember",
+  "t3-iris": "iris",
+};
+
+/** A stored theme id as today's built-ins name it. */
+export const canonicalThemeId = (themeId: string): string =>
+  Object.hasOwn(LEGACY_THEME_ID_ALIASES, themeId)
+    ? (LEGACY_THEME_ID_ALIASES[themeId] ?? themeId)
+    : themeId;
+
+/** The appearance a legacy id stood for: "t3-chat-dark" was T3 Chat in dark mode. */
+export const legacyThemeAppearance = (themeId: string): ThemeAppearance | null =>
+  themeId === "t3-chat-dark" ? "dark" : null;
 const STANDARD_PREFERENCES = new Set(["system", "light", "dark", STANDARD_THEME_ID]);
 const ROLE_SET: ReadonlySet<string> = new Set(THEME_COLOR_ROLES);
 

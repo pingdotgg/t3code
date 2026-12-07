@@ -66,9 +66,11 @@ import {
 import { isFontFamilyAvailable, isMonospaceFamily } from "../domain/settings/CoreAppearance.ts";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
+  canonicalThemeId,
   DEFAULT_CORE_THEME_STATE,
   ENVIRONMENT_THEMES_STORAGE_KEY,
   findTheme,
+  legacyThemeAppearance,
   parseStoredThemes,
   resolveCoreTheme,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
@@ -652,14 +654,17 @@ export const readResolvedTheme = () =>
       window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
 
-function readThemeState(): CoreThemeState {
+/** apps/web's stored theme library as it reads it, legacy theme ids included. */
+export function readThemeState(): CoreThemeState {
   const stored = storedThemePreference.readOr("");
-  const preference = stored.length > 0 ? stored : DEFAULT_CORE_THEME_STATE.preference;
+  const preference =
+    stored.length > 0 ? canonicalThemeId(stored) : DEFAULT_CORE_THEME_STATE.preference;
   const halvesRaw = readUnknown(storedThemeHalves);
-  const halves = {
-    light: isRecord(halvesRaw) && typeof halvesRaw.light === "string" ? halvesRaw.light : null,
-    dark: isRecord(halvesRaw) && typeof halvesRaw.dark === "string" ? halvesRaw.dark : null,
+  const half = (appearance: "light" | "dark") => {
+    const id = isRecord(halvesRaw) ? halvesRaw[appearance] : null;
+    return typeof id === "string" ? canonicalThemeId(id) : null;
   };
+  const halves = { light: half("light"), dark: half("dark") };
   const customThemes = parseStoredThemes(readUnknown(storedCustomThemes));
   const storedMode = storedAppearanceMode.readOr("");
   const followSystem = storedThemeFollowSystem.readOr("");
@@ -672,14 +677,23 @@ function readThemeState(): CoreThemeState {
     customThemes,
     environmentThemes,
   };
+  // apps/web's readAppearanceModePreference: the saved mode, else the older follow-system flag
+  // (following by default when the theme is "system"), else the theme's own appearance. A theme
+  // it can't resolve yet counts as "system" there.
+  const theme =
+    preference === "light" || preference === "dark" || findTheme(base, preference) !== null
+      ? preference
+      : "system";
+  const followsSystem =
+    followSystem === "true" ? true : followSystem === "false" ? false : theme === "system";
   const appearanceMode: CoreAppearanceMode =
     storedMode === "system" || storedMode === "light" || storedMode === "dark"
       ? storedMode
-      : followSystem === "true" || preference === "system"
+      : followsSystem
         ? "system"
-        : preference === "light" || preference === "dark"
-          ? preference
-          : (findTheme(base, preference)?.appearance ?? "system");
+        : theme === "light" || theme === "dark"
+          ? theme
+          : (legacyThemeAppearance(stored) ?? findTheme(base, theme)?.appearance ?? "light");
   return { ...base, appearanceMode };
 }
 
