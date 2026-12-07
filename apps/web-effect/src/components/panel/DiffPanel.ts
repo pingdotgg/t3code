@@ -115,7 +115,7 @@ import { ResizeHandle } from "./resize.ts";
 import { DiffFileHeaderSkeleton, DiffPanelLoadingState } from "./diffSkeletons.ts";
 import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
-import { storedDiffSelection } from "./diffSelection.ts";
+import { readDiffSelection, storedDiffSelection } from "./diffSelection.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
 import {
   closedTooltip,
@@ -1351,12 +1351,17 @@ export const DiffPanelNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const selection = Option.getOrNull(storedSelection($.props).read());
+    const { selection, fromAppsWeb } = readDiffSelection(
+      threadKey($.props),
+      $.props.threadId.length === 0
+        ? null
+        : { environmentId: $.props.environmentId, threadId: $.props.threadId },
+    );
     const scope =
       selection && restorableScope($.props, selection.scope) ? selection.scope : "branch";
     const view = viewStates.get(threadKey($.props));
     const anchors = view?.anchors ?? {};
-    return $.set({
+    const step = $.set({
       scope,
       scopeMenuOpen: false,
       turnMenuOpen: false,
@@ -1395,6 +1400,9 @@ export const DiffPanelNoDeps = Html.component({
       requestedPath: null,
       revealPending: false,
     });
+    return fromAppsWeb && selection !== null
+      ? step.run(storedSelection($.props).save(selection))
+      : step;
   },
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),

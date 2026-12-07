@@ -89,7 +89,7 @@ import {
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
-import { storedDiffSelection } from "../panel/diffSelection.ts";
+import { readDiffSelection } from "../panel/diffSelection.ts";
 import { PanelAsk } from "../panel/panelRequest.ts";
 import { ScriptIcon } from "../settings/DataProjects.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
@@ -333,8 +333,11 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
       return ({ environmentId, cwd, threadId }) =>
         Effect.gen(function* () {
           // The Diff panel's base and whitespace setting, so both read one comparison.
-          const selection =
-            threadId === null ? Option.none() : yield* storedDiffSelection(threadId).get;
+          const selection = Option.fromNullishOr(
+            threadId === null
+              ? null
+              : readDiffSelection(threadId, { environmentId, threadId }).selection,
+          );
           const client = yield* Stream.runHead(settings.clientSettings);
           // The panel's own cache entry, so opening it after the card paints at once.
           return yield* DiffQueries.branchDiffTotals({

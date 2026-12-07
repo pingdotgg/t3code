@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -7,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import type { PatchFile } from "../../domain/patch.ts";
 import { FilePatchMissingError } from "../../services/FilesApi.ts";
@@ -299,4 +301,48 @@ it("a commit opened from a link is the tab's remembered selection, as apps/web s
       },
     },
   );
+});
+
+it("a thread's first Diff here opens on the selection apps/web kept for it", () => {
+  const threadKey = scopedThreadKey({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  // As apps/web's diffPanelStore saves it (version 2).
+  const values = new Map([
+    [
+      "t3code:diff-panel-state:v1",
+      JSON.stringify({
+        state: {
+          byThreadKey: { [threadKey]: { kind: "unstaged" } },
+          branchBaseRefByThreadKey: { [threadKey]: "origin/release" },
+          gitRepositoryPathByThreadKey: {},
+        },
+        version: 2,
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const s = start(props);
+    s.keepPending("gitDiff");
+    assert.strictEqual(s.model.scope, "unstaged");
+    assert.strictEqual(s.model.baseOverride, "origin/release");
+    assert.deepInclude(
+      s.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
+      {
+        name: "PersistStoredValue",
+        args: {
+          key: `t3code.effect.diffPanel.selection.${props.threadId}`,
+          value: JSON.stringify({
+            scope: "unstaged",
+            baseRef: "origin/release",
+            gitRepository: null,
+          }),
+        },
+      },
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
