@@ -335,7 +335,8 @@ const threadCostAtom = Atom.family((key: string) => {
       retriedEmpty = false;
     }
     const result = get(query);
-    if (result.waiting) nonProvisional = true;
+    const summary = AsyncResult.getOrElse(result, () => null);
+    if (result.waiting && summary !== null) nonProvisional = true;
     const settings = get(serverEnvironment.settingsValueAtom(environmentId));
     if (settings !== null) {
       const accessKey = JSON.stringify(
@@ -357,7 +358,6 @@ const threadCostAtom = Atom.family((key: string) => {
         return null;
       }
     }
-    const summary = AsyncResult.getOrElse(result, () => null);
     if (AsyncResult.isSuccess(result) && summary !== null) {
       activeThreadIds = summary.threadScope?.activeThreadIds ?? [];
     }
