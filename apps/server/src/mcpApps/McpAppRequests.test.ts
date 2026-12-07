@@ -17,13 +17,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import {
-  makeFakeExecutor,
-  fastigheter,
-  mallar,
-  pagesLayer,
-  withToken,
-} from "./FakeExecutor.testkit.ts";
+import { makeFakeExecutor, inbox, items, pagesLayer, withToken } from "./FakeExecutor.testkit.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 import * as McpAppPages from "./McpAppPages.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
@@ -274,46 +268,46 @@ describe("McpAppRequests", () => {
     const pageLayer = (hidden: Array<string> = []) =>
       makeLayer({
         item: null,
-        pages: pagesLayer(makeFakeExecutor({ apps: [fastigheter, mallar] }), { hidden }),
+        pages: pagesLayer(makeFakeExecutor({ apps: [inbox, items] }), { hidden }),
       });
 
     it.effect("calls its own app's tools, app-only ones included", () =>
       Effect.gen(function* () {
         const requests = yield* McpAppRequests.McpAppRequests;
         const result = yield* requests.callTool({
-          pageTool: "fastigheter.open",
-          name: "fastigheter.save",
-          arguments: { name: "x" },
+          pageTool: "mcp-apps-inbox.list_inbox",
+          name: "mcp-apps-inbox.mark_read",
+          arguments: { id: "m1" },
         });
-        assert.deepEqual(result.structuredContent, {
-          tool: "fastigheter.save",
-          arguments: { name: "x" },
-        });
+        assert.deepEqual(result.structuredContent, { id: "m1", unread: false });
         const info = yield* requests.toolInfo({
-          pageTool: "fastigheter.open",
-          name: "fastigheter.save",
+          pageTool: "mcp-apps-inbox.list_inbox",
+          name: "mcp-apps-inbox.mark_read",
         });
         assert.isTrue(info.callable);
+        assert.isFalse(info.readOnly);
       }).pipe(withToken, Effect.provide(pageLayer())),
     );
 
-    it.effect("refuses model-only tools, other apps' tools and hidden apps", () =>
+    it.effect("refuses other apps' tools and hidden apps", () =>
       Effect.gen(function* () {
         const requests = yield* McpAppRequests.McpAppRequests;
+        const inboxPage = "mcp-apps-inbox.list_inbox";
         const call = (pageTool: string, name: string) =>
           reason(requests.callTool({ pageTool, name, arguments: {} }));
-        assert.equal(yield* call("fastigheter.open", "mallar.open"), "tool-not-callable");
-        assert.equal(yield* call("fastigheter.open", "fastigheter.gone"), "tool-not-callable");
-        assert.equal(yield* call("mallar.open", "mallar.open"), "app-hidden");
+        assert.equal(yield* call(inboxPage, "items.show_items"), "tool-not-callable");
+        assert.equal(yield* call(inboxPage, "mcp-apps-inbox.gone"), "tool-not-callable");
+        assert.equal(yield* call("items.show_items", "items.show_items"), "app-hidden");
         assert.equal(
-          yield* reason(requests.readResource({ pageTool: "mallar.open", uri: "ui://mallar/x" })),
+          yield* reason(
+            requests.readResource({ pageTool: "items.show_items", uri: "ui://items/x" }),
+          ),
           "app-hidden",
         );
         assert.isFalse(
-          (yield* requests.toolInfo({ pageTool: "fastigheter.open", name: "mallar.open" }))
-            .callable,
+          (yield* requests.toolInfo({ pageTool: inboxPage, name: "items.show_items" })).callable,
         );
-      }).pipe(withToken, Effect.provide(pageLayer(["mallar"]))),
+      }).pipe(withToken, Effect.provide(pageLayer(["items"]))),
     );
 
     it.effect("refuses a tool only the model may call", () =>
@@ -322,8 +316,8 @@ describe("McpAppRequests", () => {
         assert.equal(
           yield* reason(
             requests.callTool({
-              pageTool: "modelonly.open",
-              name: "modelonly.secret",
+              pageTool: "items.show_items",
+              name: "items.summarize",
               arguments: {},
             }),
           ),
@@ -338,12 +332,17 @@ describe("McpAppRequests", () => {
               makeFakeExecutor({
                 apps: [
                   {
-                    slug: "modelonly",
+                    ...items,
                     tools: [
-                      { name: "open", uri: "ui://modelonly/index.html" },
-                      { name: "secret", visibility: ["model"], uri: "ui://modelonly/index.html" },
+                      ...items.tools,
+                      {
+                        name: "summarize",
+                        readOnly: true,
+                        visibility: ["model"],
+                        uri: "ui://items/list.html",
+                        value: () => ({}),
+                      },
                     ],
-                    pages: { "ui://modelonly/index.html": "<p>x</p>" },
                   },
                 ],
               }),

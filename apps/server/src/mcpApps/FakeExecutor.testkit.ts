@@ -9,21 +9,25 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpAppPages from "./McpAppPages.ts";
 
-/** One app as Executor declares it: tools named `<slug>.<tool>`, pages wrapped as `ui://<slug>/…`. */
+/**
+ * One app as Executor's `native-apps.ts` declares it: each tool is `<slug>.<tool>`, carries its
+ * app page wrapped as `ui://<slug>/<encodeURIComponent(own uri)>`, and answers a returned object
+ * as JSON text plus `structuredContent`.
+ */
 export interface FakeExecutorApp {
   readonly slug: string;
   readonly tools: ReadonlyArray<{
     readonly name: string;
     readonly title?: string;
     readonly required?: ReadonlyArray<string>;
+    readonly readOnly: boolean;
     readonly visibility?: ReadonlyArray<"model" | "app">;
-    /** The app's own `ui://` URI; Executor wraps it per app. */
+    /** The app's own `ui://` URI. */
     readonly uri: string;
+    readonly value: (args: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
   }>;
   /** HTML each of the app's own `ui://` URIs serves. */
   readonly pages: Readonly<Record<string, string>>;
-  /** `list_items` answer; the tool is declared only when this is set. */
-  readonly items?: ReadonlyArray<unknown>;
 }
 
 export interface FakeExecutorRequest {
@@ -46,23 +50,20 @@ export interface FakeExecutorOptions {
 export const pageUri = (slug: string, uri: string) => `ui://${slug}/${encodeURIComponent(uri)}`;
 
 const declaredTools = (apps: ReadonlyArray<FakeExecutorApp>) =>
-  apps.flatMap((app) => {
-    const tools = [
-      ...app.tools,
-      ...(app.items === undefined
-        ? []
-        : [{ name: "list_items", visibility: ["app"] as const, uri: Object.keys(app.pages)[0]! }]),
-    ];
-    return tools.map((tool) => ({
+  apps.flatMap((app) =>
+    app.tools.map((tool) => ({
       app,
+      value: tool.value,
       tool: {
         name: `${app.slug}.${tool.name}`,
-        ...("title" in tool && tool.title !== undefined ? { title: tool.title } : {}),
+        ...(tool.title === undefined ? {} : { title: tool.title }),
+        description: tool.name,
         inputSchema: {
           type: "object",
-          ...("required" in tool && tool.required !== undefined ? { required: tool.required } : {}),
+          properties: {},
+          ...(tool.required === undefined ? {} : { required: tool.required }),
         },
-        annotations: { readOnlyHint: true, destructiveHint: false },
+        annotations: { readOnlyHint: tool.readOnly, destructiveHint: !tool.readOnly },
         _meta: {
           ui: {
             resourceUri: pageUri(app.slug, tool.uri),
@@ -70,8 +71,8 @@ const declaredTools = (apps: ReadonlyArray<FakeExecutorApp>) =>
           },
         },
       },
-    }));
-  });
+    })),
+  );
 
 /** SSE that a strict parser must reassemble: priming, an unrelated notification, CRLF, multi-line data. */
 const eventStream = (message: unknown) => {
@@ -103,37 +104,43 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
   let sessionCount = 0;
   let apps = options.apps;
 
-  const result = (method: string, params: Readonly<Record<string, unknown>>): unknown => {
+  const reply = (
+    method: string,
+    params: Readonly<Record<string, unknown>>,
+  ): { readonly result: unknown } | { readonly error: { code: number; message: string } } => {
     const tools = declaredTools(apps);
     switch (method) {
       case "initialize":
         return {
-          protocolVersion: "2025-11-25",
-          capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "executor", version: "1" },
+          result: {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {}, resources: {} },
+            serverInfo: { name: "executor", version: "1" },
+          },
         };
       case "tools/list": {
         const size = options.pageSize ?? tools.length;
         const start = typeof params.cursor === "string" ? Number(params.cursor) : 0;
         const next = start + size;
         return {
-          tools: tools.slice(start, next).map(({ tool }) => tool),
-          ...(next < tools.length ? { nextCursor: String(next) } : {}),
+          result: {
+            tools: tools.slice(start, next).map(({ tool }) => tool),
+            ...(next < tools.length ? { nextCursor: String(next) } : {}),
+          },
         };
       }
       case "tools/call": {
         const found = tools.find(({ tool }) => tool.name === params.name);
         if (found === undefined) {
-          return { content: [{ type: "text", text: "Unknown tool" }], isError: true };
+          return { error: { code: -32602, message: `Tool '${String(params.name)}' not found` } };
         }
-        if (found.tool.name === `${found.app.slug}.list_items`) {
-          const structuredContent = { items: found.app.items ?? [] };
-          return { content: [{ type: "text", text: "items" }], structuredContent };
-        }
-        const structuredContent = { tool: found.tool.name, arguments: params.arguments ?? {} };
+        const args = (params.arguments ?? {}) as Readonly<Record<string, unknown>>;
+        const value = found.value(args);
         return {
-          content: [{ type: "text", text: JSON.stringify(structuredContent) }],
-          structuredContent,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(value) }],
+            structuredContent: value,
+          },
         };
       }
       case "resources/read": {
@@ -143,22 +150,26 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
         const own = Object.keys(app?.pages ?? {}).find(
           (uri) => pageUri(app!.slug, uri) === params.uri,
         );
+        if (app === undefined || own === undefined) {
+          return { error: { code: -32603, message: `Resource '${String(params.uri)}' not found` } };
+        }
         return {
-          contents:
-            app === undefined || own === undefined
-              ? []
-              : [
-                  {
-                    uri: params.uri,
-                    mimeType: MCP_APP_MIME_TYPE,
-                    text: app.pages[own],
-                    _meta: { ui: { prefersBorder: false } },
-                  },
-                ],
+          result: {
+            contents: [
+              {
+                uri: params.uri,
+                mimeType: MCP_APP_MIME_TYPE,
+                text: app.pages[own],
+                _meta: {
+                  ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },
+                },
+              },
+            ],
+          },
         };
       }
       default:
-        return {};
+        return { result: {} };
     }
   };
 
@@ -187,16 +198,16 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
       sessions.add(assigned);
       responseHeaders["mcp-session-id"] = assigned;
     }
-    const reply = {
+    const answered = {
       jsonrpc: "2.0",
       id: message.id,
-      result: result(message.method, message.params ?? {}),
+      ...reply(message.method, message.params ?? {}),
     };
     return options.stream === true
-      ? new Response(eventStream(reply), {
+      ? new Response(eventStream(answered), {
           headers: { ...responseHeaders, "content-type": "text/event-stream" },
         })
-      : Response.json(reply, { headers: responseHeaders });
+      : Response.json(answered, { headers: responseHeaders });
   };
 
   const client = HttpClient.make((request) => {
@@ -221,40 +232,63 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
   };
 };
 
-export const fastigheter: FakeExecutorApp = {
-  slug: "fastigheter",
+const INBOX_URI = "ui://mcp-apps-inbox/inbox.html";
+
+/** Executor's `mcp-apps-inbox` test app; `mark_read` stands in for an app-only operation. */
+export const inbox: FakeExecutorApp = {
+  slug: "mcp-apps-inbox",
   tools: [
-    { name: "open", title: "Fastigheter", uri: "ui://fastigheter/index.html" },
     {
-      name: "property",
-      title: "Fastighet",
+      name: "list_inbox",
+      readOnly: true,
+      uri: INBOX_URI,
+      value: () => ({
+        messages: [
+          {
+            id: "m1",
+            from: "Ada",
+            subject: "Hello",
+            date: "2026-12-01",
+            snippet: "Hi",
+            unread: true,
+          },
+        ],
+      }),
+    },
+    {
+      name: "mark_read",
       required: ["id"],
-      uri: "ui://fastigheter/property.html",
+      readOnly: false,
+      visibility: ["app"],
+      uri: INBOX_URI,
+      value: (args) => ({ id: args.id, unread: false }),
     },
-    { name: "save", visibility: ["app"], uri: "ui://fastigheter/index.html" },
   ],
-  pages: {
-    "ui://fastigheter/index.html": "<!doctype html><p>Fastigheter</p>",
-    "ui://fastigheter/property.html": "<!doctype html><p>Fastighet</p>",
-  },
-  items: [
-    {
-      id: "p1",
-      title: "Södra Hamnen 11",
-      subtitle: "Malmö",
-      tool: "fastigheter.property",
-      arguments: { id: "p1" },
-    },
-    { id: "elsewhere", title: "Another app's page", tool: "mallar.open", arguments: {} },
-    { id: "operation", title: "Not a page", tool: "fastigheter.save", arguments: {} },
-    { id: "", title: "No id", tool: "fastigheter.property", arguments: {} },
-  ],
+  pages: { [INBOX_URI]: '<!doctype html><title>Inbox</title><ul id="messages"></ul>' },
 };
 
-export const mallar: FakeExecutorApp = {
-  slug: "mallar",
-  tools: [{ name: "open", title: "Mallar", uri: "ui://mallar/index.html" }],
-  pages: { "ui://mallar/index.html": "<!doctype html><p>Mallar</p>" },
+const ITEMS_URI = "ui://items/list.html";
+
+/** The app-authoring sample's `show_items`; `show_item` is a page that needs an argument. */
+export const items: FakeExecutorApp = {
+  slug: "items",
+  tools: [
+    {
+      name: "show_items",
+      title: "Items",
+      readOnly: true,
+      uri: ITEMS_URI,
+      value: () => ({ items: [{ id: "1", text: "milk" }] }),
+    },
+    {
+      name: "show_item",
+      required: ["id"],
+      readOnly: true,
+      uri: ITEMS_URI,
+      value: (args) => ({ items: [{ id: args.id, text: "milk" }] }),
+    },
+  ],
+  pages: { [ITEMS_URI]: '<!doctype html><ul id="items"></ul>' },
 };
 
 const settingsWith = (overrides: { readonly server?: string; readonly hidden?: Array<string> }) =>

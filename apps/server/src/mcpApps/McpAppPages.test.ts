@@ -9,9 +9,9 @@ import { TestClock } from "effect/testing";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
-  fastigheter,
+  inbox,
+  items,
   makeFakeExecutor,
-  mallar,
   pageUri,
   pagesLayer,
   withToken,
@@ -28,8 +28,10 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   );
 
 describe("McpAppPages", () => {
-  it.effect("lists page tools, sidebar pages and rows from every tools/list page", () => {
-    const fake = makeFakeExecutor({ apps: [fastigheter, mallar], pageSize: 2 });
+  it.effect("lists page tools and sidebar pages from every tools/list page", () => {
+    const fake = makeFakeExecutor({ apps: [inbox, items], pageSize: 1 });
+    const inboxUri = pageUri("mcp-apps-inbox", "ui://mcp-apps-inbox/inbox.html");
+    const itemsUri = pageUri("items", "ui://items/list.html");
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const state = yield* pages.list;
@@ -38,109 +40,75 @@ describe("McpAppPages", () => {
         server: "executor",
         apps: [
           {
-            id: "fastigheter",
+            id: "mcp-apps-inbox",
             hidden: false,
             pages: [
               {
-                pageTool: "fastigheter.open",
-                title: "Fastigheter",
-                resourceUri: pageUri("fastigheter", "ui://fastigheter/index.html"),
+                pageTool: "mcp-apps-inbox.list_inbox",
+                title: "list_inbox",
+                resourceUri: inboxUri,
                 sidebar: true,
-              },
-              {
-                pageTool: "fastigheter.property",
-                title: "Fastighet",
-                resourceUri: pageUri("fastigheter", "ui://fastigheter/property.html"),
-                sidebar: false,
-              },
-            ],
-            rows: [
-              {
-                id: "p1",
-                title: "Södra Hamnen 11",
-                subtitle: "Malmö",
-                pageTool: "fastigheter.property",
-                arguments: { id: "p1" },
               },
             ],
           },
           {
-            id: "mallar",
+            id: "items",
             hidden: false,
             pages: [
               {
-                pageTool: "mallar.open",
-                title: "Mallar",
-                resourceUri: pageUri("mallar", "ui://mallar/index.html"),
+                pageTool: "items.show_items",
+                title: "Items",
+                resourceUri: itemsUri,
                 sidebar: true,
               },
+              {
+                pageTool: "items.show_item",
+                title: "show_item",
+                resourceUri: itemsUri,
+                sidebar: false,
+              },
             ],
-            rows: [],
           },
         ],
       });
       assert.deepStrictEqual(
         fake.requests.filter((request) => request.method === "tools/list").map((r) => r.params),
-        [{}, { cursor: "2" }, { cursor: "4" }],
+        [{}, { cursor: "1" }, { cursor: "2" }, { cursor: "3" }],
       );
       assert.isTrue(fake.requests.every((r) => r.authorization === "Bearer env-token"));
 
       // McpClient keeps app-only tools, so an app can call its own operations.
-      const source = yield* pages.source("fastigheter.open");
+      const source = yield* pages.source("mcp-apps-inbox.list_inbox");
       const tools = yield* source.listTools;
       assert.deepStrictEqual(
         tools.map((tool) => [tool.name, tool._meta]),
         [
-          [
-            "fastigheter.open",
-            { ui: { resourceUri: pageUri("fastigheter", "ui://fastigheter/index.html") } },
-          ],
-          [
-            "fastigheter.property",
-            { ui: { resourceUri: pageUri("fastigheter", "ui://fastigheter/property.html") } },
-          ],
-          [
-            "fastigheter.save",
-            {
-              ui: {
-                resourceUri: pageUri("fastigheter", "ui://fastigheter/index.html"),
-                visibility: ["app"],
-              },
-            },
-          ],
-          [
-            "fastigheter.list_items",
-            {
-              ui: {
-                resourceUri: pageUri("fastigheter", "ui://fastigheter/index.html"),
-                visibility: ["app"],
-              },
-            },
-          ],
+          ["mcp-apps-inbox.list_inbox", { ui: { resourceUri: inboxUri } }],
+          ["mcp-apps-inbox.mark_read", { ui: { resourceUri: inboxUri, visibility: ["app"] } }],
         ],
       );
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
   it.effect("reads event-stream replies", () => {
-    const fake = makeFakeExecutor({ apps: [mallar], stream: true });
+    const fake = makeFakeExecutor({ apps: [items], stream: true });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const state = yield* pages.list;
       assert.strictEqual(state._tag, "ready");
       assert.deepStrictEqual(state._tag === "ready" ? state.apps.map((app) => app.id) : [], [
-        "mallar",
+        "items",
       ]);
-      const opened = yield* pages.open({ pageTool: "mallar.open", arguments: {} });
+      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
       assert.deepStrictEqual(plain(opened.toolCall.result), {
-        content: [{ type: "text", text: '{"tool":"mallar.open","arguments":{}}' }],
-        structuredContent: { tool: "mallar.open", arguments: {} },
+        content: [{ type: "text", text: '{"items":[{"id":"1","text":"milk"}]}' }],
+        structuredContent: { items: [{ id: "1", text: "milk" }] },
       });
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
   it.effect("auth denial is final until asked again", () => {
-    const fake = makeFakeExecutor({ apps: [mallar], status: 401 });
+    const fake = makeFakeExecutor({ apps: [items], status: 401 });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const state = yield* pages.list;
@@ -148,7 +116,7 @@ describe("McpAppPages", () => {
       yield* TestClock.adjust("1 hour");
       assert.strictEqual(fake.requests.length, 1);
       assert.strictEqual(
-        yield* reason(pages.open({ pageTool: "mallar.open", arguments: {} })),
+        yield* reason(pages.open({ pageTool: "items.show_items", arguments: {} })),
         "unauthorized",
       );
       assert.strictEqual(fake.requests.length, 2);
@@ -156,13 +124,13 @@ describe("McpAppPages", () => {
   });
 
   it.effect("rebuilds an expired session once and sends the call once", () => {
-    const fake = makeFakeExecutor({ apps: [mallar] });
+    const fake = makeFakeExecutor({ apps: [items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       yield* pages.list;
       fake.expireSessions();
-      const source = yield* pages.source("mallar.open");
-      yield* source.callTool("mallar.open", { q: 1 });
+      const source = yield* pages.source("items.show_items");
+      yield* source.callTool("items.show_item", { id: "1" });
       assert.deepStrictEqual(
         fake.requests.map((request) => [request.method, request.session]),
         [
@@ -179,7 +147,7 @@ describe("McpAppPages", () => {
   });
 
   it.effect("opens a page into a content-addressed document", () => {
-    const fake = makeFakeExecutor({ apps: [fastigheter, mallar] });
+    const fake = makeFakeExecutor({ apps: [inbox, items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -193,14 +161,12 @@ describe("McpAppPages", () => {
           })),
         );
 
-      const first = yield* open("fastigheter.property", { id: "p1" });
+      const first = yield* open("items.show_item", { id: "1" });
       assert.deepStrictEqual(plain(first.toolCall), {
-        arguments: { id: "p1" },
+        arguments: { id: "1" },
         result: {
-          content: [
-            { type: "text", text: '{"tool":"fastigheter.property","arguments":{"id":"p1"}}' },
-          ],
-          structuredContent: { tool: "fastigheter.property", arguments: { id: "p1" } },
+          content: [{ type: "text", text: '{"items":[{"id":"1","text":"milk"}]}' }],
+          structuredContent: { items: [{ id: "1", text: "milk" }] },
         },
       });
       assert.match(
@@ -208,73 +174,66 @@ describe("McpAppPages", () => {
         /^mcp-app-pages-[0-9a-f]{12}-[0-9a-f]{12}-[0-9a-f-]{36}-html$/,
       );
       assert.strictEqual(first.document.server, "executor");
-      assert.strictEqual(first.document.tool, "fastigheter.property");
+      assert.strictEqual(first.document.tool, "items.show_item");
+      assert.strictEqual(first.document.prefersBorder, true);
       const stored = yield* fileSystem.readFileString(
         path.join(config.attachmentsDir, `${first.document.attachmentId}.html`),
       );
-      assert.include(stored, "<p>Fastighet</p>");
+      assert.include(stored, '<ul id="items"></ul>');
 
-      const again = yield* open("fastigheter.property", { id: "p2" });
+      const again = yield* open("items.show_item", { id: "2" });
       assert.strictEqual(again.document.attachmentId, first.document.attachmentId);
 
-      fake.deploy([
-        {
-          ...fastigheter,
-          pages: { ...fastigheter.pages, "ui://fastigheter/property.html": "<p>v2</p>" },
-        },
-        mallar,
-      ]);
-      const redeployed = yield* open("fastigheter.property", { id: "p1" });
+      fake.deploy([inbox, { ...items, pages: { "ui://items/list.html": "<ol></ol>" } }]);
+      const redeployed = yield* open("items.show_item", { id: "1" });
       assert.notStrictEqual(redeployed.document.attachmentId, first.document.attachmentId);
 
       assert.isTrue(yield* pages.documentAllowed(first.document.attachmentId));
       assert.strictEqual(
-        yield* reason(pages.open({ pageTool: "fastigheter.save", arguments: {} })),
+        yield* reason(pages.open({ pageTool: "mcp-apps-inbox.mark_read", arguments: {} })),
         "not-a-page",
       );
       assert.strictEqual(
-        yield* reason(pages.open({ pageTool: "fastigheter.gone", arguments: {} })),
+        yield* reason(pages.open({ pageTool: "items.gone", arguments: {} })),
         "not-a-page",
       );
 
       const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({ mcpAppPages: { hidden: ["fastigheter"] } });
-      assert.strictEqual(yield* reason(open("fastigheter.open")), "app-hidden");
-      assert.strictEqual(yield* reason(pages.source("fastigheter.open")), "app-hidden");
+      yield* settings.updateSettings({ mcpAppPages: { hidden: ["items"] } });
+      assert.strictEqual(yield* reason(open("items.show_items")), "app-hidden");
+      assert.strictEqual(yield* reason(pages.source("items.show_items")), "app-hidden");
       assert.isFalse(yield* pages.documentAllowed(first.document.attachmentId));
       const hidden = yield* pages.list;
       assert.deepStrictEqual(
-        hidden._tag === "ready"
-          ? hidden.apps.map((app) => [app.id, app.hidden, app.rows.length])
-          : [],
+        hidden._tag === "ready" ? hidden.apps.map((app) => [app.id, app.hidden]) : [],
         [
-          ["fastigheter", true, 0],
-          ["mallar", false, 0],
+          ["mcp-apps-inbox", false],
+          ["items", true],
         ],
       );
 
       yield* settings.updateSettings({ mcpAppPages: { hidden: [], server: "" } });
       assert.deepStrictEqual(yield* pages.list, { _tag: "off" });
-      assert.strictEqual(yield* reason(open("mallar.open")), "pages-off");
+      assert.strictEqual(yield* reason(open("items.show_items")), "pages-off");
       assert.isFalse(yield* pages.documentAllowed(first.document.attachmentId));
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 
   it.effect("keeps a page to its own app's tools and documents", () => {
-    const fake = makeFakeExecutor({ apps: [fastigheter, mallar] });
+    const fake = makeFakeExecutor({ apps: [inbox, items] });
     return Effect.gen(function* () {
       const pages = yield* McpAppPages.McpAppPages;
-      const source = yield* pages.source("fastigheter.open");
-      assert.strictEqual(yield* reason(source.callTool("mallar.open", {})), "tool-not-callable");
+      const source = yield* pages.source("mcp-apps-inbox.list_inbox");
       assert.strictEqual(
-        yield* reason(source.readResource(pageUri("mallar", "ui://mallar/index.html"))),
+        yield* reason(source.callTool("items.show_items", {})),
+        "tool-not-callable",
+      );
+      assert.strictEqual(
+        yield* reason(source.readResource(pageUri("items", "ui://items/list.html"))),
         "not-a-page",
       );
-      const result = yield* source.callTool("fastigheter.save", { name: "x" });
-      assert.deepStrictEqual(plain(result.structuredContent), {
-        tool: "fastigheter.save",
-        arguments: { name: "x" },
-      });
+      const result = yield* source.callTool("mcp-apps-inbox.mark_read", { id: "m1" });
+      assert.deepStrictEqual(plain(result.structuredContent), { id: "m1", unread: false });
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 });

@@ -75,29 +75,16 @@ export const McpAppPage = Schema.Struct({
   pageTool: TrimmedNonEmptyString,
   title: Schema.String,
   resourceUri: TrimmedNonEmptyString,
-  /** Needs no arguments, so the sidebar can open it bare. Others open only from a row or link. */
+  /** Needs no arguments, so the sidebar can open it bare. Others open only from a link. */
   sidebar: Schema.Boolean,
 });
 export type McpAppPage = typeof McpAppPage.Type;
-
-export const McpAppPageRow = Schema.Struct({
-  /** Stable across `list_items` calls. */
-  id: TrimmedNonEmptyString,
-  title: Schema.String,
-  subtitle: Schema.optionalKey(Schema.String),
-  /** Always a page tool of the same app. */
-  pageTool: TrimmedNonEmptyString,
-  arguments: ToolArguments,
-});
-export type McpAppPageRow = typeof McpAppPageRow.Type;
 
 export const McpAppPagesApp = Schema.Struct({
   /** Tool-name prefix before the first "." (Executor's slug): the unit of hiding and call scoping. */
   id: TrimmedNonEmptyString,
   hidden: Schema.Boolean,
   pages: Schema.Array(McpAppPage),
-  /** Empty for hidden apps. */
-  rows: Schema.Array(McpAppPageRow),
 });
 export type McpAppPagesApp = typeof McpAppPagesApp.Type;
 

@@ -35,7 +35,7 @@ const BETA = EnvironmentId.make("beta");
 const ready = (appId: string): McpAppPagesState => ({
   _tag: "ready",
   server: "executor",
-  apps: [{ id: appId, hidden: false, pages: [], rows: [] }],
+  apps: [{ id: appId, hidden: false, pages: [] }],
 });
 
 /** Two environments whose servers share one Executor endpoint but answer for their own tokens. */
