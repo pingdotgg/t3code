@@ -170,6 +170,25 @@ describe("command palette rows", () => {
     assert.strictEqual(row?.context, "App");
   });
 
+  it("rank an exact phrase in a thread's messages above a partial name match, as apps/web", () => {
+    const named = thread("Fix flaky tests");
+    const phrase = thread("Unrelated");
+    const groups = buildPaletteGroups(
+      input({
+        threads: [named, phrase],
+        query: "flaky test",
+        messageMatches: [{ thread: phrase.ref, snippet: "the flaky test failed", quality: 1.25 }],
+      }),
+    );
+    const threadGroups = groups
+      .filter((group) => group.items.some((item) => item.thread))
+      .map((group) => [group.id, group.items.map((item) => item.label)]);
+    assert.deepStrictEqual(threadGroups.slice(0, 2), [
+      ["message-phrases", ["Unrelated"]],
+      ["threads", ["Fix flaky tests"]],
+    ]);
+  });
+
   it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {
     assert.notInclude(ids(input()), "action:port-forwards");
     const remote = EnvironmentId.make("devbox");

@@ -1,5 +1,8 @@
 import {
   foldSearchQuery,
+  isMessagePhraseMatch,
+  isWholeNameMatch,
+  rankMessageMatches,
   rankSearchGroups,
   projectSearchPathTerm,
   scoreSearchTerms,
@@ -1684,63 +1687,111 @@ function searchGroups(
     (item, options) => scoreItem(item, query, nowMs, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.id === "threads");
-  const groups = ranked.map(({ group, ranked: items }) => {
-    const shown = items
-      // Secondary rows stay below the rest; the sort is stable, so score order holds.
-      .toSorted(
-        (left, right) =>
-          Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
-      )
-      .slice(
-        0,
-        group.id === "threads"
-          ? THREAD_LIMIT
-          : group.id === "suggestions" || (searchesEverything && threadsMatch)
-            ? SECONDARY_LIMIT
-            : items.length,
-      )
-      .map(({ item, match }) => {
-        const explain = "explain" in match ? match.explain : undefined;
-        const hint = item.thread && typeof explain === "function" ? explain() : undefined;
-        return hint && item.thread
+  // apps/web: a thread named outright stays first, and an exact phrase in a thread's messages
+  // goes above weaker matches of its name.
+  const messages = searchesEverything ? rankedMessages(input, query, nowMs) : [];
+  const phraseThreads = new Set(
+    messages.flatMap(({ match, thread }) => (isMessagePhraseMatch(match.quality) ? [thread] : [])),
+  );
+  const wholeNames: PaletteGroup[] = [];
+  const groups: PaletteGroup[] = [];
+  for (const { group, ranked: items } of ranked) {
+    const limit =
+      group.id === "threads"
+        ? THREAD_LIMIT
+        : group.id === "suggestions" || (searchesEverything && threadsMatch)
+          ? SECONDARY_LIMIT
+          : items.length;
+    const exact: PaletteItem[] = [];
+    const rest: PaletteItem[] = [];
+    // Secondary rows stay below the rest; the sort is stable, so score order holds.
+    for (const { item, match } of items.toSorted(
+      (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
+    )) {
+      if (exact.length + rest.length >= limit) break;
+      const wholeName = phraseThreads.size > 0 && isWholeNameMatch(match.quality);
+      if (!wholeName && item.thread && phraseThreads.has(item.thread)) continue;
+      const explain = "explain" in match ? match.explain : undefined;
+      const hint = item.thread && typeof explain === "function" ? explain() : undefined;
+      (wholeName ? exact : rest).push(
+        hint && item.thread
           ? { ...item, hint, context: threadRowContext(input, item.thread, hint.text) }
-          : item;
-      });
+          : item,
+      );
+    }
+    if (exact.length > 0)
+      wholeNames.push({ id: `${group.id}-exact`, label: group.label, items: exact });
+    if (rest.length === 0) continue;
     // Jump keys number the project rows as shown, so a match cannot move a number to another row.
-    return {
+    groups.push({
       id: group.id,
       label: group.label,
       items:
         input.submenu === "new-thread-in" && group.id === "projects"
-          ? withJumpKeys(input, shown)
-          : shown,
-    };
-  });
-  if (!searchesEverything) return groups;
+          ? withJumpKeys(input, rest)
+          : rest,
+    });
+  }
+  if (messages.length === 0) return [...wholeNames, ...groups];
   const listed = new Set(
-    groups.flatMap((group) => group.items.flatMap((item) => (item.thread ? [item.thread] : []))),
+    [...wholeNames, ...groups].flatMap((group) =>
+      group.items.flatMap((item) => (item.thread ? [item.thread] : [])),
+    ),
   );
-  const messageItems = input.messageMatches.flatMap((match) => {
-    const thread = findThread(input, match.thread);
-    if (!thread || !isSearchableThread(thread) || listed.has(thread)) return [];
+  const phrases: PaletteItem[] = [];
+  const others: PaletteItem[] = [];
+  for (const { match, thread } of messages) {
+    if (listed.has(thread)) continue;
     listed.add(thread);
     const item = threadItem(input, thread, "message");
+    (phraseThreads.has(thread) ? phrases : others).push({
+      ...item,
+      context: threadRowContext(input, thread, null),
+      match: { source: match.source, snippet: match.snippet, query },
+      action: {
+        _tag: "SelectThread" as const,
+        thread: thread.ref,
+        find: findForMessageMatch(match, input.query.trim()),
+      },
+    });
+  }
+  const label = m(msg("In messages"));
+  return [
+    ...wholeNames,
+    ...(phrases.length > 0 ? [{ id: "message-phrases", label, items: phrases }] : []),
+    ...groups,
+    ...(others.length > 0 ? [{ id: "messages", label, items: others }] : []),
+  ];
+}
+
+/**
+ * apps/web's message rows: phrases, then words, then the rest, each by picks and closeness. A
+ * thread whose name already matches keeps its message row only for an exact phrase.
+ */
+function rankedMessages(input: PaletteContext, query: string, now: number) {
+  const entries = input.messageMatches.flatMap((match) => {
+    const thread = findThread(input, match.thread);
+    if (!thread || !isSearchableThread(thread)) return [];
+    const item = threadItem(input, thread, "message");
+    const subject = threadSearchSubjectOf(
+      thread,
+      item.searchProjectTitle ?? null,
+      item.searchEnvironmentLabel ?? null,
+    );
     return [
       {
-        ...item,
-        context: threadRowContext(input, thread, null),
-        match: { source: match.source, snippet: match.snippet, query },
-        action: {
-          _tag: "SelectThread" as const,
-          thread: thread.ref,
-          find: findForMessageMatch(match, input.query.trim()),
-        },
+        match,
+        thread,
+        subject,
+        ...(match.source === undefined ? {} : { source: match.source }),
+        ...(match.quality === undefined ? {} : { quality: match.quality }),
+        ...(match.hits === undefined ? {} : { hits: match.hits }),
       },
     ];
   });
-  return messageItems.length === 0
-    ? groups
-    : [...groups, { id: "messages", label: m(msg("In messages")), items: messageItems }];
+  return rankMessageMatches(entries, (entry) => entry.subject, query, now, {
+    withoutTitleMatches: true,
+  });
 }
 
 export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArray<PaletteItem> {

@@ -159,6 +159,10 @@ export const ThreadMessageMatch = Schema.Struct({
   source: Schema.optional(Schema.Literals(["user", "assistant"])),
   /** The message the snippet is from, where find opens; older servers omit it. */
   messageId: Schema.optional(Schema.String),
+  /** How well the message matches, as the server rates it; older servers omit it. */
+  quality: Schema.optional(Schema.Number),
+  /** How many of the thread's newest messages match; older servers omit it. */
+  hits: Schema.optional(Schema.Number),
 });
 export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 
