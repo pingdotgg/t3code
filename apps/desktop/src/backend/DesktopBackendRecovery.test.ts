@@ -10,6 +10,7 @@ import * as NodeProcess from "node:process";
 import { assert, describe, expect, it } from "@effect/vitest";
 
 import { make } from "./DesktopBackendRecovery.ts";
+import { recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
 import { loadMacProcessAuditToken } from "./MacProcessAuditToken.ts";
 
@@ -101,6 +102,21 @@ async function checkPortIsFree(port: number) {
 describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "linux")(
   "desktop backend recovery",
   () => {
+    it("skips the recovery worker only for a missing or empty owner-only directory", async () => {
+      await using appData = await NodeFSP.mkdtempDisposable(
+        NodePath.join(NodeOS.tmpdir(), "t3-backend-records-"),
+      );
+      const records = recoveryDirectory(appData.path);
+      assert.isTrue(await records.hasNoPendingRecords());
+      await NodeFSP.mkdir(records.path, { mode: 0o700 });
+      assert.isTrue(await records.hasNoPendingRecords());
+      await NodeFSP.chmod(records.path, 0o755);
+      assert.isFalse(await records.hasNoPendingRecords());
+      await NodeFSP.chmod(records.path, 0o700);
+      await NodeFSP.writeFile(NodePath.join(records.path, "pending.partial"), "");
+      assert.isFalse(await records.hasNoPendingRecords());
+    });
+
     it("releases a frozen orphan's port and leaves a backend with a live launcher running", async () => {
       await using cleanup = new AsyncDisposableStack();
       const appDataDirectory = await NodeFSP.mkdtemp(
