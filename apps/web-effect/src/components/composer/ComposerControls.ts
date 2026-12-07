@@ -23,6 +23,7 @@ import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
+import { ReturnStashFocus } from "./stashFocus.ts";
 import {
   Blocks,
   Check,
@@ -1822,6 +1823,7 @@ export const StashDrawer = (
 ) =>
   h.div
     .attr("data-slot", "composer-stash-menu")
+    .onMount(ReturnStashFocus({}))
     .class(
       "absolute inset-x-[22px] bottom-[calc(100%-1rem-1px)] z-0 flex max-h-72 flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-raised/65 pb-[calc(1rem+1px)] shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] backdrop-blur-xl",
     )

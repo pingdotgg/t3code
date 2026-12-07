@@ -6,7 +6,9 @@ import { Popover, PopoverEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { ComposerNoDeps } from "./Composer.ts";
+import { ComposerNoDeps, LoadComposerState } from "./Composer.ts";
+import { ComposerMessage } from "./composer/composerState.ts";
+import { ReturnStashFocus } from "./composer/stashFocus.ts";
 import { DismissedPromptSuggestions, DismissedProviderStatuses } from "./composer/composerState.ts";
 import { MountPromptEditor } from "./composer/promptEditor/PromptEditor.ts";
 import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
@@ -90,4 +92,40 @@ describe("Composer on a phone", () => {
       .expect(restingPicker)
       .toHaveAttributes({ "aria-expanded": "true" });
   });
+});
+
+// apps/web's stash menu remembers what had focus when it opened and gives focus back on Escape.
+it("the open stash gives focus back to its opener once Escape closes it", () => {
+  const s = HtmlScene.start(ComposerNoDeps, props);
+  for (const pending of s.current.pending) {
+    if (pending.command.name !== "t3/ComposerLoadState") s.keepPending(pending.command);
+  }
+  s.shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {})
+    .shared(DismissedProviderStatuses, [])
+    .shared(DismissedPromptSuggestions, [])
+    .keepPending("settings")
+    .keepPending("catalog")
+    .keepPending("notices")
+    .resolve(
+      LoadComposerState,
+      ComposerMessage.CompletedLoadComposerState({
+        draft: null,
+        stash: [
+          {
+            id: "stash-1",
+            createdAt: "2026-12-07T10:00:00.000Z",
+            text: "Park this idea",
+            attachments: [],
+            previews: {},
+          },
+        ],
+      }),
+    )
+    .mounted(prompt, MountPromptEditor, { _tag: "Left" })
+    .expectMount(MeasurePermissionsFit({ host: "self" }))
+    .fire(Locator.attr("data-prompt-stash-badge", "true"), "click")
+    .expectMount(ReturnStashFocus({}));
 });
