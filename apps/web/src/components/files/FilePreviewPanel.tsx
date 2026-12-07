@@ -1604,9 +1604,9 @@ function FilePreviewPanelContent({
   const revealKey = `${relativePath ?? ""}:${revealRequestId}`;
   const [browsingRevealKey, setBrowsingRevealKey] = useState<string | null>(null);
   const browsingFiles = browsingRevealKey === revealKey;
-  const openFileFromSurface = (path: string) => {
+  const openFileFromSurface = (path: string, tabMode?: FileTabMode) => {
     setBrowsingRevealKey(null);
-    onOpenFile(path);
+    onOpenFile(path, tabMode);
   };
   const isMarkdown = previewPath ? isMarkdownPreviewFile(previewPath) : false;
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);

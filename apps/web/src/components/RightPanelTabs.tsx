@@ -9,6 +9,7 @@ import { beginLayoutTabDrag } from "../layout/layoutDrag";
 import {
   handlePaneTabClick,
   isLayoutTabSelected,
+  isTabToggleModifier,
   useIsLayoutTabSelected,
 } from "../layout/paneTabSelection";
 import { useLayoutStore } from "../layout/layoutStore";
@@ -97,6 +98,7 @@ import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanel
 import { PanelTabSlotsContext, usePanelTabActionsHost } from "./PanelTabBreadcrumb";
 import {
   PANE_BODY_UNDER_HEADER_CLASS,
+  PANE_GHOST_TAB_TITLE_CLASS,
   PANE_INACTIVE_TAB_TITLE_CLASS,
   PANE_TAB_TITLE_CLASS,
   PaneNotch,
@@ -762,7 +764,11 @@ function RightPanelTab(
               <button
                 type="button"
                 onDoubleClick={(event) => {
-                  if (!event.shiftKey && isPreviewFileSurface(surface)) {
+                  if (
+                    !event.shiftKey &&
+                    !isTabToggleModifier(event) &&
+                    isPreviewFileSurface(surface)
+                  ) {
                     onKeepFile(surface.relativePath);
                   }
                   if (!event.shiftKey && surface.kind === "device" && canRename) {
@@ -781,18 +787,29 @@ function RightPanelTab(
                 }
                 onPointerEnter={active ? undefined : () => preloadRightPanelSurface(surface.kind)}
                 onFocus={active ? undefined : () => preloadRightPanelSurface(surface.kind)}
-                onClick={(event) => onActivate(surface, event)}
+                onClick={(event) => {
+                  if (
+                    event.detail >= 2 &&
+                    !event.shiftKey &&
+                    !isTabToggleModifier(event) &&
+                    isPreviewFileSurface(surface)
+                  ) {
+                    onKeepFile(surface.relativePath);
+                  }
+                  onActivate(surface, event);
+                }}
               >
                 <span
-                  className={
+                  className={cn(
                     notched
                       ? active
                         ? PANE_TAB_TITLE_CLASS
                         : PANE_INACTIVE_TAB_TITLE_CLASS
-                      : cn("truncate", active && "max-w-60")
-                  }
+                      : cn("truncate", active && "max-w-60"),
+                    isPreviewFileSurface(surface) && PANE_GHOST_TAB_TITLE_CLASS,
+                  )}
                 >
-                  {isPreviewFileSurface(surface) ? <em>{title}</em> : title}
+                  {title}
                 </span>
               </button>
             }

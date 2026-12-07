@@ -41,7 +41,11 @@ import {
 } from "react";
 
 import { showSideThreadTabAsChat } from "../lib/sideChatPane";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  isPreviewFileSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import {
   isThreadlessHomeRef,
   isThreadlessSurfacesRef,
@@ -128,6 +132,7 @@ import {
 import { useClientSettings } from "../hooks/useSettings";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { surfaceTabTitle, terminalTabTitle } from "./surfaceTabLabels";
+import { keepLayoutPreviewFileTab } from "./surfaceSync";
 
 const EMPTY_TABS: readonly LayoutTab[] = [];
 
@@ -1465,12 +1470,15 @@ export function runLayoutTabMenuAction(action: LayoutTabMenuId, tabId: string): 
   switch (action) {
     case "layout:keep":
       store.keepTab(tabId);
+      keepLayoutPreviewFileTab(location.tab);
       return;
     case "layout:split-right":
       splitLayoutTab(tabId, "right");
+      keepLayoutPreviewFileTab(location.tab);
       return;
     case "layout:split-down":
       splitLayoutTab(tabId, "down");
+      keepLayoutPreviewFileTab(location.tab);
       return;
     case "layout:new-column": {
       const columnIndex = location.workspace.columns.indexOf(location.column);
@@ -1479,12 +1487,14 @@ export function runLayoutTabMenuAction(action: LayoutTabMenuId, tabId: string): 
         workspaceId: location.workspace.id,
         index: columnIndex + 1,
       });
+      keepLayoutPreviewFileTab(location.tab);
       return;
     }
     case "layout:new-workspace": {
       if (!isScrollingWorkspacesEnabled()) return;
       const index = store.layout.workspaces.indexOf(location.workspace);
       store.moveTabToNewWorkspace(tabId, index + 1);
+      keepLayoutPreviewFileTab(location.tab);
       return;
     }
     case "layout:fill":
@@ -1513,7 +1523,7 @@ export function runLayoutTabMenuAction(action: LayoutTabMenuId, tabId: string): 
   }
 }
 
-type SurfaceTabMenuId = "open-in-main-view" | "rename" | "copy-path" | "toggle-mute";
+type SurfaceTabMenuId = "open-in-main-view" | "keep-open" | "rename" | "copy-path" | "toggle-mute";
 
 /**
  * Stays disabled until desktop overlay state arrives: a server session id can
@@ -1579,6 +1589,9 @@ function surfaceTabMenu(tab: LayoutTab | undefined): {
       icon: "arrow-up-right",
     });
   }
+  if (surface && isPreviewFileSurface(surface) && !isLayoutGhostTab(tab)) {
+    items.push({ id: "keep-open", label: m(msg("Keep open")), icon: "pin" });
+  }
   if (surface?.kind === "device") {
     items.push({ id: "rename", label: m(msg("Rename")), icon: "pencil" });
   }
@@ -1596,6 +1609,8 @@ function surfaceTabMenu(tab: LayoutTab | undefined): {
     run: (action) => {
       if (action === "open-in-main-view" && surface?.kind === "thread") {
         showSideThreadTabAsChat(scopeThreadRef(threadRef.environmentId, surface.threadId));
+      } else if (action === "keep-open" && surface && isPreviewFileSurface(surface)) {
+        useRightPanelStore.getState().keepFile(threadRef, surface.relativePath);
       } else if (action === "copy-path" && surface?.kind === "file" && !surface.attachment) {
         copyLayoutFilePath(threadRef, surface.relativePath);
       } else if (action === "toggle-mute" && previewTabId && overlay) {
@@ -1884,6 +1899,7 @@ function LayoutPaneTabButton({
               onDoubleClick={(event) => {
                 if (!event.shiftKey && !isTabToggleModifier(event)) {
                   useLayoutStore.getState().keepTab(tab.id);
+                  keepLayoutPreviewFileTab(tab);
                 }
               }}
               onAuxClick={(event) => closeLayoutTabOnMiddleClick(event, tab.id)}
@@ -1904,7 +1920,7 @@ function LayoutPaneTabButton({
               <span
                 className={cn(
                   PANE_INACTIVE_TAB_TITLE_CLASS,
-                  isLayoutGhostTab(tab) && PANE_GHOST_TAB_TITLE_CLASS,
+                  (isLayoutGhostTab(tab) || label.isPreviewFile) && PANE_GHOST_TAB_TITLE_CLASS,
                 )}
                 dir={textDirection(label.title)}
               >
@@ -1952,6 +1968,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
   icon: React.ReactNode;
   title: string;
   tooltip: string;
+  isPreviewFile: boolean;
 } {
   const gt = useGT();
   const messages = useMessages();
@@ -2027,6 +2044,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
       icon: <Icon aria-hidden className="size-3.5 shrink-0" />,
       title,
       tooltip: title,
+      isPreviewFile: false,
     };
   }
   if (tab.content.kind === "launcher") {
@@ -2034,6 +2052,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
       icon: <SquareDashedIcon aria-hidden className="size-3.5 shrink-0" />,
       title: gt`New tab`,
       tooltip: gt`New tab`,
+      isPreviewFile: false,
     };
   }
   if (tab.content.kind === "surface") {
@@ -2081,6 +2100,18 @@ export function useLayoutTabLabel(tab: LayoutTab): {
             : gt({ context: "terminal status" })`Idle`
         : null;
     const browserLabel = gt`Browser`;
+    const isPreviewFile = surface !== null && isPreviewFileSurface(surface);
+    const baseTooltip = [
+      title,
+      terminal?.state.summary?.label,
+      surface?.kind === "preview" && title !== browserLabel ? browserLabel : null,
+      threadTitle,
+      path,
+      url,
+      status,
+    ]
+      .filter(Boolean)
+      .join("\n");
     return {
       icon: threadTerminal ? (
         <SquareTerminal aria-hidden className="size-3.5 shrink-0" />
@@ -2090,17 +2121,8 @@ export function useLayoutTabLabel(tab: LayoutTab): {
         <PanelRightIcon aria-hidden className="size-3.5 shrink-0" />
       ),
       title,
-      tooltip: [
-        title,
-        terminal?.state.summary?.label,
-        surface?.kind === "preview" && title !== browserLabel ? browserLabel : null,
-        threadTitle,
-        path,
-        url,
-        status,
-      ]
-        .filter(Boolean)
-        .join("\n"),
+      tooltip: isPreviewFile ? ghostTabTooltip(baseTooltip, undefined, messages) : baseTooltip,
+      isPreviewFile,
     };
   }
   const title = thread?.title ?? gt`New thread`;
@@ -2110,6 +2132,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
       icon: lineageIcon,
       title,
       tooltip: ghostTabTooltip(title, ghostParent?.title, messages),
+      isPreviewFile: false,
     };
   }
   // A subagent opened any other way (a thread mention, a kept tab) keeps the same icon.
@@ -2126,6 +2149,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
     icon,
     title,
     tooltip: isLayoutGhostTab(tab) ? ghostTabTooltip(tooltip, undefined, messages) : tooltip,
+    isPreviewFile: false,
   };
 }
 
