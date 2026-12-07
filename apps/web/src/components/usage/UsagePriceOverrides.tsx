@@ -186,6 +186,13 @@ export function UsagePriceOverrides({
     ) ?? [];
   const locked = pending || failedDestinations.length > 0;
   const hasChanges = stagedDrafts.length > 0;
+  // A new row holding only a model ID (as Set price opens it) is not yet tied to a destination.
+  const destinationLocked = stagedDrafts.some(
+    (draft) =>
+      !draft.isNew ||
+      (draft.alias ?? "").trim() !== "" ||
+      Object.values(draft.values).some((value) => value.trim() !== ""),
+  );
   const destinationLabel =
     selected.length === 1
       ? selected[0]!.label
@@ -327,7 +334,7 @@ export function UsagePriceOverrides({
                 <MenuTrigger
                   render={<Button variant="outline" size="sm" className="min-w-0" />}
                   aria-labelledby="usage-prices-apply-label usage-prices-selection"
-                  disabled={pending || hasChanges}
+                  disabled={pending || destinationLocked}
                 >
                   <span id="usage-prices-selection" className="truncate">
                     {selectionLabel}
