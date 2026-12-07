@@ -8,6 +8,7 @@ import { msg } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
 import { m, type MessageResolver } from "../i18n/messages";
+import type { SandboxDispatchMode, SandboxDispatchPhase } from "./chat/SandboxSetupBanner";
 
 const DEFAULT_DRAFT_SANDBOX_TARGET: DraftSandboxTarget = {
   mode: "local",
@@ -350,5 +351,65 @@ export function resolveRunTargetTriggerSummary(
     isAwake: false,
     hasStatusDot: false,
     isHighlighted: false,
+  };
+}
+
+export interface SandboxLaunchTriggerState {
+  readonly phase: SandboxDispatchPhase;
+  readonly sandboxName: string | null;
+  readonly stageLabel: string;
+  readonly mode: SandboxDispatchMode | null;
+}
+
+/** Formats live sandbox creation, waking, or connection status for the `"Run on"` trigger. */
+export function resolveSandboxLaunchTriggerLabel(
+  state: SandboxLaunchTriggerState,
+  resolve: MessageResolver = m,
+): { readonly label: string; readonly suffix: string | null; readonly tooltip: string } {
+  const sandbox = state.sandboxName?.trim() || null;
+  if (sandbox) {
+    let suffix: string;
+    switch (state.phase) {
+      case "ensuring":
+        suffix =
+          state.mode === "new"
+            ? resolve(msg("Creating…"))
+            : state.mode === "wake"
+              ? resolve(msg("Waking…"))
+              : resolve(msg("Starting…"));
+        break;
+      case "connecting":
+        suffix = resolve(msg("Connecting…"));
+        break;
+      case "opening_project":
+        suffix = resolve(msg("Opening…"));
+        break;
+      case "waiting_auth":
+        suffix = resolve(msg("Sign in…"));
+        break;
+      case "dispatching":
+        suffix = resolve(msg("Sending…"));
+        break;
+      default:
+        suffix = resolve(msg("Working…"));
+        break;
+    }
+    const baseTooltip = `${sandbox} · ${suffix}`;
+    return {
+      label: sandbox,
+      suffix,
+      tooltip: state.stageLabel ? `${baseTooltip} · ${state.stageLabel}` : baseTooltip,
+    };
+  }
+  const label =
+    state.mode === "new"
+      ? resolve(msg("Creating sandbox…"))
+      : state.mode === "wake"
+        ? resolve(msg("Waking sandbox…"))
+        : resolve(msg("Starting sandbox…"));
+  return {
+    label,
+    suffix: null,
+    tooltip: state.stageLabel || label,
   };
 }

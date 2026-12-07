@@ -41,6 +41,7 @@ import {
   type DraftSandboxTarget,
 } from "../composerDraftStore";
 import { BranchToolbarRunTargetSelector } from "./BranchToolbarRunTargetSelector";
+import type { SandboxLaunchTriggerState } from "./BranchToolbarSandboxSelector.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import { useEnvironmentQueryData } from "../state/query";
@@ -147,6 +148,7 @@ interface BranchToolbarProps {
   sandboxProjectCwd?: string | null | undefined;
   onLaunchSandboxNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   sandboxLaunchBusy?: boolean | undefined;
+  sandboxLaunchState?: SandboxLaunchTriggerState | null | undefined;
   sandboxHasDraftContent?: boolean | undefined;
   repoUrl?: string | undefined;
   currentBranch?: string | null | undefined;
@@ -810,6 +812,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   sandboxProjectCwd,
   onLaunchSandboxNow,
   sandboxLaunchBusy = false,
+  sandboxLaunchState = null,
   sandboxHasDraftContent = false,
   repoUrl,
   currentBranch = null,
@@ -959,6 +962,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 onChange={onSandboxTargetChange}
                 {...(onLaunchSandboxNow ? { onLaunchNow: onLaunchSandboxNow } : {})}
                 launchBusy={sandboxLaunchBusy}
+                launchState={sandboxLaunchState}
                 hasDraftContent={sandboxHasDraftContent}
                 disabled={envLocked || sandboxDisabled}
                 {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}

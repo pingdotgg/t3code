@@ -9,6 +9,7 @@ import {
   resolveDefaultRunTargetPanelView,
   resolveEffectiveProfile,
   resolveRunTargetTriggerSummary,
+  resolveSandboxLaunchTriggerLabel,
   resolveSandboxTargetExplicitBranch,
   summarizeSandboxTarget,
   validateDraftSandboxName,
@@ -398,5 +399,92 @@ describe("BranchToolbarSandboxSelector.logic", () => {
       "match-asleep",
       "alpha-awake-other",
     ]);
+  });
+
+  it("formats live sandbox launch states for the Run on trigger", () => {
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "ensuring",
+        sandboxName: null,
+        stageLabel: "Creating and booting sandbox…",
+        mode: "new",
+      }),
+    ).toEqual({
+      label: "Creating sandbox…",
+      suffix: null,
+      tooltip: "Creating and booting sandbox…",
+    });
+
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "ensuring",
+        sandboxName: "sbxctl-a1b2",
+        stageLabel: "Installing workspace",
+        mode: "new",
+      }),
+    ).toEqual({
+      label: "sbxctl-a1b2",
+      suffix: "Creating…",
+      tooltip: "sbxctl-a1b2 · Creating… · Installing workspace",
+    });
+
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "ensuring",
+        sandboxName: "sbxctl-a1b2",
+        stageLabel: "Waking sandbox",
+        mode: "wake",
+      }),
+    ).toEqual({
+      label: "sbxctl-a1b2",
+      suffix: "Waking…",
+      tooltip: "sbxctl-a1b2 · Waking… · Waking sandbox",
+    });
+
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "ensuring",
+        sandboxName: "sbxctl-a1b2",
+        stageLabel: "",
+        mode: "existing",
+      }),
+    ).toEqual({
+      label: "sbxctl-a1b2",
+      suffix: "Starting…",
+      tooltip: "sbxctl-a1b2 · Starting…",
+    });
+
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "connecting",
+        sandboxName: "sbxctl-a1b2",
+        stageLabel: "",
+        mode: "new",
+      }).suffix,
+    ).toBe("Connecting…");
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "opening_project",
+        sandboxName: "sbxctl-a1b2",
+        stageLabel: "",
+        mode: "new",
+      }).suffix,
+    ).toBe("Opening…");
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "waiting_auth",
+        sandboxName: "sbxctl-a1b2",
+        stageLabel: "",
+        mode: "new",
+      }).suffix,
+    ).toBe("Sign in…");
+    expect(
+      resolveSandboxLaunchTriggerLabel({
+        phase: "dispatching",
+        sandboxName: "sbxctl-a1b2",
+        stageLabel: "",
+        mode: "new",
+      }).suffix,
+    ).toBe("Sending…");
   });
 });

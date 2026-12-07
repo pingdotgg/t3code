@@ -1103,9 +1103,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     m,
   );
   const providerSendBlockReason =
-    canManageProviders &&
-    providerNeedsSignInBeforeSend(selectedProviderEntry?.snapshot) &&
-    selectedProviderEntry?.snapshot?.auth.status === "unauthenticated"
+    canManageProviders && providerNeedsSignInBeforeSend(selectedProviderEntry?.snapshot)
       ? null
       : rawProviderSendBlockReason;
   const sendDisabledReason =

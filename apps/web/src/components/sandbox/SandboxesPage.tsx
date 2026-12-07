@@ -1,33 +1,39 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, SandboxEntry, SandboxStatusResult } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertCircleIcon,
   ArrowUpRightIcon,
   BoxIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CopyIcon,
   GitBranchIcon,
   LoaderCircleIcon,
+  MessageSquareIcon,
   MoonIcon,
   PlayIcon,
   PlusIcon,
   ServerIcon,
+  SquarePenIcon,
   TerminalIcon,
   Trash2Icon,
 } from "lucide-react";
 import { type Dispatch, type SetStateAction, useRef, useState } from "react";
 
 import { SidebarInset } from "~/components/ui/sidebar";
+import { composerDraftHasUserContent, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -36,7 +42,7 @@ import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { readProjects } from "~/state/entities";
+import { readProjects, useQuietThreadShells } from "~/state/entities";
 import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
   connectAndPrepareSandboxEnvironment,
@@ -49,9 +55,16 @@ import {
   streamSandboxEnsure,
   useLastCreatedSandboxName,
 } from "~/state/sandbox";
+import {
+  collectConnectedChatsForSandbox,
+  type SandboxConnectedChat,
+  type SandboxConnectedChatDraftLike,
+} from "~/state/sandbox.logic";
 import { serverEnvironment } from "~/state/server";
 import { environmentShell } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "~/threadRoutes";
+import { useActiveSandboxDispatches } from "../chat/sandboxDispatchStore";
 import {
   rankSandboxesForProject,
   resolveEffectiveProfile,
@@ -87,6 +100,7 @@ interface ActiveSandboxOperation {
 }
 
 const MAX_LOG_LINES = 80;
+const DEFAULT_VISIBLE_CONNECTED_CHATS = 3;
 const EMPTY_SANDBOX_STATUS_INPUT = {};
 const NO_SANDBOX_STATUS_ATOM = Atom.make<AsyncResult.AsyncResult<SandboxStatusResult, unknown>>(
   AsyncResult.initial(true),
@@ -209,7 +223,15 @@ export function SandboxesPage({
 } = {}) {
   const gt = useGT();
   const messages = useMessages();
+  const navigate = useNavigate();
   const handleNewThread = useNewThreadHandler();
+  const threadShells = useQuietThreadShells();
+  const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const draftsByThreadKey = useComposerDraftStore((store) => store.draftsByThreadKey);
+  const activeDispatches = useActiveSandboxDispatches();
+  const [expandedChatSandboxes, setExpandedChatSandboxes] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [copiedSandbox, setCopiedSandbox] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget("SSH command"),
@@ -264,6 +286,65 @@ export function SandboxesPage({
 
   const createNameError = validateDraftSandboxName(createName, messages);
 
+  const draftChats: SandboxConnectedChatDraftLike[] = Object.entries(draftThreadsByThreadKey).map(
+    ([draftId, session]) => {
+      const composerDraft = draftsByThreadKey[draftId];
+      return {
+        draftId,
+        environmentId: session.environmentId,
+        ...(session.sandboxTarget ? { sandboxTarget: session.sandboxTarget } : {}),
+        branch: session.branch,
+        createdAt: session.createdAt,
+        promotedTo: session.promotedTo ?? null,
+        prompt: composerDraft?.prompt ?? "",
+        hasUserContent: composerDraftHasUserContent(composerDraft),
+      };
+    },
+  );
+
+  const connectedChatsBySandboxName = new Map<string, ReadonlyArray<SandboxConnectedChat>>();
+  for (const sandbox of sandboxes) {
+    connectedChatsBySandboxName.set(
+      sandbox.name,
+      collectConnectedChatsForSandbox({
+        sandbox,
+        catalogEntries,
+        hostEnvironmentId,
+        threads: threadShells,
+        drafts: draftChats,
+        activeDispatches,
+      }),
+    );
+  }
+
+  const toggleExpandedChats = (sandboxName: string) => {
+    setExpandedChatSandboxes((previous) => {
+      const next = new Set(previous);
+      if (next.has(sandboxName)) {
+        next.delete(sandboxName);
+      } else {
+        next.add(sandboxName);
+      }
+      return next;
+    });
+  };
+
+  const openConnectedChat = (chat: SandboxConnectedChat) => {
+    if (chat.kind === "thread" && chat.threadId) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(chat.environmentId, chat.threadId)),
+      });
+      return;
+    }
+    if (chat.kind === "draft" && chat.draftId) {
+      void navigate({
+        to: "/draft/$draftId",
+        params: buildDraftThreadRouteParams(DraftId.make(chat.draftId)),
+      });
+    }
+  };
+
   const rankedSandboxes = rankSandboxesForProject({
     sandboxes,
     preferredSandboxName: lastCreatedSandboxName,
@@ -274,12 +355,14 @@ export function SandboxesPage({
     if (statusFilter !== "all" && sandbox.status !== statusFilter) return false;
     if (profileFilter !== "__all__" && sandbox.profile !== profileFilter) return false;
     if (!normalizedQuery) return true;
+    const connectedChats = connectedChatsBySandboxName.get(sandbox.name) ?? [];
     return (
       sandbox.name.toLowerCase().includes(normalizedQuery) ||
       sandbox.profile.toLowerCase().includes(normalizedQuery) ||
       (sandbox.repo?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.branch?.toLowerCase().includes(normalizedQuery) ?? false) ||
-      (sandbox.sshHost?.toLowerCase().includes(normalizedQuery) ?? false)
+      (sandbox.sshHost?.toLowerCase().includes(normalizedQuery) ?? false) ||
+      connectedChats.some((chat) => chat.title.toLowerCase().includes(normalizedQuery))
     );
   });
 
@@ -858,7 +941,13 @@ export function SandboxesPage({
               ) : null}
             </Empty>
           ) : (
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div
+              className={
+                mode === "panel"
+                  ? "flex flex-col gap-3"
+                  : "grid gap-3 md:grid-cols-2 xl:grid-cols-3"
+              }
+            >
               {filteredSandboxes.map((sandbox) => {
                 const connectedEnvId = matchSandboxConnectedEnvironment(sandbox, catalogEntries);
                 const isConnectedLive =
@@ -869,6 +958,12 @@ export function SandboxesPage({
                   lastCreatedSandboxName !== null && sandbox.name === lastCreatedSandboxName;
                 const isMutating = mutatingSandbox === sandbox.name;
                 const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
+                const connectedChats = connectedChatsBySandboxName.get(sandbox.name) ?? [];
+                const isExpandedChats = expandedChatSandboxes.has(sandbox.name);
+                const visibleChats = isExpandedChats
+                  ? connectedChats
+                  : connectedChats.slice(0, DEFAULT_VISIBLE_CONNECTED_CHATS);
+                const extraChatCount = connectedChats.length - DEFAULT_VISIBLE_CONNECTED_CHATS;
 
                 return (
                   <div
@@ -917,6 +1012,22 @@ export function SandboxesPage({
                           {sandbox.status === "awake" ? gt`Awake` : gt`Asleep`}
                           {sandbox.since ? ` · ${sandbox.since}` : ""}
                         </span>
+                        {connectedChats.length > 0 ? (
+                          <Badge size="sm" variant="secondary">
+                            <MessageSquareIcon className="size-3" aria-hidden="true" />
+                            {gt`${plural(
+                              { count: connectedChats.length },
+                              {
+                                one: part`${{ count: connectedChats.length }} chat`,
+                                other: part`${{ count: connectedChats.length }} chats`,
+                              },
+                            )}`}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground/70">
+                            · <T>No chats</T>
+                          </span>
+                        )}
                         {sandbox.hasT3Plugin ? (
                           <Badge size="sm" variant="info">
                             t3
@@ -942,6 +1053,88 @@ export function SandboxesPage({
                               <span className="truncate">{sandbox.branch}</span>
                             </div>
                           ) : null}
+                        </div>
+                      ) : null}
+
+                      {connectedChats.length > 0 ? (
+                        <div
+                          data-testid="sandbox-connected-chats"
+                          className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/45 p-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <span className="font-medium text-2xs text-muted-foreground">
+                              <T>Connected chats</T>
+                            </span>
+                            {extraChatCount > 0 ? (
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                onClick={() => toggleExpandedChats(sandbox.name)}
+                              >
+                                {isExpandedChats ? (
+                                  <>
+                                    <ChevronUpIcon className="size-3" aria-hidden="true" />
+                                    <T>Show less</T>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDownIcon className="size-3" aria-hidden="true" />
+                                    {gt`Show ${{ count: extraChatCount }} more`}
+                                  </>
+                                )}
+                              </Button>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            {visibleChats.map((chat) => (
+                              <button
+                                key={chat.key}
+                                type="button"
+                                onClick={() => openConnectedChat(chat)}
+                                className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  {chat.status === "running" ? (
+                                    <span
+                                      aria-hidden="true"
+                                      className="size-1.75 shrink-0 rounded-full bg-primary motion-safe:animate-status-pulse"
+                                    />
+                                  ) : chat.status === "active" ? (
+                                    <span
+                                      aria-hidden="true"
+                                      className="size-1.75 shrink-0 rounded-full bg-success"
+                                    />
+                                  ) : chat.status === "draft" ? (
+                                    <SquarePenIcon
+                                      className="size-3 shrink-0 text-muted-foreground"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <span
+                                      aria-hidden="true"
+                                      className="size-1.75 shrink-0 rounded-full bg-muted-foreground/45"
+                                    />
+                                  )}
+                                  <span className="truncate font-medium text-foreground">
+                                    {chat.title}
+                                  </span>
+                                  {chat.status === "draft" ? (
+                                    <Badge size="sm" variant="outline">
+                                      <T>Draft</T>
+                                    </Badge>
+                                  ) : chat.status === "settled" ? (
+                                    <Badge size="sm" variant="outline">
+                                      <T>Settled</T>
+                                    </Badge>
+                                  ) : null}
+                                </span>
+                                <ArrowUpRightIcon
+                                  className="size-3 shrink-0 text-muted-foreground/70 transition-colors group-hover:text-foreground"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       ) : null}
                     </div>

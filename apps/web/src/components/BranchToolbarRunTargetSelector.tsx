@@ -67,7 +67,9 @@ import {
   resolveDefaultRunTargetPanelView,
   resolveEffectiveProfile,
   resolveRunTargetTriggerSummary,
+  resolveSandboxLaunchTriggerLabel,
   resolveSandboxTargetExplicitBranch,
+  type SandboxLaunchTriggerState,
   validateDraftSandboxName,
 } from "./BranchToolbarSandboxSelector.logic";
 import { ComposerContextLabel } from "./ComposerContextLabel";
@@ -106,6 +108,7 @@ export interface BranchToolbarRunTargetSelectorProps {
   readonly onChange: (next: DraftSandboxTarget) => void;
   readonly onLaunchNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   readonly launchBusy?: boolean | undefined;
+  readonly launchState?: SandboxLaunchTriggerState | null | undefined;
   readonly hasDraftContent?: boolean | undefined;
   readonly disabled?: boolean | undefined;
   readonly onComposerFocusRequest?: (() => void) | undefined;
@@ -130,6 +133,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   onChange,
   onLaunchNow,
   launchBusy = false,
+  launchState = null,
   hasDraftContent = false,
   disabled = false,
   onComposerFocusRequest,
@@ -506,8 +510,13 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     ? cn(THREAD_DETAILS_PANEL_ICON_CLASS, "-mx-px size-4.5")
     : "size-3 shrink-0";
 
+  const activeLaunchLabel =
+    launchBusy && launchState ? resolveSandboxLaunchTriggerLabel(launchState, messages) : null;
+
   const triggerGlyph =
-    triggerSummary.kind === "sandbox-existing" && triggerSummary.hasStatusDot ? (
+    activeLaunchLabel !== null ? (
+      <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
+    ) : triggerSummary.kind === "sandbox-existing" && triggerSummary.hasStatusDot ? (
       selectedSandboxSleepState === "waking" ? (
         <LoaderCircleIcon
           className="size-3 shrink-0 animate-spin text-primary"
@@ -580,11 +589,18 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           <span className={cn("min-w-0", isPanel ? "flex w-full" : "inline-flex max-w-full")} />
         }
         label={
-          <>
-            {triggerSummary.label}
-            {triggerSleepLabel ? ` · ${triggerSleepLabel}` : null}
-            {shortcutLabel ? ` · ${shortcutLabel}` : null}
-          </>
+          activeLaunchLabel ? (
+            <>
+              {activeLaunchLabel.tooltip}
+              {shortcutLabel ? ` · ${shortcutLabel}` : null}
+            </>
+          ) : (
+            <>
+              {triggerSummary.label}
+              {triggerSleepLabel ? ` · ${triggerSleepLabel}` : null}
+              {shortcutLabel ? ` · ${shortcutLabel}` : null}
+            </>
+          )
         }
       >
         <PopoverTrigger
@@ -597,7 +613,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                 size="xs"
                 className={cn(
                   "min-w-0 max-w-48",
-                  triggerSummary.isHighlighted &&
+                  (activeLaunchLabel !== null || triggerSummary.isHighlighted) &&
                     "border-primary/25 bg-primary/[0.08] text-foreground hover:bg-primary/[0.12] dark:bg-primary/[0.14]",
                 )}
               />
@@ -613,9 +629,13 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
         >
           {triggerGlyph}
           <ComposerContextLabel displayMode={displayMode}>
-            {triggerSummary.label}
+            {activeLaunchLabel ? activeLaunchLabel.label : triggerSummary.label}
           </ComposerContextLabel>
-          {triggerSleepLabel ? (
+          {activeLaunchLabel ? (
+            activeLaunchLabel.suffix ? (
+              <span className="shrink-0 text-primary">· {activeLaunchLabel.suffix}</span>
+            ) : null
+          ) : triggerSleepLabel ? (
             <span
               className={
                 selectedSandboxSleepState === "asleep"

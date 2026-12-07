@@ -660,3 +660,169 @@ export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(i
   });
   return changed ? next : input.providers;
 }
+
+export type SandboxConnectedChatStatus = "running" | "active" | "draft" | "settled";
+
+export interface SandboxConnectedChat {
+  readonly kind: "thread" | "draft";
+  readonly key: string;
+  readonly title: string;
+  readonly status: SandboxConnectedChatStatus;
+  readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId;
+  readonly draftId?: string;
+  readonly branch: string | null;
+  readonly updatedAt: string;
+}
+
+export type SandboxConnectedChatThreadLike = Pick<
+  EnvironmentThreadShell,
+  | "id"
+  | "environmentId"
+  | "title"
+  | "branch"
+  | "archivedAt"
+  | "deletedAt"
+  | "settledOverride"
+  | "latestRun"
+  | "runtime"
+  | "updatedAt"
+  | "createdAt"
+> & {
+  readonly lineage?: Pick<EnvironmentThreadShell["lineage"], "relationshipToParent">;
+};
+
+export interface SandboxConnectedChatDraftLike {
+  readonly draftId: string;
+  readonly environmentId: EnvironmentId;
+  readonly sandboxTarget?: DraftSandboxTarget;
+  readonly branch: string | null;
+  readonly createdAt: string;
+  readonly promotedTo?: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  } | null;
+  readonly prompt: string;
+  readonly hasUserContent: boolean;
+}
+
+export interface SandboxConnectedChatDispatchLike {
+  readonly phase: string;
+  readonly sandboxName: string | null;
+  readonly stageLabel: string;
+  readonly queuedPromptPreview: string | null;
+}
+
+const CONNECTED_CHAT_STATUS_ORDER: Record<SandboxConnectedChatStatus, number> = {
+  running: 0,
+  active: 1,
+  draft: 2,
+  settled: 3,
+};
+
+function isConnectedChatThreadRunning(
+  thread: Pick<SandboxConnectedChatThreadLike, "runtime" | "latestRun">,
+): boolean {
+  if (thread.runtime && ACTIVE_SANDBOX_THREAD_STATUSES.has(thread.runtime.status)) {
+    return true;
+  }
+  if (thread.latestRun && ACTIVE_SANDBOX_RUN_STATUSES.has(thread.latestRun.status)) {
+    return true;
+  }
+  return false;
+}
+
+function summarizeDraftChatTitle(
+  draft: SandboxConnectedChatDraftLike,
+  dispatch: SandboxConnectedChatDispatchLike | undefined,
+): string {
+  const singleLine = draft.prompt.replace(/\s+/g, " ").trim();
+  if (singleLine.length > 0) {
+    return singleLine.length > 120 ? `${singleLine.slice(0, 119)}…` : singleLine;
+  }
+  const dispatchPreview = dispatch?.queuedPromptPreview?.trim();
+  if (dispatchPreview) {
+    return dispatchPreview;
+  }
+  const dispatchStage = dispatch?.stageLabel.trim();
+  if (dispatchStage) {
+    return dispatchStage;
+  }
+  return m(msg("Unsent draft"));
+}
+
+/** Collects live threads and drafts targeting a sandbox, ordered by activity and recency. */
+export function collectConnectedChatsForSandbox(input: {
+  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost">;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+  readonly threads: ReadonlyArray<SandboxConnectedChatThreadLike>;
+  readonly drafts?: ReadonlyArray<SandboxConnectedChatDraftLike>;
+  readonly activeDispatches?: ReadonlyMap<string, SandboxConnectedChatDispatchLike>;
+}): ReadonlyArray<SandboxConnectedChat> {
+  const matchedEnvIds = new Set(
+    findMatchingSandboxEnvironmentIds({
+      sandboxName: input.sandbox.name,
+      sshHost: input.sandbox.sshHost ?? null,
+      catalogEntries: input.catalogEntries,
+      hostEnvironmentId: input.hostEnvironmentId ?? null,
+    }),
+  );
+
+  const chats: SandboxConnectedChat[] = [];
+
+  for (const thread of input.threads) {
+    if (thread.archivedAt != null || thread.deletedAt != null) continue;
+    if (thread.lineage?.relationshipToParent === "subagent") continue;
+    if (!matchedEnvIds.has(thread.environmentId)) continue;
+
+    const status: SandboxConnectedChatStatus = isConnectedChatThreadRunning(thread)
+      ? "running"
+      : thread.settledOverride === "settled"
+        ? "settled"
+        : "active";
+    chats.push({
+      kind: "thread",
+      key: `${thread.environmentId}:${thread.id}`,
+      title: thread.title,
+      status,
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      branch: thread.branch,
+      updatedAt: thread.updatedAt || thread.createdAt,
+    });
+  }
+
+  for (const draft of input.drafts ?? []) {
+    if (draft.promotedTo != null) continue;
+    const dispatch = input.activeDispatches?.get(draft.draftId);
+    const hasActiveDispatch = dispatch !== undefined && dispatch.phase !== "idle";
+    const matchesEnv = matchedEnvIds.has(draft.environmentId);
+    const matchesTarget =
+      draft.sandboxTarget?.mode === "existing" &&
+      formatSandboxDisplayLabel(draft.sandboxTarget.sandboxName) === input.sandbox.name;
+    const matchesDispatch =
+      hasActiveDispatch && formatSandboxDisplayLabel(dispatch.sandboxName) === input.sandbox.name;
+
+    if (!matchesEnv && !matchesTarget && !matchesDispatch) continue;
+    if (!draft.hasUserContent && !hasActiveDispatch && !matchesTarget) continue;
+
+    chats.push({
+      kind: "draft",
+      key: `draft:${draft.draftId}`,
+      title: summarizeDraftChatTitle(draft, hasActiveDispatch ? dispatch : undefined),
+      status: "draft",
+      environmentId: draft.environmentId,
+      draftId: draft.draftId,
+      branch: draft.branch,
+      updatedAt: draft.createdAt,
+    });
+  }
+
+  return chats.toSorted((left, right) => {
+    const rankDiff =
+      CONNECTED_CHAT_STATUS_ORDER[left.status] - CONNECTED_CHAT_STATUS_ORDER[right.status];
+    if (rankDiff !== 0) return rankDiff;
+    return right.updatedAt.localeCompare(left.updatedAt);
+  });
+}

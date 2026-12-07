@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  collectConnectedChatsForSandbox,
   collectSandboxEnvironmentIds,
   enrichProviderSlashCommandsFromPeers,
   extractSandboxNameFromCatalogEntry,
@@ -34,6 +35,7 @@ import {
   resolvePreferredNewThreadProjectRef,
   resolveSandboxSleepState,
   type SandboxAutoSleepThreadLike,
+  type SandboxConnectedChatThreadLike,
   shouldForgetDeletedSandboxEnvironment,
   shouldSleepSandboxAfterSettlingThread,
   validateSandboxImageCommands,
@@ -912,5 +914,135 @@ describe("sandbox image commands parsing and validation", () => {
       providersByEnvironment: new Map([[macEnv, [macAntigravity]]]),
     });
     expect(unchanged).toBe(inputList);
+  });
+
+  it("collects connected threads and drafts for a sandbox sorted by status and recency", () => {
+    const devBoxEnv = EnvironmentId.make("env-dev-box");
+    const otherSandboxEnv = EnvironmentId.make("env-other-box");
+    const catalogEntries = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      [
+        devBoxEnv,
+        makeSshEntry({
+          environmentId: devBoxEnv,
+          label: "sbx dev-box",
+          alias: "sbx-dev-box",
+        }),
+      ],
+      [
+        otherSandboxEnv,
+        makeSshEntry({
+          environmentId: otherSandboxEnv,
+          label: "sbx other-box",
+          alias: "sbx-other-box",
+        }),
+      ],
+    ]);
+
+    const makeThread = (
+      id: string,
+      envId: EnvironmentId,
+      overrides: Partial<SandboxConnectedChatThreadLike> = {},
+    ): SandboxConnectedChatThreadLike => ({
+      id: ThreadId.make(id),
+      environmentId: envId,
+      title: `Thread ${id}`,
+      branch: "main",
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      latestRun: null,
+      runtime: null,
+      updatedAt: "2026-12-07T10:00:00.000Z",
+      createdAt: "2026-12-07T09:00:00.000Z",
+      ...overrides,
+    });
+
+    const chats = collectConnectedChatsForSandbox({
+      sandbox: { name: "dev-box", sshHost: "sbx-dev-box" },
+      catalogEntries,
+      hostEnvironmentId: macEnv,
+      threads: [
+        makeThread("settled-new", devBoxEnv, {
+          settledOverride: "settled",
+          updatedAt: "2026-12-07T12:00:00.000Z",
+        }),
+        makeThread("active-older", devBoxEnv, {
+          updatedAt: "2026-12-07T10:30:00.000Z",
+        }),
+        makeThread("running-box", devBoxEnv, {
+          runtime: {
+            status: "running",
+            activeRunId: null,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "codex",
+            lastError: null,
+            updatedAt: "2026-12-07T11:00:00.000Z",
+          },
+          updatedAt: "2026-12-07T11:00:00.000Z",
+        }),
+        makeThread("archived-thread", devBoxEnv, { archivedAt: "2026-12-07T12:00:00.000Z" }),
+        makeThread("deleted-thread", devBoxEnv, { deletedAt: "2026-12-07T12:00:00.000Z" }),
+        makeThread("subagent-thread", devBoxEnv, {
+          lineage: { relationshipToParent: "subagent" },
+        }),
+        makeThread("other-env-thread", otherSandboxEnv),
+      ],
+      drafts: [
+        {
+          draftId: "draft-targeted",
+          environmentId: macEnv,
+          sandboxTarget: { mode: "existing", sandboxName: "dev-box" },
+          branch: "feat/x",
+          createdAt: "2026-12-07T11:30:00.000Z",
+          promotedTo: null,
+          prompt: "Draft targeting dev-box",
+          hasUserContent: true,
+        },
+        {
+          draftId: "draft-dispatching",
+          environmentId: macEnv,
+          sandboxTarget: { mode: "new" },
+          branch: null,
+          createdAt: "2026-12-07T12:15:00.000Z",
+          promotedTo: null,
+          prompt: "",
+          hasUserContent: false,
+        },
+        {
+          draftId: "draft-promoted",
+          environmentId: devBoxEnv,
+          branch: null,
+          createdAt: "2026-12-07T12:20:00.000Z",
+          promotedTo: { environmentId: devBoxEnv, threadId: ThreadId.make("running-box") },
+          prompt: "Already sent",
+          hasUserContent: true,
+        },
+      ],
+      activeDispatches: new Map([
+        [
+          "draft-dispatching",
+          {
+            phase: "ensuring",
+            sandboxName: "dev-box",
+            stageLabel: "Creating sandbox…",
+            queuedPromptPreview: "Queued prompt",
+          },
+        ],
+      ]),
+    });
+
+    expect(
+      chats.map((chat) => ({
+        key: chat.key,
+        status: chat.status,
+        title: chat.title,
+      })),
+    ).toEqual([
+      { key: `${devBoxEnv}:running-box`, status: "running", title: "Thread running-box" },
+      { key: `${devBoxEnv}:active-older`, status: "active", title: "Thread active-older" },
+      { key: "draft:draft-dispatching", status: "draft", title: "Queued prompt" },
+      { key: "draft:draft-targeted", status: "draft", title: "Draft targeting dev-box" },
+      { key: `${devBoxEnv}:settled-new`, status: "settled", title: "Thread settled-new" },
+    ]);
   });
 });

@@ -40,6 +40,7 @@ import {
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { isSandboxDispatchBusy, useActiveSandboxDispatches } from "../chat/sandboxDispatchStore";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
 
 /**
@@ -132,6 +133,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
+  dispatchPreview?: string | null | undefined;
   sandboxIndicator?:
     | {
         readonly isSandbox: boolean;
@@ -180,15 +182,17 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const preview =
     promptPreview.length > 0
       ? promptPreview
-      : attachmentCount === 0 && props.terminalLabel !== null
-        ? props.terminalLabel
-        : gt`${plural(
-            { count: attachmentCount },
-            {
-              one: part`${{ count: attachmentCount }} attachment`,
-              other: part`${{ count: attachmentCount }} attachments`,
-            },
-          )}`;
+      : attachmentCount === 0 && props.dispatchPreview
+        ? props.dispatchPreview
+        : attachmentCount === 0 && props.terminalLabel !== null
+          ? props.terminalLabel
+          : gt`${plural(
+              { count: attachmentCount },
+              {
+                one: part`${{ count: attachmentCount }} attachment`,
+                other: part`${{ count: attachmentCount }} attachments`,
+              },
+            )}`;
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: gt`Unsent draft`,
@@ -352,6 +356,7 @@ export function useSidebarDrafts(
   }
   const routeDraftComposer =
     frozenRoute.routeDraftId === routeDraftId ? frozenRoute.composer : null;
+  const activeDispatches = useActiveSandboxDispatches();
   const draftIds = useComposerDraftStore(
     useShallow((store) => {
       const listed: [string, DraftSessionState][] = [];
@@ -363,8 +368,13 @@ export function useSidebarDrafts(
         ) {
           continue;
         }
+        const dispatch = activeDispatches.get(draftKey);
+        const hasActiveDispatch =
+          dispatch !== undefined &&
+          (isSandboxDispatchBusy(dispatch.phase) || dispatch.phase === "error");
         // Composer edits stay frozen while open; terminals come and go live.
         const isListed =
+          hasActiveDispatch ||
           draftTerminalLabel(session, terminalLabels) !== null ||
           (draftKey === routeDraftId
             ? routeDraftComposer !== null
@@ -399,6 +409,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     source: ContextMenuSource,
   ) => void;
 }) {
+  const activeDispatches = useActiveSandboxDispatches();
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
@@ -424,7 +435,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
       {drafts.map(({ composer, draftId, session }) => {
         const projectKey = `${session.environmentId}:${session.projectId}`;
         const environmentLabel = props.environmentLabelById?.get(session.environmentId) ?? null;
-        const sandboxIndicator = resolveDraftSandboxIndicator({
+        const baseSandboxIndicator = resolveDraftSandboxIndicator({
           sandboxTarget: session.sandboxTarget,
           isSandboxEnvironment: props.sandboxEnvironmentIds?.has(session.environmentId) ?? false,
           environmentLabel,
@@ -432,6 +443,20 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
           sleepStateByEnvironmentId: props.sandboxSleepStateByEnvironmentId,
           sleepStateBySandboxName: props.sandboxSleepStateBySandboxName,
         });
+        const activeDispatch = activeDispatches.get(draftId) ?? null;
+        const isDispatchBusy =
+          activeDispatch !== null && isSandboxDispatchBusy(activeDispatch.phase);
+        const sandboxIndicator = isDispatchBusy
+          ? {
+              isSandbox: true,
+              label: activeDispatch.sandboxName ?? baseSandboxIndicator.label,
+              sleepState: "waking" as const,
+            }
+          : baseSandboxIndicator;
+        const dispatchPreview =
+          activeDispatch && activeDispatch.phase !== "idle"
+            ? (activeDispatch.queuedPromptPreview ?? (activeDispatch.stageLabel || null))
+            : null;
         return (
           <SidebarDraftRow
             key={draftId}
@@ -443,6 +468,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
               props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
             }
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
+            dispatchPreview={dispatchPreview}
             sandboxIndicator={sandboxIndicator}
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}

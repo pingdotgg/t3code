@@ -7,6 +7,8 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
+import { canQueueSandboxPrompt, isSandboxDispatchBusy } from "./sandboxDispatchStore";
+import { IDLE_SANDBOX_DISPATCH_STATE } from "./SandboxSetupBanner";
 import {
   areSandboxProvidersSettled,
   findSandboxProviderNeedingSignIn,
@@ -437,5 +439,37 @@ describe("useSandboxDispatch.logic", () => {
       baseBranch: "HEAD",
       startFromOrigin: false,
     });
+  });
+
+  it("tracks busy and prompt-queueable sandbox dispatch phases", () => {
+    expect(isSandboxDispatchBusy("idle")).toBe(false);
+    expect(isSandboxDispatchBusy("error")).toBe(false);
+    expect(isSandboxDispatchBusy("ensuring")).toBe(true);
+    expect(isSandboxDispatchBusy("connecting")).toBe(true);
+    expect(isSandboxDispatchBusy("opening_project")).toBe(true);
+    expect(isSandboxDispatchBusy("waiting_auth")).toBe(true);
+    expect(isSandboxDispatchBusy("dispatching")).toBe(true);
+
+    expect(canQueueSandboxPrompt(IDLE_SANDBOX_DISPATCH_STATE)).toBe(false);
+    expect(canQueueSandboxPrompt({ ...IDLE_SANDBOX_DISPATCH_STATE, phase: "ensuring" })).toBe(true);
+    expect(canQueueSandboxPrompt({ ...IDLE_SANDBOX_DISPATCH_STATE, phase: "connecting" })).toBe(
+      true,
+    );
+    expect(
+      canQueueSandboxPrompt({ ...IDLE_SANDBOX_DISPATCH_STATE, phase: "opening_project" }),
+    ).toBe(true);
+    expect(
+      canQueueSandboxPrompt({
+        ...IDLE_SANDBOX_DISPATCH_STATE,
+        phase: "ensuring",
+        hasQueuedPrompt: true,
+      }),
+    ).toBe(false);
+    expect(canQueueSandboxPrompt({ ...IDLE_SANDBOX_DISPATCH_STATE, phase: "waiting_auth" })).toBe(
+      false,
+    );
+    expect(canQueueSandboxPrompt({ ...IDLE_SANDBOX_DISPATCH_STATE, phase: "dispatching" })).toBe(
+      false,
+    );
   });
 });

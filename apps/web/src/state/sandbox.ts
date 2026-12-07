@@ -1353,7 +1353,13 @@ export async function connectAndPrepareSandboxEnvironment(
     const status = get(environmentShell.statusAtom(environmentId));
     const snapshot = get(environmentShell.stateValueAtom(environmentId)).snapshot;
     const config = get(serverEnvironment.configValueAtom(environmentId));
-    return status === "live" && Option.isSome(snapshot) && config !== null;
+    const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+    return (
+      status === "live" &&
+      Option.isSome(snapshot) &&
+      config !== null &&
+      sessionHasScope(sessionResult, AuthOrchestrationOperateScope)
+    );
   }).pipe(Atom.withLabel(`sandbox:env-ready:${environmentId}`));
 
   const becameReady = await raceWithAbort(

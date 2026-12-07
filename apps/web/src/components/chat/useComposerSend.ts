@@ -96,7 +96,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import type { SandboxComposerSendPayload } from "./useSandboxDispatch";
+import type { SandboxComposerSendPayload } from "./sandboxDispatchStore";
 import { isSandboxEnvironmentId } from "../../state/sandbox";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import {
@@ -337,6 +337,8 @@ interface ComposerSendInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
+  readonly sandboxHostEnvironmentId?: EnvironmentId | undefined;
+  readonly sandboxHostUnavailable?: boolean | undefined;
   readonly sandboxTarget?: DraftSandboxTarget | undefined;
   readonly sandboxCanQueuePrompt?: boolean | undefined;
   readonly onSendToSandbox?:
@@ -430,6 +432,8 @@ export function useComposerSend(input: ComposerSendInput) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    sandboxHostEnvironmentId,
+    sandboxHostUnavailable,
     sandboxTarget,
     sandboxCanQueuePrompt = false,
     onSendToSandbox,
@@ -551,7 +555,22 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
+    const liveSandboxTarget =
+      useComposerDraftStore.getState().getDraftThread(composerDraftTarget)?.sandboxTarget ??
+      sandboxTarget;
+    const sendingToSandboxTarget =
+      !isServerThread &&
+      onSendToSandbox !== undefined &&
+      (sandboxCanQueuePrompt || (liveSandboxTarget != null && liveSandboxTarget.mode !== "local"));
+    const targetEnvironmentId = sendingToSandboxTarget
+      ? (sandboxHostEnvironmentId ?? environmentId)
+      : environmentId;
+    const targetEnvironmentUnavailable = sendingToSandboxTarget
+      ? (sandboxHostUnavailable ?? activeEnvironmentUnavailable)
+      : activeEnvironmentUnavailable;
+
     if (
+      !sendingToSandboxTarget &&
       onWakeSandboxForSend &&
       (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
         activeEnvironmentUnavailable) &&
@@ -570,7 +589,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !readEnvironmentScope(targetEnvironmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
@@ -612,7 +631,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (activeEnvironmentUnavailable) {
+    if (targetEnvironmentUnavailable) {
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
       environmentUnavailableSendToastSlotRef.current =
         (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
@@ -840,7 +859,7 @@ export function useComposerSend(input: ComposerSendInput) {
       onAdvanceActivePendingUserInput();
       return;
     }
-    if (!sendCtx?.providerAvailable) {
+    if (!sendCtx || (!sendingToSandboxTarget && !sendCtx.providerAvailable)) {
       notifyDirectAnnotationAttached();
       return;
     }
@@ -1118,14 +1137,7 @@ export function useComposerSend(input: ComposerSendInput) {
       effort: ctxSelectedPromptEffort,
       text: rawMessageTextForSend,
     });
-    const liveSandboxTarget =
-      useComposerDraftStore.getState().getDraftThread(composerDraftTarget)?.sandboxTarget ??
-      sandboxTarget;
-    if (
-      !isServerThread &&
-      onSendToSandbox &&
-      (sandboxCanQueuePrompt || (liveSandboxTarget && liveSandboxTarget.mode !== "local"))
-    ) {
+    if (sendingToSandboxTarget && onSendToSandbox) {
       if (
         isCurrentRouteThread() &&
         composerRef.current?.validateProviderInput(outgoingMessageText) === false
@@ -1135,6 +1147,23 @@ export function useComposerSend(input: ComposerSendInput) {
       const draftBeforeSend = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
+      const restoreDraft = () => {
+        const restoredImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          promptRef.current = sendSnapshot.draftText;
+          composerImagesRef.current = restoredImages;
+          composerFilesRef.current = composerFilesSnapshot;
+          composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
+          composerRef.current?.resetCursorState({
+            cursor: collapseExpandedComposerCursor(
+              sendSnapshot.draftText,
+              sendSnapshot.draftText.length,
+            ),
+            prompt: sendSnapshot.draftText,
+            detectTrigger: true,
+          });
+        }
+      };
       sendInFlightRef.current = true;
       await onSendToSandbox({
         sandboxTarget: liveSandboxTarget ?? { mode: "local" },
@@ -1144,6 +1173,7 @@ export function useComposerSend(input: ComposerSendInput) {
         title: deriveComposerSendTitle(sendSnapshot),
         attachments: composerAttachmentsSnapshot,
         files: composerFilesSnapshot,
+        queuedAttachmentCount: composerAttachmentsSnapshot.length,
         threadContexts: composerThreadContextsSnapshot,
         buildOutgoingMessageContext,
         selectedModelSelection: ctxSelectedModelSelection,
@@ -1163,6 +1193,7 @@ export function useComposerSend(input: ComposerSendInput) {
             composerRef.current?.resetCursorState();
           }
         },
+        restoreDraft,
       }).finally(() => {
         sendInFlightRef.current = false;
       });

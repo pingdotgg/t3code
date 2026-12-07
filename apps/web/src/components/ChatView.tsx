@@ -2994,6 +2994,7 @@ export default function ChatView(props: ChatViewProps) {
     draftTarget: composerDraftTarget,
     currentBranch: localCheckoutBranch,
     repoUrl: activeProjectRepoUrl,
+    isCurrentRouteOwner: () => currentRouteThreadKeyRef.current === routeThreadKey,
   });
   const isActiveSandboxEnvironment =
     activeThread != null && sandboxEnvironmentIds.has(activeThread.environmentId);
@@ -3068,6 +3069,7 @@ export default function ChatView(props: ChatViewProps) {
     {
       onCancel: handleCancelSandboxDispatch,
       onDismiss: sandboxDispatch.dismiss,
+      onEditQueuedPrompt: sandboxDispatch.editQueuedPrompt,
     },
     messages,
   );
@@ -3257,6 +3259,14 @@ export default function ChatView(props: ChatViewProps) {
       ),
     ];
   })() as ComposerBannerStackItem[];
+  const composerAttachedBannerItems = isDraftHeroState
+    ? sandboxSetupBanner === null
+      ? EMPTY_COMPOSER_BANNER_ITEMS
+      : [sandboxSetupBanner]
+    : composerBannerItems;
+  const draftHeroDetachedBannerItems = isDraftHeroState
+    ? composerBannerItems.filter((item) => item.id !== "sandbox-setup")
+    : EMPTY_COMPOSER_BANNER_ITEMS;
 
   if (
     terminalUiLaunchContext !== null &&
@@ -3648,6 +3658,8 @@ export default function ChatView(props: ChatViewProps) {
     ...(sandboxTarget ? { sandboxTarget } : {}),
     ...(showSandboxContextControl
       ? {
+          sandboxHostEnvironmentId,
+          sandboxHostUnavailable,
           sandboxCanQueuePrompt: sandboxDispatch.canQueuePrompt,
           onSendToSandbox: sandboxDispatch.dispatchPromptToSandbox,
         }
@@ -4475,11 +4487,7 @@ export default function ChatView(props: ChatViewProps) {
                                                     : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-                                bannerItems={
-                                  isDraftHeroState || composerBannerItems.length === 0
-                                    ? EMPTY_COMPOSER_BANNER_ITEMS
-                                    : composerBannerItems
-                                }
+                                bannerItems={composerAttachedBannerItems}
                                 resumeCompactionTokens={resumeCompactionTokens}
                                 keepFullHistory={keepFullHistory}
                                 onToggleKeepFullHistory={toggleKeepFullHistoryStable}
@@ -4675,6 +4683,14 @@ export default function ChatView(props: ChatViewProps) {
                                           void sandboxDispatch.launchSandboxNow(effectiveTarget);
                                         },
                                         sandboxLaunchBusy: sandboxDispatch.busy,
+                                        sandboxLaunchState: sandboxDispatch.busy
+                                          ? {
+                                              phase: sandboxDispatch.state.phase,
+                                              sandboxName: sandboxDispatch.state.sandboxName,
+                                              stageLabel: sandboxDispatch.state.stageLabel,
+                                              mode: sandboxDispatch.state.mode,
+                                            }
+                                          : null,
                                         sandboxHasDraftContent: composerHasDraftContent,
                                         ...(activeProjectRepoUrl
                                           ? { repoUrl: activeProjectRepoUrl }
@@ -4710,11 +4726,11 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </div>
                       </ComposerSurface.Shell>
-                      {isDraftHeroState && composerBannerItems.length > 0 ? (
+                      {draftHeroDetachedBannerItems.length > 0 ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows keep the notice in flow so it can use the space above.
                         <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
-                          <ComposerBannerStack items={composerBannerItems} detached />
+                          <ComposerBannerStack items={draftHeroDetachedBannerItems} detached />
                         </div>
                       ) : null}
                     </div>
