@@ -435,7 +435,7 @@ it.effect.each([
   ),
 );
 
-// Issue #50902: a full-access thread elsewhere, sent through a link approved for auto.
+// A full-access caller elsewhere, sending through a link approved for auto.
 it.effect(
   "a refused thread write names the link's access when it, not the caller, set the limit",
   () =>
