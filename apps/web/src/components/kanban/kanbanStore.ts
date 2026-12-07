@@ -46,8 +46,17 @@ export interface KanbanCardContent {
   readonly images: ReadonlyArray<KanbanCardImage>;
 }
 
+/** The coordinator's No project thread; `draftId` until its first message is sent. */
+export interface KanbanCoordinatorRef {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly draftId: string | null;
+}
+
 interface KanbanStoreState {
   readonly cards: ReadonlyArray<KanbanManualCard>;
+  readonly coordinator: KanbanCoordinatorRef | null;
+  setCoordinator: (coordinator: KanbanCoordinatorRef | null) => void;
   readonly overrides: Readonly<Record<string, KanbanCardOverride>>;
   addCard: (input: KanbanCardContent) => string;
   updateCard: (id: string, input: KanbanCardContent) => void;
@@ -126,6 +135,13 @@ function decodeManualCards(value: unknown): KanbanManualCard[] | null {
   });
 }
 
+function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { environmentId, threadId, draftId } = value as Record<string, unknown>;
+  if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
+  return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
 function decodeOverrides(value: unknown): Record<string, KanbanCardOverride> {
   if (typeof value !== "object" || value === null) return {};
   const result: Record<string, KanbanCardOverride> = {};
@@ -147,6 +163,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
     (set) => ({
       cards: [],
       overrides: {},
+      coordinator: null,
+      setCoordinator: (coordinator) => set({ coordinator }),
       addCard: ({ title, notes, images }) => {
         const id = randomUUID();
         set((state) => ({
@@ -217,6 +235,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         return {
           cards: decodeManualCards(value.cards) ?? [],
           overrides: decodeOverrides(value.overrides),
+          coordinator: decodeCoordinator(value.coordinator),
         };
       },
       merge: (persisted, current) => {
@@ -225,9 +244,10 @@ export const useKanbanStore = create<KanbanStoreState>()(
           ...current,
           cards: decodeManualCards(value.cards) ?? current.cards,
           overrides: decodeOverrides(value.overrides),
+          coordinator: decodeCoordinator(value.coordinator),
         };
       },
-      partialize: ({ cards, overrides }) => ({ cards, overrides }),
+      partialize: ({ cards, overrides, coordinator }) => ({ cards, overrides, coordinator }),
     },
   ),
 );

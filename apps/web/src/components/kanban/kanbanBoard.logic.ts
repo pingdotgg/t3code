@@ -130,6 +130,28 @@ export function resolveThreadKanbanColumn(
   return "in_progress";
 }
 
+const TASK_TITLE = /^\s*\[T(\d+)\]\s*/;
+
+/** A task the coordinator launched is titled `[T<n>] summary`; this splits the number off. */
+export function splitKanbanTaskTitle(title: string): {
+  readonly task: number | null;
+  readonly text: string;
+} {
+  const match = TASK_TITLE.exec(title);
+  if (match === null) return { task: null, text: title };
+  return { task: Number(match[1]), text: title.slice(match[0].length) || title };
+}
+
+/** The number the next coordinator task takes: one above the highest `[T<n>]` title, else 0. */
+export function nextKanbanTaskNumber(titles: Iterable<string>): number {
+  let highest = -1;
+  for (const title of titles) {
+    const { task } = splitKanbanTaskTitle(title);
+    if (task !== null && task > highest) highest = task;
+  }
+  return highest + 1;
+}
+
 export interface KanbanBoardCard<T> {
   readonly key: KanbanCardKey;
   readonly column: KanbanColumnId;
@@ -157,6 +179,8 @@ export function buildKanbanBoard<T extends KanbanThread>(input: {
   readonly cards: ReadonlyArray<KanbanManualCard>;
   readonly overrides: Readonly<Record<string, KanbanCardOverride>>;
   readonly now: string;
+  /** Threads that never get a card, such as the coordinator's own. */
+  readonly hiddenThreadKeys?: ReadonlySet<string>;
 }): KanbanBoard<T> {
   const threadsByKey = new Map(input.threads.map((thread) => [input.threadKeyOf(thread), thread]));
   const claimed = new Set<string>();
@@ -198,7 +222,7 @@ export function buildKanbanBoard<T extends KanbanThread>(input: {
     place(`card:${manual.id}`, manual, thread, stateColumn, thread?.updatedAt ?? manual.createdAt);
   }
   for (const [threadKey, thread] of threadsByKey) {
-    if (claimed.has(threadKey)) continue;
+    if (claimed.has(threadKey) || input.hiddenThreadKeys?.has(threadKey)) continue;
     const stateColumn = resolveThreadKanbanColumn(thread, input.now);
     // Archived or deleted threads never come back by hand placement.
     if (stateColumn === null && (thread.archivedAt !== null || thread.deletedAt !== null)) continue;

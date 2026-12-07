@@ -10,6 +10,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
+  BotIcon,
   ArchiveRestoreIcon,
   EyeIcon,
   EyeOffIcon,
@@ -53,9 +54,11 @@ import {
   buildKanbanBoard,
   KANBAN_COLUMNS,
   openPullRequestOf,
+  splitKanbanTaskTitle,
   type KanbanBoardCard,
   type KanbanColumnId,
 } from "./kanbanBoard.logic";
+import { CoordinatorPane, useCoordinatorLauncher } from "./KanbanCoordinator";
 import {
   compressKanbanImage,
   imageFilesOf,
@@ -96,7 +99,18 @@ export function KanbanPage() {
   const cards = useKanbanStore((state) => state.cards);
   const overrides = useKanbanStore((state) => state.overrides);
   const moveCard = useKanbanStore((state) => state.moveCard);
-  const board = buildKanbanBoard({ threads, threadKeyOf, cards, overrides, now });
+  const coordinator = useCoordinatorLauncher();
+  const [coordinatorOpen, setCoordinatorOpen] = useState(false);
+  const board = buildKanbanBoard({
+    threads,
+    threadKeyOf,
+    cards,
+    overrides,
+    now,
+    hiddenThreadKeys: new Set(
+      coordinator.hiddenThreadKey === null ? [] : [coordinator.hiddenThreadKey],
+    ),
+  });
   const labels = useColumnLabels();
   const [dropTarget, setDropTarget] = useState<KanbanColumnId | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -123,6 +137,22 @@ export function KanbanPage() {
         <Button size="sm" variant="ghost" onClick={() => setShowArchived((value) => !value)}>
           <ArchiveIcon />
           {showArchived ? <T>Hide archived</T> : <T>Archived ({board.archived.length})</T>}
+        </Button>
+        <Button
+          size="sm"
+          variant={coordinatorOpen && coordinator.threadRef !== null ? "secondary" : "ghost"}
+          onClick={() => {
+            if (coordinatorOpen) {
+              setCoordinatorOpen(false);
+              return;
+            }
+            void coordinator.open().then((opened) => {
+              if (opened === "panel") setCoordinatorOpen(true);
+            });
+          }}
+        >
+          <BotIcon />
+          <T>Coordinator</T>
         </Button>
         <Button size="sm" onClick={() => setComposing(true)}>
           <PlusIcon />
@@ -168,6 +198,12 @@ export function KanbanPage() {
             ))}
           </div>
         )}
+        {coordinatorOpen && coordinator.threadRef !== null ? (
+          <CoordinatorPane
+            threadRef={coordinator.threadRef}
+            onClose={() => setCoordinatorOpen(false)}
+          />
+        ) : null}
       </div>
     </SidebarInset>
   );
@@ -293,6 +329,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
   const thread = card.thread;
   const manual = card.manual;
   const title = manual?.title ?? thread?.title ?? "";
+  const task = splitKanbanTaskTitle(title);
   const project =
     thread === null
       ? null
@@ -358,7 +395,14 @@ function KanbanCard(props: { readonly card: BoardCard }) {
         onContextMenu={showMenu}
         className="flex cursor-grab flex-col gap-1.5 rounded-md border bg-background p-2 text-sm shadow-xs hover:border-foreground/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none active:cursor-grabbing"
       >
-        <span className="font-medium">{title}</span>
+        <span className="flex items-start gap-1.5 font-medium">
+          {task.task !== null ? (
+            <span className="mt-0.5 shrink-0 rounded-sm bg-muted px-1 font-mono text-3xs leading-4 text-muted-foreground">
+              T{task.task}
+            </span>
+          ) : null}
+          <span className="min-w-0">{task.text}</span>
+        </span>
         {manual && manual.notes.trim().length > 0 && thread === null ? (
           <p className="line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground">
             {manual.notes}

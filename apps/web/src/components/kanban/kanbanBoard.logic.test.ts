@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildKanbanBoard, resolveThreadKanbanColumn } from "./kanbanBoard.logic";
+import {
+  buildKanbanBoard,
+  nextKanbanTaskNumber,
+  resolveThreadKanbanColumn,
+  splitKanbanTaskTitle,
+} from "./kanbanBoard.logic";
 
 type Thread = Parameters<typeof resolveThreadKanbanColumn>[0] & { readonly key: string };
 
@@ -140,5 +145,33 @@ describe("buildKanbanBoard", () => {
     });
     expect(board.columns.your_turn.map((entry) => entry.key)).toEqual(["card:c1"]);
     expect(board.columns.in_progress).toEqual([]);
+  });
+});
+
+describe("coordinator tasks", () => {
+  it("reads the task number off a title", () => {
+    expect(splitKanbanTaskTitle("[T12] Fix login redirect")).toEqual({
+      task: 12,
+      text: "Fix login redirect",
+    });
+    expect(splitKanbanTaskTitle("Fix [T3] later")).toEqual({ task: null, text: "Fix [T3] later" });
+    expect(splitKanbanTaskTitle("[T4]")).toEqual({ task: 4, text: "[T4]" });
+  });
+
+  it("numbers the next task one above the highest", () => {
+    expect(nextKanbanTaskNumber([])).toBe(0);
+    expect(nextKanbanTaskNumber(["[T0] a", "[T7] b", "Coordinator", "[T2] c"])).toBe(8);
+  });
+
+  it("keeps the coordinator's own thread off the board", () => {
+    const board = buildKanbanBoard({
+      threads: [thread(), thread({ key: "env:coordinator" } as Partial<Thread>)],
+      threadKeyOf: (entry) => entry.key,
+      cards: [],
+      overrides: {},
+      now: NOW,
+      hiddenThreadKeys: new Set(["env:coordinator"]),
+    });
+    expect(board.columns.in_progress.map((entry) => entry.key)).toEqual(["thread:env:t1"]);
   });
 });
