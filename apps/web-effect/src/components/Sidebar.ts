@@ -40,6 +40,7 @@ import {
 } from "../lib/keybindings.ts";
 import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
+import { declinedNavigations } from "../lib/navigationBlocks.ts";
 import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
@@ -361,38 +362,34 @@ const mainAppPages = Stream.unwrap(
   Stream.map((url) => SidebarMessage.VisitedMainAppPage({ url })),
 );
 
-/** A dropped file's navigation, which carries the drop's marker in its hash. */
-export class NavigateForFileDrop extends Command.Service<NavigateForFileDrop>()(
-  "sidebar/NavigateForFileDrop",
-  { args: { href: Schema.String, replace: Schema.Boolean }, success: Router.Outcome },
-) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Router.Router,
-      (router) =>
-        ({ href, replace }) =>
-          router.navigate(href, { replace }),
-    ),
-  );
-}
-
 /**
- * apps/web's wait for a file drop's own history entry: the first navigation after the drop is
- * either it (its marker in the hash), or another one, which cancels the drop.
+ * apps/web's wait for a file drop's own history entry, keyed by the navigation it waits for: the
+ * first navigation after the drop either lands on the thread (the drop's own, perhaps let through
+ * by an unsaved-changes prompt), or goes elsewhere, which cancels the drop, as Stay at the prompt
+ * does.
  */
-export const heldFileDropOutcome = (id: string) =>
+export const heldFileDropOutcome = (id: string, thread: ScopedThreadRef) =>
   Stream.unwrap(
-    Effect.map(Router.Router, (router) => {
-      const start = router.location().seq;
-      return router.changes.pipe(
-        Stream.filter((location) => location.hash === `#${id}` || location.seq !== start),
-        Stream.take(1),
-        Stream.map((location) =>
-          location.hash === `#${id}`
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const target = AppRoute.print(threadRoute(thread));
+      const landed = router.changes.pipe(
+        Stream.zipWithIndex,
+        // The first value is where the drop started; it is the thread only if the drop's own
+        // navigation already committed.
+        Stream.filter(([location, index]) => index > 0 || location.url === target),
+        Stream.map(([location]) =>
+          location.url === target
             ? SidebarMessage.ArrivedForFileDrop({ id })
             : SidebarMessage.LeftHeldFileDrop({ id }),
         ),
       );
+      const declined = AtomRegistry.toStream(registry, declinedNavigations).pipe(
+        Stream.drop(1),
+        Stream.map(() => SidebarMessage.LeftHeldFileDrop({ id })),
+      );
+      return Stream.merge(landed, declined).pipe(Stream.take(1));
     }),
   );
 
@@ -1156,10 +1153,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 const count = ($.model.fileDrops ?? 0) + 1;
                 const id = `sidebar-file-drop-${count}`;
                 return $.evolve({ fileDrops: count, heldFileDrop: { id, thread, files } }).run(
-                  NavigateForFileDrop.make({
-                    href: `${AppRoute.print(threadRoute(thread))}#${id}`,
-                    replace: false,
-                  }).pipe(Command.asNoop),
+                  Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
                 );
               })(),
       ).evolve({ searchFileDrop: null }),
@@ -1170,14 +1164,7 @@ export const SidebarNoDeps = SidebarDef.make({
       const held = $.model.heldFileDrop;
       if (held === undefined || held.id !== id) return $.model;
       return $.combine(
-        ($) =>
-          $.evolve({ heldFileDrop: undefined }).run(
-            // The marker has done its job; the thread's address goes back to its own.
-            NavigateForFileDrop.make({
-              href: AppRoute.print(threadRoute(held.thread)),
-              replace: true,
-            }).pipe(Command.asNoop),
-          ),
+        ($) => $.evolve({ heldFileDrop: undefined }),
         attachDroppedFiles(held.thread, held.files),
       );
     },
@@ -1293,7 +1280,9 @@ export const SidebarNoDeps = SidebarDef.make({
     const heldFileDrop = model.heldFileDrop;
     return [
       heldFileDrop !== undefined &&
-        Subscription.make("held-file-drop", heldFileDrop.id, heldFileDropOutcome),
+        Subscription.make("held-file-drop", heldFileDrop.id, (id) =>
+          heldFileDropOutcome(id, heldFileDrop.thread),
+        ),
       settling &&
         Subscription.make("messageOrderSettle", searched, (query) =>
           Stream.fromEffect(
@@ -2222,6 +2211,5 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),
   Component.provide(AttachDroppedFiles.layer),
-  Component.provide(NavigateForFileDrop.layer),
   Component.provide(OpenDroppedFolders.layer),
 );

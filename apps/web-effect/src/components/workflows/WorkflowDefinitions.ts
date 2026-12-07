@@ -19,6 +19,7 @@ import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { DeclineNavigation } from "../../lib/navigationBlocks.ts";
 import { DiffsContainer } from "../../lib/pierreDiff.ts";
 import * as Environments from "../../services/Environments.ts";
 import { RenderEditableFile } from "../files/editableFile.ts";
@@ -333,7 +334,8 @@ export const WorkflowDefinitions = Html.component({
           RetryLeave.make({ attempt: leaving.subject }).pipe(Command.asNoop),
         );
       },
-      CancelledLeave: ($) => $.evolve({ leaving: ConfirmDialog.closed }),
+      CancelledLeave: ($) =>
+        $.evolve({ leaving: ConfirmDialog.closed }).run(DeclineNavigation.make({})),
       PressedSave: ($) => {
         const name = $.props.file;
         if (name === null || !canSaveOf($.queries.access)) return $.model;
@@ -713,4 +715,5 @@ export const WorkflowDefinitions = Html.component({
     Component.provide(SaveDefinition.layer),
     Component.provide(DeleteDefinition.layer),
     Component.provide(RetryLeave.layer),
+    Component.provide(DeclineNavigation.layer),
   );

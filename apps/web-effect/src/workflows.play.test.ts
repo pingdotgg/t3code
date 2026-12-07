@@ -12,6 +12,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 
@@ -803,6 +804,14 @@ it.effect(
     return Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
+      // Every address the app shows along the way.
+      const shown: Array<string> = [];
+      yield* router.changes.pipe(
+        Stream.runForEach((location) =>
+          Effect.sync(() => shown.push(location.url + location.hash)),
+        ),
+        Effect.forkScoped,
+      );
       const thread = HtmlLocator.role("button", { name: /^Try Effect UI/ });
       const button = (name: string) => HtmlLocator.role("button", { name });
       yield* play.click(button("Definitions"));
@@ -823,7 +832,7 @@ it.effect(
       assert.strictEqual(router.location().url, "/local/thread-1");
       // The drop's files reach the thread's composer.
       yield* play.expect(Locator.text("notes.txt")).toExist();
-      // Nothing of the drop is left in the address, nor in what Settings returns to.
+      // The address never carries the drop, nor does what Settings returns to.
       assert.strictEqual(router.location().hash, "");
       yield* play.click(button("Settings"));
       yield* play.click(button("Close settings"));
@@ -832,10 +841,13 @@ it.effect(
       assert.strictEqual(router.location().url, "/local/thread-1");
       assert.strictEqual(router.location().hash, "");
       assert.isFalse(history.entries().some((entry) => entry.includes("#")));
+      assert.include(shown, "/local/thread-1");
+      assert.isFalse(shown.some((address) => address.includes("#")));
     }).pipe(
       Effect.provide(
         LayersFixtures.makeTestWith({ url: "/workflows", history }, TestMediaQueries.layer),
       ),
+      Effect.scoped,
     );
   },
 );

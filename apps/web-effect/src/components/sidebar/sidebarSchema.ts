@@ -288,7 +288,7 @@ export const SidebarModel = Schema.Struct({
   attaching: Schema.Array(ScopedThreadRef),
   /**
    * Files dropped on another thread's row, waiting for the drop's own navigation to commit, as
-   * apps/web's history-state marker: an unsaved-changes prompt may stop it, then let it through.
+   * apps/web's history-state wait: an unsaved-changes prompt may stop it, then let it through.
    */
   heldFileDrop: Schema.optional(
     Schema.Struct({

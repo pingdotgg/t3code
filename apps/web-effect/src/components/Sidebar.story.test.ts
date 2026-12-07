@@ -8,8 +8,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { AtomRegistry } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
+import { declinedNavigations } from "../lib/navigationBlocks.ts";
 import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
@@ -18,7 +20,6 @@ import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import {
   AttachDroppedFiles,
   heldFileDropOutcome,
-  NavigateForFileDrop,
   SidebarEvents,
   SidebarMessage,
   SidebarNoDeps,
@@ -143,18 +144,17 @@ const searchArgs = (cursor: ReturnType<typeof story>) =>
 describe("Sidebar", () => {
   it("attaches files dropped on another row only once its own navigation commits, as apps/web", () => {
     const file = new File(["notes"], "notes.txt", { type: "text/plain" });
-    const href = AppRoute.print(threadRoute(second!.ref));
     const id = "sidebar-file-drop-1";
     const drop = () =>
       story()
         .send(SidebarMessage.DroppedFilesOnThread({ thread: second!.ref, files: [file] }))
-        .expectExact(NavigateForFileDrop.make({ href: `${href}#${id}`, replace: false }))
+        .expectExact(Router.Push.make({ route: threadRoute(second!.ref) }))
         // An unsaved-changes prompt stopped the navigation: the drop waits for its answer.
-        .resolve(NavigateForFileDrop, "blocked");
+        .resolve(Router.Push, "blocked");
     const key = (s: ReturnType<typeof drop>) =>
       s.current.subscriptions().find((entry) => entry.includes("held-file-drop"));
 
-    // Stay: another navigation comes first, which cancels the drop.
+    // Stay, or another navigation first, cancels the drop.
     const stayed = drop();
     stayed.subscription(key(stayed)!, SidebarMessage.LeftHeldFileDrop({ id }));
     assert.deepStrictEqual(stayed.current.pending, []);
@@ -164,48 +164,64 @@ describe("Sidebar", () => {
     const left = drop();
     left
       .subscription(key(left)!, SidebarMessage.ArrivedForFileDrop({ id }))
-      .expectExact(
-        NavigateForFileDrop.make({ href, replace: true }),
-        AttachDroppedFiles.make({ thread: second!.ref, files: [file], locale: "en" }),
-      )
-      .resolve(NavigateForFileDrop, "navigated")
+      .expectExact(AttachDroppedFiles.make({ thread: second!.ref, files: [file], locale: "en" }))
       .resolve(AttachDroppedFiles, SidebarMessage.SucceededAttachFiles({ thread: second!.ref }));
     assert.isUndefined(key(left));
   });
 
-  it.effect("a held file drop waits for its own navigation, which a prompt may let through", () =>
-    Effect.gen(function* () {
-      const router = yield* Router.Router;
-      const id = "sidebar-file-drop-1";
-      const href = `${AppRoute.print(threadRoute(second!.ref))}#${id}`;
-      const outcome = (drop: string, run: Effect.Effect<unknown>) =>
-        Effect.gen(function* () {
-          const fiber = yield* heldFileDropOutcome(drop).pipe(
-            Stream.runHead,
-            Effect.forkChild({ startImmediately: true }),
-          );
-          yield* run;
-          return yield* Fiber.join(fiber);
-        });
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* router.block("unsaved");
-          assert.strictEqual(yield* router.navigate(href), "blocked");
-        }),
-      );
-      // Leave anyway: the stopped navigation runs again, marker and all.
-      const left = yield* outcome(id, router.retry({ _tag: "Navigate", href, replace: false }));
-      assert.deepStrictEqual(left, Option.some(SidebarMessage.ArrivedForFileDrop({ id })));
-      // The drop's clean-up takes the marker back off the address, in the same entry.
-      const index = router.location().index;
-      yield* router.navigate(AppRoute.print(threadRoute(second!.ref)), { replace: true });
-      assert.strictEqual(router.location().hash, "");
-      assert.strictEqual(router.location().index, index);
-      // Stay, then go somewhere else: the drop is cancelled.
-      const next = "sidebar-file-drop-2";
-      const stayed = yield* outcome(next, router.push(threadRoute(first!.ref)));
-      assert.deepStrictEqual(stayed, Option.some(SidebarMessage.LeftHeldFileDrop({ id: next })));
-    }).pipe(Effect.provide(Router.memory({ routes: AppRoute, url: "/workflows" }))),
+  it.effect(
+    "a held file drop waits for the navigation to its thread, which a prompt may let through",
+    () =>
+      Effect.gen(function* () {
+        const router = yield* Router.Router;
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const route = threadRoute(second!.ref);
+        const outcome = (id: string, run: Effect.Effect<unknown>) =>
+          Effect.gen(function* () {
+            const fiber = yield* heldFileDropOutcome(id, second!.ref).pipe(
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* run;
+            return yield* Fiber.join(fiber);
+          });
+        const blocked = Effect.scoped(
+          Effect.gen(function* () {
+            yield* router.block("unsaved");
+            assert.strictEqual(yield* router.push(route), "blocked");
+          }),
+        );
+        yield* blocked;
+        // Leave anyway: the stopped navigation runs again, and nothing goes into the address.
+        const left = yield* outcome(
+          "drop-1",
+          router.retry({ _tag: "Navigate", href: AppRoute.print(route), replace: false }),
+        );
+        assert.deepStrictEqual(
+          left,
+          Option.some(SidebarMessage.ArrivedForFileDrop({ id: "drop-1" })),
+        );
+        assert.strictEqual(router.location().hash, "");
+        // Stay: the prompt's answer cancels the drop, even if the thread opens later.
+        yield* router.push(threadRoute(first!.ref));
+        const stayed = yield* outcome(
+          "drop-2",
+          Effect.sync(() => registry.update(declinedNavigations, (n) => n + 1)),
+        );
+        assert.deepStrictEqual(
+          stayed,
+          Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-2" })),
+        );
+        // Another navigation first cancels it too.
+        const elsewhere = yield* outcome("drop-3", router.push(AppRoute.Usage()));
+        assert.deepStrictEqual(
+          elsewhere,
+          Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-3" })),
+        );
+      }).pipe(
+        Effect.provide(Router.memory({ routes: AppRoute, url: "/workflows" })),
+        Effect.provide(AtomRegistry.layer),
+      ),
   );
 
   it("opens the thread on its running terminal from the row's terminal badge", () => {
