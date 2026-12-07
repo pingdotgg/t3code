@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
@@ -9,6 +10,7 @@ import {
 import {
   type AtomCommand,
   type AtomCommandResult,
+  awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
@@ -57,6 +59,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
@@ -372,6 +375,21 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
     messageId: queuedMessage.messageId,
   });
   return "edited" as const;
+});
+
+/** Archived threads leave the shell as deleted ones do; only the server can tell them apart. */
+export const queuedMessageThreadExists = Effect.fn("ThreadOutbox.threadExists")(function* (
+  queuedMessage: QueuedThreadMessage,
+) {
+  const threads = yield* awaitAtomResult(
+    appAtomRegistry,
+    orchestrationEnvironment.threadLinkMetadata({
+      environmentId: queuedMessage.environmentId,
+      input: { threadIds: [queuedMessage.threadId] },
+    }),
+    { refresh: true },
+  ).pipe(Effect.catch(() => retryDelivery));
+  return threads[queuedMessage.threadId] !== undefined;
 });
 
 export const removeAcknowledgedExistingThreadMessage = Effect.fn(
@@ -1194,7 +1212,7 @@ export function createThreadOutboxDelivery(): {
         createdAt: queuedMessage.createdAt,
         titleText: queuedMessage.text,
         ...serializeComposerMessageForServer(
-          queuedMessage.text.trim(),
+          trimMessageText(queuedMessage.text),
           uploadedComposerContext(
             queuedMessage.context,
             queuedMessage.attachments,
@@ -1437,10 +1455,19 @@ export function createThreadOutboxDelivery(): {
         if (liveDeliveryAction !== "send") return;
       }
       if (deliveryAction === "remove") {
-        // Edited since launch, or launched before a restart that lost the revision: hand it back.
-        return yield* creation !== undefined
-          ? recoverEditedCreationAfterDelivery(nextQueuedMessage)
-          : removeQueuedMessage("[thread-outbox] failed to remove message for a missing thread");
+        if (creation !== undefined) {
+          // Edited since launch, or launched before a restart that lost the revision: hand it back.
+          return yield* recoverEditedCreationAfterDelivery(nextQueuedMessage);
+        }
+        if (yield* queuedMessageThreadExists(nextQueuedMessage)) {
+          return yield* restoreQueuedMessage(
+            nextQueuedMessage,
+            m(msg("Archived threads can't receive messages. Unarchive the thread to send this.")),
+          );
+        }
+        return yield* removeQueuedMessage(
+          "[thread-outbox] failed to remove message for a missing thread",
+        );
       }
       if (creation !== undefined) {
         return yield* creationProjectCwd !== null

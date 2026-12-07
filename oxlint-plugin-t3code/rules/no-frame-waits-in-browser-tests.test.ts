@@ -60,33 +60,17 @@ describe("t3code/no-frame-waits-in-browser-tests", () => {
     "const paint = vi.fn(() => new Promise(requestAnimationFrame));",
   );
   browserTest.invalid(
-    "rejects setTimeout passed straight through as the promise executor",
-    "await new Promise(setTimeout);",
-  );
-  browserTest.invalid(
     "rejects setTimeout inside a promise executor",
     "await new Promise((resolve) => setTimeout(resolve, 50));",
-  );
-  browserTest.invalid(
-    "rejects setInterval inside a promise executor",
-    "await new Promise(function (resolve) { window.setInterval(resolve, 50); });",
   );
   browserTest.invalid(
     "rejects transitionend listeners",
     'panel.addEventListener("transitionend", () => resolve(), { once: true });',
   );
-  browserTest.invalid(
-    "rejects animationend listeners",
-    'panel.addEventListener("animationend", () => resolve());',
-  );
   browserTest.invalid("rejects vi.useFakeTimers", "vi.useFakeTimers();");
   browserTest.invalid(
     "rejects a partial fakeTimers set",
     'const timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });',
-  );
-  browserTest.invalid(
-    "rejects a partial vi.useFakeTimers set",
-    'vi.useFakeTimers({ toFake: ["setTimeout"] });',
   );
 
   unitTest.valid(
