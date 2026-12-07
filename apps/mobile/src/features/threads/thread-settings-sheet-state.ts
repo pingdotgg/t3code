@@ -84,32 +84,29 @@ export function visibleCatalogModels(input: {
   );
 }
 
-export function pendingModelAfterPress(input: {
-  readonly current: ModelOption | null;
-  readonly pressed: ModelOption;
-  readonly pressedIsApplied: boolean;
-  readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
-}): ModelOption | null {
-  if (input.pressedIsApplied) {
-    return null;
-  }
-  if (input.current?.key === input.pressed.key) {
-    return input.current;
-  }
-  return input.restoreSelection
-    ? { ...input.pressed, selection: input.restoreSelection(input.pressed.selection) }
-    : input.pressed;
-}
-
-export function canCommitPendingModel(
-  pending: ModelOption,
+export function canSelectModelOption(
+  option: ModelOption,
   groups: ReadonlyArray<ProviderGroup>,
 ): boolean {
   return groups.some((group) =>
     group.models.some(
-      (model) => model.key === pending.key && !model.isUnavailable && !model.isHidden,
+      (model) => model.key === option.key && !model.isUnavailable && !model.isHidden,
     ),
   );
+}
+
+export function modelSelectionForPress(input: {
+  readonly pressed: ModelOption;
+  readonly pressedIsApplied: boolean;
+  readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
+}): ModelOption | null {
+  if (input.pressedIsApplied || !canSelectModelOption(input.pressed, input.providerGroups)) {
+    return null;
+  }
+  return input.restoreSelection
+    ? { ...input.pressed, selection: input.restoreSelection(input.pressed.selection) }
+    : input.pressed;
 }
 
 export function providerSectionIsCollapsed(input: {

@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages, plural, part, select } from "gt-react-native";
+import { useGT, useMessages, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -23,74 +23,8 @@ import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
-import {
-  basename,
-  getTerminalStatusLabel,
-  projectScriptMenuIcon,
-  type TerminalMenuSession,
-} from "../terminal/terminalMenu";
-import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
-
-function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
-  if (!gitStatus) {
-    return resolve(msg("Checking status"));
-  }
-  if (!gitStatus.isRepo) {
-    return resolve(msg("Not a repo"));
-  }
-
-  const parts: string[] = [];
-  if (gitStatus.hasWorkingTreeChanges) {
-    parts.push(
-      resolve(
-        msg`${plural(
-          { count: gitStatus.workingTree.files.length },
-          {
-            one: part`${{ count: gitStatus.workingTree.files.length }} changed`,
-            other: part`${{ count: gitStatus.workingTree.files.length }} changed`,
-          },
-        )}`,
-      ),
-    );
-  } else if (gitStatus.aheadCount === 0 && gitStatus.behindCount === 0) {
-    parts.push(resolve(msg({ context: "git working tree has no changes" })`Clean`));
-  }
-  if (gitStatus.aheadCount > 0) {
-    parts.push(
-      resolve(
-        msg`${plural(
-          { count: gitStatus.aheadCount },
-          {
-            one: part`${{ count: gitStatus.aheadCount }} ahead`,
-            other: part`${{ count: gitStatus.aheadCount }} ahead`,
-          },
-        )}`,
-      ),
-    );
-  }
-  if (gitStatus.behindCount > 0) {
-    parts.push(
-      resolve(
-        msg`${plural(
-          { count: gitStatus.behindCount },
-          {
-            one: part`${{ count: gitStatus.behindCount }} behind`,
-            other: part`${{ count: gitStatus.behindCount }} behind`,
-          },
-        )}`,
-      ),
-    );
-  }
-  if (gitStatus.pr?.state === "open") {
-    const { shortLabel } = sourceControlClients.get(
-      gitStatus.sourceControlProvider?.kind,
-    ).changeRequest;
-    parts.push(`${shortLabel} #${gitStatus.pr.number}`);
-  }
-
-  return parts.join(" · ");
-}
+import { buildThreadTerminalMenu, type TerminalMenuSession } from "../terminal/terminalMenu";
+import { compactMenuBranchLabel, compactMenuStatus } from "./ThreadGitControls.logic";
 
 type QuickActionIcon =
   | "arrow.down.circle"
@@ -309,59 +243,7 @@ export function threadTerminalMenu(
   props: ThreadGitControlsProps,
   resolve: MessageResolver = m,
 ): AppBarMenu | null {
-  if (!props.canOpenTerminal) return null;
-  return {
-    title: resolve(msg("Terminal")),
-    icon: "terminal",
-    separateBackground: false,
-    items: [
-      ...(props.projectScripts.length > 0
-        ? props.projectScripts.map((script) => ({
-            id: `script-${script.id}`,
-            title: projectScriptMenuLabel(script, resolve),
-            icon: projectScriptMenuIcon(script.icon),
-            subtitle: script.command,
-            disabled: !props.canOperateTerminal,
-            onPress: () => void props.onRunProjectScript(script),
-          }))
-        : [
-            {
-              id: "script-none",
-              title: resolve(msg("No project scripts")),
-              icon: "play",
-              subtitle: resolve(msg("This project has no saved scripts yet")),
-              disabled: true,
-              onPress: () => {},
-            },
-          ]),
-      ...props.terminalSessions.map((session) => ({
-        id: `terminal-${session.terminalId}`,
-        title: session.displayLabel,
-        icon: "terminal",
-        subtitle: [
-          getTerminalStatusLabel(
-            {
-              status: session.status,
-              hasRunningSubprocess: session.hasRunningSubprocess,
-            },
-            resolve,
-          ),
-          basename(session.cwd),
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        onPress: () => props.onOpenTerminal(session.terminalId),
-      })),
-      {
-        id: "terminal-new",
-        title: resolve(msg("Open new terminal")),
-        icon: "plus",
-        subtitle: resolve(msg("Start another shell for this thread")),
-        disabled: !props.canOperateTerminal,
-        onPress: props.onOpenNewTerminal,
-      },
-    ],
-  };
+  return buildThreadTerminalMenu(props, resolve);
 }
 
 /** The thread's git menu, shared by the thread bar and Review. */
