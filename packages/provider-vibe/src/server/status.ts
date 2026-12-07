@@ -194,16 +194,17 @@ const readVibeAllowanceFingerprint = Effect.fn("VibeStatus.readAllowanceFingerpr
   return yield* hash.digestHex(Digest.sha256, new TextEncoder().encode(key));
 });
 
-export interface VibeProbeResult {
+interface VibeProbeResult {
   readonly version: string | null;
-  readonly auth: ServerProviderAuth;
-  readonly usageLimits: ServerProviderUsageLimits | undefined;
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly installed: boolean;
   readonly message?: string;
 }
 
-export type VibeAccountStatus = Pick<VibeProbeResult, "auth" | "usageLimits">;
+export interface VibeAccountStatus {
+  readonly auth: ServerProviderAuth;
+  readonly usageLimits: ServerProviderUsageLimits | undefined;
+}
 
 export const readVibeAccountStatus = Effect.fn("VibeStatus.readAccountStatus")(function* (
   client: VibeAppServerClient,
@@ -235,14 +236,11 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv,
   probeCwd: string,
-  cachedAccount?: VibeAccountStatus,
 ): Effect.fn.Return<VibeProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
   let version: string | null = null;
   const fallbackModels = fallbackModelsFor(settings);
   const fallback = (message: string, installed = true): VibeProbeResult => ({
     version,
-    auth: cachedAccount?.auth ?? { status: "unknown" },
-    usageLimits: cachedAccount?.usageLimits,
     models: fallbackModels,
     installed,
     message,
@@ -261,8 +259,6 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
           const config = yield* client.configRead();
           return {
             version,
-            auth: cachedAccount?.auth ?? { status: "unknown" },
-            usageLimits: cachedAccount?.usageLimits,
             models: vibeModelsFromConfig(config, fallbackModels),
             installed: true,
           } satisfies VibeProbeResult;
@@ -296,13 +292,15 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv,
   probeCwd: string,
-  cachedAccount?: VibeAccountStatus,
+  cachedAccount: Effect.Effect<VibeAccountStatus | undefined> = Effect.undefined,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   if (!settings.enabled) {
     return yield* buildInitialVibeProviderSnapshot(settings);
   }
-  const probe = yield* probeVibeAppServer(settings, environment, probeCwd, cachedAccount);
+  const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
+  // Read after the probe: a usage refresh may have published a newer account while it ran.
+  const account = yield* cachedAccount;
   const models = providerModelsFromSettings(
     probe.models,
     settings.customModels,
@@ -318,9 +316,9 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
       version: probe.version,
       // Only a live session can check sign-in, so Vibe stays selectable once its handshake completes.
       status: probe.version === null ? "error" : probe.message ? "warning" : "ready",
-      auth: probe.auth,
+      auth: account?.auth ?? { status: "unknown" },
       ...(probe.message ? { message: probe.message } : {}),
-      ...(probe.usageLimits ? { usageLimits: probe.usageLimits } : {}),
+      ...(account?.usageLimits ? { usageLimits: account.usageLimits } : {}),
     },
   });
 });

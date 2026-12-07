@@ -16,6 +16,7 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
@@ -173,6 +174,18 @@ function uvConfigHome() {
   NodeFS.writeFileSync(NodePath.join(home, "uv", "uv.toml"), "");
   return home;
 }
+// A uv.toml installed on the host would decide these tests instead of their fixtures.
+const withoutHostUvConfig = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    return yield* effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fileSystem,
+        exists: (path) =>
+          path.startsWith("/etc/") ? Effect.succeed(false) : fileSystem.exists(path),
+      }),
+    );
+  });
 const PYPI_STUB = Effect.succeed("9.9.9" as string | null);
 const canManageUvOnHost = HostProcess.Platform.defaultValue() !== "win32";
 
@@ -193,6 +206,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
               ChildProcessSpawner.ChildProcessSpawner,
               stubSpawner(uvAnswers(fixture.toolDir)),
             ),
+            withoutHostUvConfig,
           );
           expect(capabilities.packageName).toBeNull();
           expect(capabilities.update).toEqual({
@@ -249,6 +263,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
               ChildProcessSpawner.ChildProcessSpawner,
               stubSpawner(uvAnswers(fixture.toolDir)),
             ),
+            withoutHostUvConfig,
           );
           expect(capabilities.update).toBeNull();
           expect(capabilities.manualCommand).toBe(`uv tool upgrade ${VIBE_PYPI_PACKAGE_NAME}`);

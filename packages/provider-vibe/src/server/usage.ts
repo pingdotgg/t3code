@@ -20,9 +20,8 @@ const SCAN_DEADLINE_MS = 19_000;
 export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   client: VibeAppServerClient,
   sinceMs: number,
-  deadlineMs?: number,
 ) {
-  const deadline = deadlineMs ?? (yield* Clock.currentTimeMillis) + SCAN_DEADLINE_MS;
+  const deadline = (yield* Clock.currentTimeMillis) + SCAN_DEADLINE_MS;
   const records: UsageRecord[] = [];
   const sessions = new Set<string>();
   const cursors = new Set<string>();
@@ -112,7 +111,7 @@ export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = 
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
     const cwd = yield* HostProcess.WorkingDirectory;
-    const homes = new Map<string, (typeof instances)[number]>();
+    const homes = new Map<string, Array<(typeof instances)[number]>>();
     for (const instance of instances) {
       const userHome = instance.environment.HOME || instance.environment.USERPROFILE || home;
       const vibeHome = instance.environment.VIBE_HOME?.trim();
@@ -124,28 +123,30 @@ export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = 
         "session",
       );
       const canonical = yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir));
-      if (!homes.has(canonical)) homes.set(canonical, instance);
+      homes.set(canonical, [...(homes.get(canonical) ?? []), instance]);
     }
 
     return yield* Effect.forEach(
       homes,
-      ([dir, instance]) =>
+      ([dir, candidates]) =>
         Effect.gen(function* () {
           if (
-            !instance.configured &&
+            !candidates.some((instance) => instance.configured) &&
             !(yield* fileSystem.exists(dir).pipe(Effect.orElseSucceed(() => false)))
           ) {
             return { dir, files: null };
           }
-          const deadline = (yield* Clock.currentTimeMillis) + SCAN_DEADLINE_MS;
-          return yield* Effect.scoped(
-            withVibeAppServerClient(
-              { settings: instance.config, environment: instance.environment, cwd },
-              (client) =>
-                readVibeUsage(client, Math.max(windowStartMs, retentionCutoffMs), deadline),
+          // Instances sharing a home report the same sessions, so the first that answers is enough.
+          return yield* Effect.firstSuccessOf(
+            candidates.map((instance) =>
+              Effect.scoped(
+                withVibeAppServerClient(
+                  { settings: instance.config, environment: instance.environment, cwd },
+                  (client) => readVibeUsage(client, Math.max(windowStartMs, retentionCutoffMs)),
+                ),
+              ).pipe(Effect.timeout("20 seconds")),
             ),
           ).pipe(
-            Effect.timeout("20 seconds"),
             Effect.map(({ records, partial }) => ({
               dir,
               files: [{ path: path.join(dir, "session-usage"), records }],

@@ -333,7 +333,13 @@ interface AdapterState {
   entries: Map<string, Record<string, unknown>>;
   historyEventIds: Map<string, number>;
   settledEntries: Set<string>;
-  deferredTerminal: { readonly method: string; readonly params: unknown } | undefined;
+  deferredTerminal:
+    | {
+        readonly method: string;
+        readonly params: unknown;
+        readonly turn: NonNullable<AdapterState["activeTurn"]>;
+      }
+    | undefined;
   steering: number;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
   instructionsDelivered: { orchestration: boolean; device: boolean };
@@ -668,6 +674,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       method: string,
       params: unknown,
       persistedTurn?: OrchestrationV2ProviderTurn,
+      deferredTurn?: AdapterState["activeTurn"],
     ) {
       const record = asRecord(params) ?? {};
       const notificationSessionId = nonEmpty(record["sessionId"]);
@@ -769,12 +776,14 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const turn = asRecord(record["turn"]);
         const nativeTurnId = nonEmpty(turn?.["id"]);
         if (!nativeTurnId || !state.thread) return;
+        // A deferred terminal keeps its own turn: a resume may have made another turn active.
         const tracked =
-          state.activeTurn?.nativeTurnId === nativeTurnId
+          deferredTurn ??
+          (state.activeTurn?.nativeTurnId === nativeTurnId
             ? state.activeTurn
             : state.recoveredStop?.nativeTurnId === nativeTurnId
               ? state.recoveredStop
-              : undefined;
+              : undefined);
         if (!tracked) return;
         const { providerTurn, runOrdinal, run } = tracked;
         const providerTurnId = providerTurn.id;
@@ -786,7 +795,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           )
         ) {
           // The reader must keep running to receive the in-flight reply, which belongs to this turn.
-          state.deferredTerminal = { method, params };
+          state.deferredTerminal = { method, params, turn: tracked };
           return;
         }
         if (state.recoveredStop?.nativeTurnId === nativeTurnId) state.recoveredStop = undefined;
@@ -867,7 +876,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const flushDeferredTerminal = Effect.suspend(() => {
       const deferred = state.deferredTerminal;
       state.deferredTerminal = undefined;
-      return deferred ? onNotification(deferred.method, deferred.params) : Effect.void;
+      return deferred
+        ? onNotification(deferred.method, deferred.params, undefined, deferred.turn)
+        : Effect.void;
     });
 
     const recoverNotification = Effect.fnUntraced(function* (
@@ -1491,7 +1502,18 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           .pipe(Effect.timeoutOption("2 seconds"), Effect.orElseSucceed(Option.none));
         const runtime = asRecord(asRecord(Option.getOrUndefined(effectiveRuntime))?.["runtime"]);
         if (runtime?.["bypassToolPermissions"] !== true) {
-          return yield* protocolError(new VibeFullAccessUnavailableError());
+          const denied = new VibeFullAccessUnavailableError();
+          const providerThread = ensureInput.existingProviderThread;
+          // A fresh native session gets no more access, so a resume fails with the error that
+          // callers never answer by replacing the session.
+          return yield* nativeId === undefined || providerThread === undefined
+            ? protocolError(denied)
+            : new ProviderAdapter.ProviderAdapterThreadInUseError({
+                driver: VIBE_PROVIDER,
+                providerThreadId: providerThread.id,
+                detail: denied.message,
+                cause: denied,
+              });
         }
       }
       const reportedCwd = started.state.session.cwd;

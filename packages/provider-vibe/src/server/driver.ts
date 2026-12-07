@@ -152,10 +152,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       return undefined;
     }, accountReadLock.withPermits(1));
     const checkProvider = readLiveAccount().pipe(
-      Effect.andThen(Ref.get(account)),
-      Effect.flatMap((cachedAccount) =>
-        checkVibeProviderStatus(effectiveConfig, processEnv, cwd, cachedAccount),
-      ),
+      Effect.andThen(checkVibeProviderStatus(effectiveConfig, processEnv, cwd, Ref.get(account))),
       Effect.map(stampIdentity),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
