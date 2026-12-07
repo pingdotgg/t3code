@@ -403,6 +403,68 @@ it.live.each([
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds indexed whole-word hits past the line preview", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-line-" });
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "long.ts"),
+      `${" ".repeat(600)}needle\n${" ".repeat(600)}needleSuffix\n`,
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+      searchIndex
+        .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
+        .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
+
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2]);
+    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1]);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("maps fff content match ranges on non-UTF-8 lines", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-non-utf8-" });
+    yield* fileSystem.writeFile(
+      path.join(cwd, "latin1.ts"),
+      Buffer.concat([
+        Buffer.from("caf"),
+        Buffer.of(0xe9),
+        Buffer.from(" needle\r\ncaf"),
+        Buffer.of(0xe9, 0xe9),
+        Buffer.from(" needle needle\r\n"),
+      ]),
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+      searchIndex
+        .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
+        .pipe(
+          Effect.map((result) =>
+            result.matches.map((match) => [match.lineNumber, match.matchRanges]),
+          ),
+        );
+    const expected = [
+      [1, [{ start: 5, end: 11 }]],
+      [
+        2,
+        [
+          { start: 6, end: 12 },
+          { start: 13, end: 19 },
+        ],
+      ],
+    ];
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual(expected);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual(expected);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live(
   "content search reports a file past the per-file match cap as truncated in both backends",
   () =>

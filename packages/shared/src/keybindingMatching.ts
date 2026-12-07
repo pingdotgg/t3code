@@ -129,7 +129,9 @@ export function resolveEventKeys(
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
-  const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
+  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
+  const typesCharacter = event.key.length === 1 || event.key === "Dead";
+  const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
     keys.add(letterCode.toLowerCase());
@@ -156,6 +158,42 @@ export function matchesKeybindingShortcutModifiers(
   );
 }
 
+export interface KeybindingShortcutMatcher {
+  /** Every shortcut key this event can match; a shortcut with another key never matches. */
+  readonly keys: ReadonlySet<string>;
+  readonly matches: (shortcut: KeybindingShortcut) => boolean;
+}
+
+/** Reads everything a shortcut match needs from the event once, for testing many shortcuts. */
+export function createKeybindingShortcutMatcher(
+  event: ShortcutEventLike,
+  platform: string,
+  keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
+  allowDottedIFallback = true,
+): KeybindingShortcutMatcher {
+  const isMac = isMacPlatform(platform);
+  const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
+  const keys =
+    !isMac && event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+      ? new Set<string>()
+      : letterKey
+        ? new Set([letterKey])
+        : resolveEventKeys(
+            event,
+            isMac && event.altKey ? keyboardLayoutMap : undefined,
+            allowDottedIFallback,
+          );
+  return {
+    keys,
+    matches: (shortcut) =>
+      keys.has(shortcut.key) &&
+      event.metaKey === (shortcut.metaKey || (shortcut.modKey && isMac)) &&
+      event.ctrlKey === (shortcut.ctrlKey || (shortcut.modKey && !isMac)) &&
+      event.shiftKey === shortcut.shiftKey &&
+      event.altKey === shortcut.altKey,
+  };
+}
+
 export function matchesKeybindingShortcut(
   event: ShortcutEventLike,
   shortcut: KeybindingShortcut,
@@ -163,18 +201,10 @@ export function matchesKeybindingShortcut(
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
   allowDottedIFallback = true,
 ): boolean {
-  if (
-    !isMacPlatform(platform) &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  )
-    return false;
-  if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
-  const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
-  if (letterKey) return shortcut.key === letterKey;
-  return resolveEventKeys(
+  return createKeybindingShortcutMatcher(
     event,
-    isMacPlatform(platform) && event.altKey ? keyboardLayoutMap : undefined,
+    platform,
+    keyboardLayoutMap,
     allowDottedIFallback,
-  ).has(shortcut.key);
+  ).matches(shortcut);
 }
