@@ -37,6 +37,8 @@ interface RequestedPatches {
   readonly background: ReadonlyArray<string>;
   /** Background files whose read finished, so leaving the screen can unload them. */
   readonly settled: ReadonlyArray<string>;
+  /** Background files whose read failed; forgotten off screen, so a return reads within budget. */
+  readonly failed: ReadonlyArray<string>;
 }
 
 export function useReviewFilePatches({
@@ -77,7 +79,13 @@ export function useReviewFilePatches({
   const files = sortedReviewFiles(source);
   const indexByPath = new Map(files.map((file, index) => [file.path, index]));
   const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
-  const empty = (): RequestedPatches => ({ scope, opened: [], background: [], settled: [] });
+  const empty = (): RequestedPatches => ({
+    scope,
+    opened: [],
+    background: [],
+    settled: [],
+    failed: [],
+  });
   const [stored, setRequested] = useState(empty);
   const requested = stored.scope === scope ? stored : empty();
   const opened = new Set(requested.opened);
@@ -185,24 +193,55 @@ export function useReviewFilePatches({
       ? [path]
       : [];
   });
+  const newlyFailed = newlySettled.filter(
+    (path) => patches.get(indexByPath.get(path) ?? -1)?._tag === "Failure",
+  );
+  // A failed query re-reads whenever it mounts, so it leaves the screen as a fresh pick.
+  const forgotten = requested.failed.filter(
+    (path) => !visible.has(path) && !automaticPaths.includes(path),
+  );
   // Automatic files stay background reads once they scroll out of the first few.
   const unrecorded = automaticPaths.filter(
     (path) => !opened.has(path) && !requested.background.includes(path),
   );
-  const syncKey = JSON.stringify([[...unrecorded, ...prefetchPicks], newlySettled]);
-  const syncBackground = useStableCallback((picks: string[], done: string[]) =>
-    update((current) => ({
-      ...current,
-      background: [...current.background, ...picks.filter((p) => !current.background.includes(p))],
-      settled: [...current.settled, ...done.filter((p) => !current.settled.includes(p))],
-    })),
+  const syncKey = JSON.stringify([
+    [...unrecorded, ...prefetchPicks],
+    newlySettled,
+    newlyFailed,
+    forgotten,
+  ]);
+  const syncBackground = useStableCallback(
+    (picks: string[], done: string[], failed: string[], forget: string[]) =>
+      update((current) => {
+        const kept = (path: string) => !forget.includes(path);
+        return {
+          ...current,
+          background: [
+            ...current.background.filter(kept),
+            ...picks.filter((p) => !current.background.includes(p)),
+          ],
+          settled: [
+            ...current.settled.filter(kept),
+            ...done.filter((p) => !current.settled.includes(p)),
+          ],
+          failed: [
+            ...current.failed.filter(kept),
+            ...failed.filter((p) => !current.failed.includes(p)),
+          ],
+        };
+      }),
   );
   // A read answered from cache settles in the render that requests it, so requesting during
   // render could chain past React's re-render limit; each commit asks for the next picks instead.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the next background reads and unloads finished ones once the patch atoms report them settled
   useEffect(() => {
-    const [picks, done] = JSON.parse(syncKey) as [string[], string[]];
-    if (picks.length > 0 || done.length > 0) syncBackground(picks, done);
+    const [picks, done, failed, forget] = JSON.parse(syncKey) as [
+      string[],
+      string[],
+      string[],
+      string[],
+    ];
+    if (picks.length + done.length + forget.length > 0) syncBackground(picks, done, failed, forget);
   }, [syncKey, syncBackground]);
 
   const renderableFiles = source
