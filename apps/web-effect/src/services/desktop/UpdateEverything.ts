@@ -12,6 +12,8 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { ServerUpdateTerminalError } from "@t3tools/client-runtime/state/server";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -74,6 +76,8 @@ const HandedOffServer = Schema.Struct({
   label: Schema.String,
   targetVersion: Schema.String,
   startedAt: Schema.Number,
+  // apps/web's: the accepted update's id, so a rollback after the relaunch is reported.
+  updateId: Schema.optionalKey(Schema.String),
 });
 type HandedOffServer = typeof HandedOffServer.Type;
 
@@ -163,6 +167,7 @@ const make = Effect.gen(function* () {
       const targetVersion =
         machine.handedOffVersion ??
         (state?.status === "running" ? state.targetVersion : machine.server?.targetVersion);
+      const updateId = state?.status === "running" ? state.updateId : undefined;
       return targetVersion === undefined
         ? []
         : [
@@ -171,6 +176,7 @@ const make = Effect.gen(function* () {
               label: machine.label,
               targetVersion,
               startedAt: machine.startedAt,
+              ...(updateId === undefined ? {} : { updateId }),
             },
           ];
     });
@@ -470,24 +476,52 @@ const make = Effect.gen(function* () {
             stage: "resuming",
             fromVersion: server.targetVersion,
             targetVersion: server.targetVersion,
+            ...(server.updateId === undefined ? {} : { updateId: server.updateId }),
           });
-          const back = yield* fleet.serverVersion(server.environmentId).pipe(
+          const back = fleet.serverVersion(server.environmentId).pipe(
             Stream.filter(
               (version) => version !== null && !serverIsBehind(version, server.targetVersion),
             ),
             Stream.runHead,
+            Effect.as<string | null>(null),
+          );
+          // A rollback restarts the old version, which the version check above never accepts.
+          const rolledBack =
+            server.updateId === undefined
+              ? Effect.never
+              : fleet.updateOutcomes(server.environmentId).pipe(
+                  Stream.filter(
+                    (outcome) => outcome.id === server.updateId && outcome.status !== "committed",
+                  ),
+                  Stream.runHead,
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () => Effect.never,
+                      onSome: (outcome) => {
+                        const error = new ServerUpdateTerminalError({
+                          targetVersion: server.targetVersion,
+                          status: outcome.status,
+                          ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+                        });
+                        return Effect.succeed(thrownErrorMessage(error, m) ?? error.message);
+                      },
+                    }),
+                  ),
+                );
+          const result = yield* Effect.raceFirst(back, rolledBack).pipe(
             Effect.timeoutOption(
               Duration.millis(Math.max(0, server.startedAt + HANDOFF_TIMEOUT_MS - now)),
             ),
-            Effect.map(Option.isSome),
             Effect.raceFirst(
               fleet.nudgeReconnect(server.environmentId).pipe(Effect.andThen(Effect.never)),
             ),
           );
           yield* fleet.setUpdateState(server.environmentId, { status: "idle" });
-          const failure = back
-            ? null
-            : m(msg`Not back after ${{ minutes: HANDOFF_TIMEOUT_MS / 60_000 }} minutes`);
+          const failure = Option.match(result, {
+            onNone: () =>
+              m(msg`Not back after ${{ minutes: HANDOFF_TIMEOUT_MS / 60_000 }} minutes`),
+            onSome: (reason) => reason,
+          });
           yield* settle(server.environmentId, failure);
           if (failure === null) updatedServers += 1;
           else failures.push(m(msg`${{ machine: server.label }}: ${{ failure }}`));
