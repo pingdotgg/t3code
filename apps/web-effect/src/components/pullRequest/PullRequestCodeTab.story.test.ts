@@ -14,6 +14,7 @@ import {
   codePlaceKey,
   newestCommitsFirst,
 } from "./PullRequestCodeTab.ts";
+import { TrackCodeTop, type CodeTop } from "./codeViewTop.ts";
 import { PullRequestDetailPanelMessage } from "./pullRequestDetailSchema.ts";
 import { ReviewThreadId } from "./pullRequestWrites.ts";
 
@@ -85,6 +86,7 @@ it.effect(
           append: false,
         }),
       );
+      s.expectMount(TrackCodeTop({ restore: null }));
       s.click(HtmlLocator.role("button", { name: "Comment on a line of src/a.ts" }));
       s.type(HtmlLocator.label("Line number"), "2");
       const field = HtmlLocator.label("Comment on lines src/a.ts");
@@ -160,7 +162,7 @@ it.effect(
       const keep = (place: {
         readonly folds: Readonly<Record<string, "folded" | "expanded">>;
         readonly foldedFolders: ReadonlyArray<string>;
-        readonly topPath: string | null;
+        readonly top: CodeTop | null;
       }) => {
         const command = RememberCodePlace.make({ key, place: { foldAll: null, ...place } });
         first.expectExact(command).resolve(command, Component.noop);
@@ -170,17 +172,100 @@ it.effect(
       const fold = first.current.model.folds["src/a.ts"];
       assert.isDefined(fold);
       const folds = { "src/a.ts": fold };
-      yield* keep({ folds, foldedFolders: [], topPath: null });
+      yield* keep({ folds, foldedFolders: [], top: null });
       first.send(PullRequestCodeTabMessage.ToggledFolder({ path: "src" }));
-      yield* keep({ folds, foldedFolders: ["src"], topPath: null });
-      first.send(PullRequestCodeTabMessage.ScrolledFiles({ first: 0, scrolling: false }));
-      yield* keep({ folds, foldedFolders: ["src"], topPath: "src/a.ts" });
+      yield* keep({ folds, foldedFolders: ["src"], top: null });
+      const top = {
+        path: "src/a.ts",
+        offset: 40,
+        line: { lineNumber: 2, side: "additions" },
+      } as const;
+      first.send(PullRequestCodeTabMessage.ScrolledFiles({ top }));
+      yield* keep({ folds, foldedFolders: ["src"], top });
 
       const again = Story.start(PullRequestCodeTab, props).keepPending(LoadPullRequestDiff).current
         .model;
       assert.deepStrictEqual(
         { folds: again.folds, foldedFolders: again.foldedFolders, restoreTop: again.restoreTop },
-        { folds, foldedFolders: ["src"], restoreTop: "src/a.ts" },
+        { folds, foldedFolders: ["src"], restoreTop: top },
+      );
+    }),
+);
+
+const filePatch = (path: string) =>
+  [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    "@@ -1,1 +1,2 @@",
+    " const a = 1;",
+    "+const b = 2;",
+    "",
+  ].join("\n");
+
+it.effect(
+  "the Code tab loads later diff pages until the file it left at the top is back, as apps/web (#50688)",
+  () =>
+    Effect.gen(function* () {
+      const reference = {
+        environmentId: EnvironmentId.make("memory"),
+        projectId: ProjectId.make("proj-1"),
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 50689,
+      };
+      const top = {
+        path: "src/c.ts",
+        offset: 0,
+        line: { lineNumber: 2, side: "additions" },
+      } as const;
+      yield* RememberCodePlace.make({
+        key: codePlaceKey(reference, null),
+        place: { foldAll: null, folds: {}, foldedFolders: [], top },
+      }).effect;
+      const page = (patch: string, cursor: string | null, nextCursor: string | null) => {
+        const command = LoadPullRequestDiff.make({ reference, commit: null, cursor });
+        const result = PullRequestCodeTabMessage.SucceededLoadDiff({
+          commit: null,
+          patch,
+          truncated: false,
+          nextCursor,
+          append: cursor !== null,
+        });
+        return { command, result };
+      };
+      const first = page(filePatch("src/a.ts"), null, "p2");
+      const second = page(filePatch("src/b.ts"), "p2", "p3");
+      const third = page(filePatch("src/c.ts"), "p3", "p4");
+      const s = Story.start(PullRequestCodeTab, {
+        reference,
+        theme: "dark",
+        headSha: null,
+        commits: [],
+        reviewThreads: [],
+        pendingComments: [],
+        canInlineComment: false,
+        canRangeComment: false,
+        canMarkViewed: false,
+      })
+        .resolve(first.command, first.result)
+        .resolve(second.command, second.result)
+        .resolve(third.command, third.result);
+      assert.deepStrictEqual(
+        {
+          files: s.current.model.files.map((file) => file.path),
+          nextCursor: s.current.model.nextCursor,
+          restoreTop: s.current.model.restoreTop,
+          seekPath: s.current.model.seekPath,
+          loadingMore: s.current.model.loadingMore,
+        },
+        {
+          files: ["src/a.ts", "src/b.ts", "src/c.ts"],
+          nextCursor: "p4",
+          restoreTop: top,
+          seekPath: null,
+          loadingMore: false,
+        },
       );
     }),
 );

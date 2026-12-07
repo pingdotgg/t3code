@@ -77,6 +77,7 @@ import {
   PullRequestDetailPanelMessage,
   PullRequestDetailPanelModel,
 } from "./pullRequestDetailSchema.ts";
+import { CodeTop, sameCodeTop, TrackCodeTop } from "./codeViewTop.ts";
 import { ThreadCard } from "./PullRequestConversation.ts";
 import {
   findReviewPosition,
@@ -194,8 +195,10 @@ export const PullRequestCodeTabModel = Schema.Struct({
   activePath: Schema.NullOr(Schema.String),
   /** Counts file picks, so picking the same file again scrolls back to it. */
   scrollRequest: Schema.Number,
-  /** The file a remounted tab scrolls back to, until the list reaches it or the user scrolls. */
-  restoreTop: Schema.NullOr(Schema.String),
+  /** Where a remounted tab scrolls back to, until it gets there or the user scrolls. */
+  restoreTop: Schema.NullOr(CodeTop),
+  /** The restored file, which loads later diff pages until it is in the list. */
+  seekPath: Schema.NullOr(Schema.String),
   draft: Schema.NullOr(LineDraft),
   posting: Schema.Boolean,
   commentError: Schema.NullOr(Schema.String),
@@ -230,7 +233,7 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
   ResizedFileTree: { width: Schema.Number },
   ToggledFolder: { path: Schema.String },
   ToggledAllFolders: { folded: Schema.Boolean },
-  ScrolledFiles: { first: Schema.Number, scrolling: Schema.Boolean },
+  ScrolledFiles: { top: CodeTop },
   SelectedFile: { path: Schema.String },
   ToggledFile: { path: Schema.String },
   ToggledViewed: { path: Schema.String },
@@ -459,13 +462,16 @@ const CodePlace = Schema.Struct({
   foldAll: Schema.NullOr(Fold),
   folds: Schema.Record(Schema.String, Fold),
   foldedFolders: Schema.Array(Schema.String),
-  topPath: Schema.NullOr(Schema.String),
+  top: Schema.NullOr(CodeTop),
 });
 type CodePlace = typeof CodePlace.Type;
 
 // For the page's life only, as apps/web's: switching threads unmounts the panel, and the Code tab
 // comes back with its folds, folders and scroll as they were left.
 const codePlaces = new Map<string, CodePlace>();
+
+/** The place the tab last saved under `key`, for tests that drive a real page. */
+export const savedCodePlace = (key: string) => codePlaces.get(key);
 
 export const codePlaceKey = (reference: PullRequestRefArgs, commit: string | null) =>
   JSON.stringify([pullRequestRefKey(reference), commit]);
@@ -476,7 +482,8 @@ const savedPlace = (reference: PullRequestRefArgs, commit: string | null) => {
     foldAll: place?.foldAll ?? null,
     folds: place?.folds ?? {},
     foldedFolders: place?.foldedFolders ?? [],
-    restoreTop: place?.topPath ?? null,
+    restoreTop: place?.top ?? null,
+    seekPath: place?.top?.path ?? null,
   };
 };
 
@@ -490,11 +497,11 @@ export const RememberCodePlace = Command.make(
     }),
 );
 
-/** Saves the tab's place once `next` applies; the top file is kept until a scroll reports one. */
+/** Saves the tab's place once `next` applies; the top is kept until a scroll reports one. */
 const rememberPlace = (
   props: { readonly reference: PullRequestRefArgs },
   model: PullRequestCodeTabModel,
-  next: Partial<Omit<CodePlace, "topPath">> & { readonly topPath?: string | null },
+  next: Partial<Omit<CodePlace, "top">> & { readonly top?: CodeTop | null },
 ) => {
   const key = codePlaceKey(props.reference, model.commit);
   return RememberCodePlace.make({
@@ -503,7 +510,7 @@ const rememberPlace = (
       foldAll: next.foldAll === undefined ? model.foldAll : next.foldAll,
       folds: next.folds ?? model.folds,
       foldedFolders: next.foldedFolders ?? model.foldedFolders,
-      topPath: next.topPath === undefined ? (codePlaces.get(key)?.topPath ?? null) : next.topPath,
+      top: next.top === undefined ? (codePlaces.get(key)?.top ?? null) : next.top,
     },
   });
 };
@@ -592,14 +599,26 @@ export const PullRequestCodeTab = Html.component({
       SucceededLoadDiff: ($, { commit, patch, truncated, nextCursor, append }) => {
         if (commit !== $.model.commit) return $;
         const parsed = splitPullRequestPatch(patch);
-        return $.evolve({
+        const files = reviewOrder(append ? [...$.model.files, ...parsed] : parsed);
+        const { seekPath } = $.model;
+        // apps/web loads pages until the restored file is in, even once the user has scrolled.
+        const seeking =
+          seekPath !== null && nextCursor !== null && !files.some((file) => file.path === seekPath);
+        const step = $.evolve({
           loading: false,
-          loadingMore: false,
+          loadingMore: seeking,
           error: null,
-          files: (files) => reviewOrder(append ? [...files, ...parsed] : parsed),
+          files,
           truncated,
           nextCursor,
+          seekPath: seeking ? seekPath : null,
+          // Gone from every page: the tab stays at the top, as apps/web clamps.
+          restoreTop: (restoreTop) =>
+            restoreTop !== null && !seeking && !files.some((file) => file.path === restoreTop.path)
+              ? null
+              : restoreTop,
         });
+        return seeking ? step.run(loadDiff($.props, commit, nextCursor)) : step;
       },
       FailedLoadDiff: ($, { commit, message }) =>
         commit !== $.model.commit
@@ -666,7 +685,10 @@ export const PullRequestCodeTab = Html.component({
           foldAll: allFolded ? ("expanded" as const) : ("folded" as const),
           folds: {},
         };
-        return $.evolve(next).run(rememberPlace($.props, $.model, next));
+        // Folding every file positions the list itself, as apps/web discards the saved place.
+        return $.evolve({ ...next, restoreTop: null, seekPath: null }).run(
+          rememberPlace($.props, $.model, { ...next, top: null }),
+        );
       },
       ToggledOrphans: ($) => $.evolve({ orphansOpen: (open) => !open }),
       ToggledHideTests: ($) => {
@@ -693,28 +715,22 @@ export const PullRequestCodeTab = Html.component({
           : [...$.model.foldedFolders, path];
         return $.evolve({ foldedFolders }).run(rememberPlace($.props, $.model, { foldedFolders }));
       },
-      ScrolledFiles: ($, { first, scrolling }) => {
-        const files = shownFiles($.model);
-        const top = files[first]?.path;
-        if (scrolling || top === undefined) return $;
-        const { restoreTop } = $.model;
-        // Until the restored file reaches the top, the list's own reports are not the user's.
-        if (restoreTop !== null && top !== restoreTop && files.some((f) => f.path === restoreTop)) {
-          return $;
-        }
-        const step = restoreTop === null ? $ : $.evolve({ restoreTop: null });
-        return codePlaces.get(codePlaceKey($.props.reference, $.model.commit))?.topPath === top
-          ? step
-          : step.run(rememberPlace($.props, $.model, { topPath: top }));
+      // TrackCodeTop reports once the restore is done or the user took over.
+      ScrolledFiles: ($, { top }) => {
+        const step = $.model.restoreTop === null ? $ : $.evolve({ restoreTop: null });
+        const saved = codePlaces.get(codePlaceKey($.props.reference, $.model.commit))?.top ?? null;
+        return sameCodeTop(saved, top) ? step : step.run(rememberPlace($.props, $.model, { top }));
       },
       SelectedFile: ($, { path }) => {
         const folds = { ...$.model.folds, [path]: "expanded" as const };
         return $.evolve({
           activePath: path,
           scrollRequest: (count) => count + 1,
+          // A file reveal positions the list itself, as apps/web discards the saved place.
           restoreTop: null,
+          seekPath: null,
           folds,
-        }).run(rememberPlace($.props, $.model, { folds }));
+        }).run(rememberPlace($.props, $.model, { folds, top: null }));
       },
       ToggledFile: ($, { path }) => {
         const folds = {
@@ -1859,58 +1875,63 @@ export const PullRequestCodeTab = Html.component({
             );
       return withToolbar(
         h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
-          h.div.class("relative flex min-h-0 min-w-0 flex-1 flex-col").children(
-            orphans,
-            model.error !== null
-              ? Alert(h, { variant: "error", size: "sm" }).class("m-3").children(model.error)
-              : null,
-            VirtualList.Root(h, {
-              key: `diffs:${model.commit ?? ALL_COMMITS}`,
-              props: {
-                keys: files.map((file) => file.path),
-                itemSize: 32,
-                initialCount: 12,
-                overscan: 4,
-                ...(model.activePath !== null && model.scrollRequest > 0
-                  ? {
-                      scrollTo: {
-                        target: VirtualList.ScrollTarget.Key({ key: model.activePath }),
-                        id: model.scrollRequest,
-                      },
-                    }
-                  : model.restoreTop !== null
+          h.div
+            .class("relative flex min-h-0 min-w-0 flex-1 flex-col")
+            .onMount(
+              TrackCodeTop({ restore: model.restoreTop }).pipe(
+                Mount.map((top) => PullRequestCodeTabMessage.ScrolledFiles({ top })),
+              ),
+            )
+            .children(
+              orphans,
+              model.error !== null
+                ? Alert(h, { variant: "error", size: "sm" }).class("m-3").children(model.error)
+                : null,
+              VirtualList.Root(h, {
+                key: `diffs:${model.commit ?? ALL_COMMITS}`,
+                props: {
+                  keys: files.map((file) => file.path),
+                  itemSize: 32,
+                  initialCount: 12,
+                  overscan: 4,
+                  ...(model.activePath !== null && model.scrollRequest > 0
                     ? {
                         scrollTo: {
-                          target: VirtualList.ScrollTarget.Key({ key: model.restoreTop }),
-                          align: "start" as const,
-                          id: 0,
+                          target: VirtualList.ScrollTarget.Key({ key: model.activePath }),
+                          id: model.scrollRequest,
                         },
                       }
-                    : {}),
-              },
-              onEmit: ({ first, scrolling }) =>
-                PullRequestCodeTabMessage.ScrolledFiles({ first, scrolling }),
-              view: (virtualList) =>
-                VirtualList.Viewport(h, virtualList)
-                  .attr("data-diff-scroll", "")
-                  .attr("tabindex", "-1")
-                  .class("@container min-h-0 flex-1 outline-none [scrollbar-gutter:stable]")
-                  .children(
-                    VirtualList.List(h, virtualList).children(
-                      virtualList.items.map((index) => {
-                        const file = files[index]!;
-                        return VirtualList.Item(h, virtualList, {
-                          index,
-                          key: file.path,
-                        }).children(fileSection(file));
-                      }),
+                    : model.restoreTop !== null
+                      ? {
+                          scrollTo: {
+                            target: VirtualList.ScrollTarget.Key({ key: model.restoreTop.path }),
+                            align: "start" as const,
+                            id: 0,
+                          },
+                        }
+                      : {}),
+                },
+                view: (virtualList) =>
+                  VirtualList.Viewport(h, virtualList)
+                    .attr("data-diff-scroll", "")
+                    .attr("tabindex", "-1")
+                    .class("@container min-h-0 flex-1 outline-none [scrollbar-gutter:stable]")
+                    .children(
+                      VirtualList.List(h, virtualList).children(
+                        virtualList.items.map((index) => {
+                          const file = files[index]!;
+                          return VirtualList.Item(h, virtualList, {
+                            index,
+                            key: file.path,
+                          }).children(fileSection(file));
+                        }),
+                      ),
+                      model.fileTreeOpen || loadMore === null
+                        ? null
+                        : h.div.class("p-3").children(loadMore),
                     ),
-                    model.fileTreeOpen || loadMore === null
-                      ? null
-                      : h.div.class("p-3").children(loadMore),
-                  ),
-            }),
-          ),
+              }),
+            ),
           model.fileTreeOpen ? fileTree : null,
         ),
       );
