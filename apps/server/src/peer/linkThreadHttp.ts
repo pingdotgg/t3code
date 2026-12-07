@@ -116,7 +116,10 @@ const streamRoute = HttpRouter.add(
     // An open stream keeps renewing the link, so the linking environment hears each new end.
     const expiries = admitted.renewals.pipe(
       Stream.filterMap((expiresAt) => {
-        if (expiresAt === undefined || (sentExpiry && DateTime.Equivalence(expiresAt, sentExpiry))) {
+        if (
+          expiresAt === undefined ||
+          (sentExpiry && DateTime.Equivalence(expiresAt, sentExpiry))
+        ) {
           return Result.failVoid;
         }
         sentExpiry = expiresAt;
@@ -130,8 +133,7 @@ const streamRoute = HttpRouter.add(
           Stream.catchCause(() => Stream.empty),
           Stream.merge(expiries, { haltStrategy: "either" }),
         ),
-        (event) =>
-          "linkExpiresAt" in event ? encodeLinkExpiry(event) : encodeStreamItem(event),
+        (event) => ("linkExpiresAt" in event ? encodeLinkExpiry(event) : encodeStreamItem(event)),
       ),
       admitted.linkExpiresAt,
     );
