@@ -7438,6 +7438,7 @@
   "c4664e872a13bbbb": "Filter threads by environment",
   "52df2c66071357de": "Filter threads by project",
   "e0b74d6b4e32d3af": "Reset thread filters",
+  "2d2ba3792286dccd": "Marked thread done",
   "a8fc51f0b2663813": "Snoozed thread",
   "01d4c303ea0528cd": "Unpinned thread",
   "c9d86f68f5e2e61f": "Undo",
@@ -7470,10 +7471,15 @@
   "cd15620d82aebb2b": "The thread could not be archived.",
   "7ce1b1a6af4ca98c": "The thread could not be unarchived.",
   "88bfd515a4849e8f": "The thread could not be deleted.",
+  "43c5f3819a358e11": "The thread could not be marked done.",
+  "8f03d6f794f58131": "The thread could not be reopened.",
   "a2412ead2d9184c9": "Could not archive thread",
   "042e6c3043feea7e": "Could not unarchive thread",
+  "47c353d79ad75029": "Could not mark thread done",
+  "4ae715378846eaef": "Could not reopen thread",
   "aaf8d3347f250eb2": "Could not delete thread",
   "e45dcf348dd8213e": "This connection cannot change threads.",
+  "afc2d5da1acfd024": "This environment's server does not support marking threads done yet. Update the server to use this action.",
   "1bc98082547bea7b": "This thread is working. Interrupt it first, then try again.",
   "c81f48a1488d2e78": "Delete thread?",
   "64030fb4a166c441": [
@@ -7483,6 +7489,7 @@
   ],
   "b380e2b9067dce82": "Delete",
   "62665fcc9d0035d5": "Could not undo unpin",
+  "61a3b5ca9ffe16f4": "Could not undo marking thread done",
   "d1d4186f433d5161": "Could not restore snooze",
   "94a3b12ed12fc440": "The thread could not be snoozed.",
   "094a9abda77d1989": "Could not undo thread action",
@@ -7498,6 +7505,9 @@
   "621572aad5273a78": "The thread could not be pinned.",
   "c677590697eb04bc": "Could not unpin thread",
   "3dbe265bc0385cb2": "The thread could not be unpinned.",
+  "ea2474afb95f44b8": "Could not update automatic completion",
+  "eae7ea0ec783ec75": "This environment's server does not support turning automatic completion off per thread yet. Update the server to use it.",
+  "e5993e6d7b2683c2": "The automatic completion setting could not be changed.",
   "6ed54762d4e20404": "Could not regenerate title",
   "576d1af7592d38b6": "This environment's server does not support title regeneration yet. Update the server to regenerate thread titles.",
   "c5f3c59f030f5efb": "The thread title could not be regenerated.",
@@ -8826,7 +8836,9 @@
   "c89d8c9ab933775f": "This repository has no available merge methods.",
   "30eb15110eddb5cc": ["Open on ", ["provider"]],
   "8000324897b0612e": "Archived thread",
+  "fe54e4284443581c": "Completed thread",
   "f2eb3f208fea4be1": "Start a new thread",
+  "d609a9f16488de39": "Completed threads",
   "353cf4b9aaab5043": "Ask a question",
   "fff08167428f5fd4": [
     "Explain this ",
@@ -10029,7 +10041,11 @@
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
   "f969738f6417c716": "Snooze until limits reset",
   "a2311e0445c5d648": "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
+  "8a2f79b47d21f0eb": "Automatically mark done",
+  "eeb0bb8b1ee85717": "Mark threads done when their pull request merges",
+  "c82f061277ae8704": "Mark inactive threads done",
   "330452831840724c": "Across environments",
+  "a03bd0161d4fd73f": "Apply automatic completion defaults",
   "6274c9c302ffafc6": "Sidebar",
   "557a6e22489fb58d": "Working section",
   "bd96d1be6b0a3e4e": "New threads",
@@ -10045,6 +10061,7 @@
   "7649181bd2173f19": "Automatic",
   "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
   "c8c52fccfab3ed12": "Inactive days",
+  "4992bb802d1ba302": "Automatic completion defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "3a260203f2c67208": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Download ", ["model"], "?"],
@@ -10312,6 +10329,8 @@
   "1bc077d73c9484de": "browser access",
   "9ee8326c8132871d": "auto-settle",
   "04999b7c7a17727c": "settle",
+  "3f28738713ed2b76": "mark done",
+  "6e1ac63f626f9805": "automatic completion",
   "fdd539ba2fe4dd04": "snooze",
   "0fd8b9a4441ca901": "auto-resume",
   "4fa5f8de74277060": "thread behavior",
@@ -10764,10 +10783,6 @@
   "90f531e74be9f1ea": ["What should we build in ", ["project"], "?"],
   "e6c73e602ae27cbf": "Opens the project picker",
   "55c1f1fbda09abfe": ["Project: ", ["project"]],
-  "bfb9a8421ee70d25": ["Choose environment, ", ["label"], ", Connected"],
-  "0ced932c4cb4e668": ["Choose environment, ", ["label"], ", Offline"],
-  "38b8880647a409b9": "Switches to a new worktree",
-  "7c5f3c52380bc996": "Switches to the current checkout",
   "53d01f19a9e8e793": "Chooses the repositories the new worktree holds",
   "720e66619feea1db": ["Repositories in the new worktree: ", ["selection"]],
   "d9c09b63603efb6d": ["Base branch: ", ["branch"]],
@@ -10812,22 +10827,10 @@
   "c8167d85aa7c6334": "Could not change project",
   "37f13f7bf80e0cb6": "The shared content reservation could not be updated.",
   "65981672e5826f72": "Saved drafts could not be loaded. Try again.",
-  "b9a1a613925b45ad": "Start a task without a project",
   "331454758e2521c6": "Add new project",
   "63c57b7d07576ea9": "Start without a project",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " workspaces"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "No project",
-  "f2114d3e53c54952": "Start a task without a project",
-  "7299e21472c048ce": "No matching projects",
-  "d99c1065f27bc4be": "Try a different project name or workspace path.",
   "c9abb1f1d73b02f5": "Command approval",
   "869abeccaab20e89": "File read approval",
   "477d148a74f0ac47": "File change approval",
@@ -10964,6 +10967,7 @@
   "f633934087f0e639": "Pinned",
   "ea787f86d6102a07": "Active",
   "0cf13c0cce4c25bc": "Snoozed",
+  "8c9a4e464060ef50": "History",
   "9f8dd2a1ed8088ef": ["Reorder ", ["title"]],
   "dc00611d101531f3": "Move up and Move down reorder within this section. Other actions move between sections.",
   "d01cbbcbbb3545c6": "Move up",
@@ -10972,7 +10976,18 @@
   "667bf02685203ecc": "Close arrange threads",
   "7f26d39b2e4645a9": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
+  "59eaebf37aec1d2e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show more (", ["count"], " completed thread hidden)"],
+        "other": ["Show more (", ["count"], " completed threads hidden)"]
+      }
+    ]
+  ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
+  "459009ee894ad8b1": "Drag to reorder, pin, or mark done. Changes save when you drop.",
   "c0ba1ec68e4e3faf": "Command",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Background task",
@@ -11026,10 +11041,13 @@
   "2ac326714c36ea39": "Stop",
   "8464aaadfb90bbfd": "Stop background work",
   "f10b3c4292c41962": "Wake now",
+  "8a94405157b4c3f6": "Reopen",
   "21e816caa15266ba": "Snoozed",
   "c92b6506debbe40f": ["Snoozed, ", ["time"], " left"],
+  "12016d2aef1a243c": "Done",
   "a94e98bb5f6ae323": "Woke from snooze",
   "4a837115df4980bb": "Waking...",
+  "0757781b553d5bb3": "Reopening...",
   "172c38e93cdcebc6": "Dismissing...",
   "f65f3bee24798a3c": "Not responding to Stop",
   "5274e0fdc6fa45c5": "Stopping…",
@@ -11235,6 +11253,9 @@
   "5f0a36b3db7db055": "Open files",
   "e24e37b097fc521a": ["Open in ", ["editor"]],
   "f184d3aaec068d1f": "Opens workspace details",
+  "bfb9a8421ee70d25": ["Choose environment, ", ["label"], ", Connected"],
+  "0ced932c4cb4e668": ["Choose environment, ", ["label"], ", Offline"],
+  "923433741e1c10a2": "Connected",
   "b50dd813b49cae1e": ["Usage limits: ", ["label"], ", ", ["percent"], "% left"],
   "d2332b6459392f0d": [
     "Using ",
@@ -11262,6 +11283,8 @@
   "35e8eb2816c1f6e9": "Previous 30 days",
   "d440596ab64a17f7": "Older",
   "5d951bbad16901a1": "Pinned",
+  "b2c3a4d3e363f497": "Standalone chats",
+  "a4627c1533e29c7d": "Priority",
   "61baf378ec5ec79b": "Unpin project",
   "518bcedca1107e81": "Pin project",
   "eab198fd6e2ab551": [
@@ -11293,6 +11316,8 @@
   "f51f213d5e54330d": "Shows this project's chats. Touch and hold for more.",
   "3294fb42cc7adf03": ["New chat in ", ["project"]],
   "e2e94c7ac24d6da6": "No chats yet",
+  "2da579005b4dbde1": ["History, ", ["count"]],
+  "c351a9609a8031c4": "History",
   "97979066245a093e": ["Show ", ["count"], " more"],
   "5576fbfe6ee82d77": "Loading threads…",
   "234faf7d865dd9e7": "Couldn't search thread messages",
@@ -11578,6 +11603,7 @@
   "9a8534c8e2ca9b28": "Limited",
   "52faf41995975ee3": "Done",
   "ceaaa8a697aee9fd": "Goal",
+  "526acee479498d67": "Mark done",
   "52bae2226f9ab016": "Delete",
   "b4ed06cfd051c3f4": "Wake thread",
   "d49a2e7210b8429e": "Archive",
@@ -11606,6 +11632,18 @@
   ],
   "5ddd049321f44c54": "Collapses the snoozed threads.",
   "bae3401c359f4e86": "Expands the snoozed threads.",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " completed thread"],
+        "other": [["count"], " completed threads"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Collapses the history.",
+  "d489dad48756c9b4": "Expands the history.",
   "e7de49df44a55333": "Discard",
   "4eee0e126aaba815": "Dismiss Woke notification",
   "3b5b5a99c61ce092": "Woke",
@@ -11658,6 +11696,12 @@
   "9a51a5f0242574c1": "Wake",
   "5d62b7e79f946033": "Opens the thread. Swipe left to wake.",
   "3f8eed427c97803b": "Opens the thread. Swipe left for wake and snooze actions.",
+  "27d2e730321e3af4": ["Reopen ", ["title"]],
+  "224927e146b9db56": "Opens the thread. Swipe left to reopen.",
+  "36e93516a37be68e": "Opens the thread. Swipe left for reopen and snooze actions.",
+  "5e039aff1492b557": ["Mark ", ["title"], " done"],
+  "04ff6462e0a44ee2": "Opens the thread. Swipe left to mark done.",
+  "7b2b05e6beb99e5a": "Opens the thread. Swipe left for mark done and snooze actions.",
   "b457763e63509c34": ["Choose when to snooze ", ["title"]],
   "898d04352debc06e": "Opens the thread",
   "e121c84cdaa59e78": "Opens the thread. Touch and hold for more.",
@@ -11738,6 +11782,16 @@
   "df4264a13829e7f0": "Loading messages…",
   "99176868269d7231": "More",
   "d45dc451f6f567a2": "Arrange",
+  "8ad06f0638131f90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more chat from History"],
+        "other": ["Show ", ["count"], " more chats from History"]
+      }
+    ]
+  ],
   "c28d4acb59f3bc45": "messages queued to send",
   "c222cb94d9e147e5": "regenerating title",
   "9d8419ae066f8832": "Reorder",
@@ -12325,7 +12379,6 @@
   "34bb3200495d37ad": "Filter pull requests",
   "57779b58cfeec59d": "Start a new chat",
   "5bde05f5e3e6bce6": "Pick up in your last project, or open the sidebar for your projects.",
-  "a4627c1533e29c7d": "Priority",
   "332e9d791482e439": "By project",
   "fea8fd5f4282881d": "Chronological list",
   "1417f19e13b71a6d": "Sidebar options",
@@ -12473,6 +12526,7 @@
   "ebb735b9586017cf": "Get a tour of the change, with code excerpts and notes on what needs a closer look.",
   "c91c01fe3601b4bb": "Write guide",
   "a28a72ca7a62c2a7": "Could not start the review guide.",
+  "daee3f730bb1918f": "Days before marking done",
   "f9808ed6776e5b04": "Static prefix",
   "6744cde782dac8f4": "Add your prefix to the generated branch name.",
   "902116e86a4329e5": "Semantic prefix",
@@ -12831,73 +12885,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "2d2ba3792286dccd": "Marked thread done",
-  "43c5f3819a358e11": "The thread could not be marked done.",
-  "8f03d6f794f58131": "The thread could not be reopened.",
-  "47c353d79ad75029": "Could not mark thread done",
-  "4ae715378846eaef": "Could not reopen thread",
-  "afc2d5da1acfd024": "This environment's server does not support marking threads done yet. Update the server to use this action.",
-  "61a3b5ca9ffe16f4": "Could not undo marking thread done",
-  "ea2474afb95f44b8": "Could not update automatic completion",
-  "eae7ea0ec783ec75": "This environment's server does not support turning automatic completion off per thread yet. Update the server to use it.",
-  "e5993e6d7b2683c2": "The automatic completion setting could not be changed.",
-  "fe54e4284443581c": "Completed thread",
-  "d609a9f16488de39": "Completed threads",
-  "8a2f79b47d21f0eb": "Automatically mark done",
-  "eeb0bb8b1ee85717": "Mark threads done when their pull request merges",
-  "c82f061277ae8704": "Mark inactive threads done",
-  "a03bd0161d4fd73f": "Apply automatic completion defaults",
-  "4992bb802d1ba302": "Automatic completion defaults differ",
-  "3f28738713ed2b76": "mark done",
-  "6e1ac63f626f9805": "automatic completion",
-  "8c9a4e464060ef50": "History",
-  "59eaebf37aec1d2e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show more (", ["count"], " completed thread hidden)"],
-        "other": ["Show more (", ["count"], " completed threads hidden)"]
-      }
-    ]
-  ],
-  "459009ee894ad8b1": "Drag to reorder, pin, or mark done. Changes save when you drop.",
-  "8a94405157b4c3f6": "Reopen",
-  "12016d2aef1a243c": "Done",
-  "0757781b553d5bb3": "Reopening...",
-  "b2c3a4d3e363f497": "Standalone chats",
-  "2da579005b4dbde1": ["History, ", ["count"]],
-  "c351a9609a8031c4": "History",
-  "526acee479498d67": "Mark done",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " completed thread"],
-        "other": [["count"], " completed threads"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Collapses the history.",
-  "d489dad48756c9b4": "Expands the history.",
-  "27d2e730321e3af4": ["Reopen ", ["title"]],
-  "224927e146b9db56": "Opens the thread. Swipe left to reopen.",
-  "36e93516a37be68e": "Opens the thread. Swipe left for reopen and snooze actions.",
-  "5e039aff1492b557": ["Mark ", ["title"], " done"],
-  "04ff6462e0a44ee2": "Opens the thread. Swipe left to mark done.",
-  "7b2b05e6beb99e5a": "Opens the thread. Swipe left for mark done and snooze actions.",
-  "8ad06f0638131f90": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " more chat from History"],
-        "other": ["Show ", ["count"], " more chats from History"]
-      }
-    ]
-  ],
-  "daee3f730bb1918f": "Days before marking done",
-  "923433741e1c10a2": "Connected"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

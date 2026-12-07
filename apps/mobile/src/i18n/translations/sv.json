@@ -7541,6 +7541,7 @@
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
   "52df2c66071357de": "Filtrera trådar efter projekt",
   "e0b74d6b4e32d3af": "Återställ trådfilter",
+  "2d2ba3792286dccd": "Tråden markerades som klar",
   "a8fc51f0b2663813": "Snoozad tråd",
   "01d4c303ea0528cd": "Lossad tråd",
   "c9d86f68f5e2e61f": "Ångra",
@@ -7569,15 +7570,21 @@
   "cd15620d82aebb2b": "Tråden kunde inte arkiveras.",
   "7ce1b1a6af4ca98c": "Tråden kunde inte avarkiveras.",
   "88bfd515a4849e8f": "Tråden kunde inte tas bort.",
+  "43c5f3819a358e11": "Det gick inte att markera tråden som klar.",
+  "8f03d6f794f58131": "Det gick inte att öppna tråden igen.",
   "a2412ead2d9184c9": "Kunde inte arkivera tråden",
   "042e6c3043feea7e": "Kunde inte avarkivera tråden",
+  "47c353d79ad75029": "Det gick inte att markera tråden som klar",
+  "4ae715378846eaef": "Det gick inte att öppna tråden igen",
   "aaf8d3347f250eb2": "Kunde inte ta bort tråden",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
+  "afc2d5da1acfd024": "Servern i den här miljön har ännu inte stöd för att markera trådar som klara. Uppdatera servern för att använda åtgärden.",
   "1bc98082547bea7b": "Tråden arbetar. Avbryt den först och försök sedan igen.",
   "c81f48a1488d2e78": "Ta bort tråden?",
   "64030fb4a166c441": ["”", ["title"], "” tas bort permanent, inklusive dess terminalhistorik."],
   "b380e2b9067dce82": "Ta bort",
   "62665fcc9d0035d5": "Kunde inte ångra lossningen",
+  "61a3b5ca9ffe16f4": "Det gick inte att ångra att tråden markerades som klar",
   "d1d4186f433d5161": "Kunde inte återställa snoozen",
   "94a3b12ed12fc440": "Tråden kunde inte snoozas.",
   "094a9abda77d1989": "Kunde inte ångra trådåtgärden",
@@ -7593,6 +7600,9 @@
   "621572aad5273a78": "Tråden kunde inte fästas.",
   "c677590697eb04bc": "Kunde inte lossa tråden",
   "3dbe265bc0385cb2": "Tråden kunde inte lossas.",
+  "ea2474afb95f44b8": "Det gick inte att uppdatera automatiskt avslut",
+  "eae7ea0ec783ec75": "Servern i den här miljön har ännu inte stöd för att stänga av automatiskt avslut per tråd. Uppdatera servern för att använda funktionen.",
+  "e5993e6d7b2683c2": "Det gick inte att ändra inställningen för automatiskt avslut.",
   "6ed54762d4e20404": "Kunde inte generera om titeln",
   "576d1af7592d38b6": "Miljöns server stöder inte omgenerering av titlar än. Uppdatera servern för att generera om trådtitlar.",
   "c5f3c59f030f5efb": "Trådtiteln kunde inte genereras om.",
@@ -8908,7 +8918,9 @@
   "c89d8c9ab933775f": "Repot har inga tillgängliga merge-metoder.",
   "30eb15110eddb5cc": ["Öppna på ", ["provider"]],
   "8000324897b0612e": "Arkiverad tråd",
+  "fe54e4284443581c": "Avslutad tråd",
   "f2eb3f208fea4be1": "Starta en ny tråd",
+  "d609a9f16488de39": "Avslutade trådar",
   "353cf4b9aaab5043": "Ställ en fråga",
   "fff08167428f5fd4": [
     "Förklara den här ",
@@ -10124,7 +10136,11 @@
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
   "f969738f6417c716": "Snooza tills gränserna återställs",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
+  "8a2f79b47d21f0eb": "Markera automatiskt som klar",
+  "eeb0bb8b1ee85717": "Markera trådar som klara när deras pull request slås samman",
+  "c82f061277ae8704": "Markera inaktiva trådar som klara",
   "330452831840724c": "Mellan miljöer",
+  "a03bd0161d4fd73f": "Använd standardvärden för automatiskt avslut",
   "6274c9c302ffafc6": "Sidofält",
   "557a6e22489fb58d": "Avsnittet Arbetar",
   "bd96d1be6b0a3e4e": "Nya trådar",
@@ -10140,6 +10156,7 @@
   "7649181bd2173f19": "Automatisk",
   "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
   "c8c52fccfab3ed12": "Inaktiva dagar",
+  "4992bb802d1ba302": "Standardvärdena för automatiskt avslut skiljer sig",
   "a39859173ceced06": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i listan när de behöver dig. När detta är på sorteras aktiva trådar efter tid och kan inte flyttas.",
   "3a260203f2c67208": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "dd96626316161779": ["Ladda ned ", ["model"], "?"],
@@ -10408,6 +10425,8 @@
   "1bc077d73c9484de": "webbläsaråtkomst",
   "9ee8326c8132871d": "markera som klar automatiskt",
   "04999b7c7a17727c": "klar",
+  "3f28738713ed2b76": "markera som klar",
+  "6e1ac63f626f9805": "automatiskt avslut",
   "fdd539ba2fe4dd04": "snooza",
   "0fd8b9a4441ca901": "återuppta automatiskt",
   "4fa5f8de74277060": "trådbeteende",
@@ -10861,10 +10880,6 @@
   "90f531e74be9f1ea": ["Vad ska vi bygga i ", ["project"], "?"],
   "e6c73e602ae27cbf": "Öppnar projektväljaren",
   "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
-  "bfb9a8421ee70d25": ["Välj miljö, ", ["label"], ", ansluten"],
-  "0ced932c4cb4e668": ["Välj miljö, ", ["label"], ", offline"],
-  "38b8880647a409b9": "Byter till en ny worktree",
-  "7c5f3c52380bc996": "Byter till den aktuella utcheckningen",
   "53d01f19a9e8e793": "Väljer vilka repon den nya worktreen innehåller",
   "720e66619feea1db": ["Repon i den nya worktreen: ", ["selection"]],
   "d9c09b63603efb6d": ["Basgren: ", ["branch"]],
@@ -10911,23 +10926,10 @@
   "c8167d85aa7c6334": "Kunde inte byta projekt",
   "37f13f7bf80e0cb6": "Reservationen av det delade innehållet kunde inte uppdateras.",
   "65981672e5826f72": "Sparade utkast kunde inte läsas in. Försök igen.",
-  "b9a1a613925b45ad": "Starta en uppgift utan projekt",
   "331454758e2521c6": "Lägg till nytt projekt",
   "63c57b7d07576ea9": "Starta utan projekt",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " arbetsyta"],
-        "other": [["count"], " arbetsytor"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "Inget projekt",
-  "f2114d3e53c54952": "Starta en uppgift utan projekt",
-  "7299e21472c048ce": "Inga matchande projekt",
-  "d99c1065f27bc4be": "Prova ett annat projektnamn eller en annan sökväg till arbetsytan.",
   "c9abb1f1d73b02f5": "Kommandogodkännande",
   "869abeccaab20e89": "Godkännande för filläsning",
   "477d148a74f0ac47": "Godkännande för filändring",
@@ -11065,6 +11067,7 @@
   "f633934087f0e639": "Fästa",
   "ea787f86d6102a07": "Aktiva",
   "0cf13c0cce4c25bc": "Snoozade",
+  "8c9a4e464060ef50": "Historik",
   "9f8dd2a1ed8088ef": ["Ändra ordning på ", ["title"]],
   "dc00611d101531f3": "Flytta upp och Flytta ned ändrar ordning inom avsnittet. Andra åtgärder flyttar mellan avsnitt.",
   "d01cbbcbbb3545c6": "Flytta upp",
@@ -11073,7 +11076,18 @@
   "667bf02685203ecc": "Stäng ordna trådar",
   "7f26d39b2e4645a9": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
+  "59eaebf37aec1d2e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa fler (", ["count"], " avslutad tråd dold)"],
+        "other": ["Visa fler (", ["count"], " avslutade trådar dolda)"]
+      }
+    ]
+  ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
+  "459009ee894ad8b1": "Dra för att ändra ordning, fästa eller markera som klar. Ändringarna sparas när du släpper.",
   "c0ba1ec68e4e3faf": "Kommando",
   "56a4f42d7088ad75": "Övervakare",
   "51501c6c2d5a471e": "Bakgrundsuppgift",
@@ -11127,10 +11141,13 @@
   "2ac326714c36ea39": "Stoppa",
   "8464aaadfb90bbfd": "Stoppa bakgrundsarbete",
   "f10b3c4292c41962": "Väck nu",
+  "8a94405157b4c3f6": "Öppna igen",
   "21e816caa15266ba": "Snoozad",
   "c92b6506debbe40f": ["Snoozad, ", ["time"], " kvar"],
+  "12016d2aef1a243c": "Klar",
   "a94e98bb5f6ae323": "Vaknade från snooze",
   "4a837115df4980bb": "Väcker...",
+  "0757781b553d5bb3": "Öppnar igen...",
   "172c38e93cdcebc6": "Stänger...",
   "f65f3bee24798a3c": "Svarar inte på Stoppa",
   "5274e0fdc6fa45c5": "Stoppar…",
@@ -11336,6 +11353,9 @@
   "5f0a36b3db7db055": "Öppna filer",
   "e24e37b097fc521a": ["Öppna i ", ["editor"]],
   "f184d3aaec068d1f": "Öppnar detaljer för arbetsytan",
+  "bfb9a8421ee70d25": ["Välj miljö, ", ["label"], ", ansluten"],
+  "0ced932c4cb4e668": ["Välj miljö, ", ["label"], ", offline"],
+  "923433741e1c10a2": "Ansluten",
   "b50dd813b49cae1e": ["Användningsgränser: ", ["label"], ", ", ["percent"], " % kvar"],
   "d2332b6459392f0d": [
     "Använder ",
@@ -11363,6 +11383,8 @@
   "35e8eb2816c1f6e9": "Senaste 30 dagarna",
   "d440596ab64a17f7": "Äldre",
   "5d951bbad16901a1": "Fästa",
+  "b2c3a4d3e363f497": "Fristående chattar",
+  "a4627c1533e29c7d": "Prioritet",
   "61baf378ec5ec79b": "Lossa projekt",
   "518bcedca1107e81": "Fäst projekt",
   "eab198fd6e2ab551": [
@@ -11394,6 +11416,8 @@
   "f51f213d5e54330d": "Visar det här projektets chattar. Tryck och håll för fler alternativ.",
   "3294fb42cc7adf03": ["Ny chatt i ", ["project"]],
   "e2e94c7ac24d6da6": "Inga chattar än",
+  "2da579005b4dbde1": ["Historik, ", ["count"]],
+  "c351a9609a8031c4": "Historik",
   "97979066245a093e": ["Visa ", ["count"], " till"],
   "5576fbfe6ee82d77": "Läser in trådar…",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
@@ -11679,6 +11703,7 @@
   "9a8534c8e2ca9b28": "Begränsad",
   "52faf41995975ee3": "Klar",
   "ceaaa8a697aee9fd": "Mål",
+  "526acee479498d67": "Markera som klar",
   "52bae2226f9ab016": "Ta bort",
   "b4ed06cfd051c3f4": "Väck tråd",
   "d49a2e7210b8429e": "Arkivera",
@@ -11707,6 +11732,18 @@
   ],
   "5ddd049321f44c54": "Fäller ihop de snoozade trådarna.",
   "bae3401c359f4e86": "Fäller ut de snoozade trådarna.",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " avslutad tråd"],
+        "other": [["count"], " avslutade trådar"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Fäller ihop historiken.",
+  "d489dad48756c9b4": "Expanderar historiken.",
   "e7de49df44a55333": "Kasta",
   "4eee0e126aaba815": "Stäng aviseringen Väckt",
   "3b5b5a99c61ce092": "Väckt",
@@ -11759,6 +11796,12 @@
   "9a51a5f0242574c1": "Väck",
   "5d62b7e79f946033": "Öppnar tråden. Svep åt vänster för att väcka.",
   "3f8eed427c97803b": "Öppnar tråden. Svep åt vänster för väcknings- och snooze-åtgärder.",
+  "27d2e730321e3af4": ["Öppna igen: ", ["title"]],
+  "224927e146b9db56": "Öppnar tråden. Svep åt vänster för att öppna den igen.",
+  "36e93516a37be68e": "Öppnar tråden. Svep åt vänster för att öppna igen eller pausa.",
+  "5e039aff1492b557": ["Markera ", ["title"], " som klar"],
+  "04ff6462e0a44ee2": "Öppnar tråden. Svep åt vänster för att markera som klar.",
+  "7b2b05e6beb99e5a": "Öppnar tråden. Svep åt vänster för att markera som klar eller pausa.",
   "b457763e63509c34": ["Välj när ", ["title"], " ska snoozas"],
   "898d04352debc06e": "Öppnar tråden",
   "e121c84cdaa59e78": "Öppnar tråden. Tryck och håll för fler alternativ.",
@@ -11839,6 +11882,16 @@
   "df4264a13829e7f0": "Läser in meddelanden…",
   "99176868269d7231": "Mer",
   "d45dc451f6f567a2": "Ordna",
+  "8ad06f0638131f90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " chatt till från historiken"],
+        "other": ["Visa ", ["count"], " fler chattar från historiken"]
+      }
+    ]
+  ],
   "c28d4acb59f3bc45": "meddelanden köade för att skickas",
   "c222cb94d9e147e5": "genererar om titeln",
   "9d8419ae066f8832": "Ändra ordning",
@@ -12401,7 +12454,6 @@
   "34bb3200495d37ad": "Filtrera pull requests",
   "57779b58cfeec59d": "Starta en ny chatt",
   "5bde05f5e3e6bce6": "Fortsätt i ditt senaste projekt eller öppna sidofältet för dina projekt.",
-  "a4627c1533e29c7d": "Prioritet",
   "332e9d791482e439": "Per projekt",
   "fea8fd5f4282881d": "Kronologisk lista",
   "1417f19e13b71a6d": "Sidofältsalternativ",
@@ -12549,6 +12601,7 @@
   "ebb735b9586017cf": "Få en rundtur i ändringen, med kodutdrag och anteckningar om vad som behöver granskas närmare.",
   "c91c01fe3601b4bb": "Skriv guide",
   "a28a72ca7a62c2a7": "Kunde inte starta granskningsguiden.",
+  "daee3f730bb1918f": "Dagar innan tråden markeras som klar",
   "f9808ed6776e5b04": "Statiskt prefix",
   "6744cde782dac8f4": "Lägg till ditt prefix i det genererade grennamnet.",
   "902116e86a4329e5": "Semantiskt prefix",
@@ -12907,73 +12960,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "2d2ba3792286dccd": "Tråden markerades som klar",
-  "43c5f3819a358e11": "Det gick inte att markera tråden som klar.",
-  "8f03d6f794f58131": "Det gick inte att öppna tråden igen.",
-  "47c353d79ad75029": "Det gick inte att markera tråden som klar",
-  "4ae715378846eaef": "Det gick inte att öppna tråden igen",
-  "afc2d5da1acfd024": "Servern i den här miljön har ännu inte stöd för att markera trådar som klara. Uppdatera servern för att använda åtgärden.",
-  "61a3b5ca9ffe16f4": "Det gick inte att ångra att tråden markerades som klar",
-  "ea2474afb95f44b8": "Det gick inte att uppdatera automatiskt avslut",
-  "eae7ea0ec783ec75": "Servern i den här miljön har ännu inte stöd för att stänga av automatiskt avslut per tråd. Uppdatera servern för att använda funktionen.",
-  "e5993e6d7b2683c2": "Det gick inte att ändra inställningen för automatiskt avslut.",
-  "fe54e4284443581c": "Avslutad tråd",
-  "d609a9f16488de39": "Avslutade trådar",
-  "8a2f79b47d21f0eb": "Markera automatiskt som klar",
-  "eeb0bb8b1ee85717": "Markera trådar som klara när deras pull request slås samman",
-  "c82f061277ae8704": "Markera inaktiva trådar som klara",
-  "a03bd0161d4fd73f": "Använd standardvärden för automatiskt avslut",
-  "4992bb802d1ba302": "Standardvärdena för automatiskt avslut skiljer sig",
-  "3f28738713ed2b76": "markera som klar",
-  "6e1ac63f626f9805": "automatiskt avslut",
-  "8c9a4e464060ef50": "Historik",
-  "59eaebf37aec1d2e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Visa fler (", ["count"], " avslutad tråd dold)"],
-        "other": ["Visa fler (", ["count"], " avslutade trådar dolda)"]
-      }
-    ]
-  ],
-  "459009ee894ad8b1": "Dra för att ändra ordning, fästa eller markera som klar. Ändringarna sparas när du släpper.",
-  "8a94405157b4c3f6": "Öppna igen",
-  "12016d2aef1a243c": "Klar",
-  "0757781b553d5bb3": "Öppnar igen...",
-  "b2c3a4d3e363f497": "Fristående chattar",
-  "2da579005b4dbde1": ["Historik, ", ["count"]],
-  "c351a9609a8031c4": "Historik",
-  "526acee479498d67": "Markera som klar",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " avslutad tråd"],
-        "other": [["count"], " avslutade trådar"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Fäller ihop historiken.",
-  "d489dad48756c9b4": "Expanderar historiken.",
-  "27d2e730321e3af4": ["Öppna igen: ", ["title"]],
-  "224927e146b9db56": "Öppnar tråden. Svep åt vänster för att öppna den igen.",
-  "36e93516a37be68e": "Öppnar tråden. Svep åt vänster för att öppna igen eller pausa.",
-  "5e039aff1492b557": ["Markera ", ["title"], " som klar"],
-  "04ff6462e0a44ee2": "Öppnar tråden. Svep åt vänster för att markera som klar.",
-  "7b2b05e6beb99e5a": "Öppnar tråden. Svep åt vänster för att markera som klar eller pausa.",
-  "8ad06f0638131f90": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Visa ", ["count"], " chatt till från historiken"],
-        "other": ["Visa ", ["count"], " fler chattar från historiken"]
-      }
-    ]
-  ],
-  "daee3f730bb1918f": "Dagar innan tråden markeras som klar",
-  "923433741e1c10a2": "Ansluten"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

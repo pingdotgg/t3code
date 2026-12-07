@@ -7599,6 +7599,7 @@
   "c4664e872a13bbbb": "Filtrar hilos por entorno",
   "52df2c66071357de": "Filtrar hilos por proyecto",
   "e0b74d6b4e32d3af": "Restablecer filtros de hilos",
+  "2d2ba3792286dccd": "Conversación marcada como finalizada",
   "a8fc51f0b2663813": "Hilo pospuesto",
   "01d4c303ea0528cd": "Hilo desfijado",
   "c9d86f68f5e2e61f": "Deshacer",
@@ -7631,10 +7632,15 @@
   "cd15620d82aebb2b": "No se pudo archivar el hilo.",
   "7ce1b1a6af4ca98c": "No se pudo desarchivar el hilo.",
   "88bfd515a4849e8f": "No se pudo eliminar el hilo.",
+  "43c5f3819a358e11": "No se pudo marcar la conversación como finalizada.",
+  "8f03d6f794f58131": "No se pudo reabrir la conversación.",
   "a2412ead2d9184c9": "No se pudo archivar el hilo",
   "042e6c3043feea7e": "No se pudo desarchivar el hilo",
+  "47c353d79ad75029": "No se pudo marcar la conversación como finalizada",
+  "4ae715378846eaef": "No se pudo reabrir la conversación",
   "aaf8d3347f250eb2": "No se pudo eliminar el hilo",
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
+  "afc2d5da1acfd024": "El servidor de este entorno aún no permite marcar conversaciones como finalizadas. Actualiza el servidor para usar esta acción.",
   "1bc98082547bea7b": "Este hilo está trabajando. Interrúmpelo primero y vuelve a intentarlo.",
   "c81f48a1488d2e78": "¿Eliminar el hilo?",
   "64030fb4a166c441": [
@@ -7644,6 +7650,7 @@
   ],
   "b380e2b9067dce82": "Eliminar",
   "62665fcc9d0035d5": "No se pudo deshacer el desfijado",
+  "61a3b5ca9ffe16f4": "No se pudo deshacer la finalización de la conversación",
   "d1d4186f433d5161": "No se pudo restaurar el pospuesto",
   "94a3b12ed12fc440": "No se pudo posponer el hilo.",
   "094a9abda77d1989": "No se pudo deshacer la acción del hilo",
@@ -7659,6 +7666,9 @@
   "621572aad5273a78": "No se pudo fijar el hilo.",
   "c677590697eb04bc": "No se pudo desfijar el hilo",
   "3dbe265bc0385cb2": "No se pudo desfijar el hilo.",
+  "ea2474afb95f44b8": "No se pudo actualizar la finalización automática",
+  "eae7ea0ec783ec75": "El servidor de este entorno aún no permite desactivar la finalización automática por conversación. Actualiza el servidor para usar esta función.",
+  "e5993e6d7b2683c2": "No se pudo cambiar el ajuste de finalización automática.",
   "6ed54762d4e20404": "No se pudo regenerar el título",
   "576d1af7592d38b6": "El servidor de este entorno aún no admite regenerar títulos. Actualiza el servidor para regenerar los títulos de los hilos.",
   "c5f3c59f030f5efb": "No se pudo regenerar el título del hilo.",
@@ -8983,7 +8993,9 @@
   "c89d8c9ab933775f": "Este repositorio no tiene métodos de merge disponibles.",
   "30eb15110eddb5cc": ["Abrir en ", ["provider"]],
   "8000324897b0612e": "Hilo archivado",
+  "fe54e4284443581c": "Conversación finalizada",
   "f2eb3f208fea4be1": "Iniciar un hilo nuevo",
+  "d609a9f16488de39": "Conversaciones finalizadas",
   "353cf4b9aaab5043": "Hacer una pregunta",
   "fff08167428f5fd4": [
     "Explicar esta ",
@@ -10206,7 +10218,11 @@
   "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
   "f969738f6417c716": "Posponer hasta que se restablezcan los límites",
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
+  "8a2f79b47d21f0eb": "Marcar como finalizada automáticamente",
+  "eeb0bb8b1ee85717": "Marcar conversaciones como finalizadas al fusionar su solicitud de extracción",
+  "c82f061277ae8704": "Marcar conversaciones inactivas como finalizadas",
   "330452831840724c": "Entre entornos",
+  "a03bd0161d4fd73f": "Aplicar valores predeterminados de finalización automática",
   "6274c9c302ffafc6": "Barra lateral",
   "557a6e22489fb58d": "Sección En curso",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
@@ -10222,6 +10238,7 @@
   "7649181bd2173f19": "Automático",
   "1c3550ca6f3e631a": "Los agentes también informan por su cuenta de los problemas que encuentran en T3 Code.",
   "c8c52fccfab3ed12": "Días de inactividad",
+  "4992bb802d1ba302": "Los valores predeterminados de finalización automática son diferentes",
   "a39859173ceced06": "Agrupa los hilos activos y en seguimiento en la sección En curso. Vuelven arriba de la lista cuando te necesitan. Mientras esté activado, los hilos activos se ordenan por tiempo y no se pueden mover.",
   "3a260203f2c67208": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
   "dd96626316161779": ["¿Descargar ", ["model"], "?"],
@@ -10498,6 +10515,8 @@
   "1bc077d73c9484de": "acceso al navegador",
   "9ee8326c8132871d": "resolver automáticamente",
   "04999b7c7a17727c": "resolver",
+  "3f28738713ed2b76": "marcar como finalizada",
+  "6e1ac63f626f9805": "finalización automática",
   "fdd539ba2fe4dd04": "posponer",
   "0fd8b9a4441ca901": "reanudación automática",
   "4fa5f8de74277060": "comportamiento de los hilos",
@@ -10950,10 +10969,6 @@
   "90f531e74be9f1ea": ["¿Qué construimos en ", ["project"], "?"],
   "e6c73e602ae27cbf": "Abre el selector de proyectos",
   "55c1f1fbda09abfe": ["Proyecto: ", ["project"]],
-  "bfb9a8421ee70d25": ["Elegir entorno, ", ["label"], ", conectado"],
-  "0ced932c4cb4e668": ["Elegir entorno, ", ["label"], ", sin conexión"],
-  "38b8880647a409b9": "Cambia a un worktree nuevo",
-  "7c5f3c52380bc996": "Cambia al checkout actual",
   "53d01f19a9e8e793": "Elige los repositorios que contiene el nuevo worktree",
   "720e66619feea1db": ["Repositorios en el nuevo worktree: ", ["selection"]],
   "d9c09b63603efb6d": ["Rama base: ", ["branch"]],
@@ -11000,23 +11015,10 @@
   "c8167d85aa7c6334": "No se pudo cambiar de proyecto",
   "37f13f7bf80e0cb6": "No se pudo actualizar la reserva del contenido compartido.",
   "65981672e5826f72": "No se pudieron cargar los borradores guardados. Inténtalo de nuevo.",
-  "b9a1a613925b45ad": "Iniciar una tarea sin proyecto",
   "331454758e2521c6": "Añadir proyecto nuevo",
   "63c57b7d07576ea9": "Empezar sin proyecto",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " espacio de trabajo"],
-        "other": [["count"], " espacios de trabajo"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "Sin proyecto",
-  "f2114d3e53c54952": "Iniciar una tarea sin proyecto",
-  "7299e21472c048ce": "No hay proyectos coincidentes",
-  "d99c1065f27bc4be": "Prueba con otro nombre de proyecto u otra ruta de espacio de trabajo.",
   "c9abb1f1d73b02f5": "Aprobación de comando",
   "869abeccaab20e89": "Aprobación de lectura de archivo",
   "477d148a74f0ac47": "Aprobación de cambio de archivo",
@@ -11154,6 +11156,7 @@
   "f633934087f0e639": "Fijados",
   "ea787f86d6102a07": "Activos",
   "0cf13c0cce4c25bc": "Pospuestos",
+  "8c9a4e464060ef50": "Historial",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Subir y Bajar reordenan dentro de esta sección. Las demás acciones mueven entre secciones.",
   "d01cbbcbbb3545c6": "Subir",
@@ -11162,7 +11165,18 @@
   "667bf02685203ecc": "Cerrar Organizar hilos",
   "7f26d39b2e4645a9": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
+  "59eaebf37aec1d2e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar más (", ["count"], " conversación finalizada oculta)"],
+        "other": ["Mostrar más (", ["count"], " conversaciones finalizadas ocultas)"]
+      }
+    ]
+  ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
+  "459009ee894ad8b1": "Arrastra para reordenar, fijar o marcar como finalizada. Los cambios se guardan al soltar.",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarea en segundo plano",
@@ -11216,10 +11230,13 @@
   "2ac326714c36ea39": "Detener",
   "8464aaadfb90bbfd": "Detener el trabajo en segundo plano",
   "f10b3c4292c41962": "Reactivar ahora",
+  "8a94405157b4c3f6": "Reabrir",
   "21e816caa15266ba": "Pospuesto",
   "c92b6506debbe40f": ["Pospuesto, quedan ", ["time"]],
+  "12016d2aef1a243c": "Finalizada",
   "a94e98bb5f6ae323": "Reactivado tras posponer",
   "4a837115df4980bb": "Reactivando...",
+  "0757781b553d5bb3": "Reabriendo...",
   "172c38e93cdcebc6": "Descartando...",
   "f65f3bee24798a3c": "No responde a Detener",
   "5274e0fdc6fa45c5": "Deteniendo…",
@@ -11425,6 +11442,9 @@
   "5f0a36b3db7db055": "Abrir archivos",
   "e24e37b097fc521a": ["Abrir en ", ["editor"]],
   "f184d3aaec068d1f": "Abre los detalles del espacio de trabajo",
+  "bfb9a8421ee70d25": ["Elegir entorno, ", ["label"], ", conectado"],
+  "0ced932c4cb4e668": ["Elegir entorno, ", ["label"], ", sin conexión"],
+  "923433741e1c10a2": "Conectado",
   "b50dd813b49cae1e": ["Límites de uso: ", ["label"], ", ", ["percent"], "% restante"],
   "d2332b6459392f0d": [
     "Usa ",
@@ -11452,6 +11472,8 @@
   "35e8eb2816c1f6e9": "Últimos 30 días",
   "d440596ab64a17f7": "Anteriores",
   "5d951bbad16901a1": "Fijados",
+  "b2c3a4d3e363f497": "Chats independientes",
+  "a4627c1533e29c7d": "Prioridad",
   "61baf378ec5ec79b": "Desfijar proyecto",
   "518bcedca1107e81": "Fijar proyecto",
   "eab198fd6e2ab551": [
@@ -11483,6 +11505,8 @@
   "f51f213d5e54330d": "Muestra los chats de este proyecto. Mantén pulsado para ver más opciones.",
   "3294fb42cc7adf03": ["Nuevo chat en ", ["project"]],
   "e2e94c7ac24d6da6": "Aún no hay chats",
+  "2da579005b4dbde1": ["Historial, ", ["count"]],
+  "c351a9609a8031c4": "Historial",
   "97979066245a093e": ["Mostrar ", ["count"], " más"],
   "5576fbfe6ee82d77": "Cargando hilos…",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
@@ -11773,6 +11797,7 @@
   "9a8534c8e2ca9b28": "Limitado",
   "52faf41995975ee3": "Hecho",
   "ceaaa8a697aee9fd": "Objetivo",
+  "526acee479498d67": "Marcar como finalizada",
   "52bae2226f9ab016": "Eliminar",
   "b4ed06cfd051c3f4": "Reactivar hilo",
   "d49a2e7210b8429e": "Archivar",
@@ -11801,6 +11826,18 @@
   ],
   "5ddd049321f44c54": "Contrae los hilos pospuestos.",
   "bae3401c359f4e86": "Expande los hilos pospuestos.",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversación finalizada"],
+        "other": [["count"], " conversaciones finalizadas"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Contrae el historial.",
+  "d489dad48756c9b4": "Expande el historial.",
   "e7de49df44a55333": "Descartar",
   "4eee0e126aaba815": "Descartar notificación de reactivación",
   "3b5b5a99c61ce092": "Reactivado",
@@ -11853,6 +11890,12 @@
   "9a51a5f0242574c1": "Reactivar",
   "5d62b7e79f946033": "Abre el hilo. Desliza a la izquierda para reactivarlo.",
   "3f8eed427c97803b": "Abre el hilo. Desliza a la izquierda para reactivar o posponer.",
+  "27d2e730321e3af4": ["Reabrir ", ["title"]],
+  "224927e146b9db56": "Abre la conversación. Desliza a la izquierda para reabrirla.",
+  "36e93516a37be68e": "Abre la conversación. Desliza a la izquierda para reabrirla o posponerla.",
+  "5e039aff1492b557": ["Marcar ", ["title"], " como finalizada"],
+  "04ff6462e0a44ee2": "Abre la conversación. Desliza a la izquierda para marcarla como finalizada.",
+  "7b2b05e6beb99e5a": "Abre la conversación. Desliza a la izquierda para marcarla como finalizada o posponerla.",
   "b457763e63509c34": ["Elige hasta cuándo posponer ", ["title"]],
   "898d04352debc06e": "Abre el hilo",
   "e121c84cdaa59e78": "Abre el hilo. Mantén pulsado para ver más opciones.",
@@ -11937,6 +11980,16 @@
   "df4264a13829e7f0": "Cargando mensajes…",
   "99176868269d7231": "Más",
   "d45dc451f6f567a2": "Organizar",
+  "8ad06f0638131f90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " chat más del historial"],
+        "other": ["Mostrar ", ["count"], " chats más del historial"]
+      }
+    ]
+  ],
   "c28d4acb59f3bc45": "mensajes en cola para enviar",
   "c222cb94d9e147e5": "regenerando título",
   "9d8419ae066f8832": "Reordenar",
@@ -12528,7 +12581,6 @@
   "34bb3200495d37ad": "Filtrar pull requests",
   "57779b58cfeec59d": "Iniciar un nuevo chat",
   "5bde05f5e3e6bce6": "Continúa en tu último proyecto o abre la barra lateral para ver tus proyectos.",
-  "a4627c1533e29c7d": "Prioridad",
   "332e9d791482e439": "Por proyecto",
   "fea8fd5f4282881d": "Lista cronológica",
   "1417f19e13b71a6d": "Opciones de la barra lateral",
@@ -12676,6 +12728,7 @@
   "ebb735b9586017cf": "Obtén un recorrido por el cambio, con fragmentos de código y notas sobre lo que merece una revisión más detenida.",
   "c91c01fe3601b4bb": "Escribir guía",
   "a28a72ca7a62c2a7": "No se pudo iniciar la guía de revisión.",
+  "daee3f730bb1918f": "Días antes de marcar como finalizada",
   "f9808ed6776e5b04": "Prefijo fijo",
   "6744cde782dac8f4": "Añade tu prefijo al nombre de rama generado.",
   "902116e86a4329e5": "Prefijo semántico",
@@ -13038,73 +13091,5 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "2d2ba3792286dccd": "Conversación marcada como finalizada",
-  "43c5f3819a358e11": "No se pudo marcar la conversación como finalizada.",
-  "8f03d6f794f58131": "No se pudo reabrir la conversación.",
-  "47c353d79ad75029": "No se pudo marcar la conversación como finalizada",
-  "4ae715378846eaef": "No se pudo reabrir la conversación",
-  "afc2d5da1acfd024": "El servidor de este entorno aún no permite marcar conversaciones como finalizadas. Actualiza el servidor para usar esta acción.",
-  "61a3b5ca9ffe16f4": "No se pudo deshacer la finalización de la conversación",
-  "ea2474afb95f44b8": "No se pudo actualizar la finalización automática",
-  "eae7ea0ec783ec75": "El servidor de este entorno aún no permite desactivar la finalización automática por conversación. Actualiza el servidor para usar esta función.",
-  "e5993e6d7b2683c2": "No se pudo cambiar el ajuste de finalización automática.",
-  "fe54e4284443581c": "Conversación finalizada",
-  "d609a9f16488de39": "Conversaciones finalizadas",
-  "8a2f79b47d21f0eb": "Marcar como finalizada automáticamente",
-  "eeb0bb8b1ee85717": "Marcar conversaciones como finalizadas al fusionar su solicitud de extracción",
-  "c82f061277ae8704": "Marcar conversaciones inactivas como finalizadas",
-  "a03bd0161d4fd73f": "Aplicar valores predeterminados de finalización automática",
-  "4992bb802d1ba302": "Los valores predeterminados de finalización automática son diferentes",
-  "3f28738713ed2b76": "marcar como finalizada",
-  "6e1ac63f626f9805": "finalización automática",
-  "8c9a4e464060ef50": "Historial",
-  "59eaebf37aec1d2e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar más (", ["count"], " conversación finalizada oculta)"],
-        "other": ["Mostrar más (", ["count"], " conversaciones finalizadas ocultas)"]
-      }
-    ]
-  ],
-  "459009ee894ad8b1": "Arrastra para reordenar, fijar o marcar como finalizada. Los cambios se guardan al soltar.",
-  "8a94405157b4c3f6": "Reabrir",
-  "12016d2aef1a243c": "Finalizada",
-  "0757781b553d5bb3": "Reabriendo...",
-  "b2c3a4d3e363f497": "Chats independientes",
-  "2da579005b4dbde1": ["Historial, ", ["count"]],
-  "c351a9609a8031c4": "Historial",
-  "526acee479498d67": "Marcar como finalizada",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " conversación finalizada"],
-        "other": [["count"], " conversaciones finalizadas"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Contrae el historial.",
-  "d489dad48756c9b4": "Expande el historial.",
-  "27d2e730321e3af4": ["Reabrir ", ["title"]],
-  "224927e146b9db56": "Abre la conversación. Desliza a la izquierda para reabrirla.",
-  "36e93516a37be68e": "Abre la conversación. Desliza a la izquierda para reabrirla o posponerla.",
-  "5e039aff1492b557": ["Marcar ", ["title"], " como finalizada"],
-  "04ff6462e0a44ee2": "Abre la conversación. Desliza a la izquierda para marcarla como finalizada.",
-  "7b2b05e6beb99e5a": "Abre la conversación. Desliza a la izquierda para marcarla como finalizada o posponerla.",
-  "8ad06f0638131f90": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar ", ["count"], " chat más del historial"],
-        "other": ["Mostrar ", ["count"], " chats más del historial"]
-      }
-    ]
-  ],
-  "daee3f730bb1918f": "Días antes de marcar como finalizada",
-  "923433741e1c10a2": "Conectado"
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

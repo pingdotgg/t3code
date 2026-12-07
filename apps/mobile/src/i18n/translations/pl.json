@@ -8507,6 +8507,7 @@
   "c4664e872a13bbbb": "Filtruj wątki według środowiska",
   "52df2c66071357de": "Filtruj wątki według projektu",
   "e0b74d6b4e32d3af": "Resetuj filtry wątków",
+  "2d2ba3792286dccd": "Oznaczono wątek jako ukończony",
   "a8fc51f0b2663813": "Wątek uśpiony",
   "01d4c303ea0528cd": "Wątek odpięty",
   "c9d86f68f5e2e61f": "Cofnij",
@@ -8539,10 +8540,15 @@
   "cd15620d82aebb2b": "Nie udało się zarchiwizować wątku.",
   "7ce1b1a6af4ca98c": "Nie udało się odarchiwizować wątku.",
   "88bfd515a4849e8f": "Nie udało się usunąć wątku.",
+  "43c5f3819a358e11": "Nie udało się oznaczyć wątku jako ukończonego.",
+  "8f03d6f794f58131": "Nie udało się ponownie otworzyć wątku.",
   "a2412ead2d9184c9": "Nie udało się zarchiwizować wątku",
   "042e6c3043feea7e": "Nie udało się odarchiwizować wątku",
+  "47c353d79ad75029": "Nie udało się oznaczyć wątku jako ukończonego",
+  "4ae715378846eaef": "Nie udało się ponownie otworzyć wątku",
   "aaf8d3347f250eb2": "Nie udało się usunąć wątku",
   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",
+  "afc2d5da1acfd024": "Serwer tego środowiska nie obsługuje jeszcze oznaczania wątków jako ukończonych. Zaktualizuj serwer, aby użyć tej funkcji.",
   "1bc98082547bea7b": "Ten wątek pracuje. Najpierw go przerwij, a potem spróbuj ponownie.",
   "c81f48a1488d2e78": "Usunąć wątek?",
   "64030fb4a166c441": [
@@ -8552,6 +8558,7 @@
   ],
   "b380e2b9067dce82": "Usuń",
   "62665fcc9d0035d5": "Nie udało się cofnąć odpięcia",
+  "61a3b5ca9ffe16f4": "Nie udało się cofnąć oznaczenia wątku jako ukończonego",
   "d1d4186f433d5161": "Nie udało się przywrócić uśpienia",
   "94a3b12ed12fc440": "Nie udało się uśpić wątku.",
   "094a9abda77d1989": "Nie udało się cofnąć akcji wątku",
@@ -8567,6 +8574,9 @@
   "621572aad5273a78": "Nie udało się przypiąć wątku.",
   "c677590697eb04bc": "Nie udało się odpiąć wątku",
   "3dbe265bc0385cb2": "Nie udało się odpiąć wątku.",
+  "ea2474afb95f44b8": "Nie udało się zmienić automatycznego kończenia",
+  "eae7ea0ec783ec75": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego kończenia dla poszczególnych wątków. Zaktualizuj serwer, aby użyć tej funkcji.",
+  "e5993e6d7b2683c2": "Nie udało się zmienić ustawienia automatycznego kończenia.",
   "6ed54762d4e20404": "Nie udało się ponownie wygenerować tytułu",
   "576d1af7592d38b6": "Serwer tego środowiska nie obsługuje jeszcze ponownego generowania tytułów. Zaktualizuj serwer, aby ponownie generować tytuły wątków.",
   "c5f3c59f030f5efb": "Nie udało się ponownie wygenerować tytułu wątku.",
@@ -9932,7 +9942,9 @@
   "c89d8c9ab933775f": "To repozytorium nie ma dostępnych metod scalania.",
   "30eb15110eddb5cc": ["Otwórz na ", ["provider"]],
   "8000324897b0612e": "Wątek zarchiwizowany",
+  "fe54e4284443581c": "Ukończony wątek",
   "f2eb3f208fea4be1": "Zacznij nowy wątek",
+  "d609a9f16488de39": "Ukończone wątki",
   "353cf4b9aaab5043": "Zadaj pytanie",
   "fff08167428f5fd4": [
     "Wyjaśnij ten ",
@@ -11181,7 +11193,11 @@
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki, gdy ich limity użycia się resetują. Możesz anulować automatyczne wznawianie w każdym wątku.",
   "f969738f6417c716": "Uśpij do resetu limitów",
   "a2311e0445c5d648": "Usypiaj wątki do czasu resetu ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
+  "8a2f79b47d21f0eb": "Oznaczaj automatycznie jako ukończone",
+  "eeb0bb8b1ee85717": "Oznaczaj wątki jako ukończone po scaleniu ich pull requestu",
+  "c82f061277ae8704": "Oznaczaj nieaktywne wątki jako ukończone",
   "330452831840724c": "We wszystkich środowiskach",
+  "a03bd0161d4fd73f": "Zastosuj domyślne ustawienia automatycznego kończenia",
   "6274c9c302ffafc6": "Pasek boczny",
   "557a6e22489fb58d": "Sekcja robocza",
   "bd96d1be6b0a3e4e": "Nowe wątki",
@@ -11197,6 +11213,7 @@
   "7649181bd2173f19": "Automatycznie",
   "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
   "c8c52fccfab3ed12": "Dni bezczynności",
+  "4992bb802d1ba302": "Domyślne ustawienia automatycznego kończenia różnią się",
   "a39859173ceced06": "Składaj wątki robocze i monitorujące do Sekcji roboczej. Wracają na górę listy, gdy Cię potrzebują. Gdy to jest włączone, aktywne wątki są uporządkowane według czasu i nie można ich przenosić.",
   "3a260203f2c67208": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "dd96626316161779": ["Pobrać ", ["model"], "?"],
@@ -11483,6 +11500,8 @@
   "1bc077d73c9484de": "dostęp do przeglądarki",
   "9ee8326c8132871d": "automatyczne dokańczanie",
   "04999b7c7a17727c": "dokańczanie",
+  "3f28738713ed2b76": "oznacz jako ukończony",
+  "6e1ac63f626f9805": "automatyczne kończenie",
   "fdd539ba2fe4dd04": "uśpij",
   "0fd8b9a4441ca901": "automatyczne wznawianie",
   "4fa5f8de74277060": "zachowanie wątków",
@@ -11939,10 +11958,6 @@
   "90f531e74be9f1ea": ["Co mamy zbudować w ", ["project"], "?"],
   "e6c73e602ae27cbf": "Otwiera selektor projektów",
   "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
-  "bfb9a8421ee70d25": ["Wybierz środowisko, ", ["label"], ", Połączono"],
-  "0ced932c4cb4e668": ["Wybierz środowisko, ", ["label"], ", Offline"],
-  "38b8880647a409b9": "Przełącza na nowy worktree",
-  "7c5f3c52380bc996": "Przełącza na bieżący checkout",
   "53d01f19a9e8e793": "Wybiera repozytoria zawarte w nowym worktree",
   "720e66619feea1db": ["Repozytoria w nowym worktree: ", ["selection"]],
   "d9c09b63603efb6d": ["Gałąź bazowa: ", ["branch"]],
@@ -11987,25 +12002,10 @@
   "c8167d85aa7c6334": "Nie udało się zmienić projektu",
   "37f13f7bf80e0cb6": "Nie udało się zaktualizować rezerwacji udostępnionej treści.",
   "65981672e5826f72": "Nie udało się załadować zapisanych szkiców. Spróbuj ponownie.",
-  "b9a1a613925b45ad": "Rozpocznij zadanie bez projektu",
   "331454758e2521c6": "Dodaj nowy projekt",
   "63c57b7d07576ea9": "Rozpocznij bez projektu",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " obszary robocze"],
-        "many": [["count"], " obszarów roboczych"],
-        "one": [["count"], " obszar roboczy"],
-        "other": [["count"], " obszarów roboczych"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "Brak projektu",
-  "f2114d3e53c54952": "Rozpocznij zadanie bez projektu",
-  "7299e21472c048ce": "Brak pasujących projektów",
-  "d99c1065f27bc4be": "Spróbuj innej nazwy projektu lub ścieżki obszaru roboczego.",
   "c9abb1f1d73b02f5": "Zatwierdzenie polecenia",
   "869abeccaab20e89": "Zatwierdzenie odczytu pliku",
   "477d148a74f0ac47": "Zatwierdzenie zmiany pliku",
@@ -12146,6 +12146,7 @@
   "f633934087f0e639": "Przypięte",
   "ea787f86d6102a07": "Aktywne",
   "0cf13c0cce4c25bc": "Uśpione",
+  "8c9a4e464060ef50": "Historia",
   "9f8dd2a1ed8088ef": ["Zmień kolejność ", ["title"]],
   "dc00611d101531f3": "Przenieś w górę i Przenieś w dół zmieniają kolejność w tej sekcji. Pozostałe działania przenoszą między sekcjami.",
   "d01cbbcbbb3545c6": "Przenieś w górę",
@@ -12154,7 +12155,20 @@
   "667bf02685203ecc": "Zamknij uporządkowanie wątków",
   "7f26d39b2e4645a9": "Ładowanie",
   "b655b62eded46c1a": "Nie udało się załadować starszych wątków. Ponów",
+  "59eaebf37aec1d2e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż więcej (ukryto ", ["count"], " ukończony wątek)"],
+        "few": ["Pokaż więcej (ukryto ", ["count"], " ukończone wątki)"],
+        "many": ["Pokaż więcej (ukryto ", ["count"], " ukończonych wątków)"],
+        "other": ["Pokaż więcej (ukryto ", ["count"], " ukończonego wątku)"]
+      }
+    ]
+  ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
+  "459009ee894ad8b1": "Przeciągnij, aby zmienić kolejność, przypiąć lub oznaczyć jako ukończone. Zmiany zostaną zapisane po upuszczeniu.",
   "c0ba1ec68e4e3faf": "Polecenie",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Zadanie w tle",
@@ -12230,10 +12244,13 @@
   "2ac326714c36ea39": "Zatrzymaj",
   "8464aaadfb90bbfd": "Zatrzymaj pracę w tle",
   "f10b3c4292c41962": "Obudź teraz",
+  "8a94405157b4c3f6": "Otwórz ponownie",
   "21e816caa15266ba": "Uśpione",
   "c92b6506debbe40f": ["Uśpione, pozostało ", ["time"]],
+  "12016d2aef1a243c": "Ukończono",
   "a94e98bb5f6ae323": "Obudzone z uśpienia",
   "4a837115df4980bb": "Budzenie...",
+  "0757781b553d5bb3": "Ponowne otwieranie...",
   "172c38e93cdcebc6": "Odrzucanie...",
   "f65f3bee24798a3c": "Nie reaguje na Zatrzymaj",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
@@ -12441,6 +12458,9 @@
   "5f0a36b3db7db055": "Otwórz pliki",
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
   "f184d3aaec068d1f": "Otwiera szczegóły przestrzeni roboczej",
+  "bfb9a8421ee70d25": ["Wybierz środowisko, ", ["label"], ", Połączono"],
+  "0ced932c4cb4e668": ["Wybierz środowisko, ", ["label"], ", Offline"],
+  "923433741e1c10a2": "Połączono",
   "b50dd813b49cae1e": ["Limity użycia: ", ["label"], ", pozostało ", ["percent"], "%"],
   "d2332b6459392f0d": [
     "Zajmuje ",
@@ -12468,6 +12488,8 @@
   "35e8eb2816c1f6e9": "Ostatnie 30 dni",
   "d440596ab64a17f7": "Starsze",
   "5d951bbad16901a1": "Przypięte",
+  "b2c3a4d3e363f497": "Samodzielne czaty",
+  "a4627c1533e29c7d": "Priorytet",
   "61baf378ec5ec79b": "Odepnij projekt",
   "518bcedca1107e81": "Przypnij projekt",
   "eab198fd6e2ab551": [
@@ -12503,6 +12525,8 @@
   "f51f213d5e54330d": "Pokazuje czaty tego projektu. Przytrzymaj, aby zobaczyć więcej.",
   "3294fb42cc7adf03": ["Nowy czat w ", ["project"]],
   "e2e94c7ac24d6da6": "Brak czatów",
+  "2da579005b4dbde1": ["Historia, ", ["count"]],
+  "c351a9609a8031c4": "Historia",
   "97979066245a093e": ["Pokaż jeszcze ", ["count"]],
   "5576fbfe6ee82d77": "Ładowanie wątków…",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątku",
@@ -12804,6 +12828,7 @@
   "9a8534c8e2ca9b28": "Ograniczone",
   "52faf41995975ee3": "Gotowe",
   "ceaaa8a697aee9fd": "Cel",
+  "526acee479498d67": "Oznacz jako ukończone",
   "52bae2226f9ab016": "Usuń",
   "b4ed06cfd051c3f4": "Obudź wątek",
   "d49a2e7210b8429e": "Zarchiwizuj",
@@ -12836,6 +12861,20 @@
   ],
   "5ddd049321f44c54": "Zwija uśpione wątki.",
   "bae3401c359f4e86": "Rozwija uśpione wątki.",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ukończony wątek"],
+        "few": [["count"], " ukończone wątki"],
+        "many": [["count"], " ukończonych wątków"],
+        "other": [["count"], " ukończonego wątku"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Zwiń historię.",
+  "d489dad48756c9b4": "Rozwiń historię.",
   "e7de49df44a55333": "Porzuć",
   "4eee0e126aaba815": "Odrzuć powiadomienie o obudzeniu",
   "3b5b5a99c61ce092": "Obudzony",
@@ -12892,6 +12931,12 @@
   "9a51a5f0242574c1": "Obudź",
   "5d62b7e79f946033": "Otwiera wątek. Przesuń w lewo, aby obudzić.",
   "3f8eed427c97803b": "Otwiera wątek. Przesuń w lewo, aby obudzić lub uśpić.",
+  "27d2e730321e3af4": ["Otwórz ponownie ", ["title"]],
+  "224927e146b9db56": "Otwiera wątek. Przesuń w lewo, aby otworzyć ponownie.",
+  "36e93516a37be68e": "Otwiera wątek. Przesuń w lewo, aby otworzyć go ponownie lub odłożyć.",
+  "5e039aff1492b557": ["Oznacz ", ["title"], " jako ukończony"],
+  "04ff6462e0a44ee2": "Otwiera wątek. Przesuń w lewo, aby oznaczyć jako ukończony.",
+  "7b2b05e6beb99e5a": "Otwiera wątek. Przesuń w lewo, aby oznaczyć jako ukończony lub odłożyć.",
   "b457763e63509c34": ["Wybierz, kiedy uśpić ", ["title"]],
   "898d04352debc06e": "Otwiera wątek",
   "e121c84cdaa59e78": "Otwiera wątek. Przytrzymaj, aby zobaczyć więcej.",
@@ -12976,6 +13021,18 @@
   "df4264a13829e7f0": "Ładowanie wiadomości…",
   "99176868269d7231": "Więcej",
   "d45dc451f6f567a2": "Uporządkuj",
+  "8ad06f0638131f90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż jeszcze ", ["count"], " czat z historii"],
+        "few": ["Pokaż jeszcze ", ["count"], " czaty z historii"],
+        "many": ["Pokaż jeszcze ", ["count"], " czatów z historii"],
+        "other": ["Pokaż jeszcze ", ["count"], " czatu z historii"]
+      }
+    ]
+  ],
   "c28d4acb59f3bc45": "wiadomości w kolejce do wysłania",
   "c222cb94d9e147e5": "ponowne generowanie tytułu",
   "9d8419ae066f8832": "Zmień kolejność",
@@ -13569,7 +13626,6 @@
   "34bb3200495d37ad": "Filtruj pull requesty",
   "57779b58cfeec59d": "Rozpocznij nowy czat",
   "5bde05f5e3e6bce6": "Kontynuuj w ostatnim projekcie lub otwórz pasek boczny, aby zobaczyć projekty.",
-  "a4627c1533e29c7d": "Priorytet",
   "332e9d791482e439": "Według projektu",
   "fea8fd5f4282881d": "Lista chronologiczna",
   "1417f19e13b71a6d": "Opcje paska bocznego",
@@ -13721,6 +13777,7 @@
   "ebb735b9586017cf": "Zdobądź oprowadzanie po zmianie, z fragmentami kodu i uwagami o tym, co wymaga bliższego spojrzenia.",
   "c91c01fe3601b4bb": "Napisz przewodnik",
   "a28a72ca7a62c2a7": "Nie udało się uruchomić przewodnika przeglądu.",
+  "daee3f730bb1918f": "Liczba dni przed oznaczeniem jako ukończony",
   "f9808ed6776e5b04": "Statyczny prefiks",
   "6744cde782dac8f4": "Dodaj swój prefiks do wygenerowanej nazwy gałęzi.",
   "902116e86a4329e5": "Semantyczny prefiks",
@@ -14089,79 +14146,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "2d2ba3792286dccd": "Oznaczono wątek jako ukończony",
-  "43c5f3819a358e11": "Nie udało się oznaczyć wątku jako ukończonego.",
-  "8f03d6f794f58131": "Nie udało się ponownie otworzyć wątku.",
-  "47c353d79ad75029": "Nie udało się oznaczyć wątku jako ukończonego",
-  "4ae715378846eaef": "Nie udało się ponownie otworzyć wątku",
-  "afc2d5da1acfd024": "Serwer tego środowiska nie obsługuje jeszcze oznaczania wątków jako ukończonych. Zaktualizuj serwer, aby użyć tej funkcji.",
-  "61a3b5ca9ffe16f4": "Nie udało się cofnąć oznaczenia wątku jako ukończonego",
-  "ea2474afb95f44b8": "Nie udało się zmienić automatycznego kończenia",
-  "eae7ea0ec783ec75": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego kończenia dla poszczególnych wątków. Zaktualizuj serwer, aby użyć tej funkcji.",
-  "e5993e6d7b2683c2": "Nie udało się zmienić ustawienia automatycznego kończenia.",
-  "fe54e4284443581c": "Ukończony wątek",
-  "d609a9f16488de39": "Ukończone wątki",
-  "8a2f79b47d21f0eb": "Oznaczaj automatycznie jako ukończone",
-  "eeb0bb8b1ee85717": "Oznaczaj wątki jako ukończone po scaleniu ich pull requestu",
-  "c82f061277ae8704": "Oznaczaj nieaktywne wątki jako ukończone",
-  "a03bd0161d4fd73f": "Zastosuj domyślne ustawienia automatycznego kończenia",
-  "4992bb802d1ba302": "Domyślne ustawienia automatycznego kończenia różnią się",
-  "3f28738713ed2b76": "oznacz jako ukończony",
-  "6e1ac63f626f9805": "automatyczne kończenie",
-  "8c9a4e464060ef50": "Historia",
-  "59eaebf37aec1d2e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Pokaż więcej (ukryto ", ["count"], " ukończony wątek)"],
-        "few": ["Pokaż więcej (ukryto ", ["count"], " ukończone wątki)"],
-        "many": ["Pokaż więcej (ukryto ", ["count"], " ukończonych wątków)"],
-        "other": ["Pokaż więcej (ukryto ", ["count"], " ukończonego wątku)"]
-      }
-    ]
-  ],
-  "459009ee894ad8b1": "Przeciągnij, aby zmienić kolejność, przypiąć lub oznaczyć jako ukończone. Zmiany zostaną zapisane po upuszczeniu.",
-  "8a94405157b4c3f6": "Otwórz ponownie",
-  "12016d2aef1a243c": "Ukończono",
-  "0757781b553d5bb3": "Ponowne otwieranie...",
-  "b2c3a4d3e363f497": "Samodzielne czaty",
-  "2da579005b4dbde1": ["Historia, ", ["count"]],
-  "c351a9609a8031c4": "Historia",
-  "526acee479498d67": "Oznacz jako ukończone",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ukończony wątek"],
-        "few": [["count"], " ukończone wątki"],
-        "many": [["count"], " ukończonych wątków"],
-        "other": [["count"], " ukończonego wątku"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Zwiń historię.",
-  "d489dad48756c9b4": "Rozwiń historię.",
-  "27d2e730321e3af4": ["Otwórz ponownie ", ["title"]],
-  "224927e146b9db56": "Otwiera wątek. Przesuń w lewo, aby otworzyć ponownie.",
-  "36e93516a37be68e": "Otwiera wątek. Przesuń w lewo, aby otworzyć go ponownie lub odłożyć.",
-  "5e039aff1492b557": ["Oznacz ", ["title"], " jako ukończony"],
-  "04ff6462e0a44ee2": "Otwiera wątek. Przesuń w lewo, aby oznaczyć jako ukończony.",
-  "7b2b05e6beb99e5a": "Otwiera wątek. Przesuń w lewo, aby oznaczyć jako ukończony lub odłożyć.",
-  "8ad06f0638131f90": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Pokaż jeszcze ", ["count"], " czat z historii"],
-        "few": ["Pokaż jeszcze ", ["count"], " czaty z historii"],
-        "many": ["Pokaż jeszcze ", ["count"], " czatów z historii"],
-        "other": ["Pokaż jeszcze ", ["count"], " czatu z historii"]
-      }
-    ]
-  ],
-  "daee3f730bb1918f": "Liczba dni przed oznaczeniem jako ukończony",
-  "923433741e1c10a2": "Połączono"
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

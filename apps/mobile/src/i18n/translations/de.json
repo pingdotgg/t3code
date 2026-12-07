@@ -7664,6 +7664,7 @@
   "c4664e872a13bbbb": "Threads nach Umgebung filtern",
   "52df2c66071357de": "Threads nach Projekt filtern",
   "e0b74d6b4e32d3af": "Thread-Filter zurücksetzen",
+  "2d2ba3792286dccd": "Thread als erledigt markiert",
   "a8fc51f0b2663813": "Zurückgestellter Thread",
   "01d4c303ea0528cd": "Losgelöster Thread",
   "c9d86f68f5e2e61f": "Rückgängig",
@@ -7696,10 +7697,15 @@
   "cd15620d82aebb2b": "Der Thread konnte nicht archiviert werden.",
   "7ce1b1a6af4ca98c": "Der Thread konnte nicht aus dem Archiv wiederhergestellt werden.",
   "88bfd515a4849e8f": "Der Thread konnte nicht gelöscht werden.",
+  "43c5f3819a358e11": "Der Thread konnte nicht als erledigt markiert werden.",
+  "8f03d6f794f58131": "Der Thread konnte nicht wieder geöffnet werden.",
   "a2412ead2d9184c9": "Thread konnte nicht archiviert werden",
   "042e6c3043feea7e": "Thread konnte nicht wiederhergestellt werden",
+  "47c353d79ad75029": "Thread konnte nicht als erledigt markiert werden",
+  "4ae715378846eaef": "Thread konnte nicht wieder geöffnet werden",
   "aaf8d3347f250eb2": "Thread konnte nicht gelöscht werden",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
+  "afc2d5da1acfd024": "Der Server dieser Umgebung unterstützt das Markieren von Threads als erledigt noch nicht. Aktualisiere den Server, um diese Aktion zu verwenden.",
   "1bc98082547bea7b": "Dieser Thread arbeitet gerade. Unterbrich ihn zuerst und versuch es dann erneut.",
   "c81f48a1488d2e78": "Thread löschen?",
   "64030fb4a166c441": [
@@ -7709,6 +7715,7 @@
   ],
   "b380e2b9067dce82": "Löschen",
   "62665fcc9d0035d5": "Loslösen konnte nicht rückgängig gemacht werden",
+  "61a3b5ca9ffe16f4": "Markierung als erledigt konnte nicht rückgängig gemacht werden",
   "d1d4186f433d5161": "Zurückstellen konnte nicht wiederhergestellt werden",
   "94a3b12ed12fc440": "Der Thread konnte nicht zurückgestellt werden.",
   "094a9abda77d1989": "Thread-Aktion konnte nicht rückgängig gemacht werden",
@@ -7724,6 +7731,9 @@
   "621572aad5273a78": "Der Thread konnte nicht angeheftet werden.",
   "c677590697eb04bc": "Thread konnte nicht losgelöst werden",
   "3dbe265bc0385cb2": "Der Thread konnte nicht losgelöst werden.",
+  "ea2474afb95f44b8": "Automatisches Abschließen konnte nicht aktualisiert werden",
+  "eae7ea0ec783ec75": "Der Server dieser Umgebung unterstützt das Deaktivieren des automatischen Abschlusses pro Thread noch nicht. Aktualisiere den Server, um diese Funktion zu verwenden.",
+  "e5993e6d7b2683c2": "Die Einstellung für das automatische Abschließen konnte nicht geändert werden.",
   "6ed54762d4e20404": "Titel konnte nicht neu generiert werden",
   "576d1af7592d38b6": "Der Server dieser Umgebung unterstützt das Neugenerieren von Titeln noch nicht. Aktualisiere den Server, um Thread-Titel neu zu generieren.",
   "c5f3c59f030f5efb": "Der Thread-Titel konnte nicht neu generiert werden.",
@@ -9014,7 +9024,9 @@
   "c89d8c9ab933775f": "Dieses Repository hat keine verfügbaren Merge-Methoden.",
   "30eb15110eddb5cc": ["Auf ", ["provider"], " öffnen"],
   "8000324897b0612e": "Archivierter Thread",
+  "fe54e4284443581c": "Erledigter Thread",
   "f2eb3f208fea4be1": "Neuen Thread starten",
+  "d609a9f16488de39": "Erledigte Threads",
   "353cf4b9aaab5043": "Eine Frage stellen",
   "fff08167428f5fd4": [
     [
@@ -10225,7 +10237,11 @@
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
   "f969738f6417c716": "Bis zum Zurücksetzen der Limits zurückstellen",
   "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
+  "8a2f79b47d21f0eb": "Automatisch als erledigt markieren",
+  "eeb0bb8b1ee85717": "Threads als erledigt markieren, wenn ihr Pull Request zusammengeführt wird",
+  "c82f061277ae8704": "Inaktive Threads als erledigt markieren",
   "330452831840724c": "Umgebungsübergreifend",
+  "a03bd0161d4fd73f": "Standardeinstellungen für automatisches Abschließen übernehmen",
   "6274c9c302ffafc6": "Seitenleiste",
   "557a6e22489fb58d": "Bereich „In Arbeit“",
   "bd96d1be6b0a3e4e": "Neue Threads",
@@ -10241,6 +10257,7 @@
   "7649181bd2173f19": "Automatisch",
   "1c3550ca6f3e631a": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen.",
   "c8c52fccfab3ed12": "Inaktive Tage",
+  "4992bb802d1ba302": "Standardeinstellungen für automatisches Abschließen unterscheiden sich",
   "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
   "3a260203f2c67208": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "dd96626316161779": [["model"], " herunterladen?"],
@@ -10518,6 +10535,8 @@
   "1bc077d73c9484de": "browserzugriff",
   "9ee8326c8132871d": "automatisch erledigen",
   "04999b7c7a17727c": "erledigen",
+  "3f28738713ed2b76": "als erledigt markieren",
+  "6e1ac63f626f9805": "automatisches Abschließen",
   "fdd539ba2fe4dd04": "zurückstellen",
   "0fd8b9a4441ca901": "automatisch fortsetzen",
   "4fa5f8de74277060": "thread-verhalten",
@@ -10976,10 +10995,6 @@
   "90f531e74be9f1ea": ["Was sollen wir in ", ["project"], " bauen?"],
   "e6c73e602ae27cbf": "Öffnet die Projektauswahl",
   "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
-  "bfb9a8421ee70d25": ["Umgebung wählen, ", ["label"], ", Verbunden"],
-  "0ced932c4cb4e668": ["Umgebung wählen, ", ["label"], ", Offline"],
-  "38b8880647a409b9": "Wechselt zu einem neuen Worktree",
-  "7c5f3c52380bc996": "Wechselt zum aktuellen Checkout",
   "53d01f19a9e8e793": "Wählt die Repositorys aus, die der neue Worktree enthält",
   "720e66619feea1db": ["Repositorys im neuen Worktree: ", ["selection"]],
   "d9c09b63603efb6d": ["Basis-Branch: ", ["branch"]],
@@ -11026,23 +11041,10 @@
   "c8167d85aa7c6334": "Projekt konnte nicht gewechselt werden",
   "37f13f7bf80e0cb6": "Die Reservierung der geteilten Inhalte konnte nicht aktualisiert werden.",
   "65981672e5826f72": "Gespeicherte Entwürfe konnten nicht geladen werden. Versuch es erneut.",
-  "b9a1a613925b45ad": "Aufgabe ohne Projekt starten",
   "331454758e2521c6": "Neues Projekt hinzufügen",
   "63c57b7d07576ea9": "Ohne Projekt starten",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Arbeitsbereich"],
-        "other": [["count"], " Arbeitsbereiche"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "Kein Projekt",
-  "f2114d3e53c54952": "Aufgabe ohne Projekt starten",
-  "7299e21472c048ce": "Keine passenden Projekte",
-  "d99c1065f27bc4be": "Versuch einen anderen Projektnamen oder Arbeitsbereichspfad.",
   "c9abb1f1d73b02f5": "Befehlsgenehmigung",
   "869abeccaab20e89": "Lesegenehmigung für Datei",
   "477d148a74f0ac47": "Dateibearbeitungsgenehmigung",
@@ -11182,6 +11184,7 @@
   "f633934087f0e639": "Angeheftet",
   "ea787f86d6102a07": "Aktiv",
   "0cf13c0cce4c25bc": "Zurückgestellt",
+  "8c9a4e464060ef50": "Verlauf",
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "d01cbbcbbb3545c6": "Nach oben",
@@ -11190,7 +11193,18 @@
   "667bf02685203ecc": "Threads anordnen schließen",
   "7f26d39b2e4645a9": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
+  "59eaebf37aec1d2e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mehr anzeigen (", ["count"], " erledigter Thread ausgeblendet)"],
+        "other": ["Mehr anzeigen (", ["count"], " erledigte Threads ausgeblendet)"]
+      }
+    ]
+  ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
+  "459009ee894ad8b1": "Zum Sortieren, Anheften oder Markieren als erledigt ziehen. Änderungen werden beim Loslassen gespeichert.",
   "c0ba1ec68e4e3faf": "Befehl",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Hintergrundaufgabe",
@@ -11260,10 +11274,13 @@
   "2ac326714c36ea39": "Stoppen",
   "8464aaadfb90bbfd": "Hintergrundarbeit stoppen",
   "f10b3c4292c41962": "Jetzt wecken",
+  "8a94405157b4c3f6": "Wieder öffnen",
   "21e816caa15266ba": "Zurückgestellt",
   "c92b6506debbe40f": ["Zurückgestellt, noch ", ["time"]],
+  "12016d2aef1a243c": "Erledigt",
   "a94e98bb5f6ae323": "Aus dem Zurückstellen geweckt",
   "4a837115df4980bb": "Wird geweckt...",
+  "0757781b553d5bb3": "Wird wieder geöffnet...",
   "172c38e93cdcebc6": "Wird geschlossen...",
   "f65f3bee24798a3c": "Reagiert nicht auf Stopp",
   "5274e0fdc6fa45c5": "Wird gestoppt…",
@@ -11469,6 +11486,9 @@
   "5f0a36b3db7db055": "Dateien öffnen",
   "e24e37b097fc521a": ["In ", ["editor"], " öffnen"],
   "f184d3aaec068d1f": "Öffnet die Arbeitsbereichsdetails",
+  "bfb9a8421ee70d25": ["Umgebung wählen, ", ["label"], ", Verbunden"],
+  "0ced932c4cb4e668": ["Umgebung wählen, ", ["label"], ", Offline"],
+  "923433741e1c10a2": "Verbunden",
   "b50dd813b49cae1e": ["Nutzungslimits: ", ["label"], ", ", ["percent"], " % übrig"],
   "d2332b6459392f0d": [
     "Belegt ",
@@ -11496,6 +11516,8 @@
   "35e8eb2816c1f6e9": "Letzte 30 Tage",
   "d440596ab64a17f7": "Älter",
   "5d951bbad16901a1": "Angeheftet",
+  "b2c3a4d3e363f497": "Eigenständige Chats",
+  "a4627c1533e29c7d": "Priorität",
   "61baf378ec5ec79b": "Projekt loslösen",
   "518bcedca1107e81": "Projekt anheften",
   "eab198fd6e2ab551": [
@@ -11527,6 +11549,8 @@
   "f51f213d5e54330d": "Zeigt die Chats dieses Projekts. Für weitere Optionen gedrückt halten.",
   "3294fb42cc7adf03": ["Neuer Chat in ", ["project"]],
   "e2e94c7ac24d6da6": "Noch keine Chats",
+  "2da579005b4dbde1": ["Verlauf, ", ["count"]],
+  "c351a9609a8031c4": "Verlauf",
   "97979066245a093e": [["count"], " weitere anzeigen"],
   "5576fbfe6ee82d77": "Threads werden geladen…",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
@@ -11820,6 +11844,7 @@
   "9a8534c8e2ca9b28": "Limitiert",
   "52faf41995975ee3": "Fertig",
   "ceaaa8a697aee9fd": "Ziel",
+  "526acee479498d67": "Als erledigt markieren",
   "52bae2226f9ab016": "Löschen",
   "b4ed06cfd051c3f4": "Thread wecken",
   "d49a2e7210b8429e": "Archivieren",
@@ -11848,6 +11873,18 @@
   ],
   "5ddd049321f44c54": "Klappt die zurückgestellten Threads ein.",
   "bae3401c359f4e86": "Klappt die zurückgestellten Threads aus.",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " erledigter Thread"],
+        "other": [["count"], " erledigte Threads"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Verlauf einklappen.",
+  "d489dad48756c9b4": "Verlauf ausklappen.",
   "e7de49df44a55333": "Verwerfen",
   "4eee0e126aaba815": "Aufgeweckt-Hinweis schließen",
   "3b5b5a99c61ce092": "Aufgeweckt",
@@ -11900,6 +11937,12 @@
   "9a51a5f0242574c1": "Aufwecken",
   "5d62b7e79f946033": "Öffnet den Thread. Nach links wischen zum Aufwecken.",
   "3f8eed427c97803b": "Öffnet den Thread. Nach links wischen für Aufwecken und Zurückstellen.",
+  "27d2e730321e3af4": ["Wieder öffnen: ", ["title"]],
+  "224927e146b9db56": "Öffnet den Thread. Zum Wiederöffnen nach links wischen.",
+  "36e93516a37be68e": "Öffnet den Thread. Für Wiederöffnen und Schlummern nach links wischen.",
+  "5e039aff1492b557": ["", ["title"], " als erledigt markieren"],
+  "04ff6462e0a44ee2": "Öffnet den Thread. Zum Markieren als erledigt nach links wischen.",
+  "7b2b05e6beb99e5a": "Öffnet den Thread. Für Erledigt-Markieren und Schlummern nach links wischen.",
   "b457763e63509c34": ["Wählen, wann ", ["title"], " zurückgestellt wird"],
   "898d04352debc06e": "Öffnet den Thread",
   "e121c84cdaa59e78": "Öffnet den Thread. Für weitere Optionen gedrückt halten.",
@@ -11980,6 +12023,16 @@
   "df4264a13829e7f0": "Nachrichten werden geladen…",
   "99176868269d7231": "Mehr",
   "d45dc451f6f567a2": "Anordnen",
+  "8ad06f0638131f90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Weitere ", ["count"], " weiteren Chat aus dem Verlauf anzeigen"],
+        "other": ["Weitere ", ["count"], " Chats aus dem Verlauf anzeigen"]
+      }
+    ]
+  ],
   "c28d4acb59f3bc45": "Nachrichten zum Senden eingereiht",
   "c222cb94d9e147e5": "Titel wird neu generiert",
   "9d8419ae066f8832": "Neu anordnen",
@@ -12567,7 +12620,6 @@
   "34bb3200495d37ad": "Pull Requests filtern",
   "57779b58cfeec59d": "Neuen Chat starten",
   "5bde05f5e3e6bce6": "Mach in deinem letzten Projekt weiter oder öffne die Seitenleiste für deine Projekte.",
-  "a4627c1533e29c7d": "Priorität",
   "332e9d791482e439": "Nach Projekt",
   "fea8fd5f4282881d": "Chronologische Liste",
   "1417f19e13b71a6d": "Seitenleisten-Optionen",
@@ -12715,6 +12767,7 @@
   "ebb735b9586017cf": "Erhalte eine Tour durch die Änderung, mit Code-Auszügen und Hinweisen, was genauer angesehen werden sollte.",
   "c91c01fe3601b4bb": "Leitfaden schreiben",
   "a28a72ca7a62c2a7": "Der Review-Leitfaden konnte nicht gestartet werden.",
+  "daee3f730bb1918f": "Tage bis zur Erledigt-Markierung",
   "f9808ed6776e5b04": "Statisches Präfix",
   "6744cde782dac8f4": "Dein Präfix zum generierten Branch-Namen hinzufügen.",
   "902116e86a4329e5": "Semantisches Präfix",
@@ -13080,73 +13133,5 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "2d2ba3792286dccd": "Thread als erledigt markiert",
-  "43c5f3819a358e11": "Der Thread konnte nicht als erledigt markiert werden.",
-  "8f03d6f794f58131": "Der Thread konnte nicht wieder geöffnet werden.",
-  "47c353d79ad75029": "Thread konnte nicht als erledigt markiert werden",
-  "4ae715378846eaef": "Thread konnte nicht wieder geöffnet werden",
-  "afc2d5da1acfd024": "Der Server dieser Umgebung unterstützt das Markieren von Threads als erledigt noch nicht. Aktualisiere den Server, um diese Aktion zu verwenden.",
-  "61a3b5ca9ffe16f4": "Markierung als erledigt konnte nicht rückgängig gemacht werden",
-  "ea2474afb95f44b8": "Automatisches Abschließen konnte nicht aktualisiert werden",
-  "eae7ea0ec783ec75": "Der Server dieser Umgebung unterstützt das Deaktivieren des automatischen Abschlusses pro Thread noch nicht. Aktualisiere den Server, um diese Funktion zu verwenden.",
-  "e5993e6d7b2683c2": "Die Einstellung für das automatische Abschließen konnte nicht geändert werden.",
-  "fe54e4284443581c": "Erledigter Thread",
-  "d609a9f16488de39": "Erledigte Threads",
-  "8a2f79b47d21f0eb": "Automatisch als erledigt markieren",
-  "eeb0bb8b1ee85717": "Threads als erledigt markieren, wenn ihr Pull Request zusammengeführt wird",
-  "c82f061277ae8704": "Inaktive Threads als erledigt markieren",
-  "a03bd0161d4fd73f": "Standardeinstellungen für automatisches Abschließen übernehmen",
-  "4992bb802d1ba302": "Standardeinstellungen für automatisches Abschließen unterscheiden sich",
-  "3f28738713ed2b76": "als erledigt markieren",
-  "6e1ac63f626f9805": "automatisches Abschließen",
-  "8c9a4e464060ef50": "Verlauf",
-  "59eaebf37aec1d2e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mehr anzeigen (", ["count"], " erledigter Thread ausgeblendet)"],
-        "other": ["Mehr anzeigen (", ["count"], " erledigte Threads ausgeblendet)"]
-      }
-    ]
-  ],
-  "459009ee894ad8b1": "Zum Sortieren, Anheften oder Markieren als erledigt ziehen. Änderungen werden beim Loslassen gespeichert.",
-  "8a94405157b4c3f6": "Wieder öffnen",
-  "12016d2aef1a243c": "Erledigt",
-  "0757781b553d5bb3": "Wird wieder geöffnet...",
-  "b2c3a4d3e363f497": "Eigenständige Chats",
-  "2da579005b4dbde1": ["Verlauf, ", ["count"]],
-  "c351a9609a8031c4": "Verlauf",
-  "526acee479498d67": "Als erledigt markieren",
-  "6905df6ac0664289": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " erledigter Thread"],
-        "other": [["count"], " erledigte Threads"]
-      }
-    ]
-  ],
-  "2f858659b4d6eab5": "Verlauf einklappen.",
-  "d489dad48756c9b4": "Verlauf ausklappen.",
-  "27d2e730321e3af4": ["Wieder öffnen: ", ["title"]],
-  "224927e146b9db56": "Öffnet den Thread. Zum Wiederöffnen nach links wischen.",
-  "36e93516a37be68e": "Öffnet den Thread. Für Wiederöffnen und Schlummern nach links wischen.",
-  "5e039aff1492b557": ["", ["title"], " als erledigt markieren"],
-  "04ff6462e0a44ee2": "Öffnet den Thread. Zum Markieren als erledigt nach links wischen.",
-  "7b2b05e6beb99e5a": "Öffnet den Thread. Für Erledigt-Markieren und Schlummern nach links wischen.",
-  "8ad06f0638131f90": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Weitere ", ["count"], " weiteren Chat aus dem Verlauf anzeigen"],
-        "other": ["Weitere ", ["count"], " Chats aus dem Verlauf anzeigen"]
-      }
-    ]
-  ],
-  "daee3f730bb1918f": "Tage bis zur Erledigt-Markierung",
-  "923433741e1c10a2": "Verbunden"
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

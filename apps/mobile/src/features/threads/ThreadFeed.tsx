@@ -300,7 +300,6 @@ import {
 } from "./thread-work-log";
 import {
   appendGuestPendingMessages,
-  appendThreadTurnChanges,
   appendPendingThreadMessages,
   createPendingTurnAppender,
   createThreadFeedGrouping,
@@ -309,7 +308,6 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { ThreadTurnChanges, useThreadTurnChanges } from "./ThreadTurnChanges";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
@@ -2172,15 +2170,7 @@ function renderFeedEntry(
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
 
   if (entry.type === "turn-changes") {
-    return (
-      <ThreadTurnChanges
-        key={entry.id}
-        summary={entry.summary}
-        environmentId={props.environmentId}
-        threadId={props.threadId}
-        onWillExpand={() => props.preserveDisclosurePosition(entry.id)}
-      />
-    );
+    return null;
   }
 
   if (entry.type === "guest-pending") {
@@ -4094,22 +4084,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
-  const turnChanges = useThreadTurnChanges(
-    props.detailRef,
-    props.feed,
-    props.workspaceRoot ?? null,
-  );
-  const presentedFeed = appendThreadTurnChanges(
-    appendGuestPendingMessages(
-      appendPendingTurn(
-        useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
-        { zen: props.toolCallVisibility === "zen" },
-        m,
-      ),
-      guestShare,
+  const presentedFeed = appendGuestPendingMessages(
+    appendPendingTurn(
+      useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
+      { zen: props.toolCallVisibility === "zen" },
       m,
     ),
-    turnChanges,
+    guestShare,
+    m,
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;

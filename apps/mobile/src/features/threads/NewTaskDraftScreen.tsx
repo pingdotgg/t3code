@@ -1,6 +1,9 @@
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftThreadHeader } from "./DraftThreadHeader";
+import { DraftKeyboardDismissSurface } from "./DraftKeyboardDismissSurface";
+import { buildDraftCheckoutMenuItems } from "./draftCheckoutMenu";
+import { ThreadHeaderTitle } from "./ThreadHeaderTitle";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
@@ -29,14 +32,13 @@ import {
   useRoute,
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -57,7 +59,6 @@ import {
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
 
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 
@@ -92,10 +93,7 @@ import {
 } from "../keyboard/hardwareKeyboardCommands";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
-import {
-  resolveNewTaskBranchLabel,
-  resolveNewTaskWorkspaceLabel,
-} from "./new-task-context-presentation";
+import { resolveNewTaskBranchLabel } from "./new-task-context-presentation";
 import {
   handedShareIdAtom,
   incomingShareImports,
@@ -104,57 +102,10 @@ import {
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-
-function NewTaskWorkspaceIcon(props: {
-  readonly workspaceMode: "local" | "worktree";
-  readonly worktreePath: string | null;
-  readonly size: number;
-}) {
-  if (props.workspaceMode === "local" && props.worktreePath === null) {
-    return (
-      <SymbolView
-        name="folder"
-        size={props.size}
-        tintColorClassName="accent-icon-muted"
-        type="monochrome"
-      />
-    );
-  }
-
-  const boxSize = (14 * props.size) / 16;
-  return (
-    <View
-      className="size-4"
-      style={Platform.OS === "android" ? { width: boxSize, height: boxSize } : undefined}
-    >
-      <SymbolView
-        name="folder"
-        size={props.size}
-        tintColorClassName="accent-icon-muted"
-        type="monochrome"
-      />
-      <View
-        className="absolute -right-1 -bottom-1"
-        style={
-          Platform.OS === "android" ? { right: -boxSize / 4, bottom: -boxSize / 4 } : undefined
-        }
-      >
-        <SymbolView
-          name="arrow.triangle.branch"
-          size={Math.round((9 * props.size) / 16)}
-          tintColorClassName="accent-icon-muted"
-          type="monochrome"
-        />
-      </View>
-    </View>
-  );
-}
 
 export function NewTaskDraftScreen(props: {
   readonly initialProjectRef?: {
@@ -587,13 +538,6 @@ export function NewTaskDraftScreen(props: {
     },
     m,
   );
-  const workspaceLabel = resolveNewTaskWorkspaceLabel(
-    {
-      workspaceMode: flow.workspaceMode,
-      worktreePath: flow.selectedWorktreePath,
-    },
-    m,
-  );
   const showBranchLoading =
     environmentConnected && flow.branchesLoading && flow.availableBranches.length === 0;
 
@@ -780,7 +724,20 @@ export function NewTaskDraftScreen(props: {
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
-  // One flat run of chips in reading order: project, machine, workspace, branch.
+  const chooseEnvironment = isComposerInteractionLocked
+    ? undefined
+    : () => openContextPicker("NewTaskEnvironment");
+  const draftCheckoutMenuItems = buildDraftCheckoutMenuItems(
+    {
+      canChooseWorkspace: flow.canChooseWorkspace,
+      workspaceMode: flow.workspaceMode,
+      worktreePath: flow.selectedWorktreePath,
+      disabled: isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories),
+      onSelectWorkspaceMode: flow.setWorkspaceMode,
+    },
+    m,
+  );
+  // Keep only project and branch (plus multi-repo selection) inline; environment lives in the header title and checkout mode in the header menu.
   const contextChips = (
     <>
       <ComposerInlineControl
@@ -794,67 +751,8 @@ export function NewTaskDraftScreen(props: {
         maxWidth={170}
         onPress={chooseProject}
       />
-      <ComposerInlineControl
-        size="compact"
-        accessibilityLabel={
-          connectionState === "connected"
-            ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-            : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
-        }
-        chevronDirection="right"
-        disabled={isComposerInteractionLocked}
-        renderIcon={(size) => (
-          <EnvironmentMachineSymbol
-            kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-            size={size}
-            tintColorClassName="accent-icon-muted"
-          />
-        )}
-        label={selectedEnvironmentLabel}
-        maxWidth={190}
-        onPress={() => openContextPicker("NewTaskEnvironment")}
-        suffix={
-          connectionState === "connected" ? null : (
-            <ConnectionStatusDot state="error" pulse={false} size={6} />
-          )
-        }
-      />
       {flow.canChooseWorkspace ? (
         <>
-          <ComposerInlineControl
-            size="compact"
-            accessibilityHint={
-              flow.workspaceMode === "local"
-                ? gt`Switches to a new worktree`
-                : gt`Switches to the current checkout`
-            }
-            accessibilityLabel={workspaceLabel}
-            disabled={
-              isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)
-            }
-            renderIcon={(size) => (
-              <NewTaskWorkspaceIcon
-                workspaceMode={flow.workspaceMode}
-                worktreePath={flow.selectedWorktreePath}
-                size={size}
-              />
-            )}
-            label={workspaceLabel}
-            maxWidth={170}
-            onPress={() =>
-              flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")
-            }
-            showChevron={false}
-            suffix={
-              <SymbolView
-                name="arrow.left.arrow.right"
-                size={9}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            }
-            suffixWidth={10}
-          />
           {offersRepositoryChoice ? (
             <ComposerInlineControl
               size="compact"
@@ -955,45 +853,89 @@ export function NewTaskDraftScreen(props: {
   if (!flow.selectedModel) {
     return (
       <ThreadScreenFallback
-        header={<AppBar title={gt`New thread`} onBack={goBack} hideBottomBorder />}
-      >
-        <KeyboardStickyView
-          pointerEvents="box-none"
-          style={{ flex: 1 }}
-          offset={{ closed: 0, opened: composerBottomInset }}
-        >
-          <View
-            pointerEvents="box-none"
-            className="flex-1 justify-end px-3"
-            style={{ paddingBottom: composerBottomInset + 6 }}
-          >
-            {draftControls(0)}
-            <Text accessibilityLiveRegion="polite" className="px-2 pb-3 text-foreground-muted">
-              {environmentConnected && selectedEnvironmentServerConfig ? (
-                <T>
-                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
-                  model available. Install or sign in to a provider there to choose one.
-                </T>
-              ) : (
-                <T>
-                  Your draft is saved on this device. Connect to an environment to choose its first
-                  model.
-                </T>
-              )}
-            </Text>
-            <ComposerSurface animateLayout={false} style={{ borderRadius: 24, padding: 14 }}>
-              <ComposerEditor
-                draftKey={flow.draftKey}
-                value={flow.prompt}
-                onChangeText={flow.setPrompt}
-                placeholder={placeholder}
-                multiline
-                textStyle={{ fontFamily: SYSTEM_FONT_FAMILY }}
-                style={{ minHeight: 44 }}
+        header={
+          <AppBar
+            title={gt`New thread`}
+            titleContent={
+              <ThreadHeaderTitle
+                title={gt`New thread`}
+                environmentLabel={selectedEnvironmentLabel}
+                isConnected={environmentConnected}
+                onPress={chooseEnvironment}
+                accessibilityHint={
+                  !isComposerInteractionLocked ? gt`Choose environment` : undefined
+                }
               />
-            </ComposerSurface>
-          </View>
-        </KeyboardStickyView>
+            }
+            compactTitle
+            optionsVersion={[
+              selectedEnvironmentLabel,
+              environmentConnected,
+              !isComposerInteractionLocked,
+            ]}
+            menus={
+              draftCheckoutMenuItems.length > 0
+                ? [
+                    {
+                      title: gt`More actions`,
+                      icon: "ellipsis",
+                      separateBackground: true,
+                      items: draftCheckoutMenuItems,
+                    },
+                  ]
+                : undefined
+            }
+            onBack={goBack}
+            hideBottomBorder
+          />
+        }
+      >
+        <View className="flex-1">
+          <DraftKeyboardDismissSurface
+            onDismissKeyboard={() => {
+              promptInputRef.current?.blur();
+              void KeyboardController.dismiss({ animated: true });
+            }}
+          />
+          <KeyboardStickyView
+            pointerEvents="box-none"
+            style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}
+            offset={{ closed: 0, opened: composerBottomInset }}
+          >
+            <View
+              pointerEvents="box-none"
+              className="flex-1 justify-end px-3"
+              style={{ paddingBottom: composerBottomInset + 6 }}
+            >
+              {draftControls(0)}
+              <Text accessibilityLiveRegion="polite" className="px-2 pb-3 text-foreground-muted">
+                {environmentConnected && selectedEnvironmentServerConfig ? (
+                  <T>
+                    Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
+                    model available. Install or sign in to a provider there to choose one.
+                  </T>
+                ) : (
+                  <T>
+                    Your draft is saved on this device. Connect to an environment to choose its
+                    first model.
+                  </T>
+                )}
+              </Text>
+              <ComposerSurface animateLayout={false} style={{ borderRadius: 24, padding: 14 }}>
+                <ComposerEditor
+                  ref={promptInputRef}
+                  draftKey={flow.draftKey}
+                  value={flow.prompt}
+                  onChangeText={flow.setPrompt}
+                  placeholder={placeholder}
+                  multiline
+                  textStyle={{ fontFamily: SYSTEM_FONT_FAMILY }}
+                  style={{ minHeight: 44 }}
+                />
+              </ComposerSurface>
+            </View>
+          </KeyboardStickyView>
+        </View>
       </ThreadScreenFallback>
     );
   }
@@ -1020,6 +962,9 @@ export function NewTaskDraftScreen(props: {
             thread={thread}
             project={selectedProject}
             cwd={flow.workspaceCwd}
+            environmentLabel={selectedEnvironmentLabel}
+            onPressEnvironment={chooseEnvironment}
+            extraMenuItems={draftCheckoutMenuItems}
             providers={selectedEnvironmentServerConfig?.providers}
             usageLimitSources={selectedEnvironmentServerConfig?.usageLimitSources}
           />
