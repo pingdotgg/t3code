@@ -12,7 +12,6 @@ it.effect("Welcome lands in the project it imported, with a new thread there, as
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    const button = (name: string) => HtmlLocator.role("button", { name });
     // The project review link scans this computer's agent history.
     yield* play.expect(Locator.text("t3code")).toExist();
     yield* play.click(HtmlLocator.role("checkbox", { name: /t3code/ }));

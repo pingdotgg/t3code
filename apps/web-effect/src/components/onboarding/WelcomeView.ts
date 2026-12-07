@@ -189,9 +189,6 @@ const agentsEnvironment = (
   setupModeLocked: [...environment.setupModeLocked],
 });
 
-const failed = (error: { readonly _tag: string; readonly message: string }) =>
-  WelcomeMessage.FailedAction({ message: OnboardingApi.onboardingErrorText(error) });
-
 /**
  * The Router's held blocks warn before unload, but apps/web's finishing hold does not: Electron
  * cancels a quit silently when unload is blocked, and a later visit resumes the import. While it
