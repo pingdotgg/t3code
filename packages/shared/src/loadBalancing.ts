@@ -22,12 +22,23 @@ export function chooseLoadBalancedEnvironment(
     // Not `pending`: the web hook's candidates already carry a boolean of that name.
     /** Chats placed here recently, which the reading cannot show yet; each takes one core. */
     pendingChats?: number;
+    /** The environment descriptor's `alwaysOn`. */
+    alwaysOn?: boolean | undefined;
   }>,
   now: number,
 ): string | null {
   let selected: string | null = null;
   let bestScore = 0;
-  for (const { environmentId, resources, receivedAt, weight, pendingChats = 0 } of candidates) {
+  // A machine that is often offline can leave in the middle of the work it is given.
+  let selectedStays = false;
+  for (const {
+    environmentId,
+    resources,
+    receivedAt,
+    weight,
+    pendingChats = 0,
+    alwaysOn,
+  } of candidates) {
     const sampledAt = receivedAt ?? resources?.sampledAt ?? 0;
     if (
       !resources ||
@@ -46,9 +57,12 @@ export function chooseLoadBalancedEnvironment(
     if (memoryAvailable <= 0.05) continue;
     const free = Math.max(0, freeCores(resources, resources.cpuUtilization) - pendingChats);
     const score = weight * free * memoryAvailable;
-    if (score > bestScore) {
+    if (score <= 0) continue;
+    const stays = alwaysOn !== false;
+    if (stays === selectedStays ? score > bestScore : stays) {
       selected = environmentId;
       bestScore = score;
+      selectedStays = stays;
     }
   }
   return selected;

@@ -75,17 +75,25 @@ export const CursorDriver: ProviderDriver<
     kind: "scan",
     provider: "cursor",
     rateModel: cursorRateModel,
-    scan: ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) =>
-      CursorUsageAccounts.CursorUsageAccounts.pipe(
+    scan: ({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }) => {
+      const hasUnresolvedApiKey = instances.some(({ instanceId }) => {
+        const keyVar = settings.providerInstances[instanceId]?.environment?.findLast(
+          (variable) => variable.name.toUpperCase() === "CURSOR_API_KEY",
+        );
+        return keyVar !== undefined && typeof keyVar.value !== "string";
+      });
+      return CursorUsageAccounts.CursorUsageAccounts.pipe(
         Effect.flatMap((accounts) =>
           accounts.scan({
             instances,
             windowStartMs,
             retentionCutoffMs,
             awaitRefresh,
+            ...(hasUnresolvedApiKey ? { skipStoredFallback: true } : {}),
           }),
         ),
-      ),
+      );
+    },
   },
   create: Effect.fn("CursorDriver.create")(function* ({
     instanceId,

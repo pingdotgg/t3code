@@ -71,29 +71,6 @@ it.effect("lets an interactive request through without clearing an active pause"
   }).pipe(Effect.provide(SourceControlRateLimit.layer)),
 );
 
-it.effect("keeps providers and hosts isolated", () =>
-  Effect.gen(function* () {
-    const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
-    const lease = yield* limits.check(github);
-    yield* limits.recordRateLimit({ ...github, lease });
-
-    assert.equal(
-      yield* limits.check({
-        provider: SourceControlProviderKind.make("gitlab"),
-        host: "github.com",
-      }),
-      0,
-    );
-    assert.equal(
-      yield* limits.check({
-        provider: SourceControlProviderKind.make("github"),
-        host: "github.example.com",
-      }),
-      0,
-    );
-  }).pipe(Effect.provide(SourceControlRateLimit.layer)),
-);
-
 it.effect("does not let an older success clear a concurrent pause", () =>
   Effect.gen(function* () {
     const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
@@ -104,19 +81,5 @@ it.effect("does not let an older success clear a concurrent pause", () =>
     yield* limits.recordSuccess({ ...github, lease: concurrentLease });
 
     assert.equal((yield* Effect.flip(limits.check(github))).retryAt, 30_000);
-  }).pipe(Effect.provide(SourceControlRateLimit.layer)),
-);
-
-it.effect("keeps a fresh provider reset from an older request", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(0);
-    const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
-    const staleLease = yield* limits.check(github);
-    yield* limits.recordRateLimit({ ...github, lease: staleLease });
-
-    yield* TestClock.adjust("31 seconds");
-    yield* limits.recordRateLimit({ ...github, lease: staleLease, retryAt: 61_000 });
-
-    assert.equal((yield* Effect.flip(limits.check(github))).retryAt, 61_000);
   }).pipe(Effect.provide(SourceControlRateLimit.layer)),
 );

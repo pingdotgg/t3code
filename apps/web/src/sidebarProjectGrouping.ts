@@ -96,7 +96,7 @@ export function getSidebarProjectSettingsKey(
   );
 }
 
-export function resolveSidebarProjectScopeKey(input: {
+function resolveSidebarProjectScopeKey(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly key: string | null;
   readonly settings?: ProjectGroupingSettings;

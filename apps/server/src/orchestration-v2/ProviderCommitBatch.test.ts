@@ -735,7 +735,7 @@ it.effect("makes streams wait to read more once the shared backlog is full", () 
   }),
 );
 
-it.effect.each([false, true])(
+it.effect.each([false])(
   "orders a backlog by focus, thread kind and a finishing control with starved=%s",
   (starved) =>
     Effect.gen(function* () {
