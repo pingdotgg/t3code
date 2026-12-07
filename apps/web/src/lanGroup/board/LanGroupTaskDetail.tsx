@@ -1,23 +1,20 @@
-import {
-  type LanGroupAttachment,
-  type LanGroupCommand,
-  type LanGroupId,
-  type LanGroupMember,
-  type LanGroupMemberId,
-  type LanGroupMessage,
-  type LanGroupTask,
-  type LanGroupTaskId,
-  LAN_GROUP_RETURN_REASON_MAX_LENGTH,
+import type {
+  LanGroupAttachment,
+  LanGroupId,
+  LanGroupMember,
+  LanGroupMemberId,
+  LanGroupMessage,
+  LanGroupSnapshot,
+  LanGroupTask,
+  LanGroupTaskId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
-  CheckIcon,
   ChevronRightIcon,
   ClipboardCheckIcon,
   ImageIcon,
   ListTodoIcon,
   MessageSquareIcon,
-  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -27,20 +24,24 @@ import {
   useBoardColumnLabels,
 } from "../../components/board/useBoardColumnLabels";
 import { Button } from "../../components/ui/button";
-import { Textarea } from "../../components/ui/textarea";
 import { cn } from "../../lib/utils";
 import { isLanGroupBrowserPage } from "../browserPage";
-import { sendLanGroupCommand } from "../client/hooks";
 import {
   attachmentUrl,
   assigneeView,
-  canReturnReview,
   isAiWork,
-  myTaskAction,
-  pendingWaitTitles,
+  nextStep,
   type TaskById,
 } from "./lanGroupBoard.logic";
-import { AssigneeLabel, ChecksMark, PullRequestLink, StageChip } from "./LanGroupTaskMarks";
+import { LanGroupTaskActions } from "./LanGroupTaskActions";
+import {
+  AssigneeLabel,
+  ChecksMark,
+  NextStepNote,
+  OriginNote,
+  PullRequestLink,
+  StageChip,
+} from "./LanGroupTaskMarks";
 
 interface DetailContext {
   readonly byId: TaskById;
@@ -50,21 +51,21 @@ interface DetailContext {
 }
 
 /**
- * A group task's detail beside the board: what it is, what it waits on, the AI's work (summary,
- * pull request, checks, screenshots), its acceptance criteria, and what I can do on it: complete
- * my own task, or pass a review or send it back with a reason.
+ * A group task's detail beside the board: what it is, who acts next, what it waits on, the AI's
+ * work (summary, pull request, checks, screenshots), its acceptance criteria, and what I can do
+ * on it (see LanGroupTaskActions).
  */
 export function LanGroupTaskDetail({
   groupId,
   task,
   context,
-  messages,
+  snapshot,
   onSelectTask,
 }: {
   readonly groupId: LanGroupId;
   readonly task: LanGroupTask;
   readonly context: DetailContext;
-  readonly messages: ReadonlyArray<LanGroupMessage>;
+  readonly snapshot: LanGroupSnapshot;
   readonly onSelectTask: (taskId: LanGroupTaskId | null) => void;
 }) {
   const gt = useGT();
@@ -77,7 +78,8 @@ export function LanGroupTaskDetail({
   const source =
     task.sourceMessageId === null
       ? null
-      : (messages.find((message) => message.id === task.sourceMessageId) ?? null);
+      : (snapshot.messages.find((message) => message.id === task.sourceMessageId) ?? null);
+  const step = nextStep(task, byId, snapshot.group.ownerMemberId);
   const myReview =
     task.kind === "review" && task.assignee.type === "member" && task.assignee.memberId === me;
   const columnLabel =
@@ -132,6 +134,9 @@ export function LanGroupTaskDetail({
             </span>
           ) : null}
         </div>
+
+        <NextStepNote step={step} members={members} me={me} className="mt-2" />
+        <OriginNote task={task} members={members} className="mt-1" />
 
         {task.returnReason !== null && task.round > 0 ? (
           <Section title={gt("Why it was sent back")}>
@@ -210,7 +215,13 @@ export function LanGroupTaskDetail({
         ) : null}
       </div>
 
-      <TaskActions groupId={groupId} task={task} byId={byId} me={me} />
+      <LanGroupTaskActions
+        groupId={groupId}
+        task={task}
+        snapshot={snapshot}
+        onSelectTask={onSelectTask}
+        className="border-t border-border px-3 py-2.5"
+      />
     </div>
   );
 }
@@ -332,162 +343,5 @@ function Screenshot({ attachment }: { readonly attachment: LanGroupAttachment })
         className="block w-full rounded-md border border-input"
       />
     </a>
-  );
-}
-
-/**
- * The footer: "complete" for the person a work task is for, "pass" and "send back with a
- * reason" for the reviewer. The host checks the same rules again.
- */
-function TaskActions({
-  groupId,
-  task,
-  byId,
-  me,
-}: {
-  readonly groupId: LanGroupId;
-  readonly task: LanGroupTask;
-  readonly byId: TaskById;
-  readonly me: LanGroupMemberId;
-}) {
-  const gt = useGT();
-  const [returning, setReturning] = useState(false);
-  const [reason, setReason] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [outcome, setOutcome] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const action = myTaskAction(task, me, byId);
-  const mine = task.assignee.type === "member" && task.assignee.memberId === me;
-  const blockedBy = mine ? pendingWaitTitles(task, byId) : [];
-  // The note says what my last action did; once the task asks me again, e.g. the next round
-  // is ready for review, it no longer applies.
-  const shownOutcome = action === null ? outcome : null;
-
-  const send = async (command: LanGroupCommand, done: string) => {
-    setSaving(true);
-    setFailure(null);
-    try {
-      await sendLanGroupCommand(groupId, command);
-      setOutcome(done);
-      setReturning(false);
-      setReason("");
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (action === null && shownOutcome === null && blockedBy.length === 0) return null;
-  return (
-    <footer className="flex flex-col gap-2 border-t border-border px-3 py-2.5">
-      {action === "review" && !returning ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="xs"
-            disabled={saving}
-            onClick={() =>
-              void send(
-                { type: "review.pass", taskId: task.id },
-                gt("Passed. The task and the work it checked are done."),
-              )
-            }
-          >
-            <CheckIcon />
-            {gt("Pass", { $context: "accept the work in a review" })}
-          </Button>
-          {canReturnReview(task, byId) ? (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={saving}
-              onClick={() => setReturning(true)}
-            >
-              <Undo2Icon />
-              {gt("Send back with a reason…")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {action === "review" && returning ? (
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const text = reason.trim();
-            if (text.length === 0) return;
-            void send(
-              { type: "review.return", taskId: task.id, reason: text },
-              gt("Sent back. The AI gets your reason and starts its next round."),
-            );
-          }}
-        >
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            {gt("Why it goes back to the AI")}
-            <Textarea
-              autoFocus
-              required
-              rows={2}
-              maxLength={LAN_GROUP_RETURN_REASON_MAX_LENGTH}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder={gt("Say which acceptance criterion it misses")}
-            />
-          </label>
-          <div className="flex items-center gap-1.5">
-            <Button type="submit" size="xs" disabled={saving || reason.trim().length === 0}>
-              <Undo2Icon />
-              {gt("Send back", { $context: "return reviewed work to the AI that did it" })}
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={saving}
-              onClick={() => setReturning(false)}
-            >
-              {gt("Cancel")}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-      {action === "complete" ? (
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="xs"
-            disabled={saving}
-            onClick={() =>
-              void send(
-                { type: "task.complete", taskId: task.id },
-                gt("Done. Tasks waiting on it can start."),
-              )
-            }
-          >
-            <CheckIcon />
-            {gt("Mark as done")}
-          </Button>
-        </div>
-      ) : null}
-      {action === null && blockedBy.length > 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {blockedBy.length === 1
-            ? gt("Yours once “{title}” is ready.", { title: blockedBy[0] })
-            : gt("Yours once “{title}” and {count} more are ready.", {
-                title: blockedBy[0],
-                count: blockedBy.length - 1,
-              })}
-        </p>
-      ) : null}
-      {shownOutcome !== null ? (
-        <p role="status" className="text-xs text-primary">
-          {shownOutcome}
-        </p>
-      ) : null}
-      {failure !== null ? (
-        <p role="alert" className="text-xs text-destructive-foreground">
-          {failure}
-        </p>
-      ) : null}
-    </footer>
   );
 }

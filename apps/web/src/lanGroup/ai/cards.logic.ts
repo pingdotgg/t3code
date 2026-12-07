@@ -77,7 +77,7 @@ export function assigneeName(
   return { kind: assignee.type, name: memberName(members, assignee.memberId) };
 }
 
-export function memberName(
+function memberName(
   members: ReadonlyArray<LanGroupMember>,
   memberId: LanGroupMemberId,
 ): string | null {
