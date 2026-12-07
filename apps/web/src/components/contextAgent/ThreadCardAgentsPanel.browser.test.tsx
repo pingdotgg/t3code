@@ -294,6 +294,7 @@ function GoalLineWithPanel() {
   const goal = goalNowItem({
     threadId,
     goal: { objective: "Ship the new parser", status: "active" },
+    driver: ProviderDriverKind.make("contextAgent"),
     isWorking: false,
     onSendCommand: () => Promise.resolve(),
     onOpenBoard: openBoard,
