@@ -80,3 +80,16 @@ export const worktreeAfterBranchPick = (input: {
   }
   return input.activeWorktreePath !== null && ref.isDefault ? null : input.activeWorktreePath;
 };
+
+/**
+ * apps/web's resolveDefaultWorktreeBaseBranch: the base a New worktree takes without a pick. Only a
+ * listed ref qualifies: during a clone the status names an unborn HEAD that no ref backs.
+ */
+export const defaultWorktreeBaseBranch = (
+  refs: ReadonlyArray<{
+    readonly name: string;
+    readonly isDefault: boolean;
+    readonly current: boolean;
+  }>,
+): string | null =>
+  (refs.find((ref) => ref.isDefault) ?? refs.find((ref) => ref.current))?.name ?? null;

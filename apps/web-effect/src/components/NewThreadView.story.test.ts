@@ -348,6 +348,13 @@ describe("NewThreadView", () => {
           .loaded("status", checkoutStatus(null))
           .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
           .send(submitted)
+          .expectNone()
+          // No default or current ref among those listed.
+          .send(NewThreadMessage.LoadedRefs({ cwd: "/workspace/app", refs: [ref("feature")] }))
+          .subscription(
+            `held-send:${JSON.stringify(`${memoryEnvironmentId}:app`)}`,
+            NewThreadMessage.LoadedHeldSendMachine(),
+          )
           .expectNone();
         assert.strictEqual(
           s.model.error,
@@ -728,26 +735,35 @@ describe("NewThreadView", () => {
     }),
   );
 
-  it.effect("a New worktree send waits for git status, then starts from the current branch", () =>
-    Effect.gen(function* () {
-      const s = yield* pendingStatusStory;
-      s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
-        .send(submitted)
-        .expectNone();
-      assert.isNotNull(s.model.heldSend);
-      assert.notInclude(s.subscriptions, heldSend);
-      s.loaded("status", onMain).subscription(heldSend, NewThreadMessage.LoadedHeldSendMachine());
-      assert.isNull(s.model.heldSend);
-      s.resolve(CheckWorktreeLayout, NewThreadMessage.ClearedWorktreeLayout()).expectExact(
-        LaunchThreads,
-      );
-      assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
-        type: "worktree",
-        baseRef: "main",
-        startFromOrigin: true,
-      });
-      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
-    }),
+  it.effect(
+    "a New worktree send waits for git status and the refs, then starts from the default branch",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* pendingStatusStory;
+        s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+          .send(submitted)
+          .expectNone();
+        assert.isNotNull(s.model.heldSend);
+        assert.isTrue(listsRefs(s));
+        s.loaded("status", checkoutStatus("feature"));
+        assert.notInclude(s.subscriptions, heldSend);
+        s.send(
+          NewThreadMessage.LoadedRefs({
+            cwd: "/workspace/app",
+            refs: [ref("feature", { current: true }), ref("main", { isDefault: true })],
+          }),
+        ).subscription(heldSend, NewThreadMessage.LoadedHeldSendMachine());
+        assert.isNull(s.model.heldSend);
+        s.resolve(CheckWorktreeLayout, NewThreadMessage.ClearedWorktreeLayout()).expectExact(
+          LaunchThreads,
+        );
+        assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+          type: "worktree",
+          baseRef: "main",
+          startFromOrigin: true,
+        });
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
   );
 
   it.effect(
@@ -782,6 +798,7 @@ describe("NewThreadView", () => {
       const lookup = (k: string) => k.startsWith("selected-ref:");
       s.loaded("status", onMain)
         .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .send(NewThreadMessage.PickedBranch({ branch: "main" }))
         .send(NewThreadMessage.ToggledStartFromOrigin({ startFromOrigin: true }));
       assert.isTrue(s.subscriptions.some(lookup));
       s.send(NewThreadMessage.LoadedSelectedRef({ cwd: "/workspace/app", ref: ref("main") }));

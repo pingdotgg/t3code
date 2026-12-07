@@ -138,6 +138,7 @@ import {
   WorktreeLayoutApprovalDialog,
 } from "./newThread/WorktreeLayoutApprovalDialog.ts";
 import {
+  defaultWorktreeBaseBranch,
   RememberedWorktreeChoice,
   rememberChoice,
   rememberedChoiceOf,
@@ -1793,6 +1794,29 @@ const checkoutStatusSettled = (queries: EnvironmentResults) =>
 /** apps/web's currentGitBranch, from the checkout's git status. */
 const currentRef = (queries: EnvironmentResults) => checkoutStatusOf(queries)?.refName ?? null;
 
+/** apps/web's needsDefaultWorktreeBaseBranch: a New worktree in a repository with no base picked. */
+const needsDefaultWorktreeBase = (
+  model: NewThreadModel,
+  project: ProjectItem | undefined,
+  facts: EnvironmentFacts,
+  queries: EnvironmentResults,
+) =>
+  (model.envMode === "worktree" || extraModelsOf(model, facts).length > 0) &&
+  model.worktreePath === null &&
+  model.selectedBranch === null &&
+  isRepoOf(queries) &&
+  !isScratchDraft(model, project, facts);
+
+/** The project checkout's refs are listed (null until then). */
+const listedRefsOf = (model: NewThreadModel, project: ProjectItem | undefined) =>
+  project !== undefined && model.refsCwd === project.workspaceRoot ? model.refs : null;
+
+/** The base a New worktree with no pick starts from, once the refs are listed. */
+const defaultWorktreeBaseOf = (model: NewThreadModel, project: ProjectItem | undefined) => {
+  const refs = listedRefsOf(model, project);
+  return refs === null ? null : defaultWorktreeBaseBranch(refs);
+};
+
 const NEW_WORKTREE = msg("New worktree");
 const CURRENT_CHECKOUT = msg("Current checkout");
 const CURRENT_WORKTREE = msg("Current worktree");
@@ -1873,7 +1897,9 @@ const selectedRefLookupOf = (
     (model.envMode === "worktree" ||
       extraModelsOf(model, environmentFactsOf(queries)).length > 0) &&
     model.worktreePath === null;
-  const name = model.selectedBranch ?? currentRef(queries);
+  const name = needsDefaultWorktreeBase(model, project, environmentFactsOf(queries), queries)
+    ? defaultWorktreeBaseOf(model, project)
+    : (model.selectedBranch ?? currentRef(queries));
   if (project === undefined || !startsNewWorktree || !model.startFromOrigin || name === null) {
     return null;
   }
@@ -1918,7 +1944,14 @@ const launchStep = (
   ) {
     return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
   }
-  const branch = model.selectedBranch ?? currentRef(queries);
+  const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
+  // apps/web writes the default base once the refs load; a send before then waits for them.
+  if (needsDefaultBase && listedRefsOf(model, project) === null) {
+    return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
+  }
+  const branch = needsDefaultBase
+    ? defaultWorktreeBaseOf(model, project)
+    : (model.selectedBranch ?? currentRef(queries));
   const extras = extraModelsOf(model, facts);
   const previous = model.previousWorktree;
   const previousBranch = model.selectedBranch ?? previous?.branch ?? null;
@@ -2849,6 +2882,7 @@ export const NewThreadViewNoDeps = Html.component({
       model.loadBalancedEnvironmentId === null;
     const held = model.heldSend;
     const selectedRefLookup = selectedRefLookupOf(model, project, queries);
+    const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
     return [
       // apps/web's useWorktreeRepositoryChoices: while no tracked folder offers a worktree, the
       // folders are read again when the user comes back, as one may have become a repository or
@@ -2879,6 +2913,7 @@ export const NewThreadViewNoDeps = Html.component({
         checkoutStatusSettled(queries) &&
         queries.repositories !== undefined &&
         !AsyncResult.isInitial(queries.repositories) &&
+        !(needsDefaultBase && listedRefsOf(model, project) === null) &&
         Subscription.make("held-send", `${model.selectedEnvironmentId}:${project.id}`, () =>
           Stream.succeed(NewThreadMessage.LoadedHeldSendMachine()),
         ),
@@ -2915,10 +2950,11 @@ export const NewThreadViewNoDeps = Html.component({
             }),
           ),
         ),
-      // apps/web lists the checkout's refs only while the branch menu is open.
+      // apps/web lists the checkout's refs while the branch menu is open, and for a New worktree's
+      // default base; opening the menu lists them again.
       project !== undefined &&
-        model.picker === "branch" &&
-        Subscription.make("refs", project.workspaceRoot, (cwd) =>
+        (model.picker === "branch" || needsDefaultBase) &&
+        Subscription.make("refs", [project.workspaceRoot, model.picker === "branch"], ([cwd]) =>
           Stream.fromEffect(
             Effect.gen(function* () {
               const refs = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
@@ -3099,7 +3135,11 @@ export const NewThreadViewNoDeps = Html.component({
     const branch =
       envMode === "previous"
         ? (model.selectedBranch ?? previous?.branch ?? null)
-        : (model.selectedBranch ?? currentRef(h.queries));
+        : (model.selectedBranch ??
+          (needsDefaultWorktreeBase(model, project, facts, h.queries)
+            ? defaultWorktreeBaseOf(model, project)
+            : null) ??
+          currentRef(h.queries));
     const branchQuery = model.branchQuery.trim();
     const normalizedBranchQuery = foldRefSearchText(branchQuery);
     const sanitizedBranchQuery = sanitizeNewRefName(normalizedBranchQuery);
