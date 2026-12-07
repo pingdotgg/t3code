@@ -2909,6 +2909,255 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "reanchored upper bound without subsequent-input proof must stay at the unshifted boundary and ignore B's 503",
       );
+
+      // A rejected prompt must not widen a prior wake's upper bound by accepting a shifted skip
+      // when the unshifted alignment already explains the rows.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const noWidenRejectWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const noWidenRejectChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "shift-b", settled: false, maybeRejected: false, confirmedAbsent: false },
+          { needle: "shift-c", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const noWidenRejectBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        noWidenRejectWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: noWidenRejectWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: noWidenRejectChain, targetIndex: 0 },
+        },
+      );
+      noWidenRejectBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("shift-b")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("shift-c")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* noWidenRejectWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => noWidenRejectBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict prior wake must exclude B's 502 before B settles as maybeRejected",
+      );
+      noWidenRejectChain.entries[0]!.maybeRejected = true;
+      noWidenRejectChain.entries[0]!.settled = true;
+      assert.isUndefined(
+        yield* noWidenRejectWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => noWidenRejectBCheck,
+            requireUserInputUpperBound: true,
+          },
+        ),
+        "strict prior wake must not widen past B's 502 after B settles as maybeRejected",
+      );
+      assert.isUndefined(
+        yield* noWidenRejectWakeBase(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => noWidenRejectBCheck,
+          },
+        ),
+        "non-strict prior wake must not widen past B's 502 after B settles as maybeRejected",
+      );
+      assert.equal(
+        failureOf(
+          yield* noWidenRejectBCheck(
+            { stopReason: "end_turn" },
+            { boundErrorToOwnUserInput: true },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "B must still own its own 502 after settling as maybeRejected",
+      );
+
+      // Ambiguous duplicate prompts under extraCompletionPromptCount > 0 must preserve the shifted
+      // alignment's errorExclusionIndex so an earlier delayed prompt's 502 is excluded while
+      // completion ownership remains conservative.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const shiftedDupBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const shiftedDupChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const shiftedDupCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        shiftedDupBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: shiftedDupBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: shiftedDupChain, targetIndex: 1 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("historical-a")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* shiftedDupCCheck.ownUserInputIndex!(),
+        "ambiguous duplicate C must keep ownUserInputIndex undefined",
+      );
+      assert.isDefined(
+        yield* shiftedDupCCheck.errorExclusionIndex!(),
+        "ambiguous duplicate C must preserve shifted errorExclusionIndex",
+      );
+      assert.isUndefined(
+        yield* shiftedDupCCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "ambiguous duplicate C must exclude delayed A's 502 without falsely completing",
+      );
+
+      // When shifted alignment fails under extraCompletionPromptCount > 0, keep a valid base
+      // alignment instead of reverting to positional offsets that assume a rejected prompt inserted.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const baseFallbackBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const baseFallbackChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "distinct-b", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "distinct-c", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "distinct-d", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const baseFallbackDCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        baseFallbackBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: baseFallbackBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: baseFallbackChain, targetIndex: 2 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("distinct-c")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("distinct-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isDefined(
+        yield* baseFallbackDCheck.ownUserInputIndex!(),
+        "D must resolve its own row from base alignment when shifted alignment fails",
+      );
+      assert.equal(
+        yield* baseFallbackDCheck(
+          { stopReason: "end_turn" },
+          {
+            boundErrorToOwnUserInput: true,
+            requireUserInputBeforeComplete: true,
+            reportProgress: true,
+          },
+        ),
+        "completed",
+        "D must ignore C's 502 instead of falling back to positional offsets",
+      );
+
+      // Partial delays across multiple matched prompts (extraCompletionPromptCount > 1, only a
+      // subset delayed) must align at intermediate wildcard counts for both own checks and bounds.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const partialDelayWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const partialDelayChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "fix tests", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "update docs", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const partialDelayBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        partialDelayWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: partialDelayWakeBase,
+          extraCompletionPromptCount: 2,
+          promptSequence: { chain: partialDelayChain, targetIndex: 0 },
+        },
+      );
+      partialDelayBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("fix tests")],
+        [USER_INPUT, 3, Buffer.from("update docs")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      for (const maybeRejectedC of [false, true]) {
+        partialDelayChain.entries[1]!.maybeRejected = maybeRejectedC;
+        assert.isDefined(
+          yield* partialDelayBCheck.ownUserInputIndex!(),
+          `partial delay B must resolve its own row (C.maybeRejected=${String(maybeRejectedC)})`,
+        );
+        assert.isUndefined(
+          yield* partialDelayBCheck({ stopReason: "end_turn" }, { boundErrorToOwnUserInput: true }),
+          `partial delay B must ignore the delayed prompt's 502 (C.maybeRejected=${String(maybeRejectedC)})`,
+        );
+        assert.equal(
+          failureOf(
+            yield* partialDelayWakeBase(
+              { stopReason: "end_turn" },
+              {
+                stopBeforeUserInputAfter: () => partialDelayBCheck,
+                requireUserInputUpperBound: true,
+              },
+            ),
+          )?.failure.code,
+          "502 Bad Gateway",
+          `strict wake bounded by partial delay B must catch the 502 (C.maybeRejected=${String(maybeRejectedC)})`,
+        );
+        assert.equal(
+          failureOf(
+            yield* partialDelayWakeBase(
+              { stopReason: "end_turn" },
+              {
+                stopBeforeUserInputAfter: () => partialDelayBCheck,
+              },
+            ),
+          )?.failure.code,
+          "502 Bad Gateway",
+          `non-strict wake bounded by partial delay B must catch the 502 (C.maybeRejected=${String(maybeRejectedC)})`,
+        );
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
