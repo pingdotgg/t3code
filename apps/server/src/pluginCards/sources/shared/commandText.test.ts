@@ -7,17 +7,17 @@ const wordsOf = (command: string) => segments(command).map((segment) => segment.
 
 it("reports a plugin command after cd with that directory as its working directory", () => {
   expect(segments("cd /a && dp spec lint .claude/plans/x.md")).toEqual([
-    { words: ["cd", "/a"], cwd: "/start" },
-    { words: ["dp", "spec", "lint", ".claude/plans/x.md"], cwd: "/a" },
+    { words: ["cd", "/a"], cwd: "/start", assignments: new Map() },
+    { words: ["dp", "spec", "lint", ".claude/plans/x.md"], cwd: "/a", assignments: new Map() },
   ]);
 });
 
 it("resolves a relative cd against the working directory in force and keeps earlier segments where they ran", () => {
   expect(segments("dp one; cd sub && cd ../other && dp two")).toEqual([
-    { words: ["dp", "one"], cwd: "/start" },
-    { words: ["cd", "sub"], cwd: "/start" },
-    { words: ["cd", "../other"], cwd: "/start/sub" },
-    { words: ["dp", "two"], cwd: "/start/other" },
+    { words: ["dp", "one"], cwd: "/start", assignments: new Map() },
+    { words: ["cd", "sub"], cwd: "/start", assignments: new Map() },
+    { words: ["cd", "../other"], cwd: "/start/sub", assignments: new Map() },
+    { words: ["dp", "two"], cwd: "/start/other", assignments: new Map() },
   ]);
 });
 
@@ -58,6 +58,15 @@ it("drops leading assignments and a bash, sh or env wrapper so the program is fi
   expect(wordsOf("/bin/sh run.sh")).toEqual([["run.sh"]]);
   expect(wordsOf("env A=1 B=2 dp spec lint x.md")).toEqual([["dp", "spec", "lint", "x.md"]]);
   expect(wordsOf("A=1 dp x")).toEqual([["dp", "x"]]);
+});
+
+it("exposes the leading assignments of a segment", () => {
+  expect(commandSegments("A=1 env B=2 dp x C=3", "/r")[0]!.assignments).toEqual(
+    new Map([
+      ["A", "1"],
+      ["B", "2"],
+    ]),
+  );
 });
 
 it("keeps an assignment-looking word that is not leading", () => {

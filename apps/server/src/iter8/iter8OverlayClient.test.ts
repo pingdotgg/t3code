@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  attachPage,
   createDraft,
   deleteDraft,
   draftBodyFromCreateInput,
@@ -180,6 +181,23 @@ it.live("creates a draft in iter8's DraftBody shape with the page's Host, Origin
   ),
 );
 
+it.live("builds iter8's region target from a region create input", () =>
+  Effect.sync(() => {
+    const box = { x: 0, y: 280, width: 1280, height: 320 };
+    const viewport = { width: 1280, height: 800, devicePixelRatio: 2 };
+    const body = draftBodyFromCreateInput({
+      pageId: "pg1",
+      intent: "change",
+      body: "Tighten this band",
+      region: box,
+      url: "http://pg1.localhost:4173/confirm",
+      viewport,
+      theme: "dark",
+    });
+    expect(body.target).toEqual({ kind: "region", box, viewport });
+  }),
+);
+
 it.live("replaces a draft with PUT on the note's route", () =>
   withIter8(
     () => json(200, storedNote("N14", { intent: "fix", body: "Wider still" })),
@@ -289,6 +307,49 @@ it.live("reads a refused send with iter8's reason", () =>
           generation: 1,
         });
         expect(result).toEqual({ outcome: "refused", reason: "stale-generation" });
+      }),
+  ),
+);
+
+it.live("posts the owner with page headers and decodes the pairing generation", () =>
+  withIter8(
+    () =>
+      json(200, {
+        outcome: "accepted",
+        pairing: { owner: "own_b", generation: 0 },
+        requeued: [],
+      }),
+    (target, seen) =>
+      Effect.gen(function* () {
+        expect(yield* attachPage(target, "own_b")).toEqual({ outcome: "accepted", generation: 0 });
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({
+          method: "POST",
+          url: "/__iter8/attach",
+          headers: {
+            ...pageHeaders(target.port),
+            "content-type": "application/json",
+          },
+        });
+        expect(JSON.parse(seen[0]?.body ?? "")).toEqual({ owner: "own_b" });
+      }),
+  ),
+);
+
+it.live.each([
+  [json(200, { outcome: "accepted", pairing: {} }), "incompatible"],
+  [json(200, { outcome: "accepted", pairing: { generation: -1 } }), "incompatible"],
+  [json(200, { outcome: "accepted", pairing: { generation: 2.5 } }), "incompatible"],
+  [json(200, { outcome: "refused", reason: "unexpected" }), "incompatible"],
+  [{ status: 403 }, "rejected"],
+  [{ status: 404 }, "unknown-page"],
+  [{ status: 503 }, "unavailable"],
+] as const)("maps an invalid or failed attach response %j to %s", ([reply, reason]) =>
+  withIter8(
+    () => reply,
+    (target) =>
+      Effect.gen(function* () {
+        expectReviewError(yield* Effect.exit(attachPage(target, "own_b")), reason);
       }),
   ),
 );

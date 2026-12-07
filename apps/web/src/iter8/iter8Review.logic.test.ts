@@ -9,9 +9,13 @@ import type {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  bindingView,
   createNoteInput,
   groupNotesByPath,
+  type Iter8Binding,
   matchIter8Page,
+  pageBinding,
+  regionNoteInput,
   reviewPins,
   roundStatus,
   sendAvailability,
@@ -116,6 +120,7 @@ describe("matchIter8Page", () => {
     expect(matchIter8Page(snapshot([other, current]), `${origin}/confirm?step=2#summary`)).toEqual({
       page: current,
       path: "/confirm?step=2",
+      instance: null,
     });
   });
 
@@ -124,7 +129,11 @@ describe("matchIter8Page", () => {
     ["query on the root", `${origin}?step=2`, "/?step=2"],
   ])("includes the %s", (_name, url, path) => {
     const current = page();
-    expect(matchIter8Page(snapshot([current]), url)).toEqual({ page: current, path });
+    expect(matchIter8Page(snapshot([current]), url)).toEqual({
+      page: current,
+      path,
+      instance: null,
+    });
   });
 
   it.each([
@@ -144,6 +153,39 @@ describe("matchIter8Page", () => {
 
   it("returns no page for an empty snapshot", () => {
     expect(matchIter8Page(snapshot(), `${origin}/plans`)).toBeNull();
+  });
+
+  const main = { id: "main", label: ".iter8", canRead: true, canWrite: true };
+  const dev = { id: "dev", label: ".iter8-dev", canRead: true, canWrite: true };
+
+  it("prefers the page its instance serves over an earlier record of the same address", () => {
+    const stale = page({ id: "stale", instanceId: "main", served: false });
+    const served = page({ id: "served", instanceId: "dev", served: true });
+    expect(
+      matchIter8Page({ ...snapshot([stale, served]), instances: [main, dev] }, `${origin}/plans`),
+    ).toEqual({ page: served, path: "/plans", instance: dev });
+  });
+
+  it("falls back to a page of a readable instance when no instance serves the address", () => {
+    const unreadable = page({ id: "unreadable", instanceId: "main", served: false });
+    const readable = page({ id: "readable", instanceId: "dev", served: false });
+    expect(
+      matchIter8Page(
+        { ...snapshot([unreadable, readable]), instances: [{ ...main, canRead: false }, dev] },
+        `${origin}/plans`,
+      ),
+    ).toEqual({ page: readable, path: "/plans", instance: dev });
+  });
+
+  it("returns no page when only an unreadable or unknown instance records the address", () => {
+    const unreadable = page({ id: "unreadable", instanceId: "main" });
+    const unknown = page({ id: "unknown", instanceId: "gone" });
+    expect(
+      matchIter8Page(
+        { ...snapshot([unreadable, unknown]), instances: [{ ...main, canRead: false }] },
+        `${origin}/plans`,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -240,66 +282,218 @@ describe("roundStatus", () => {
   });
 });
 
-describe("sendAvailability", () => {
+describe("pageBinding", () => {
+  const cwd = "/work/thread-checkout";
   const draft = note("a");
 
-  it("reports no drafts first when the page has no notes or owner", () => {
-    expect(sendAvailability(snapshot(), page({ ownerId: null }))).toEqual({
-      kind: "blocked",
-      reason: "no-drafts",
+  it.each(["live", "busy"] as const)("binds a page whose owner is %s", (state) => {
+    const current = page({ notes: [draft] });
+    expect(
+      pageBinding(snapshot([current], [session({ state, label: "Polish" })]), current, cwd),
+    ).toEqual({ kind: "bound", ownerId: "owner-1", label: "Polish" });
+  });
+
+  it("offers only sessions of the instance that serves the page", () => {
+    const current = page({ ownerId: null, instanceId: "home-a" });
+    const own = session({ ownerId: "owner-2", cwd, instanceId: "home-a" });
+    const other = session({ ownerId: "owner-3", cwd, instanceId: "home-b" });
+    expect(pageBinding(snapshot([current], [other, own]), current, cwd)).toEqual({
+      kind: "will-pair",
+      ownerId: "owner-2",
+      label: "Checkout",
     });
+    expect(pageBinding(snapshot([current], [other]), current, cwd)).toEqual({
+      kind: "none",
+      ownerEnded: false,
+      command: "iter8 attach pg1",
+    });
+  });
+
+  it("binds a page to the owner in its own instance when owner ids repeat", () => {
+    const current = page({ ownerId: "owner-1", instanceId: "home-b" });
+    const first = session({ label: "Home A", state: "live", instanceId: "home-a" });
+    const second = session({ label: "Home B", state: "live", instanceId: "home-b" });
+    expect(pageBinding(snapshot([current], [first, second]), current, cwd)).toEqual({
+      kind: "bound",
+      ownerId: "owner-1",
+      label: "Home B",
+    });
+  });
+
+  it.each([
+    { case: "has no owner", ownerId: null, sessions: [] },
+    {
+      case: "has an owner that is gone",
+      ownerId: "owner-1",
+      sessions: [session({ state: "gone" })],
+    },
+    { case: "has an owner no session lists", ownerId: "owner-9", sessions: [] },
+  ])("will pair a page that $case with the one live session in the thread's cwd", (input) => {
+    const current = page({ ownerId: input.ownerId });
+    const thread = session({ ownerId: "owner-2", label: "Thread agent", cwd: `${cwd}/` });
+    const elsewhere = session({ ownerId: "owner-3", cwd: "/work/other" });
+    const ended = session({ ownerId: "owner-4", cwd, state: "gone" });
+    expect(
+      pageBinding(snapshot([current], [...input.sessions, thread, elsewhere, ended]), current, cwd),
+    ).toEqual({ kind: "will-pair", ownerId: "owner-2", label: "Thread agent" });
+  });
+
+  it("names the agent when a session has no label", () => {
+    const current = page({ ownerId: null });
+    expect(
+      pageBinding(
+        snapshot([current], [session({ cwd, label: " ", agent: "codex" })]),
+        current,
+        cwd,
+      ),
+    ).toEqual({ kind: "will-pair", ownerId: "owner-1", label: "codex" });
+  });
+
+  it("offers a choice among several live sessions in the thread's cwd, in snapshot order", () => {
+    const current = page({ ownerId: null });
+    const first = session({ ownerId: "owner-2", label: "First", cwd, state: "busy" });
+    const second = session({ ownerId: "owner-3", label: "Second", cwd });
+    expect(pageBinding(snapshot([current], [first, second]), current, cwd)).toEqual({
+      kind: "choose",
+      sessions: [
+        { ownerId: "owner-2", label: "First" },
+        { ownerId: "owner-3", label: "Second" },
+      ],
+    });
+  });
+
+  it.each([
+    { case: "no session runs in the thread's cwd", threadCwd: cwd, ownerId: null, ended: false },
+    { case: "the thread has no cwd", threadCwd: null, ownerId: null, ended: false },
+    {
+      case: "the owner ended and nothing else matches",
+      threadCwd: cwd,
+      ownerId: "owner-1",
+      ended: true,
+    },
+  ])("names the attach command when $case", ({ threadCwd, ownerId, ended }) => {
+    const current = page({ ownerId });
+    const other = session({ state: ownerId === null ? "live" : "gone", cwd: "/work/other" });
+    expect(pageBinding(snapshot([current], [other]), current, threadCwd)).toEqual({
+      kind: "none",
+      ownerEnded: ended,
+      command: "iter8 attach pg1",
+    });
+  });
+});
+
+describe("bindingView", () => {
+  const onSelect = () => {};
+  const choose: Iter8Binding = {
+    kind: "choose",
+    sessions: [
+      { ownerId: "owner-2", label: "First" },
+      { ownerId: "owner-3", label: "Second" },
+    ],
+  };
+
+  it("keeps a selection only when it is one of the offered sessions", () => {
+    expect(bindingView(choose, "owner-3", onSelect)).toEqual({
+      kind: "choose",
+      sessions: choose.sessions,
+      selected: "owner-3",
+      onSelect,
+    });
+    expect(bindingView(choose, "owner-9", onSelect)).toMatchObject({ selected: null });
+  });
+
+  it("shows the label to bind or pair with, and the command when nothing matches", () => {
+    expect(bindingView({ kind: "bound", ownerId: "o", label: "A" }, null, onSelect)).toEqual({
+      kind: "bound",
+      label: "A",
+    });
+    expect(bindingView({ kind: "will-pair", ownerId: "o", label: "B" }, null, onSelect)).toEqual({
+      kind: "will-pair",
+      label: "B",
+    });
+    expect(
+      bindingView({ kind: "none", ownerEnded: true, command: "iter8 attach pg1" }, null, onSelect),
+    ).toEqual({ kind: "none", command: "iter8 attach pg1" });
+  });
+});
+
+describe("sendAvailability", () => {
+  const bound: Iter8Binding = { kind: "bound", ownerId: "owner-1", label: "Checkout" };
+  const choose: Iter8Binding = {
+    kind: "choose",
+    sessions: [
+      { ownerId: "owner-2", label: "First" },
+      { ownerId: "owner-3", label: "Second" },
+    ],
+  };
+
+  it("reports no drafts first, even when no session could take the round", () => {
+    expect(
+      sendAvailability(
+        page({ ownerId: null }),
+        { kind: "none", ownerEnded: false, command: "" },
+        null,
+      ),
+    ).toEqual({ kind: "blocked", reason: "no-drafts" });
   });
 
   it("does not count agent drafts or sent user notes as sendable", () => {
-    const current = page({
-      notes: [note("a", { author: agent }), note("b", { status: "sent" })],
-    });
-    expect(sendAvailability(snapshot([current], [session()]), current)).toEqual({
+    const current = page({ notes: [note("a", { author: agent }), note("b", { status: "sent" })] });
+    expect(sendAvailability(current, bound, null)).toEqual({
       kind: "blocked",
       reason: "no-drafts",
     });
   });
 
-  it("blocks an ownerless page even when a session lists it and it has drafts", () => {
-    const current = page({ ownerId: null, notes: [draft] });
-    expect(sendAvailability(snapshot([current], [session()]), current)).toEqual({
-      kind: "blocked",
-      reason: "no-session",
-    });
-  });
-
-  it("treats a missing owner as ended even with another live session and drafts", () => {
-    const current = page({ notes: [draft] });
-    expect(
-      sendAvailability(snapshot([current], [session({ ownerId: "owner-2" })]), current),
-    ).toEqual({ kind: "blocked", reason: "session-ended" });
-  });
-
-  it("blocks a gone owner even with drafts", () => {
-    const current = page({ notes: [draft] });
-    expect(sendAvailability(snapshot([current], [session({ state: "gone" })]), current)).toEqual({
-      kind: "blocked",
-      reason: "session-ended",
-    });
-  });
-
-  it.each(["live", "busy"] as const)("allows a %s owner to send only user drafts", (state) => {
+  it("sends only the user's drafts, in page order, to a bound owner without pairing", () => {
     const current = page({
-      notes: [draft, note("b"), note("c", { author: agent }), note("d", { status: "sent" })],
+      notes: [note("a"), note("c", { author: agent }), note("d", { status: "sent" }), note("b")],
     });
-    expect(sendAvailability(snapshot([current], [session({ state })]), current)).toEqual({
+    expect(sendAvailability(current, bound, "owner-3")).toEqual({
       kind: "ready",
-      draftCount: 2,
+      noteIds: ["a", "b"],
+      attachOwnerId: null,
     });
+  });
+
+  it("pairs with the one matching session", () => {
+    const current = page({ ownerId: null, notes: [note("a")] });
+    expect(
+      sendAvailability(current, { kind: "will-pair", ownerId: "owner-2", label: "T" }, null),
+    ).toEqual({ kind: "ready", noteIds: ["a"], attachOwnerId: "owner-2" });
+  });
+
+  it.each([
+    { selected: null, expected: { kind: "blocked", reason: "choose-session" } },
+    { selected: "owner-9", expected: { kind: "blocked", reason: "choose-session" } },
+    { selected: "owner-3", expected: { kind: "ready", noteIds: ["a"], attachOwnerId: "owner-3" } },
+  ])("waits for a choice among several sessions (selected $selected)", ({ selected, expected }) => {
+    expect(sendAvailability(page({ ownerId: null, notes: [note("a")] }), choose, selected)).toEqual(
+      expected,
+    );
+  });
+
+  it.each([
+    { ownerEnded: false, reason: "no-session" },
+    { ownerEnded: true, reason: "session-ended" },
+  ])("blocks with $reason when no session can take the round", ({ ownerEnded, reason }) => {
+    expect(
+      sendAvailability(
+        page({ notes: [note("a")] }),
+        { kind: "none", ownerEnded, command: "" },
+        null,
+      ),
+    ).toEqual({ kind: "blocked", reason });
   });
 });
 
 describe("createNoteInput", () => {
   it("copies the iter8 data and original capture URL while trimming the comment", () => {
-    expect(createNoteInput(page(), annotation({ iter8: picked }))).toEqual({
+    expect(createNoteInput(page(), annotation({ iter8: picked }), "key-00000001")).toEqual({
       pageId: "pg1",
       intent: "question",
       body: "Is shipping included?",
+      idempotencyKey: "key-00000001",
       url: "http://pg1.localhost:4173/confirm?step=2",
       anchor: {
         selector: ["[data-action=confirm]", "button.confirm"],
@@ -313,21 +507,30 @@ describe("createNoteInput", () => {
     });
   });
 
+  it("names the instance holding the page", () => {
+    expect(
+      createNoteInput(page({ instanceId: "dev" }), annotation({ iter8: picked }), "key-00000001"),
+    ).toMatchObject({ instanceId: "dev", idempotencyKey: "key-00000001" });
+  });
+
   it("retains a one-character note and a different intent and theme", () => {
     expect(
       createNoteInput(
         page(),
         annotation({ comment: " ? ", iter8: { ...picked, intent: "keep", theme: "light" } }),
+        "key-00000001",
       ),
     ).toMatchObject({ body: "?", intent: "keep", theme: "light" });
   });
 
   it("ignores a nonblank chat annotation without an iter8 payload", () => {
-    expect(createNoteInput(page(), annotation())).toBeNull();
+    expect(createNoteInput(page(), annotation(), "key-00000001")).toBeNull();
   });
 
   it.each(["", " \t\n "])("ignores a blank comment %j even with an iter8 payload", (comment) => {
-    expect(createNoteInput(page(), annotation({ comment, iter8: picked }))).toBeNull();
+    expect(
+      createNoteInput(page(), annotation({ comment, iter8: picked }), "key-00000001"),
+    ).toBeNull();
   });
 
   it.each([
@@ -335,7 +538,46 @@ describe("createNoteInput", () => {
     ["a different port", "http://pg1.localhost:4174/confirm"],
     ["a malformed URL", "not a URL"],
   ])("ignores a capture on %s with a valid comment and iter8 data", (_name, pageUrl) => {
-    expect(createNoteInput(page(), annotation({ pageUrl, iter8: picked }))).toBeNull();
+    expect(
+      createNoteInput(page(), annotation({ pageUrl, iter8: picked }), "key-00000001"),
+    ).toBeNull();
+  });
+});
+
+describe("regionNoteInput", () => {
+  const viewport = { width: 1024, height: 640, devicePixelRatio: 1.5 };
+  const input = {
+    intent: "change",
+    body: "  Too much space above the fold\n",
+    url: `${origin}/plans?trial=1`,
+    viewport,
+    theme: "light",
+    idempotencyKey: "key-00000002",
+  } as const;
+
+  it("covers the whole visible viewport from its top-left corner", () => {
+    expect(regionNoteInput(page({ instanceId: "main" }), input)).toEqual({
+      pageId: "pg1",
+      intent: "change",
+      body: "Too much space above the fold",
+      region: { x: 0, y: 0, width: 1024, height: 640 },
+      instanceId: "main",
+      idempotencyKey: "key-00000002",
+      url: `${origin}/plans?trial=1`,
+      viewport,
+      theme: "light",
+    });
+  });
+
+  it("leaves out the instance for a server that does not name one", () => {
+    expect(regionNoteInput(page(), input)).not.toHaveProperty("instanceId");
+  });
+
+  it.each([
+    ["a blank body", { body: " \n " }],
+    ["another page's address", { url: "http://pg2.localhost:4173/plans" }],
+  ])("creates nothing for %s", (_name, change) => {
+    expect(regionNoteInput(page(), { ...input, ...change })).toBeNull();
   });
 });
 
@@ -425,9 +667,40 @@ describe("groupNotesByPath and reviewPins", () => {
   it("returns no pins or focus for an empty page", () => {
     expect(reviewPins(page(), "/", "a")).toEqual({ pins: [], focusLabel: null });
   });
+
+  it("carries each note's stored anchor identity, leaving out the box and absent fields", () => {
+    const box = { x: 1, y: 2, width: 3, height: 4 };
+    const full = note("a", {
+      path: "/",
+      anchor: { role: "button", name: "Pay", text: "Pay now", box },
+    });
+    const partial = note("b", { path: "/", selector: [".b"], anchor: { name: "Total", box } });
+    const boxOnly = note("c", { path: "/", selector: [".c"], anchor: { box } });
+    expect(reviewPins(page({ notes: [full, partial, boxOnly] }), "/", null).pins).toEqual([
+      {
+        label: "1",
+        selector: [".title"],
+        resolved: false,
+        anchor: { role: "button", name: "Pay", text: "Pay now" },
+      },
+      { label: "2", selector: [".b"], resolved: false, anchor: { name: "Total" } },
+      { label: "3", selector: [".c"], resolved: false },
+    ]);
+  });
 });
 
 describe("sessionRows", () => {
+  it("lists only the pages of the session's own instance when page ids repeat", () => {
+    const first = page({ instanceId: "home-a", notes: [note("a")] });
+    const second = page({ instanceId: "home-b", notes: [note("b"), note("c")] });
+    const rows = sessionRows(
+      snapshot([first, second], [session({ instanceId: "home-a", pageIds: ["pg1"] })]),
+    );
+    expect(rows.map((row) => row.pages.map((entry) => entry.page.instanceId))).toEqual([
+      ["home-a"],
+    ]);
+  });
+
   it("keeps session and page order, ignores unknown pages and counts open notes across pages", () => {
     const first = page({
       notes: [

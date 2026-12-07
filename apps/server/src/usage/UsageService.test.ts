@@ -3334,6 +3334,209 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("prices supplied tokens with list prices and current overrides", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const totals = {
+        uncachedInputTokens: 1_000,
+        cachedInputTokens: 200,
+        cacheCreationTokens: 100,
+        outputTokens: 300,
+        reasoningTokens: 50,
+      };
+      const model = "claude-fable-5";
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.UsageService;
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        yield* service.refreshRates;
+        const listed = yield* service.priceTokens({ model, totals });
+        assert.equal(listed.costSource, "modelPriced");
+        assert.closeTo(listed.costUsd, 0.02645, 1e-12);
+        assert.deepEqual(yield* service.priceTokens({ model: "unlisted-model", totals }), {
+          costSource: "unpriced",
+          costUsd: 0,
+          categoryCostUsd: null,
+          speedPremiumUsd: 0,
+        });
+        const reported = yield* service.priceTokens({ model, totals, reportedCostUsd: 0 });
+        assert.equal(reported.costSource, "providerReported");
+        assert.equal(reported.costUsd, 0);
+        const fast = yield* service.priceTokens({ model, totals, speed: "fast" });
+        assert.equal(fast.costSource, "modelPriced");
+        assert.closeTo(fast.costUsd, 0.0529, 1e-12);
+        assert.closeTo(fast.speedPremiumUsd, 0.02645, 1e-12);
+
+        yield* settingsService.updateSettings({
+          usagePriceOverrides: {
+            [model]: {
+              inputCostPerMillionTokens: 2,
+              outputCostPerMillionTokens: 8,
+              cacheReadCostPerMillionTokens: 3,
+              cacheWriteCostPerMillionTokens: 4,
+            },
+          },
+        });
+        const overridden = yield* service.priceTokens({ model, totals, reportedCostUsd: 0.7 });
+        assert.equal(overridden.costSource, "modelPriced");
+        assert.closeTo(overridden.costUsd, 0.0054, 1e-12);
+      }).pipe(
+        Effect.provide(
+          UsageService.layer.pipe(
+            Layer.provideMerge(
+              layerService({
+                prefix: "usage-service-price-tokens-test",
+                home,
+                settings,
+                ratesDocument: {
+                  [model]: { ...COPY_RATES[model], provider_specific_entry: { fast: 2 } },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "prices supplied tokens under the model aliases and provider rate names the Usage page uses",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const totals = {
+          uncachedInputTokens: 1_000,
+          cachedInputTokens: 200,
+          cacheCreationTokens: 100,
+          outputTokens: 300,
+          reasoningTokens: 50,
+        };
+        const antigravity = ProviderDriverKind.make("antigravity");
+        const document = {
+          "claude-fable-5": COPY_RATES["claude-fable-5"],
+          "gemini-3.5-flash": COPY_RATES["claude-fable-5"],
+        };
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.UsageService;
+          yield* service.refreshRates;
+          const priced = (model: string, driver?: ProviderDriverKind) =>
+            service.priceTokens({ model, totals, ...(driver === undefined ? {} : { driver }) });
+
+          const aliased = yield* priced("fable-preview");
+          assert.equal(aliased.costSource, "modelPriced");
+          assert.closeTo(aliased.costUsd, 0.02645, 1e-12);
+
+          assert.equal((yield* priced("gemini-3-flash-agent")).costSource, "unpriced");
+          const rateMapped = yield* priced("gemini-3-flash-agent", antigravity);
+          assert.equal(rateMapped.costSource, "modelPriced");
+          assert.closeTo(rateMapped.costUsd, 0.02645, 1e-12);
+
+          assert.equal((yield* priced("flash-preview")).costSource, "unpriced");
+          const aliasedThenRateMapped = yield* priced("flash-preview", antigravity);
+          assert.equal(aliasedThenRateMapped.costSource, "modelPriced");
+          assert.closeTo(aliasedThenRateMapped.costUsd, 0.02645, 1e-12);
+        }).pipe(
+          Effect.provide(
+            UsageService.layer.pipe(
+              Layer.provideMerge(
+                layerService({
+                  prefix: "usage-service-price-tokens-mapping-test",
+                  home,
+                  settings: {
+                    ...settings,
+                    usageModelAliases: {
+                      "fable-preview": "claude-fable-5",
+                      "flash-preview": "gemini-3-flash-agent",
+                    },
+                  },
+                  ratesDocument: document,
+                }),
+              ),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "prices supplied tokens as unpriced without fetching when no rate table is loaded",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const requests: string[] = [];
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-price-tokens-cold-test",
+              home,
+              settings,
+              onRatesFetch: (request) => requests.push(request.url),
+              ratesDocument: COPY_RATES,
+            }),
+          ),
+        );
+        const priced = yield* service.priceTokens({
+          model: "claude-fable-5",
+          totals: {
+            uncachedInputTokens: 1_000,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            outputTokens: 300,
+            reasoningTokens: 0,
+          },
+        });
+        assert.equal(priced.costSource, "unpriced");
+        assert.equal(priced.costUsd, 0);
+        assert.deepEqual(requests, []);
+      }),
+  );
+
+  it.effect("prices supplied tokens from the loaded table while a stale refresh is in flight", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const refreshStarted = yield* Deferred.make<void>();
+      const releaseRefresh = yield* Deferred.make<void>();
+      let blocking = false;
+      const response = () => Response.json(COPY_RATES);
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-price-tokens-stale-test",
+            home,
+            settings,
+            ratesResponse: () =>
+              blocking
+                ? Deferred.succeed(refreshStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRefresh)),
+                    Effect.as(response()),
+                  )
+                : Effect.succeed(response()),
+          }),
+        ),
+      );
+      yield* service.refreshRates;
+      yield* TestClock.adjust(Duration.hours(25));
+      blocking = true;
+      const refresh = yield* service.refreshRates.pipe(Effect.forkChild);
+      yield* Deferred.await(refreshStarted);
+
+      const priced = yield* service.priceTokens({
+        model: "claude-fable-5",
+        totals: {
+          uncachedInputTokens: 1_000,
+          cachedInputTokens: 200,
+          cacheCreationTokens: 100,
+          outputTokens: 300,
+          reasoningTokens: 50,
+        },
+      });
+      assert.equal(priced.costSource, "modelPriced");
+      assert.closeTo(priced.costUsd, 0.02645, 1e-12);
+
+      yield* Deferred.succeed(releaseRefresh, undefined);
+      yield* Fiber.join(refresh);
+    }),
+  );
+
   it.effect("reprices unchanged transcripts when custom prices are added, edited, or removed", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

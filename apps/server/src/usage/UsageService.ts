@@ -1,6 +1,7 @@
 import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
+  type ProviderDriverKind,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
@@ -10,6 +11,7 @@ import {
   type UsagePricing,
   type UsageSummary,
   type UsageSummaryInput,
+  type UsageTokenTotals,
   UsageReadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -40,9 +42,11 @@ import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
+  UsageSpeed,
 } from "@t3tools/provider-core/server/usage";
 import {
   canonicalModelFilter,
+  mapUsageRecordModel,
   resolveModelAliases,
   usageTimestampFilter,
   UsageAggregator,
@@ -51,6 +55,8 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceUsage,
+  type PricedUsage,
   type RateTable,
 } from "./usagePricing.ts";
 import {
@@ -99,6 +105,12 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
+  ),
+);
+
+const usageProviderByDriver = new Map(
+  BUILT_IN_USAGE_DRIVERS.flatMap(({ driverKind, usage }) =>
+    usage === undefined ? [] : [[driverKind, usage.provider] as const],
   ),
 );
 
@@ -163,10 +175,19 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+interface TokenPricingInput {
+  readonly model: string;
+  readonly driver?: ProviderDriverKind;
+  readonly totals: UsageTokenTotals;
+  readonly speed?: UsageSpeed;
+  readonly reportedCostUsd?: number | null;
+}
+
 export class UsageService extends Context.Service<
   UsageService,
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly priceTokens: (input: TokenPricingInput) => Effect.Effect<PricedUsage, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -1309,7 +1330,33 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const priceTokens = Effect.fn("UsageService.priceTokens")(function* (input: TokenPricingInput) {
+    const settings = yield* readSettings;
+    yield* loadSavedRates;
+    const { driver, ...tokens } = input;
+    const provider = driver === undefined ? undefined : usageProviderByDriver.get(driver);
+    const providerRateModel =
+      provider === undefined ? undefined : providerRateModels.get(provider)?.(input.model);
+    const mapped = mapUsageRecordModel(
+      {
+        ...tokens,
+        provider,
+        speed: input.speed ?? "standard",
+        reportedCostUsd: input.reportedCostUsd ?? null,
+        ...(providerRateModel === undefined || providerRateModel === input.model
+          ? {}
+          : { rateModel: providerRateModel }),
+      },
+      {
+        rates,
+        modelAliases: resolveModelAliases(settings.usageModelAliases),
+        rateModel: (recordProvider, model) => providerRateModels.get(recordProvider)?.(model),
+      },
+    );
+    return priceUsage(rates, mapped, createOverrideRateTable(settings.usagePriceOverrides));
+  });
+
+  return { readSummary, priceTokens, refreshRates, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

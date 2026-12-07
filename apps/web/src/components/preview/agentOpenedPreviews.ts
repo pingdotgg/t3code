@@ -10,6 +10,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { iter8PageAddress } from "@t3tools/shared/preview";
 import { AsyncResult } from "effect/reactivity";
 
 import { getClientSettings } from "../../hooks/useSettings";
@@ -38,7 +39,8 @@ import { environmentSummaries } from "../../state/presentation";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
- * over chat, or focusing an existing panel tab when the reveal is forced.
+ * over chat, or focusing an existing panel tab when the reveal is forced. An
+ * iter8 page always docks, because its review controls exist only in the panel.
  */
 export function revealServerTabs(
   threadRef: ScopedThreadRef,
@@ -47,13 +49,18 @@ export function revealServerTabs(
 ): void {
   if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
   for (const session of sessions) {
-    const force = session.revealRequest?.force === true;
-    if (!options.autoShowFloatingPreview && !force) continue;
     const surface = useRightPanelStore
       .getState()
       .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.find(
         (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
       );
+    if (session.navStatus._tag !== "Idle" && iter8PageAddress(session.navStatus.url) !== null) {
+      if (surface) useRightPanelStore.getState().revealSurface(threadRef, surface.id);
+      else useRightPanelStore.getState().openBrowser(threadRef, session.tabId);
+      continue;
+    }
+    const force = session.revealRequest?.force === true;
+    if (!options.autoShowFloatingPreview && !force) continue;
     if (surface && force) {
       useRightPanelStore.getState().revealSurface(threadRef, surface.id);
     } else if (!surface) {

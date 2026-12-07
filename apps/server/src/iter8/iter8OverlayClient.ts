@@ -17,6 +17,7 @@ const REQUEST_TIMEOUT = Duration.seconds(5);
 const DEFAULT_HOST = "127.0.0.1";
 const DRAFTS_PATH = "/__iter8/drafts";
 const ROUNDS_PATH = "/__iter8/rounds";
+const ATTACH_PATH = "/__iter8/attach";
 const TOKEN_HEADER = "x-iter8-token";
 
 export interface Iter8OverlayTarget {
@@ -45,6 +46,8 @@ export interface Iter8DraftBody {
   readonly anchorStatus: "anchored" | "moved" | "unanchored";
   readonly capture?: unknown;
 }
+
+type Iter8CreateDraftBody = Iter8DraftBody & { readonly idempotencyKey?: string };
 
 export interface Iter8DraftNote {
   readonly id: string;
@@ -91,6 +94,18 @@ const SendResultJson = Schema.Union([
   }),
   Schema.Struct({ outcome: Schema.Literal("refused"), reason: Iter8SendRefusal }),
 ]);
+const AttachResultJson = Schema.Union([
+  Schema.Struct({
+    outcome: Schema.Literal("accepted"),
+    pairing: Schema.Struct({
+      generation: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    }),
+  }),
+  Schema.Struct({
+    outcome: Schema.Literal("refused"),
+    reason: Schema.Literals(["not-live", "unknown-owner", "session-gone", "no-pairing"]),
+  }),
+]);
 
 const decodeDraftList = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(DraftNoteJson)),
@@ -98,6 +113,7 @@ const decodeDraftList = Schema.decodeUnknownOption(
 const decodeNoteId = Schema.decodeUnknownOption(Schema.fromJsonString(NoteIdJson));
 const decodeOk = Schema.decodeUnknownOption(Schema.fromJsonString(OkJson));
 const decodeSendResult = Schema.decodeUnknownOption(Schema.fromJsonString(SendResultJson));
+const decodeAttachResult = Schema.decodeUnknownOption(Schema.fromJsonString(AttachResultJson));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -228,7 +244,7 @@ export const listDrafts = Effect.fn("Iter8Review.listDrafts")(function* (
 
 export const createDraft = Effect.fn("Iter8Review.createDraft")(function* (
   target: Iter8OverlayTarget,
-  body: Iter8DraftBody,
+  body: Iter8CreateDraftBody,
 ) {
   const note = yield* call(
     target,
@@ -264,6 +280,26 @@ export const deleteDraft = Effect.fn("Iter8Review.deleteDraft")(function* (
   );
 });
 
+export const attachPage = Effect.fn("Iter8Review.attachPage")(function* (
+  target: Iter8OverlayTarget,
+  owner: string,
+) {
+  const result = yield* call(
+    target,
+    { method: "POST", path: ATTACH_PATH, namesNote: false },
+    { owner },
+    decodeAttachResult,
+  );
+  if (result.outcome === "accepted") {
+    return { outcome: "accepted", generation: result.pairing.generation } as const;
+  }
+  const reason =
+    result.reason === "not-live" || result.reason === "session-gone"
+      ? "session-gone"
+      : "no-pairing";
+  return { outcome: "refused", reason } as const;
+});
+
 /**
  * Sends the named drafts as one round. iter8 answers 404 when a named note is no longer a draft
  * of the page, so a 404 here reports the note as unknown.
@@ -294,11 +330,15 @@ export const sendRound = Effect.fn("Iter8Review.sendRound")(function* (
 });
 
 /** Picks carry no landmark, text, styles, console, screenshot or source lead, so the capture says so. */
-export const draftBodyFromCreateInput = (input: Iter8CreateNoteInput): Iter8DraftBody => ({
+export const draftBodyFromCreateInput = (input: Iter8CreateNoteInput): Iter8CreateDraftBody => ({
   intent: input.intent,
   body: input.body,
-  target: { kind: "element", anchor: { ...input.anchor, renderGeneration: 0 } },
+  target:
+    input.anchor === undefined
+      ? { kind: "region", box: input.region, viewport: input.viewport }
+      : { kind: "element", anchor: { ...input.anchor, renderGeneration: 0 } },
   anchorStatus: "anchored",
+  ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
   capture: {
     completeness: "partial",
     omittedParts: [

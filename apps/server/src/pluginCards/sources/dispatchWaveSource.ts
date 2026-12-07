@@ -172,7 +172,7 @@ export const dispatchWaveSource: PluginCardSourceFactory = Effect.gen(function* 
         const segment =
           segments.find((candidate) => waveCommand(candidate.words)?.wave === wave) ??
           segments.find((candidate) => invokes(candidate.words, "dp")) ??
-          ({ words: [], cwd: command.cwd } satisfies CommandSegment);
+          ({ words: [], assignments: new Map(), cwd: command.cwd } satisfies CommandSegment);
         const target = targetOf(segment, wave);
         if (target === null) continue;
         add(

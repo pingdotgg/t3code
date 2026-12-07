@@ -12,6 +12,27 @@ export const Iter8Box = Schema.Struct({
 });
 export type Iter8Box = typeof Iter8Box.Type;
 
+export const Iter8IdempotencyKey = Schema.String.check(
+  Schema.isMinLength(8),
+  Schema.isMaxLength(100),
+);
+
+export const Iter8Instance = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  canRead: Schema.Boolean,
+  canWrite: Schema.Boolean,
+});
+export type Iter8Instance = typeof Iter8Instance.Type;
+
+export const Iter8NoteAnchor = Schema.Struct({
+  role: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+  box: Schema.optionalKey(Iter8Box),
+});
+export type Iter8NoteAnchor = typeof Iter8NoteAnchor.Type;
+
 export const Iter8Viewport = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
@@ -51,6 +72,8 @@ export const Iter8Note = Schema.Struct({
   body: Schema.String,
   selector: Schema.Array(Schema.String),
   anchorLabel: Schema.NullOr(Schema.String),
+  anchor: Schema.optionalKey(Iter8NoteAnchor),
+  targetKind: Schema.optionalKey(Schema.Literals(["element", "elements", "region", "iter8"])),
   path: Schema.NullOr(Schema.String),
   status: Iter8NoteStatus,
   reply: Schema.NullOr(Schema.String),
@@ -83,6 +106,9 @@ export const Iter8Page = Schema.Struct({
   ownerId: Schema.NullOr(Schema.String),
   rounds: Schema.Array(Iter8Round),
   notes: Schema.Array(Iter8Note),
+  instanceId: Schema.optionalKey(Schema.String),
+  generation: Schema.optionalKey(Schema.Number),
+  served: Schema.optionalKey(Schema.Boolean),
 });
 export type Iter8Page = typeof Iter8Page.Type;
 
@@ -96,6 +122,7 @@ export const Iter8Session = Schema.Struct({
   cwd: Schema.String,
   state: Iter8SessionState,
   pageIds: Schema.Array(Schema.String),
+  instanceId: Schema.optionalKey(Schema.String),
 });
 export type Iter8Session = typeof Iter8Session.Type;
 
@@ -103,6 +130,7 @@ export const Iter8ReviewSnapshot = Schema.Struct({
   available: Schema.Boolean,
   sessions: Schema.Array(Iter8Session),
   pages: Schema.Array(Iter8Page),
+  instances: Schema.optionalKey(Schema.Array(Iter8Instance)),
 });
 export type Iter8ReviewSnapshot = typeof Iter8ReviewSnapshot.Type;
 
@@ -110,16 +138,27 @@ export const Iter8CreateNoteInput = Schema.Struct({
   pageId: Schema.String,
   intent: Iter8Intent,
   body: Schema.String,
-  anchor: Iter8ElementAnchor,
+  anchor: Schema.optionalKey(Iter8ElementAnchor),
+  // Region coordinates are viewport-relative CSS pixels.
+  region: Schema.optionalKey(Iter8Box),
+  instanceId: Schema.optionalKey(Schema.String),
+  idempotencyKey: Schema.optionalKey(Iter8IdempotencyKey),
   url: Schema.String,
   viewport: Iter8Viewport,
   theme: Schema.Literals(["light", "dark"]),
-});
+}).check(
+  Schema.makeFilter(
+    ({ anchor, region }) =>
+      (anchor === undefined) !== (region === undefined) ||
+      "Expected exactly one of anchor or region",
+  ),
+);
 export type Iter8CreateNoteInput = typeof Iter8CreateNoteInput.Type;
 
 export const Iter8UpdateNoteInput = Schema.Struct({
   pageId: Schema.String,
   noteId: Schema.String,
+  instanceId: Schema.optionalKey(Schema.String),
   intent: Iter8Intent,
   body: Schema.String,
 });
@@ -128,14 +167,40 @@ export type Iter8UpdateNoteInput = typeof Iter8UpdateNoteInput.Type;
 export const Iter8DeleteNoteInput = Schema.Struct({
   pageId: Schema.String,
   noteId: Schema.String,
+  instanceId: Schema.optionalKey(Schema.String),
 });
 export type Iter8DeleteNoteInput = typeof Iter8DeleteNoteInput.Type;
 
 export const Iter8SendRoundInput = Schema.Struct({
   pageId: Schema.String,
-  idempotencyKey: Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(100)),
+  idempotencyKey: Iter8IdempotencyKey,
+  instanceId: Schema.optionalKey(Schema.String),
+  generation: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  noteIds: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+  attachOwnerId: Schema.optionalKey(Schema.String),
 });
 export type Iter8SendRoundInput = typeof Iter8SendRoundInput.Type;
+
+export const ITER8_OPEN_CARD_KEY_PREFIX = "open:";
+
+export function iter8OpenCardKey(turnItemId: string, url: string): string {
+  return `${ITER8_OPEN_CARD_KEY_PREFIX}${encodeURIComponent(turnItemId)}:${url}`;
+}
+
+export function parseIter8OpenCardKey(key: string): { turnItemId: string; url: string } | null {
+  if (!key.startsWith(ITER8_OPEN_CARD_KEY_PREFIX)) return null;
+  const start = ITER8_OPEN_CARD_KEY_PREFIX.length;
+  const separator = key.indexOf(":", start);
+  if (separator <= start || separator === key.length - 1) return null;
+  try {
+    return {
+      turnItemId: decodeURIComponent(key.slice(start, separator)),
+      url: key.slice(separator + 1),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const Iter8SendRefusal = Schema.Literals(["session-gone", "stale-generation", "no-pairing"]);
 export type Iter8SendRefusal = typeof Iter8SendRefusal.Type;

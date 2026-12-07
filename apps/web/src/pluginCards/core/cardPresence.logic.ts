@@ -18,7 +18,7 @@ import {
   tierLabel,
   type CardTone,
 } from "../cards/dispatchCards.logic";
-import { pipelineLabel, pushSummary } from "../cards/iter8GittyCards.logic";
+import { isPageOpenedCard, pipelineLabel, pushSummary } from "../cards/iter8GittyCards.logic";
 import { progressMeta, verdictPresentation } from "../cards/livecheckCards.logic";
 import { decisionLine } from "../decision/decisionPanel.logic";
 
@@ -78,8 +78,12 @@ export function cardPresence(card: PluginCard, cards: ReadonlyArray<PluginCard>)
   }
 }
 
-/** Decisions are always a line: the drawer is where they are answered. */
+/**
+ * Decisions are always a line: the drawer is where they are answered. A page-opened card never is,
+ * because it opens the review when it mounts and a collapsed row does not mount it.
+ */
 export function cardRendersAsLine(card: PluginCard, presence: CardPresence): boolean {
+  if (isPageOpenedCard(card)) return false;
   return card.kind === "dispatch.decision" || presence === "background";
 }
 

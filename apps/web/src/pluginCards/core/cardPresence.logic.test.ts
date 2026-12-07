@@ -15,7 +15,7 @@ import { planScopedSettingsPatch } from "~/components/settings/scopedSettings";
 import { resolveSettingsScope } from "~/components/settings/settingsScope";
 import { searchSettings } from "~/components/settings/settingsSearch";
 import { m, type MessageResolver } from "~/i18n/messages";
-import { cardPresence, cardSummary } from "./cardPresence.logic";
+import { cardPresence, cardRendersAsLine, cardSummary } from "./cardPresence.logic";
 
 const at = "2026-11-21T09:00:00Z";
 const shell = (id: string, actions: ReadonlyArray<PluginCardAction> = []) => ({
@@ -179,6 +179,11 @@ const round: PluginCard = {
   ...shell("iter8.round:1"),
   kind: "iter8.round",
   data: { round: 1, page: "https://example.test", pagePath: null, notes: [] },
+};
+
+const pageOpened: PluginCard = {
+  ...round,
+  id: `iter8.round:open:tool-1:http://abc.localhost:3990/`,
 };
 
 const jarvisProposal = (
@@ -376,6 +381,18 @@ describe("cardPresence", () => {
     const failed = run("r1", { outcome: "failed", startedAt: "2026-11-21T09:00:00Z" });
     const other = run("r2", { outcome: "passed", startedAt: "2026-11-21T09:30:00Z", ...overrides });
     expect(cardPresence(failed, [failed, other])).toBe("failed");
+  });
+});
+
+describe("cardRendersAsLine", () => {
+  it.each([
+    ["a review round", round, true],
+    ["an open ordinary decision", decision({}), true],
+    ["a needs-person decision", decision({ needsPerson: true, defaultKey: null }), true],
+    ["a failed run", run("r1", { outcome: "failed" }), false],
+    ["a page-opened card, so it mounts when it arrives", pageOpened, false],
+  ] as const)("shows %s as a line: %s", (_label, card, line) => {
+    expect(cardRendersAsLine(card, cardPresence(card, [card]))).toBe(line);
   });
 });
 
