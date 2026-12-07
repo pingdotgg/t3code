@@ -149,6 +149,12 @@ describe("attachment preview classification", () => {
       text: "// 中文注释\nint a = 1;\n",
       truncated: false,
     });
+    // Every byte pair here is also a Hangul syllable in CP949.
+    const hello = [0xc4, 0xe3, 0xba, 0xc3];
+    expect(decodeFilePreviewText(new Uint8Array(hello)).text).toBe("你好");
+    expect(
+      decodeFilePreviewText(new Uint8Array([...hello, ...hello, ...hello, ...hello])).text,
+    ).toBe("你好你好你好你好");
   });
   it("does not show a CP949/EUC-KR file as GB18030 Chinese mojibake", () => {
     // "배정번호,건조 1존 OP\n102410,75.6648\n" encoded as CP949
@@ -158,11 +164,8 @@ describe("attachment preview classification", () => {
       0x2e, 0x36, 0x36, 0x34, 0x38, 0x0a,
     ]);
     expect(decodeFilePreviewText(cp949).text).toBe("배정번호,건조 1존 OP\n102410,75.6648\n");
-    // Too few characters to tell Korean from Chinese: "번호,건조 1존 OP\n" and "배정번호\n".
-    expect(() => decodeFilePreviewText(cp949.subarray(4, 21))).toThrow("UTF-8");
-    expect(() => decodeFilePreviewText(new Uint8Array([...cp949.subarray(0, 8), 0x0a]))).toThrow(
-      "UTF-8",
-    );
+    expect(decodeFilePreviewText(cp949.subarray(4, 21)).text).toBe("번호,건조 1존 OP\n");
+    expect(decodeFilePreviewText(cp949.subarray(0, 8)).text).toBe("배정번호");
   });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(

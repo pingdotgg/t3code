@@ -23,8 +23,7 @@ let complete = false;
 let columns = 1;
 // Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030 or
 // CP949 character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
-// null: the bytes are not UTF-8 and do not yet point to one legacy encoding.
-let encoding: "utf-8" | LegacyTextEncoding | null = "utf-8";
+let encoding: "utf-8" | LegacyTextEncoding = "utf-8";
 // Sent or asked for so far; they are sent again when more bytes change the encoding.
 const wantedPages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
@@ -48,7 +47,7 @@ function set(index: number, value: number) {
   offsets[index >>> 16] ??= new Float64Array(65536);
   offsets[index >>> 16]![index & 65535] = value;
 }
-async function read(start: number, end: number, as = encoding ?? "utf-8") {
+async function read(start: number, end: number, as = encoding) {
   let low = 0;
   let high = chunks.length;
   while (low + 1 < high) {
@@ -75,7 +74,6 @@ async function page(index: number) {
   if (start >= end) return;
   wantedPages.add(index);
   const as = encoding;
-  if (as === null) return;
   const text = await read(at(start), at(end), as);
   if (as !== encoding) return page(index);
   const rows = delimiter
@@ -239,7 +237,6 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       }
     }
     await checkEncoding();
-    if (encoding === null) throw new PreviewError({ code: "text-not-utf8" });
     if (total !== undefined && size !== total)
       throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {

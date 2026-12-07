@@ -10,6 +10,8 @@ export {
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
+import { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
+export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
 
@@ -198,43 +200,6 @@ export function officePreviewKind(file: {
   return null;
 }
 
-export type LegacyTextEncoding = "gb18030" | "euc-kr";
-
-// Nearly every CP949 (the `euc-kr` label) byte pair is also a valid GB18030 one, so decoding
-// without error says nothing. Read as CP949, Korean text is Hangul, while Chinese text puts about
-// four in ten characters in the hanja rows: a hanja outweighs seven Hangul, and too little evidence
-// either way names no encoding, so the caller reports the file as not UTF-8.
-export function createLegacyTextEncodingDetector() {
-  const korean = new TextDecoder("euc-kr", { fatal: true });
-  let valid = true;
-  let hangul = false;
-  let score = 0;
-  return {
-    push(bytes: Uint8Array) {
-      if (!valid) return;
-      let text;
-      try {
-        text = korean.decode(bytes, { stream: true });
-      } catch {
-        valid = false;
-        return;
-      }
-      for (let index = 0; index < text.length; index++) {
-        const code = text.charCodeAt(index);
-        if (code >= 0xac00 && code <= 0xd7a3) {
-          hangul = true;
-          score++;
-        } else if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff))
-          score -= 7;
-      }
-    },
-    encoding(): LegacyTextEncoding | null {
-      if (!valid || !hangul || score < 0) return "gb18030";
-      return score >= 7 ? "euc-kr" : null;
-    },
-  };
-}
-
 // Hermes lacks the legacy decoders, so mobile installs a TextDecoder polyfill; any other runtime
 // without them keeps the UTF-8-only error.
 function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
@@ -247,8 +212,7 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
   try {
     const detector = createLegacyTextEncodingDetector();
     detector.push(bounded);
-    const encoding = detector.encoding();
-    return encoding && decode(encoding);
+    return decode(detector.encoding());
   } catch {
     return null;
   }
