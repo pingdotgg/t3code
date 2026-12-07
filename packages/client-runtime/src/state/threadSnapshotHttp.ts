@@ -19,12 +19,17 @@ export type ThreadSnapshotLoadResult =
   | { readonly _tag: "missing" }
   | { readonly _tag: "unavailable" };
 
+export type ThreadSnapshotLoadOptions = {
+  readonly deferTurns?: boolean;
+};
+
 export class ThreadSnapshotLoader extends Context.Service<
   ThreadSnapshotLoader,
   {
     readonly load: (
       prepared: PreparedConnection,
       threadId: ThreadId,
+      options?: ThreadSnapshotLoadOptions,
     ) => Effect.Effect<ThreadSnapshotLoadResult>;
   }
 >()("@t3tools/client-runtime/state/threadSnapshotHttp/ThreadSnapshotLoader") {}
