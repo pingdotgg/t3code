@@ -7,7 +7,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
   ThreadId,
 } from "@t3tools/contracts";
-import { type ComponentProps } from "react";
+import { type ComponentProps, useEffect, useLayoutEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -213,6 +213,7 @@ vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   )) as never,
 }));
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -509,4 +510,104 @@ describe("PreviewView", () => {
       }
     },
   );
+
+  it("does not send into the next thread when screenshot bytes resolve after a thread-switch commit before passive effects flush", async () => {
+    setup();
+    const sentTo: Array<ThreadId> = [];
+    const nextThreadRef = {
+      environmentId: TEST_THREAD_REF.environmentId,
+      threadId: ThreadId.make("thread-2"),
+    };
+    const annotation = {
+      id: "ann-commit-race",
+      pageUrl: "http://example.com/",
+      pageTitle: "Example",
+      comment: "fix spacing",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: {
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        width: 1,
+        height: 1,
+        cropRect: { x: 0, y: 0, width: 1, height: 1 },
+      },
+      createdAt: "2026-07-13T00:00:00.000Z",
+    };
+    mocks.pickElement.mockResolvedValueOnce({ annotation, submission: "send" });
+
+    let readStarted!: () => void;
+    const readingBytes = new Promise<void>((resolve) => {
+      readStarted = resolve;
+    });
+    let finishRead!: (bytes: ArrayBuffer) => void;
+    const bytesPromise = new Promise<ArrayBuffer>((resolve) => {
+      finishRead = resolve;
+    });
+    const arrayBufferSpy = vi.spyOn(File.prototype, "arrayBuffer").mockImplementationOnce(() => {
+      readStarted();
+      return bytesPromise;
+    });
+
+    let switchThread!: () => void;
+    let passiveCleanupCount = 0;
+    let passiveCleanupCountAtCommit: number | null = null;
+    mocks.addPreviewAnnotation.mockImplementationOnce(() => {
+      passiveCleanupCountAtCommit = passiveCleanupCount;
+    });
+    function ThreadSwitchHost() {
+      const [currentThreadRef, setCurrentThreadRef] = useState(TEST_THREAD_REF);
+      switchThread = () => setCurrentThreadRef(nextThreadRef);
+      const sendForCurrentThread = useStableCallback(() => {
+        sentTo.push(currentThreadRef.threadId);
+      });
+      useLayoutEffect(() => {
+        if (currentThreadRef === nextThreadRef) {
+          // Resolve the pending byte read after the thread-switch commit updates
+          // useStableCallback and layout effects, but before passive effects flush.
+          finishRead(new ArrayBuffer(1));
+        }
+      }, [currentThreadRef]);
+      useEffect(() => {
+        return () => {
+          passiveCleanupCount += 1;
+        };
+      }, [currentThreadRef]);
+      return (
+        <PreviewView
+          threadRef={currentThreadRef}
+          tabId="tab-1"
+          visible
+          onSendAnnotation={sendForCurrentThread}
+        />
+      );
+    }
+
+    try {
+      await using _screen = await render(<ThreadSwitchHost />);
+      await act(async () => {
+        for (const listener of mocks.annotateRequestListeners) {
+          listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
+        }
+      });
+      await readingBytes;
+
+      switchThread();
+      await bytesPromise;
+
+      await vi.waitFor(() => {
+        expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, annotation);
+        expect(mocks.addImage).toHaveBeenCalledWith(
+          TEST_THREAD_REF,
+          expect.objectContaining({ id: annotation.id }),
+        );
+      });
+      expect(passiveCleanupCountAtCommit).toBe(0);
+      expect(sentTo).toEqual([]);
+    } finally {
+      arrayBufferSpy.mockRestore();
+    }
+  });
 });

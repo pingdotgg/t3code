@@ -10,7 +10,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { readComposerImageBytes } from "~/components/chat/composerAttachmentFiles";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -377,8 +377,8 @@ export function usePreviewAnnotation(input: {
     dispatch({ type: "reset" });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks unmount and thread switches so an in-flight annotation commit cannot send into another thread
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks unmount and thread switches synchronously on commit so an in-flight annotation commit cannot send into another thread
+  useLayoutEffect(() => {
     const scope =
       activeCommitScopeRef.current.active && activeCommitScopeRef.current.threadKey === threadKey
         ? activeCommitScopeRef.current
