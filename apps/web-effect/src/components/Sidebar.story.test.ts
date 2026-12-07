@@ -15,7 +15,6 @@ import { I18n } from "../i18n/I18n.ts";
 import { declinedNavigations } from "../lib/navigationBlocks.ts";
 import { UpdateUiState } from "../lib/appsWebUiState.ts";
 import { groupProjects } from "../lib/projectGroups.ts";
-import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
 import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
