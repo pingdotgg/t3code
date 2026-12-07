@@ -37,6 +37,21 @@ export function projectScriptCwd(input: {
   return input.worktreePath ?? input.project.cwd;
 }
 
+const WORKTREE_PORT_BASE = 41_000;
+const WORKTREE_PORT_SPAN = 8_000;
+
+/**
+ * A port of the worktree's own for the dev server its actions start: the same on every run, from
+ * its path, so the server keeps its address and two worktrees rarely meet on one port.
+ */
+export function worktreeDevPort(worktreePath: string): number {
+  let hash = 2_166_136_261;
+  for (let index = 0; index < worktreePath.length; index += 1) {
+    hash = Math.imul(hash ^ worktreePath.charCodeAt(index), 16_777_619) >>> 0;
+  }
+  return WORKTREE_PORT_BASE + (hash % WORKTREE_PORT_SPAN);
+}
+
 export function projectScriptRuntimeEnv(
   input: ProjectScriptRuntimeEnvInput,
 ): Record<string, string> {
@@ -45,6 +60,9 @@ export function projectScriptRuntimeEnv(
   };
   if (input.worktreePath) {
     env.T3CODE_WORKTREE_PATH = input.worktreePath;
+    const port = String(worktreeDevPort(input.worktreePath));
+    env.PORT = port;
+    env.NOEHARNESS_PORT = port;
   }
   if (input.extraEnv) {
     return { ...env, ...input.extraEnv };

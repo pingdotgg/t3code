@@ -77,4 +77,6 @@ Import `t3.json` scripts or define local actions in **Settings → Projects → 
 | `previewUrl`          | Opens this URL in the in-app browser when the script runs (desktop only).                                                                                                                     |
 | `autoOpenPreview`     | Automatically opens the browser panel at `previewUrl` on script start.                                                                                                                        |
 
+In a worktree, every action gets `PORT` and `NOEHARNESS_PORT`: a port of that worktree's own, the same on every run, so a dev server started by a `runOnWorktreeCreate` action (for example `cp .env.example .env && pnpm dev`) keeps its address and does not collide with another worktree's.
+
 > Note: In multi-repo projects, only the project folder's `t3.json` is read—nested repo `t3.json` files are ignored.
