@@ -10,6 +10,8 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { LinkedThreadsApi, layer as linkedThreadsLayer } from "./LinkedThreadsApi.ts";
 import { OnboardingApi, layer as onboardingLayer } from "./OnboardingApi.ts";
+import * as EnvironmentsFixtures from "./Environments.test-fixtures.ts";
+import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
 import * as SettingsCoreFixtures from "./SettingsCoreApi.test-fixtures.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
@@ -71,6 +73,8 @@ it.effect("the guest page reads compact ids, turn items and deduped bodies", () 
         onboardingLayer.pipe(
           Layer.provide(rpcWith({ http })),
           Layer.provide(SettingsCoreFixtures.layerMemory),
+          Layer.provide(ServerConfigFixtures.layerMemory),
+          Layer.provide(EnvironmentsFixtures.makeMemory([])),
         ),
       ),
     );
