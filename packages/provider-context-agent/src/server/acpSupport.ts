@@ -199,7 +199,7 @@ export const CONTEXT_AGENT_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 
 interface ContextAgentAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
-  "authMethodId" | "spawn" | "cancelBehavior"
+  "authMethodId" | "authenticateOnAuthRequired" | "spawn" | "cancelBehavior"
 > {
   readonly contextAgentSettings: Pick<ContextAgentSettings, "command">;
   readonly environment?: NodeJS.ProcessEnv;
@@ -223,6 +223,9 @@ export const makeContextAgentAcpRuntime = Effect.fn("makeContextAgentAcpRuntime"
         env: { ...environment },
       },
       cancelBehavior: CONTEXT_AGENT_ACP_CANCEL_BEHAVIOR,
+      // The bridge's sign-in opens a browser for the app and waits minutes for it; T3 signs in
+      // from the provider's settings instead, so a thread start says sign-in is needed at once.
+      authenticateOnAuthRequired: false,
     }),
   );
   return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
