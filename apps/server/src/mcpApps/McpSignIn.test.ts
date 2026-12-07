@@ -262,7 +262,10 @@ const toolsHarness = (
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>
-          Effect.sync(() => void calls.notices.push(`${server}${requested ? " (requested)" : ""}`)),
+          Effect.sync(() => {
+            calls.notices.push(`${server}${requested ? " (requested)" : ""}`);
+            return true;
+          }),
       }),
     ),
     Layer.provide(

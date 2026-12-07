@@ -42,6 +42,8 @@ interface ThreadBinding {
   readonly signInRequired: Set<string>;
   /** Unrouted servers already checked for a sign-in this route. */
   readonly signInChecked: Set<string>;
+  /** Checked servers that need a sign-in and whose notice no run has shown yet. */
+  readonly signInUnannounced: Set<string>;
   /** Done once the binding is replaced or revoked; open relays end with it. */
   readonly revoked: Deferred.Deferred<void>;
 }
@@ -93,10 +95,11 @@ export class McpGateway extends Context.Service<
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /**
      * Servers the thread's route left with the agent, with no configured headers, that ask for an
-     * OAuth sign-in T3 holds no grant for. Each is reported once per route, for agents that can't
-     * sign in themselves.
+     * OAuth sign-in T3 holds no grant for, for agents that can't sign in themselves. Each is checked
+     * once per route and reported until `signInAnnounced` records its notice.
      */
     readonly unsignedServers: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    readonly signInAnnounced: (threadId: ThreadId, name: string) => Effect.Effect<void>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
@@ -207,6 +210,7 @@ const make = Effect.gen(function* () {
         sessions: new Map(),
         signInRequired: new Set(),
         signInChecked: new Set(),
+        signInUnannounced: new Set(),
         revoked: yield* Deferred.make<void>(),
       };
       yield* Ref.update(bindings, (map) => new Map(map).set(input.threadId, binding));
@@ -283,7 +287,8 @@ const make = Effect.gen(function* () {
         }),
       { concurrency: 4 },
     );
-    return found.flat();
+    for (const name of found.flat()) binding.signInUnannounced.add(name);
+    return [...binding.signInUnannounced];
   });
 
   const policyChanged = Effect.gen(function* () {
@@ -297,6 +302,12 @@ const make = Effect.gen(function* () {
     signInTarget,
     upstream,
     unsignedServers,
+    signInAnnounced: Effect.fn("McpGateway.signInAnnounced")(function* (
+      threadId: ThreadId,
+      name: string,
+    ) {
+      (yield* Ref.get(bindings)).get(threadId)?.signInUnannounced.delete(name);
+    }),
     signInRequired: Effect.fn("McpGateway.signInRequired")(function* (
       threadId: ThreadId,
       name: string,

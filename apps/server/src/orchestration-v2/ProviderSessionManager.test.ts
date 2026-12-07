@@ -2960,12 +2960,13 @@ it.effect(
                 forgetThread: () => Effect.void,
                 revokeCredential: () => Effect.void,
                 unsignedServers: () => Effect.succeed(["mixpanel"]),
+                signInAnnounced: (thread, server) =>
+                  Deferred.succeed(announced, `${thread}:${server}`).pipe(Effect.asVoid),
               }),
             ),
             Layer.provide(
               Layer.mock(McpSignInNotices.McpSignInNotices)({
-                announce: (thread, server) =>
-                  Deferred.succeed(announced, `${thread}:${server}`).pipe(Effect.asVoid),
+                announce: () => Effect.succeed(true),
               }),
             ),
           ),

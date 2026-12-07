@@ -763,7 +763,13 @@ export const layerWithOptions = (
           : mcpGateway.value.unsignedServers(threadId).pipe(
               Effect.flatMap((servers) =>
                 Effect.forEach(servers, (server) =>
-                  mcpSignInNotices.value.announce(threadId, server),
+                  mcpSignInNotices.value
+                    .announce(threadId, server)
+                    .pipe(
+                      Effect.flatMap((shown) =>
+                        shown ? mcpGateway.value.signInAnnounced(threadId, server) : Effect.void,
+                      ),
+                    ),
                 ),
               ),
               Effect.forkIn(layerScope),
