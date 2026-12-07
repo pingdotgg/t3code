@@ -4112,6 +4112,71 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("a proxy host's watched link and the created github.com link stay one link", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-proxy-host");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("proxy-host-create"),
+        threadId,
+        projectId: ProjectId.make("proxy-host-project"),
+        title: "Proxy host",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const githubUrl = "https://github.com/owner/repo/pull/5";
+      // `gh pr create` through the proxy prints the github.com URL GitHub's API returns.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("proxy-host-created"),
+        threadId,
+        host: "github.com",
+        repository: "owner/repo",
+        number: 5,
+        url: githubUrl,
+        source: "created",
+      });
+      const proxyKey = { host: "proxy.example", repository: "owner/repo", number: 5 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("proxy-host-watch"),
+        threadId,
+        ...proxyKey,
+        watching: true,
+        link: { url: "https://proxy.example/owner/repo/pull/5", source: "agent" },
+      });
+      // Reading the pull request through the proxy returns GitHub's own URL.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-link.sync",
+        commandId: CommandId.make("proxy-host-sync"),
+        threadId,
+        ...proxyKey,
+        url: githubUrl,
+        snapshot: {
+          state: "open",
+          title: "Proxied",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: "2026-10-02T12:30:00.000Z",
+        },
+        stack: null,
+      });
+      const links = (yield* orchestrator.getThreadShell(threadId))?.pullRequests ?? [];
+      assert.deepEqual(
+        links.map(({ url, watch }) => ({ url, watching: watch !== undefined })),
+        [{ url: githubUrl, watching: true }],
+      );
+    }),
+  );
+
   it.effect("starts, records, and stops a pull request watch", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
