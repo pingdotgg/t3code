@@ -116,7 +116,9 @@ private enum AttachmentPicker {
         continuation.resume(
           returning: urls.map { url in
             PendingPick(name: url.lastPathComponent) { destination in
-              try FileManager.default.copyItem(at: url, to: destination)
+              // `asCopy` stages each pick in tmp/<bundle id>-Inbox, which nothing else empties.
+              defer { try? FileManager.default.removeItem(at: url) }
+              try FileManager.default.moveItem(at: url, to: destination)
             }
           })
       }

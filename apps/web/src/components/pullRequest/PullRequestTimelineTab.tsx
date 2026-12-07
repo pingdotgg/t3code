@@ -19,11 +19,13 @@ import {
   XIcon,
 } from "lucide-react";
 import { Select, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
+
+import { holdScrollTop } from "./holdLinkedNodeInView";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -155,14 +157,22 @@ function ReviewRailBody({
   cwd,
   environmentId,
   threadRef,
+  savedOpen,
+  onSavedOpenChange,
 }: {
   body: string;
   cwd: string;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | null;
+  savedOpen?: boolean | undefined;
+  onSavedOpenChange?: ((open: boolean) => void) | undefined;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(() => savedOpen ?? false);
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    onSavedOpenChange?.(next);
+  };
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger
@@ -204,6 +214,8 @@ function RailEntry({
   onOpenCode,
   onOpenHost,
   onAddToChat,
+  savedOpen,
+  onSavedOpenChange,
 }: {
   entry: PullRequestRailEntry;
   detail: PullRequestDetailView;
@@ -215,6 +227,8 @@ function RailEntry({
   onOpenHost: OpenOnHost;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: ((subject: PullRequestChatSubject) => void) | undefined;
+  savedOpen?: boolean | undefined;
+  onSavedOpenChange?: ((open: boolean) => void) | undefined;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -398,6 +412,8 @@ function RailEntry({
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
               threadRef={threadRef}
+              savedOpen={savedOpen}
+              onSavedOpenChange={onSavedOpenChange}
             />
           ) : null}
           {first ? (
@@ -510,6 +526,11 @@ function NewSinceDivider({ lastSeen }: { lastSeen: number }) {
   );
 }
 
+// Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
+const timelineScrollTopByScopeKey = new Map<string, number>();
+// Opened and closed review bodies, by row key: their height decides where a scroll position lands.
+const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
+
 export function PullRequestTimelineTab({
   scrollerRef,
   detail,
@@ -544,6 +565,25 @@ export function PullRequestTimelineTab({
       : order === "newest"
         ? ordered.findIndex((entry) => !isNew(entry))
         : ordered.findIndex(isNew);
+  // Each order has its own position: the same offset would land on other events.
+  const viewKey = `${environmentId}:${detail.url}:${order}`;
+  const disclosureKey = `${environmentId}:${detail.url}`;
+  const listRef = useRef<LegendListRef | null>(null);
+  const stopHolding = useRef<(() => void) | null>(null);
+  const restoringScroll = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
+  useLayoutEffect(() => {
+    const scroller = listRef.current?.getScrollableNode();
+    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
+    if (!scroller || scrollTop === 0) return;
+    restoringScroll.current = true;
+    stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
+      restoringScroll.current = false;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
+  useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
   const openOnHost: OpenOnHost = (url, event) => {
     void openLink(url, { event }).catch(console.error);
@@ -551,7 +591,10 @@ export function PullRequestTimelineTab({
 
   return (
     <LegendList<PullRequestRailEntry>
-      ref={(list: LegendListRef | null) => scrollerRef?.(list?.getScrollableNode() ?? null)}
+      ref={(list: LegendListRef | null) => {
+        listRef.current = list;
+        scrollerRef?.(list?.getScrollableNode() ?? null);
+      }}
       data={ordered}
       extraData={{
         detail,
@@ -563,25 +606,39 @@ export function PullRequestTimelineTab({
         onAddToChat,
       }}
       keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
-      renderItem={({ item: entry, index }) => (
-        <>
-          {index === dividerIndex && lastSeen !== null ? (
-            <NewSinceDivider lastSeen={lastSeen} />
-          ) : null}
-          <RailEntry
-            entry={entry}
-            detail={detail}
-            environmentId={environmentId}
-            threadRef={threadRef}
-            newestCommitAt={newestCommitAt}
-            onOpenCommit={onOpenCommit}
-            onOpenCode={onOpenCode}
-            onOpenHost={openOnHost}
-            onAddToChat={onAddToChat}
-          />
-        </>
-      )}
+      renderItem={({ item: entry, index }) => {
+        const key = `${entry.kind}:${entry.id}`;
+        return (
+          <>
+            {index === dividerIndex && lastSeen !== null ? (
+              <NewSinceDivider lastSeen={lastSeen} />
+            ) : null}
+            <RailEntry
+              entry={entry}
+              detail={detail}
+              environmentId={environmentId}
+              threadRef={threadRef}
+              newestCommitAt={newestCommitAt}
+              onOpenCommit={onOpenCommit}
+              onOpenCode={onOpenCode}
+              onOpenHost={openOnHost}
+              onAddToChat={onAddToChat}
+              savedOpen={timelineDisclosureByScopeKey.get(disclosureKey)?.get(key)}
+              onSavedOpenChange={(open) => {
+                const saved =
+                  timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+                timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+              }}
+            />
+          </>
+        );
+      }}
       estimatedItemSize={140}
+      onScroll={(event) => {
+        if (!restoringScroll.current) {
+          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
+        }
+      }}
       tabIndex={-1}
       data-workspace-focus-default
       className="h-full px-4 outline-none"
