@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
   type AgentSessionImportInput,
+  type AgentSessionImportSource,
   type AgentSessionImportResult,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -200,6 +201,39 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
+  // What an import would bring in, importing nothing; `importedCount` is that count.
+  const countImportable = Effect.fnUntraced(function* (
+    workspaceRoot: string,
+    completedSources: ReadonlyArray<AgentSessionImportSource>,
+    includeOlder: boolean | undefined,
+  ) {
+    let wouldImport = 0;
+    let unreadable = 0;
+    yield* Stream.runForEach(
+      scanner.recentThreads(workspaceRoot, completedSources, {
+        includeOlder: includeOlder === true,
+        // A bulk import repeats until none is left, so its count covers every batch.
+        unbounded: includeOlder === true,
+      }),
+      (outcome) =>
+        Effect.sync(() => {
+          if (outcome._tag === "Importable") wouldImport += 1;
+          if (outcome._tag === "Skipped") unreadable += 1;
+        }),
+    );
+    return {
+      importedCount: wouldImport,
+      skippedCount: unreadable,
+    } satisfies AgentSessionImportResult;
+  });
+
+  /** Counts a folder's sessions that would import into a project made for it. */
+  const countFolderSessions = Effect.fn("AgentSessionImporter.countFolderSessions")(
+    function* (input: { readonly workspaceRoot: string; readonly includeOlder?: boolean }) {
+      return yield* countImportable(input.workspaceRoot, [], input.includeOlder);
+    },
+  );
+
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
   ) {
@@ -260,25 +294,12 @@ const make = Effect.gen(function* () {
         ),
       );
     })).flat();
+    if (input.dryRun === true) {
+      return yield* countImportable(project.workspaceRoot, completedSources, input.includeOlder);
+    }
     const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources, {
       includeOlder: input.includeOlder === true,
-      // A bulk import repeats until none is left, so its count covers every batch.
-      unbounded: input.dryRun === true && input.includeOlder === true,
     });
-    if (input.dryRun === true) {
-      let wouldImport = 0;
-      let unreadable = 0;
-      yield* Stream.runForEach(outcomes, (outcome) =>
-        Effect.sync(() => {
-          if (outcome._tag === "Importable") wouldImport += 1;
-          if (outcome._tag === "Skipped") unreadable += 1;
-        }),
-      );
-      return {
-        importedCount: wouldImport,
-        skippedCount: unreadable,
-      } satisfies AgentSessionImportResult;
-    }
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -659,7 +680,12 @@ const make = Effect.gen(function* () {
     return yield* commit(messages);
   });
 
-  return { importRecentAgentThreads, importNativeHistory };
+  return {
+    importRecentAgentThreads,
+    importNativeHistory,
+    countFolderSessions,
+    scan: scanner.scan,
+  };
 });
 
 type AgentSessionImporterShape = Effect.Success<typeof make>;

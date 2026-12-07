@@ -1,0 +1,103 @@
+import { assert, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { importSessions } from "./projectImportSessions.ts";
+import type { ThreadTools } from "./thread.ts";
+
+const NOW = "2026-12-07T12:00:00.000Z";
+
+const folder = (path: string, title: string, projectId?: string) => ({
+  path,
+  title,
+  ...(projectId === undefined ? {} : { projectId }),
+  sources: ["claudeAgent"],
+  threadCount: 3,
+  lastActiveAt: NOW,
+  alreadyImported: projectId !== undefined,
+});
+
+/** A server with one project, a folder of conversations and a folder of one-prompt runs. */
+function makeServer() {
+  const calls: Array<{ readonly tool: string; readonly args: Record<string, unknown> }> = [];
+  const imported = new Map<string, number>();
+  const conversations: Record<string, number> = {
+    "/work/app": 1,
+    "/work/notes": 2,
+    "/work/scripts": 0,
+  };
+  const roots = new Map([["project-app", "/work/app"]]);
+  const answer = (tool: string, args: Record<string, unknown>): unknown => {
+    switch (tool) {
+      case "t3_project_scan_sessions":
+        return {
+          scannedAt: NOW,
+          candidates: [
+            folder("/work/app", "app", "project-app"),
+            folder("/work/notes", "notes"),
+            folder("/work/scripts", "scripts"),
+          ],
+        };
+      case "t3_project_create": {
+        const id = `project-${String(args.title)}`;
+        roots.set(id, String(args.workspaceRoot));
+        return { id };
+      }
+      case "t3_project_import_sessions": {
+        const root =
+          typeof args.projectId === "string"
+            ? roots.get(args.projectId)!
+            : String(args.workspaceRoot);
+        const left = (conversations[root] ?? 0) - (imported.get(root) ?? 0);
+        if (args.dryRun !== true) imported.set(root, (imported.get(root) ?? 0) + left);
+        return { importedCount: left, skippedCount: 0 };
+      }
+      default:
+        throw new Error(`unexpected tool ${tool}`);
+    }
+  };
+  const call = (tool: string, args: Record<string, unknown>, schema: Schema.Decoder<unknown>) => {
+    calls.push({ tool, args });
+    return Schema.decodeUnknownEffect(schema)(answer(tool, args)).pipe(Effect.orDie);
+  };
+  return { tools: { call } as unknown as Pick<ThreadTools, "call">, calls, imported };
+}
+
+it.effect("--all brings folders without a project in, and only those holding conversations", () =>
+  Effect.gen(function* () {
+    const server = makeServer();
+    const targets = [
+      { id: ProjectId.make("project-app"), title: "app", workspaceRoot: "/work/app" },
+    ];
+    const run = Effect.fnUntraced(function* (dryRun: boolean) {
+      const lines: Array<string> = [];
+      yield* importSessions({
+        tools: server.tools,
+        targets,
+        scanFolders: true,
+        all: true,
+        dryRun,
+        log: (line) => Effect.sync(() => void lines.push(line)),
+      });
+      return lines;
+    });
+
+    assert.deepStrictEqual(yield* run(true), [
+      "1\tapp\t/work/app",
+      "2\tnotes\t/work/notes\tnew",
+      "3 sessions would be imported.",
+    ]);
+    assert.isFalse(server.calls.some((call) => call.tool === "t3_project_create"));
+
+    assert.deepStrictEqual(yield* run(false), [
+      "Imported 1 sessions into app, skipped 0.",
+      "Imported 2 sessions into notes (new project), skipped 0.",
+    ]);
+    assert.deepStrictEqual(
+      server.calls.filter((call) => call.tool === "t3_project_create").map((call) => call.args),
+      [{ title: "notes", workspaceRoot: "/work/notes", createWorkspaceRootIfMissing: false }],
+    );
+    assert.strictEqual(server.imported.get("/work/notes"), 2);
+  }),
+);

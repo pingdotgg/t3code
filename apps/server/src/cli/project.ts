@@ -1,5 +1,4 @@
 import {
-  AgentSessionImportResult,
   AuthStandardClientScopes,
   CommandId,
   EnvironmentHttpCommonError,
@@ -47,6 +46,7 @@ import {
   ThreadUsageError,
   withThreadTools,
 } from "./thread.ts";
+import { importSessions } from "./projectImportSessions.ts";
 import * as RunningServer from "./runningServer.ts";
 
 type ProjectMutationTarget = {
@@ -649,8 +649,6 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
-const MAX_IMPORT_BATCHES = 500;
-
 const projectImportSessionsCommand = Command.make("import-sessions", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
@@ -659,11 +657,13 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
   ),
   all: Flag.Boolean("all").pipe(
     Flag.withDescription(
-      "Every conversation of any age (tool, hook and test runs left out), in batches until none is left; without a project, for every project.",
+      "Every conversation of any age (tool, hook and test runs left out), in batches until none is left; without a project, for every project and every folder with sessions, which becomes a project.",
     ),
   ),
   dryRun: Flag.Boolean("dry-run").pipe(
-    Flag.withDescription("Print how many sessions each project would import, importing nothing."),
+    Flag.withDescription(
+      "Print how many sessions each project, and with --all each folder that becomes one, would import, importing nothing.",
+    ),
   ),
 }).pipe(
   Command.withDescription(
@@ -694,45 +694,15 @@ const projectImportSessionsCommand = Command.make("import-sessions", {
         } else if (!all) {
           return yield* new ThreadUsageError({ detail: "Name a project, or pass --all." });
         }
-        if (dryRun) {
-          let total = 0;
-          for (const target of targets) {
-            const result = yield* tools.call(
-              "t3_project_import_sessions",
-              { projectId: target.id, dryRun: true, ...(all ? { includeOlder: true } : {}) },
-              AgentSessionImportResult,
-            );
-            total += result.importedCount;
-            if (result.importedCount > 0) {
-              yield* Console.log(
-                `${result.importedCount}\t${target.title}\t${target.workspaceRoot}`,
-              );
-            }
-          }
-          yield* Console.log(`${total} sessions would be imported.`);
-          return;
-        }
-        for (const target of targets) {
-          let imported = 0;
-          let skipped = 0;
-          // A bulk call reads every older session once and stops early only at its byte budget,
-          // so the next call continues there and an empty one confirms none is left. Each call
-          // rereads what it skips, so the last call's count is the total, not their sum.
-          // The cap stops a batch that keeps importing the same sessions from looping forever.
-          for (let batch = 0; batch < MAX_IMPORT_BATCHES; batch++) {
-            const result = yield* tools.call(
-              "t3_project_import_sessions",
-              { projectId: target.id, ...(all ? { includeOlder: true } : {}) },
-              AgentSessionImportResult,
-            );
-            imported += result.importedCount;
-            skipped = result.skippedCount;
-            if (!all || result.importedCount === 0) break;
-          }
-          yield* Console.log(
-            `Imported ${imported} sessions into ${target.title}, skipped ${skipped}.`,
-          );
-        }
+        yield* importSessions({
+          tools,
+          targets,
+          // With no project named, --all also takes folders that are no project yet.
+          scanFolders: all && Option.isNone(project),
+          all,
+          dryRun,
+          log: (line) => Console.log(line),
+        });
       }),
     ).pipe(reportThreadErrors),
   ),

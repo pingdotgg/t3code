@@ -1,6 +1,7 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   AgentSessionImportResult,
+  AgentSessionScanResult,
   clampedPositiveInt,
   NonNegativeInt,
   ModelSelection,
@@ -137,10 +138,11 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const ProjectImportSessionsTool = Tool.make("t3_project_import_sessions", {
   ...shared,
   description:
-    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped. `includeOlder` takes sessions of any age; each call imports one bounded batch, so call again until it imports none.",
+    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped. `includeOlder` takes sessions of any age; each call imports one bounded batch, so call again until it imports none. With `dryRun`, `workspaceRoot` instead of `projectId` counts a folder that has no project.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
+    projectId: Schema.optional(ProjectId),
+    workspaceRoot: Schema.optional(TrimmedNonEmptyString),
     includeOlder: Schema.optional(Schema.Boolean),
     dryRun: Schema.optional(Schema.Boolean),
   }),
@@ -149,6 +151,17 @@ const ProjectImportSessionsTool = Tool.make("t3_project_import_sessions", {
 })
   .annotate(Tool.Idempotent, true)
   // `t3 project import-sessions` drives it; agents run that command rather than carry the tool.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+const ProjectScanSessionsTool = Tool.make("t3_project_scan_sessions", {
+  ...shared,
+  description:
+    "The folders this machine's provider sessions ran in, as the app's import lists them, each with its project when it has one.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: AgentSessionScanResult,
+  dependencies: [...shared.dependencies, AgentSessionImporter.AgentSessionImporter],
+})
+  .annotate(Tool.Readonly, true)
+  // `t3 project import-sessions --all` drives it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
@@ -242,6 +255,7 @@ export const ProjectToolkit = Toolkit.make(
   ProjectReadTool,
   ProjectCreateTool,
   ProjectImportSessionsTool,
+  ProjectScanSessionsTool,
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,
