@@ -157,13 +157,16 @@ function pagesFromTools(input: {
       ? []
       : listed.flatMap((raw): ReadonlyArray<McpAppPageRow> => {
           const row = Option.getOrUndefined(decodeListItem(raw));
-          if (row === undefined || !pageTools.has(row.tool)) return [];
+          if (row === undefined) return [];
+          // An app names its own tools without the slug Executor gave it at install.
+          const pageTool = `${id}.${row.tool}`;
+          if (!pageTools.has(pageTool)) return [];
           return [
             {
               id: row.id,
               title: row.title,
               ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
-              pageTool: row.tool,
+              pageTool,
               arguments: row.arguments,
             },
           ];

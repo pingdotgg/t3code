@@ -56,7 +56,7 @@ describe("McpAppPages", () => {
                 sidebar: false,
               },
             ],
-            // Rows naming another app's page, an operation or no id are dropped.
+            // Rows name a page of their own app without its slug; anything else is dropped.
             rows: [
               {
                 id: "m1",
