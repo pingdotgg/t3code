@@ -45,3 +45,13 @@ it.each([{ width: 1920, height: 1080, axis: "width", typed: "2560", expected: "2
       .toHaveTextContent(testCase.expected);
   },
 );
+
+it("commits typed dimensions on Enter", async () => {
+  await using screen = await render(<Viewport />);
+  const input = screen.getByRole("spinbutton", { name: "Viewport width" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "2560{Enter}");
+  await expect
+    .element(screen.getByRole("status", { name: "Saved viewport" }))
+    .toHaveTextContent("2560 × 1440");
+});
