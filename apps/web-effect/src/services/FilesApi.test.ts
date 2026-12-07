@@ -77,3 +77,31 @@ it.effect("a re-attach resumes after the last output drawn and appends what it m
     assert.deepInclude(events[2], { data: "a.ts\r\n" });
   }),
 );
+
+it.effect("a file URL is the environment's, as apps/web's resolveAssetUrl", () =>
+  Effect.gen(function* () {
+    const client = {
+      [WS_METHODS.assetsCreateUrl]: () =>
+        Effect.succeed({ relativeUrl: "/api/assets/signed/big.rtf", expiresAt: 0 }),
+    } as unknown as WsRpcProtocolClient;
+    const rpc = Layer.effect(
+      T3Rpc.T3Rpc,
+      Effect.map(T3Rpc.T3Rpc, (current) => ({
+        ...current,
+        client: Effect.succeed(client),
+        // A remote environment: not this page's server.
+        resolveUrl: (relativeUrl: string) =>
+          Effect.succeed(new URL(relativeUrl, "https://build-box.example").href),
+      })),
+    ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
+    const files = yield* FilesApi.pipe(Effect.provide(layer.pipe(Layer.provide(rpc))));
+
+    const url = yield* files.createFileUrl({
+      threadId: ThreadId.make("thread-1"),
+      cwd: "/repo",
+      relativePath: "big.rtf",
+    });
+
+    assert.strictEqual(url, "https://build-box.example/api/assets/signed/big.rtf");
+  }),
+);

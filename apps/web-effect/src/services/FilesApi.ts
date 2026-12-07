@@ -256,7 +256,7 @@ export class FilesApi extends Context.Service<
       readonly relativePath: string;
       readonly contents: string;
     }) => Effect.Effect<void, FilesRequestError>;
-    /** A same-origin signed URL for a workspace file, for image, media and PDF previews. */
+    /** The environment's signed URL for a workspace file, for image, media and PDF previews. */
     readonly createFileUrl: (input: {
       /** Null for a draft's workspace, before the thread exists. */
       readonly threadId: ThreadId | null;
@@ -617,7 +617,16 @@ const make = Effect.gen(function* () {
                 : { _tag: "workspace-file", threadId, path: relativePath },
         }),
       );
-      return result.relativeUrl;
+      // apps/web's resolveAssetUrl: the URL is the environment's, which is not this page's
+      // server for a remote one.
+      return yield* rpc
+        .resolveUrl(result.relativeUrl)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new FilesRequestError({ operation: "createFileUrl", target: relativePath, cause }),
+          ),
+        );
     },
   );
 
