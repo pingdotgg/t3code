@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -36,6 +37,7 @@ import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
@@ -133,6 +135,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -378,6 +381,19 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
+      // An import whose reply was lost may have landed; the checkout it packed may be gone since.
+      if (handoff.confirmingImport === true) {
+        const landed = yield* importedThreadId({
+          environmentId: hereId,
+          threadId,
+          handoffId: handoff.handoffId,
+        }).pipe(Effect.provideService(Digest.Digest, digest));
+        // Any failure to read leaves the retry to send the import again.
+        const read = yield* Effect.result(
+          forwarding.readThread(scope, handoff.environmentId, { threadId: landed, limit: 1 }),
+        );
+        if (read._tag === "Success") return { threadId: landed };
+      }
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
