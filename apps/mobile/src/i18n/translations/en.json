@@ -10827,22 +10827,10 @@
   "c8167d85aa7c6334": "Could not change project",
   "37f13f7bf80e0cb6": "The shared content reservation could not be updated.",
   "65981672e5826f72": "Saved drafts could not be loaded. Try again.",
-  "b9a1a613925b45ad": "Start a task without a project",
   "331454758e2521c6": "Add new project",
   "63c57b7d07576ea9": "Start without a project",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " workspaces"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "No project",
-  "f2114d3e53c54952": "Start a task without a project",
-  "7299e21472c048ce": "No matching projects",
-  "d99c1065f27bc4be": "Try a different project name or workspace path.",
   "c9abb1f1d73b02f5": "Command approval",
   "869abeccaab20e89": "File read approval",
   "477d148a74f0ac47": "File change approval",

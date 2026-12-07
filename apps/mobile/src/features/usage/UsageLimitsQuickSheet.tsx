@@ -20,7 +20,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -50,6 +50,10 @@ import {
   visiblePoolWindows,
   type UsageLimitSection,
 } from "./usageLimitsPreferences";
+import {
+  isUsageRecentlyUpdated,
+  usageLimitsQuickSheetBottomPadding,
+} from "./usageLimitsQuickSheetLogic";
 import { usageProviderKind, useQuotaColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -65,13 +69,6 @@ export function UsageLimitsQuickSheet() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const limits = useRefreshLimits();
-  const [opening, setOpening] = useState(true);
-  const refreshOnOpen = useEffectEvent(() => {
-    void limits.refresh().finally(() => setOpening(false));
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening the sheet asks every connected server for fresh limits, skipping the background refresh throttle
-  useEffect(() => refreshOnOpen(), []);
-  const refreshing = opening || limits.refreshing;
   const now = limits.now;
 
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -96,6 +93,15 @@ export function UsageLimitsQuickSheet() {
       ? [{ ...section, source: { ...section.source, quotaAccounts } }]
       : [];
   });
+  const [silentRefreshOnOpen] = useState(() => isUsageRecentlyUpdated(sections, Date.now()));
+  const [opening, setOpening] = useState(true);
+  const refreshOnOpen = useEffectEvent(() => {
+    void limits.refresh().finally(() => setOpening(false));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening the sheet asks every connected server for fresh limits, skipping the background refresh throttle
+  useEffect(() => refreshOnOpen(), []);
+  const refreshing = opening || limits.refreshing;
+  const showRefreshingIndicator = refreshing && !silentRefreshOnOpen;
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const colors = useQuotaColors();
@@ -112,15 +118,17 @@ export function UsageLimitsQuickSheet() {
           nestedScrollEnabled
           showsVerticalScrollIndicator={false}
           contentContainerClassName="gap-3 px-4 pt-3"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 12) + 8 }}
+          contentContainerStyle={{
+            paddingBottom: usageLimitsQuickSheetBottomPadding(Platform.OS, insets.bottom),
+          }}
         >
           <View>
-            <View className="gap-3" style={refreshing ? { opacity: 0.5 } : undefined}>
+            <View className="gap-3" style={showRefreshingIndicator ? { opacity: 0.5 } : undefined}>
               {sections.length === 0 && (externalLinks.length === 0 || allSections.length > 0) ? (
                 <Text className="py-8 text-center text-sm text-foreground-muted">
                   {allSections.length > 0
                     ? gt`All limits are hidden. Turn rows back on in Customize on the full usage page.`
-                    : refreshing
+                    : showRefreshingIndicator
                       ? gt`Checking limits…`
                       : gt`No connected provider reports subscription limits.`}
                 </Text>
@@ -242,7 +250,7 @@ export function UsageLimitsQuickSheet() {
               ) : null}
             </View>
             {/* Floats over the dimmed cards so the sheet keeps its size and scroll position. */}
-            {refreshing && sections.length > 0 ? (
+            {showRefreshingIndicator && sections.length > 0 ? (
               <View pointerEvents="none" className="absolute inset-x-0 top-2 items-center">
                 <View
                   accessible

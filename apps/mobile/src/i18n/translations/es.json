@@ -11015,23 +11015,10 @@
   "c8167d85aa7c6334": "No se pudo cambiar de proyecto",
   "37f13f7bf80e0cb6": "No se pudo actualizar la reserva del contenido compartido.",
   "65981672e5826f72": "No se pudieron cargar los borradores guardados. Inténtalo de nuevo.",
-  "b9a1a613925b45ad": "Iniciar una tarea sin proyecto",
   "331454758e2521c6": "Añadir proyecto nuevo",
   "63c57b7d07576ea9": "Empezar sin proyecto",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " espacio de trabajo"],
-        "other": [["count"], " espacios de trabajo"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "Sin proyecto",
-  "f2114d3e53c54952": "Iniciar una tarea sin proyecto",
-  "7299e21472c048ce": "No hay proyectos coincidentes",
-  "d99c1065f27bc4be": "Prueba con otro nombre de proyecto u otra ruta de espacio de trabajo.",
   "c9abb1f1d73b02f5": "Aprobación de comando",
   "869abeccaab20e89": "Aprobación de lectura de archivo",
   "477d148a74f0ac47": "Aprobación de cambio de archivo",

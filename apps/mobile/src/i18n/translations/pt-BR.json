@@ -11011,23 +11011,10 @@
   "c8167d85aa7c6334": "Não foi possível trocar de projeto",
   "37f13f7bf80e0cb6": "Não foi possível atualizar a reserva do conteúdo compartilhado.",
   "65981672e5826f72": "Não foi possível carregar os rascunhos salvos. Tente novamente.",
-  "b9a1a613925b45ad": "Iniciar uma tarefa sem projeto",
   "331454758e2521c6": "Adicionar novo projeto",
   "63c57b7d07576ea9": "Começar sem projeto",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " workspace"],
-        "other": [["count"], " workspaces"]
-      }
-    ]
-  ],
+  "3a16e63273d7d383": "Projects",
   "cf13d3cec58613fb": "Nenhum projeto",
-  "f2114d3e53c54952": "Iniciar uma tarefa sem projeto",
-  "7299e21472c048ce": "Nenhum projeto correspondente",
-  "d99c1065f27bc4be": "Tente outro nome de projeto ou caminho de workspace.",
   "c9abb1f1d73b02f5": "Aprovação de comando",
   "869abeccaab20e89": "Aprovação de leitura de arquivo",
   "477d148a74f0ac47": "Aprovação de alteração de arquivo",
