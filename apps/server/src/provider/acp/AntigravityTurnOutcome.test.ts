@@ -5885,6 +5885,7 @@ describe("watchAntigravityPromptOutcome", () => {
         },
       );
       writeResumedEdgeSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
         [USER_INPUT, 3, Buffer.from("continue")],
         [ERROR_MESSAGE, 3, RETIRED_QUOTA_ERROR],
       ]);
@@ -5924,6 +5925,106 @@ describe("watchAntigravityPromptOutcome", () => {
           },
         ),
         "strict upper bound must stay ambiguous while w=1 leaves B unresolved",
+      );
+      assert.equal(
+        failureOf(
+          yield* ambigQuotaWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => ambigQuotaBCheck,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "non-strict upper bound must still clamp at the earliest candidate row and catch the prior 502",
+      );
+
+      // A delayed previous prompt's planner response before an ambiguous duplicate turn-start B
+      // must not mark a later steer D's 404 retryable when B's proven boundary is after A's reply.
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const delayed404TurnStartB = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(delayed404TurnStartB.remainingUnanchoredPriorPromptCount, 0);
+      const delayed404EntryB = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const delayed404EntryC = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const delayed404EntryD = {
+        needle: "finish",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const delayed404Chain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [delayed404EntryB, delayed404EntryC, delayed404EntryD],
+      };
+      delayed404TurnStartB.attachPromptSequence!({
+        chain: delayed404Chain,
+        targetEntry: delayed404EntryB,
+        targetIndex: 0,
+        extraCompletionPromptCount: 1,
+        anchorAtSelfBaseline: true,
+      });
+      delayed404TurnStartB.noteSubsequentPrompt?.();
+      delayed404TurnStartB.noteSubsequentPrompt?.();
+      const delayed404SteerD = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        delayed404TurnStartB,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: delayed404TurnStartB,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: delayed404Chain, targetIndex: 2 },
+        },
+      );
+      delayed404SteerD.attachPromptSequence!({
+        chain: delayed404Chain,
+        targetEntry: delayed404EntryD,
+        targetIndex: 2,
+        extraCompletionPromptCount: 1,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [USER_INPUT, 3, Buffer.from("finish")],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+      ]);
+      const delayed404Outcome = failureOf(
+        yield* delayed404SteerD(
+          { stopReason: "end_turn" },
+          { boundErrorToOwnUserInput: true, boundTurnStartToOwnUserInput: true },
+        ),
+      );
+      assert.equal(delayed404Outcome?.failure.code, "NOT_FOUND");
+      assert.isFalse(
+        delayed404Outcome?.failure.retryable,
+        "delayed A's planner response before B's proven boundary must not make D's 404 retryable",
+      );
+      assert.isUndefined(
+        delayed404Outcome?.resumeWith,
+        "delayed A's planner response before B's proven boundary must not trigger a 404 resume",
       );
 
       // A delayed input followed by a rejected distinct prompt must preserve outstanding prior
@@ -6118,6 +6219,102 @@ describe("watchAntigravityPromptOutcome", () => {
         "completed",
         "further distinct prompts after overflow recovery must also complete cleanly",
       );
+
+      // One historical >512 KiB over-budget duplicate row must not permanently block overflow
+      // unique-anchor recovery for later distinct prompts.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const largeOverflowBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const largeOverflowEntry0 = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const largeOverflowDupEntries = Array.from({ length: 127 }, () => ({
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      }));
+      const largeOverflowEntryFinish = {
+        needle: "overflow-large-finish",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const largeOverflowChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [largeOverflowEntry0, ...largeOverflowDupEntries, largeOverflowEntryFinish],
+      };
+      const largeOverflowOlderCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        largeOverflowBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: largeOverflowBase,
+          promptSequence: { chain: largeOverflowChain, targetIndex: 1 },
+        },
+      );
+      largeOverflowOlderCheck.attachPromptSequence!({
+        chain: largeOverflowChain,
+        targetEntry: largeOverflowDupEntries[0]!,
+        targetIndex: 1,
+      });
+      const largeOverflowFinishCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        largeOverflowBase,
+        {
+          priorPromptCount: 128,
+          promptCountBaseline: largeOverflowBase,
+          promptSequence: { chain: largeOverflowChain, targetIndex: 128 },
+        },
+      );
+      largeOverflowFinishCheck.attachPromptSequence!({
+        chain: largeOverflowChain,
+        targetEntry: largeOverflowEntryFinish,
+        targetIndex: 128,
+      });
+      const oversizedDuplicatePayload = Buffer.concat([
+        Buffer.from("continue"),
+        Buffer.alloc(600 * 1024, 0x41),
+      ]);
+      writeResumedEdgeSteps([
+        ...Array.from(
+          { length: 127 },
+          (_, idx) =>
+            [
+              USER_INPUT,
+              3,
+              idx === 10 ? oversizedDuplicatePayload : Buffer.from("continue"),
+            ] as const,
+        ),
+        [USER_INPUT, 3, Buffer.from("overflow-large-finish")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isDefined(
+        yield* largeOverflowFinishCheck.ownUserInputIndex!(),
+        "an oversized >512 KiB historical duplicate row must not block overflow unique-anchor recovery",
+      );
+      assert.isAtMost(largeOverflowChain.entries.length, 128);
+      assert.equal(
+        yield* largeOverflowFinishCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+        "distinct prompt after an oversized historical duplicate row must complete cleanly",
+      );
+      assert.isUndefined(
+        yield* largeOverflowOlderCheck.ownUserInputIndex!(),
+        "older ambiguous watcher must stay conservative after oversized-row overflow compaction",
+      );
+      assert.isFalse(yield* largeOverflowOlderCheck.hasUserInputSinceBaseline!());
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

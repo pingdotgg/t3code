@@ -3104,7 +3104,7 @@ interface ActiveAcpTurn {
   readonly wireRejectedDirectSteers: Array<{
     readonly messageId: MessageId;
     readonly sequence: number;
-    busyRetryPending: boolean;
+    unconfirmedOnInterrupt: boolean;
     emitted: boolean;
   }>;
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
@@ -6611,7 +6611,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (
                 context.promptSequence !== rejected.sequence ||
                 settledStatus === "completed" ||
-                (rejected.busyRetryPending &&
+                (rejected.unconfirmedOnInterrupt &&
                   (settledStatus === "interrupted" || settledStatus === "cancelled"))
               ) {
                 rejected.emitted = true;
@@ -18742,7 +18742,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           let directRejectRecord: ActiveAcpTurn["wireRejectedDirectSteers"][number] | undefined =
             undefined;
           const ensureDirectRejectRecorded = Effect.fnUntraced(function* (
-            busyRetryPending = false,
+            unconfirmedOnInterrupt = false,
           ) {
             if (settle.steerTrack === undefined || settle.steerTrack.trackedSteer !== undefined) {
               return;
@@ -18753,11 +18753,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               directRejectRecord = {
                 messageId: settle.steerTrack.messageId,
                 sequence,
-                busyRetryPending,
+                unconfirmedOnInterrupt,
                 emitted: false,
               };
-            } else if (busyRetryPending) {
-              directRejectRecord.busyRetryPending = true;
+            } else if (unconfirmedOnInterrupt) {
+              directRejectRecord.unconfirmedOnInterrupt = true;
             }
             if (!context.wireRejectedDirectSteers.includes(directRejectRecord)) {
               context.wireRejectedDirectSteers.push(directRejectRecord);
@@ -18796,7 +18796,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               directRejectRecord = undefined;
             }
           };
-          const recordWireSteerRejection = Effect.fnUntraced(function* () {
+          const recordWireSteerRejection = Effect.fnUntraced(function* (
+            unconfirmedOnInterrupt = false,
+          ) {
             if (settle.steerTrack === undefined) return;
             const { trackedSteer } = settle.steerTrack;
             if (trackedSteer !== undefined) {
@@ -18810,9 +18812,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               return;
             }
-            yield* ensureDirectRejectRecorded();
+            yield* ensureDirectRejectRecorded(unconfirmedOnInterrupt);
           });
-          const flushSerializedSteerRejection = Effect.fnUntraced(function* () {
+          const flushSerializedSteerRejection = Effect.fnUntraced(function* (
+            unconfirmedOnInterrupt = false,
+          ) {
             if (settle.steerTrack === undefined) return;
             const { trackedSteer, messageId, dispatched: steerDispatched } = settle.steerTrack;
             if (trackedSteer !== undefined) {
@@ -18834,7 +18838,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               return;
             }
-            yield* ensureDirectRejectRecorded();
+            yield* ensureDirectRejectRecorded(unconfirmedOnInterrupt);
             if (
               !context.finalized &&
               superseded() &&
@@ -18867,7 +18871,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   result.stopReason === "error" ||
                   result.stopReason === "cancelled"
                 ) {
-                  yield* recordWireSteerRejection();
+                  yield* recordWireSteerRejection(result.stopReason !== "cancelled");
                 } else {
                   clearBusyRetryPending();
                 }
@@ -18920,7 +18924,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                   ) {
-                    yield* flushSerializedSteerRejection();
+                    yield* flushSerializedSteerRejection(result.stopReason !== "cancelled");
                   }
                   // Record delivery only for this runtime: a replacement can reuse the session id.
                   // Grok cancels locally, refusals discard the prompt, and errors need a retry.
@@ -19528,7 +19532,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.catchCause((cause) =>
               Effect.gen(function* () {
                 if (!Cause.hasInterruptsOnly(cause)) {
-                  yield* recordWireSteerRejection();
+                  yield* recordWireSteerRejection(true);
                 }
                 yield* Deferred.succeed(settle.ownWireSettled, undefined);
                 if (!superseded() && !Cause.hasInterruptsOnly(cause)) {
@@ -19575,7 +19579,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }
                     }
                     if (!Cause.hasInterruptsOnly(cause)) {
-                      yield* flushSerializedSteerRejection();
+                      yield* flushSerializedSteerRejection(true);
                     }
                     rollbackOfferedAppContext();
                     if (

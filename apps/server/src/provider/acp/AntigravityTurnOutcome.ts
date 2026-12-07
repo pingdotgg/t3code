@@ -567,6 +567,7 @@ const loadAlignmentRows = (
   maxInclusiveIndex: number | undefined,
   rowLimit: number,
   minByteLength: number,
+  decodeFromEnd = false,
 ): ReadonlyArray<AlignmentRow> => {
   const metaRows =
     maxInclusiveIndex === undefined
@@ -581,17 +582,30 @@ const loadAlignmentRows = (
           )
           .all(anchorStartIndex, maxInclusiveIndex, USER_INPUT_STEP_TYPE, rowLimit);
   if (metaRows.length === 0) return [];
-  const selectPayload = database.prepare("SELECT step_payload AS payload FROM steps WHERE idx = ?");
-  let decodedBytes = 0;
-  const rows: Array<AlignmentRow> = [];
+  const validMeta: Array<{ readonly idx: number; readonly size: number }> = [];
   for (const meta of metaRows) {
     if (typeof meta?.idx !== "number") continue;
-    const size = typeof meta.size === "number" ? meta.size : 0;
+    validMeta.push({ idx: meta.idx, size: typeof meta.size === "number" ? meta.size : 0 });
+  }
+  if (validMeta.length === 0) return [];
+  const selectPayload = database.prepare("SELECT step_payload AS payload FROM steps WHERE idx = ?");
+  let decodedBytes = 0;
+  const rows: Array<AlignmentRow> = validMeta.map(({ idx, size }) => ({
+    idx,
+    size,
+    candidates: undefined,
+    overBudget: true,
+  }));
+  const start = decodeFromEnd ? validMeta.length - 1 : 0;
+  const end = decodeFromEnd ? -1 : validMeta.length;
+  const step = decodeFromEnd ? -1 : 1;
+  for (let i = start; i !== end; i += step) {
+    const { idx, size } = validMeta[i]!;
     if (
       size <= MAX_ALIGNMENT_SINGLE_ROW_BYTES &&
       decodedBytes + size <= MAX_ALIGNMENT_DECODED_BYTES_PER_CHECK
     ) {
-      const payloadRow = selectPayload.get(meta.idx);
+      const payloadRow = selectPayload.get(idx);
       const payload = payloadRow?.payload;
       decodedBytes += size;
       const candidates = new Set<string>();
@@ -602,9 +616,7 @@ const loadAlignmentRows = (
           pushCanonicalUserInputCandidates(candidates, candidate);
         }
       }
-      rows.push({ idx: meta.idx, size, candidates, overBudget: false });
-    } else {
-      rows.push({ idx: meta.idx, size, candidates: undefined, overBudget: true });
+      rows[i] = { idx, size, candidates, overBudget: false };
     }
   }
   return rows;
@@ -891,13 +903,14 @@ const compactOverflowUniqueAnchor = (
     maxInclusiveIndex,
     rowLimit,
     minByteLength,
+    true,
   );
   const m = rows.length;
   if (m === 0 || m >= rowLimit) return false;
   const candidateRowPos = new Map<string, number>();
   for (let j = 0; j < m; j += 1) {
     const row = rows[j]!;
-    if (row.overBudget || row.candidates === undefined) return false;
+    if (row.overBudget || row.candidates === undefined) continue;
     for (const candidate of row.candidates) {
       const prevPos = candidateRowPos.get(candidate);
       if (prevPos === undefined) {
@@ -955,8 +968,16 @@ const compactOverflowUniqueAnchor = (
     if (suffixRowCount > maxSuffixActive) continue;
     let rowsFeasible = true;
     for (let j = effectiveExtraCompletion; j < matchPos; j += 1) {
+      const row = rows[j]!;
+      if (row.overBudget || row.candidates === undefined) {
+        if (maxPrefixActive === 0) {
+          rowsFeasible = false;
+          break;
+        }
+        continue;
+      }
       let rowMatched = false;
-      for (const candidate of rows[j]!.candidates!) {
+      for (const candidate of row.candidates) {
         const firstIdx = firstEntryForNeedle.get(candidate);
         if (firstIdx !== undefined && firstIdx < k) {
           rowMatched = true;
@@ -970,8 +991,12 @@ const compactOverflowUniqueAnchor = (
     }
     if (!rowsFeasible) continue;
     for (let j = matchPos + 1; j < m; j += 1) {
+      const row = rows[j]!;
+      if (row.overBudget || row.candidates === undefined) {
+        continue;
+      }
       let rowMatched = false;
-      for (const candidate of rows[j]!.candidates!) {
+      for (const candidate of row.candidates) {
         const lastIdx = lastEntryForNeedle.get(candidate);
         if (lastIdx !== undefined && lastIdx > k) {
           rowMatched = true;
@@ -990,8 +1015,14 @@ const compactOverflowUniqueAnchor = (
   }
   if (anchorK === -1 || anchorMatchPos === -1) return false;
   const prefixCandidateRows = new Map<string, Array<number>>();
+  const overBudgetPrefixPositions: Array<number> = [];
   for (let j = 0; j < anchorMatchPos; j += 1) {
-    for (const candidate of rows[j]!.candidates!) {
+    const row = rows[j]!;
+    if (row.overBudget || row.candidates === undefined) {
+      overBudgetPrefixPositions.push(j);
+      continue;
+    }
+    for (const candidate of row.candidates) {
       let list = prefixCandidateRows.get(candidate);
       if (list === undefined) {
         list = [];
@@ -1033,6 +1064,16 @@ const compactOverflowUniqueAnchor = (
         const pos = idx < list.length ? list[idx] : undefined;
         if (pos !== undefined && pos <= maxJ && (bestJ === undefined || pos < bestJ)) {
           bestJ = pos;
+        }
+      }
+      if (overBudgetPrefixPositions.length > 0) {
+        const overIdx = lowerBound(overBudgetPrefixPositions, reqBefore);
+        const overPos =
+          overIdx < overBudgetPrefixPositions.length
+            ? overBudgetPrefixPositions[overIdx]
+            : undefined;
+        if (overPos !== undefined && overPos <= maxJ && (bestJ === undefined || overPos < bestJ)) {
+          bestJ = overPos;
         }
       }
     }
@@ -2856,11 +2897,23 @@ const inspectStepsAfter =
       boundTurnStartToOwnUserInput !== true
         ? undefined
         : isSamePromptAsTurnStart
-          ? ownUserInputIndex
-          : resolveBaselineUserInputIndex(database, selectUserInputAfter, turnStartBaseline, {
-              minSubsequentCount: Math.max(1, offsetDelta),
-              exclusiveUpperIndex: maxExclusiveIndex,
-            }).index;
+          ? selfBaseline.promptSequence !== undefined
+            ? provenOwnUserInputIndex
+            : ownUserInputIndex
+          : (() => {
+              const turnStartResolved = resolveBaselineUserInputIndex(
+                database,
+                selectUserInputAfter,
+                turnStartBaseline,
+                {
+                  minSubsequentCount: Math.max(1, offsetDelta),
+                  exclusiveUpperIndex: maxExclusiveIndex,
+                },
+              );
+              return turnStartBaseline.promptSequence !== undefined
+                ? turnStartResolved.provenOwnIndex
+                : turnStartResolved.index;
+            })();
     const baseErrorLowerBound =
       ignoreErrorAtOrBefore === undefined
         ? startIndex

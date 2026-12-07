@@ -9596,73 +9596,88 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect("emits pending when a direct steer receives a busy rejection after Stop", () =>
-      Effect.gen(function* () {
-        const steerBId = MessageId.make("message-antigravity-direct-steer-stop-then-busy-b");
-        const steerBStarted = yield* Deferred.make<void>();
-        const cancelReached = yield* Deferred.make<void>();
-        const steerBGate = yield* Deferred.make<
-          EffectAcpSchema.PromptResponse,
-          EffectAcpErrors.AcpError
-        >();
-        const opened = yield* openSessionWithRunningCommand(
-          {},
-          undefined,
-          { agentVersion: "1.5.11", holdsFirstPrompt: false },
-          {
-            onCancel: () => Deferred.succeed(cancelReached, undefined).pipe(Effect.asVoid),
-            onSteerPrompt: () =>
-              Deferred.succeed(steerBStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(steerBGate)),
-              ),
-          },
-        );
-        const { session, providerThread, startTurn, until, throughPromptSettled } = opened;
-        const threadId = ThreadId.make("thread-antigravity-wake");
-        const runId = RunId.make("run-antigravity-wake-1");
+    it.effect.each(["busy", "invalid_params", "refusal", "cancelled"] as const)(
+      "handles a direct steer settling with %s after Stop",
+      (rejectionKind) =>
+        Effect.gen(function* () {
+          const steerBId = MessageId.make(
+            `message-antigravity-direct-steer-stop-then-${rejectionKind}-b`,
+          );
+          const steerBStarted = yield* Deferred.make<void>();
+          const cancelReached = yield* Deferred.make<void>();
+          const steerBGate = yield* Deferred.make<
+            EffectAcpSchema.PromptResponse,
+            EffectAcpErrors.AcpError
+          >();
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: false },
+            {
+              onCancel: () => Deferred.succeed(cancelReached, undefined).pipe(Effect.asVoid),
+              onSteerPrompt: () =>
+                Deferred.succeed(steerBStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerBGate)),
+                ),
+            },
+          );
+          const { session, providerThread, startTurn, until, throughPromptSettled } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
 
-        yield* startTurn(1, false, "Prompt A");
-        const settled = yield* throughPromptSettled;
-        yield* Queue.take(opened.promptSettledWithBackgroundWork);
-        const providerTurnId = settled.flatMap((event) =>
-          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
-        )[0]!;
+          yield* startTurn(1, false, "Prompt A");
+          const settled = yield* throughPromptSettled;
+          yield* Queue.take(opened.promptSettledWithBackgroundWork);
+          const providerTurnId = settled.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
 
-        yield* session.steerTurn({
-          threadId,
-          runId,
-          providerThread,
-          providerTurnId,
-          message: makeSteerMessage(steerBId, "Direct steer B Stop then busy"),
-        });
-        yield* Deferred.await(steerBStarted);
-
-        const stopFiber = yield* session
-          .interruptTurn({
+          yield* session.steerTurn({
+            threadId,
+            runId,
             providerThread,
             providerTurnId,
-          })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(cancelReached);
+            message: makeSteerMessage(steerBId, `Direct steer B Stop then ${rejectionKind}`),
+          });
+          yield* Deferred.await(steerBStarted);
 
-        yield* Deferred.fail(
-          steerBGate,
-          EffectAcpErrors.AcpRequestError.internalError("Agent is already processing a prompt"),
-        );
-        yield* TestClock.adjust("1 second");
-        yield* Fiber.join(stopFiber);
-        const finished = yield* until((event) => event.type === "turn.terminal");
-        const terminal = finished.at(-1);
-        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "interrupted");
-        const steerBStatuses = steerEvents([...settled, ...finished])
-          .filter(([id]) => id === steerBId)
-          .map(([, status]) => status);
-        assert.deepEqual(
-          steerBStatuses,
-          ["pending"],
-          "a busy-RPC rejection arriving after Stop on a direct steer must emit pending before turn.terminal",
-        );
-      }).pipe(Effect.provide(layerSession)),
+          const stopFiber = yield* session
+            .interruptTurn({
+              providerThread,
+              providerTurnId,
+            })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(cancelReached);
+
+          if (rejectionKind === "cancelled" || rejectionKind === "refusal") {
+            yield* Deferred.succeed(steerBGate, { stopReason: rejectionKind });
+          } else if (rejectionKind === "invalid_params") {
+            yield* Deferred.fail(
+              steerBGate,
+              EffectAcpErrors.AcpRequestError.invalidParams("Invalid prompt parameters"),
+            );
+          } else {
+            yield* Deferred.fail(
+              steerBGate,
+              EffectAcpErrors.AcpRequestError.internalError("Agent is already processing a prompt"),
+            );
+          }
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(stopFiber);
+          const finished = yield* until((event) => event.type === "turn.terminal");
+          const terminal = finished.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "interrupted");
+          const steerBStatuses = steerEvents([...settled, ...finished])
+            .filter(([id]) => id === steerBId)
+            .map(([, status]) => status);
+          assert.deepEqual(
+            steerBStatuses,
+            rejectionKind === "cancelled" ? [] : ["pending"],
+            rejectionKind === "cancelled"
+              ? "normal cancelled stopReason after Stop on an accepted direct steer must not emit pending"
+              : `a ${rejectionKind} rejection arriving after Stop on a direct steer must emit pending before turn.terminal`,
+          );
+        }).pipe(Effect.provide(layerSession)),
     );
   });
 
