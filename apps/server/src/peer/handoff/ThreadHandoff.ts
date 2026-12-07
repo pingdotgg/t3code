@@ -979,16 +979,22 @@ const make = Effect.gen(function* () {
     forkParked(
       Effect.gen(function* () {
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        const shells = yield* projections.getShellSnapshot().pipe(
-          Effect.map((snapshot) => snapshot.threads),
-          Effect.orElseSucceed(() => []),
-        );
-        yield* Effect.forEach(
-          shells.filter(
-            (shell) => shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
+        // Merged with the event stream so turns ending while those settle are not missed.
+        const unfinished = Stream.fromEffect(
+          projections.getShellSnapshot().pipe(
+            Effect.map((snapshot) => snapshot.threads),
+            Effect.orElseSucceed(() => []),
           ),
-          (shell) => settle(shell.id),
-          { discard: true },
+        ).pipe(
+          Stream.flatMap((shells) =>
+            Stream.fromIterable(
+              shells.flatMap((shell) =>
+                shell.handoff?.state === "pending" || shell.handoff?.state === "departing"
+                  ? [shell.id]
+                  : [],
+              ),
+            ),
+          ),
         );
         yield* threads.streamDomainEvents.pipe(
           Stream.filter(
@@ -999,6 +1005,7 @@ const make = Effect.gen(function* () {
               ),
           ),
           Stream.map((event) => event.threadId),
+          Stream.merge(unfinished),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
               Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
