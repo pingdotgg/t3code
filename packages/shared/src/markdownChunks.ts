@@ -194,7 +194,7 @@ export interface MarkdownChunk {
   readonly separator?: "\n" | "\r";
 }
 
-const FRONTMATTER_OPEN = /^\uFEFF?---[ \t]*\r?$/;
+const FRONTMATTER_OPEN = /^---[ \t]*\r?$/;
 const FRONTMATTER_CLOSE = /^(?:---|\.\.\.)[ \t]*\r?$/;
 // Cap the lookahead for a frontmatter closer; a leading rule with none is a thematic break.
 const FRONTMATTER_MAX_LINES = 1000;
@@ -1071,6 +1071,8 @@ function splitMarkdownBlocks(
     lineStarts.push(start);
     start = end + 1;
   }
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
+  sourceLines[0] = sourceLines[0]!.slice(bom);
   // Slices the source so each piece keeps its own line endings and the break after it.
   const flush = (endLine: number) => {
     const from = lineStarts[chunkStartLine]!;
@@ -1164,8 +1166,7 @@ function splitMarkdownBlocks(
     const link = containedLinks.get(lineIndex);
     if (link) shareDefinition(link);
   };
-  for (const [lineIndex, sourceLine] of sourceLines.entries()) {
-    const line = knownLines && first ? sourceLine.replace(/^\uFEFF/, "") : sourceLine;
+  for (const [lineIndex, line] of sourceLines.entries()) {
     const chars = lineStarts[lineIndex]! - lineStarts[chunkStartLine]!;
     const blank = BLANK_LINE.test(line);
     const whitespace = /^[ \t]*/.exec(line)![0];
@@ -1316,7 +1317,7 @@ function splitMarkdownBlocks(
         const containedStart =
           containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
         let footnoteLine = line;
-        let footnoteOffset = lineStarts[lineIndex]!;
+        let footnoteOffset = lineStarts[lineIndex]! + (lineIndex === 0 ? bom : 0);
         if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.

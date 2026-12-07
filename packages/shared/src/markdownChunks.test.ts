@@ -271,6 +271,9 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown("---\n[rule]: /after-leading-rule\n\n# A").definitions).toBe(
       "[rule]: /after-leading-rule",
     );
+    expect(splitMarkdown("\uFEFF[bom]: /after-a-bom\n\n# A").definitions).toBe(
+      "[bom]: /after-a-bom",
+    );
     const unbalanced = [
       "[x]: /docs/example)",
       "[after]: /continues-paragraph",
