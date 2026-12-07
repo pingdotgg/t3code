@@ -44,4 +44,54 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("waits for a re-executing user manager, then runs the command once in the same process", () => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-launcher-"));
+    try {
+      const calls = NodePath.join(directory, "calls");
+      const systemdRun = NodePath.join(directory, "systemd-run");
+      // Refuses its first two calls, then execs what follows "--" as systemd-run does.
+      NodeFS.writeFileSync(
+        systemdRun,
+        [
+          "#!/bin/sh",
+          '[ "$1" != --version ] || exit 0',
+          `echo "$*" >>${calls}`,
+          `[ "$(wc -l <${calls})" -gt 2 ] || { echo refused >&2; exit 1; }`,
+          'while [ "$1" != -- ]; do shift; done',
+          "shift",
+          'exec "$@"',
+        ].join("\n"),
+        { mode: 0o700 },
+      );
+      NodeFS.mkdirSync(NodePath.join(directory, "systemd"));
+      NodeFS.writeFileSync(NodePath.join(directory, "sleep"), "#!/bin/sh\n", { mode: 0o700 });
+      const launch = agentScopeCommand({
+        command: "/bin/sh",
+        args: ["-c", 'echo "$$"'],
+        scope: {
+          systemdRun,
+          runtimeDir: directory,
+          slice: "agents.slice",
+          unit: "agent.scope",
+          options: ["--property=Delegate=yes"],
+        },
+      });
+      const child = NodeChildProcess.spawnSync(launch.command, [...launch.args], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
+      });
+      expect(child.status).toBe(0);
+      expect(child.stdout).toBe(`${child.pid}\n`);
+      const probe = `--user --scope --quiet --slice=agents.slice --collect -- ${systemdRun} --version`;
+      expect(NodeFS.readFileSync(calls, "utf8").trimEnd().split("\n")).toEqual([
+        probe,
+        probe,
+        probe,
+        '--user --scope --quiet --slice=agents.slice --unit=agent.scope --property=Delegate=yes -- /bin/sh -c echo "$$"',
+      ]);
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });

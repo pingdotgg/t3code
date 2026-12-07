@@ -87,12 +87,21 @@ export const RAISE_OOM_SCORE_LINE = `{ echo ${AGENT_OOM_SCORE_ADJ} >/proc/self/o
 
 const LAUNCH_SCRIPT = [RAISE_OOM_SCORE_LINE, 'exec "$@"'].join("\n");
 
-// systemd-run needs XDG_RUNTIME_DIR to reach this user's manager.
+// systemd-run needs XDG_RUNTIME_DIR to reach this user's manager. A manager that
+// re-executes refuses scopes for a few seconds, and the exec below cannot be retried: it
+// becomes the agent. So a throwaway scope in the same slice ("$1" to "$5" are systemd-run
+// up to --slice) is retried first, until the manager takes one or its directory is gone.
 const SCOPED_LAUNCH_SCRIPT = [
   RAISE_OOM_SCORE_LINE,
   ': "${XDG_RUNTIME_DIR:=$1}"',
   "export XDG_RUNTIME_DIR",
   "shift",
+  "attempt=1",
+  'until "$1" "$2" "$3" "$4" "$5" --collect -- "$1" --version </dev/null >/dev/null 2>&1; do',
+  '  [ "$attempt" -lt 10 ] && [ -d "$XDG_RUNTIME_DIR/systemd" ] || break',
+  "  attempt=$((attempt + 1))",
+  "  sleep 1",
+  "done",
   'exec "$@"',
 ].join("\n");
 

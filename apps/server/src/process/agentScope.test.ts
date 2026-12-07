@@ -52,6 +52,7 @@ const withFakeSystemd = <A, E>(
     noScopes = false,
     relativePath = false,
     refusedScopes = 0,
+    noUserManager = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly stopFails?: boolean;
@@ -62,6 +63,8 @@ const withFakeSystemd = <A, E>(
     readonly relativePath?: boolean;
     /** systemd-run calls refused while the user manager re-executes. */
     readonly refusedScopes?: number;
+    /** XDG_RUNTIME_DIR is set, but no user manager ever ran in it. */
+    readonly noUserManager?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -136,7 +139,11 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
         exists: (path) =>
-          noBinSh && path === "/bin/sh" ? Effect.succeed(false) : fileSystem.exists(path),
+          path === "/run/user/1/systemd"
+            ? Effect.succeed(!noUserManager)
+            : noBinSh && path === "/bin/sh"
+              ? Effect.succeed(false)
+              : fileSystem.exists(path),
         readFileString: (path, encoding) =>
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
@@ -312,6 +319,18 @@ describe("AgentScope service", () => {
           expect(sliceOf({ args: launch.args.map(String) })).toBe(ownedAgentSlice(stateDir));
         }),
       { refusedScopes: 2 },
+    ),
+  );
+
+  it.effect("does not wait for a user manager on a host that has none", () =>
+    withFakeSystemd(
+      ({ scope, calls }) =>
+        Effect.gen(function* () {
+          const launch = yield* scope.wrap({ command: "agent", args: [], name: "t" });
+          expect(launch.args).not.toContain("--scope");
+          expect(calls.filter(([, verb]) => verb === "--scope")).toHaveLength(1);
+        }),
+      { refusedScopes: Number.POSITIVE_INFINITY, noUserManager: true },
     ),
   );
 

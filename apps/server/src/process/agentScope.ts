@@ -99,6 +99,8 @@ const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+const MANAGER_PROBE_INTERVAL = "250 millis";
+const MANAGER_PROBE_TIMEOUT = "10 seconds";
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -177,7 +179,6 @@ export const make = Effect.gen(function* () {
       const systemdRun = yield* resolve("systemd-run", hostEnvironment);
       const systemctl = yield* resolve("systemctl", hostEnvironment);
       if (systemdRun === null || systemctl === null) return undefined;
-      yield* stopLeftoverAgents(systemctl);
       const probe = (options: ReadonlyArray<string>) =>
         run(systemdRun, [
           "--user",
@@ -189,12 +190,31 @@ export const make = Effect.gen(function* () {
           "--",
           "true",
         ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
-      // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
-      const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-      if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
+      // A user manager that re-executes (a NixOS or home-manager switch) refuses scopes for
+      // a few seconds. It keeps this directory meanwhile; a host with no manager has none,
+      // so only a host with a manager waits.
+      const managerDirectory = path.join(runtimeDir, "systemd");
+      const reachable =
+        (yield* probe(SCOPE_OPTIONS)) ||
+        (yield* Effect.gen(function* () {
+          while (
+            yield* fileSystem.exists(managerDirectory).pipe(Effect.orElseSucceed(() => false))
+          ) {
+            yield* Effect.sleep(MANAGER_PROBE_INTERVAL);
+            if (yield* probe(SCOPE_OPTIONS)) return true;
+          }
+          return false;
+        }).pipe(
+          Effect.timeoutOption(MANAGER_PROBE_TIMEOUT),
+          Effect.map((found) => found._tag === "Some" && found.value),
+        ));
+      if (!reachable) {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
+      yield* stopLeftoverAgents(systemctl);
+      // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
+      const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
