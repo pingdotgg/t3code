@@ -103,6 +103,8 @@ const makeApps = Effect.sync(() => {
           return answer(NO_MODEL);
         case "/api/projects":
           return answer([]);
+        case "/api/settings/improvements":
+          return answer({ state: { _tag: "idle" }, scan: null });
         default: {
           const part = PART_ANSWERS[url.pathname];
           return part === undefined ? answer({ error: "not_found" }, 404) : answer(part);
@@ -170,6 +172,29 @@ it.live("follows the instance's app, and a command's change reaches the open vie
         .pipe(Effect.flip);
       assert.strictEqual(unknown.reason, "unknown_instance");
       assert.lengthOf(apps.sent, 1);
+    }).pipe(Effect.provide(appSettingsLayer(apps.client, settings)), Effect.scoped);
+  }),
+);
+
+it.effect("reads improvements from the instance's app and starts its scan there", () =>
+  Effect.gen(function* () {
+    const apps = yield* makeApps;
+    const settings = yield* makeSettings;
+    yield* settings.save(settingsWith(workInstance));
+    yield* Effect.gen(function* () {
+      const appSettings = yield* ContextAgentAppSettings;
+      assert.deepEqual(yield* appSettings.readImprovements({ instanceId: WORK }), {
+        _tag: "Read",
+        state: { _tag: "Idle" },
+        scan: null,
+      });
+      yield* appSettings.improvementScan({ instanceId: WORK, command: { _tag: "Start" } });
+      assert.deepEqual(apps.sent, ["127.0.0.1:5190/api/settings/improvements"]);
+
+      const unknown = yield* appSettings
+        .readImprovements({ instanceId: ProviderInstanceId.make("claudeAgent") })
+        .pipe(Effect.flip);
+      assert.strictEqual(unknown.reason, "unknown_instance");
     }).pipe(Effect.provide(appSettingsLayer(apps.client, settings)), Effect.scoped);
   }),
 );
