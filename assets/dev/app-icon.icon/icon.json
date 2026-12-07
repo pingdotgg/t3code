@@ -1,45 +1,36 @@
 {
   "fill": {
-    "solid": "display-p3:0.00000,0.00000,0.00000,1.00000"
+    "automatic-gradient": "display-p3:0.84000,0.47000,0.24000,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
           "glass": true,
-          "image-name": "text.svg",
-          "name": "Text",
+          "image-name": "core.svg",
+          "name": "Core",
           "position": {
-            "scale": 8.5,
-            "translation-in-points": [0, 0]
-          }
-        },
-        {
-          "glass": false,
-          "image-name": "annotations.svg",
-          "name": "Annotations",
-          "position": {
-            "scale": 8.5,
+            "scale": 7.6,
             "translation-in-points": [0, 0]
           }
         },
         {
           "glass": true,
-          "image-name": "background.svg",
-          "name": "Background",
+          "image-name": "rings.svg",
+          "name": "Rings",
           "position": {
-            "scale": 8.1,
+            "scale": 7.6,
             "translation-in-points": [0, 0]
           }
         }
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.6
+        "opacity": 0.5
       },
       "translucency": {
         "enabled": true,
-        "value": 0.2
+        "value": 0.3
       }
     }
   ],
