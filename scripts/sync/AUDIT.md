@@ -19,111 +19,111 @@ Merge trees match the appropriate parent when one parent contains the other. For
 <details>
 <summary>All 103 fork commits</summary>
 
-| Short SHA | Subject | Category | Stack commit # |
-| --- | --- | --- | ---: |
-| `0681fe0c1b` | feat: add an Improve prompt button to the composer | c (Improve prompt) | 5 |
-| `848f7ce424` | Merge remote-tracking branch 'upstream/main' into HEAD | merge (no own content) | n/a |
-| `3604b99d11` | chore(branding): add L3 Code mark and wordmark | d (branding and assets) | 3 |
-| `fb26a5be6f` | chore(branding): refine L3 mark and wordmark | d (branding and assets) | 3 |
-| `6afafcd8b4` | Merge task/l3-rebrand--logo: L3 Code mark and wordmark | merge (no own content) | n/a |
-| `ea9e4f033a` | docs(rebrand): add L3 Code rebrand plan and owner decisions | e (repo infra) | 4 |
-| `84c8210175` | chore(rebrand): remove T3 infrastructure and CI | b (T3 service removals) | 2 |
-| `e7b6516b7e` | Merge task/l3-rebrand--s1: remove T3 infrastructure and CI | merge (no own content) | n/a |
-| `328ef6dd87` | refactor(web): remove T3 cloud, sign-in and hosted mode | b (T3 service removals) | 2 |
-| `a0eb19e327` | Merge task/l3-rebrand--s2: remove T3 cloud, sign-in and hosted mode from web | merge (no own content) | n/a |
-| `22b807f97a` | refactor(desktop): remove T3 sign-in and passkeys | b (T3 service removals) | 2 |
-| `5a23224113` | Merge task/l3-rebrand--s4: remove T3 sign-in and passkeys from desktop | merge (no own content) | n/a |
-| `e81305a973` | refactor(mobile): remove T3 cloud, sign-in and OTA updates | b (T3 service removals) | 2 |
-| `530135ab7c` | Merge task/l3-rebrand--s3: remove T3 cloud, sign-in and OTA updates from mobile | merge (no own content) | n/a |
-| `b07ad7ff2e` | refactor: remove T3 update channels and self-update | b (T3 service removals) | 2 |
-| `8daafc81ff` | refactor(client-runtime): remove T3 relay and cloud session | b (T3 service removals) | 2 |
-| `ac972a8ec8` | Merge task/l3-rebrand--s5: remove T3 relay and cloud session from client-runtime | merge (no own content) | n/a |
-| `96f8c2456a` | Merge task/l3-rebrand into task/l3-rebrand--u0 | merge (conflict resolution) | 8 (and derived files) |
-| `f56eae02fd` | Merge task/l3-rebrand--u0: remove T3 update channels and self-update | merge (no own content) | n/a |
-| `6d9d8b83ed` | refactor(contracts): remove relay, hosted links and cloud contracts | b (T3 service removals) | 2 |
-| `db7105865c` | Merge task/l3-rebrand--s7: remove relay, hosted links and cloud contracts | merge (no own content) | n/a |
-| `176338b1ca` | refactor(server): remove T3 analytics, relay and cloud link | b (T3 service removals) | 2 |
-| `77812f5812` | Merge task/l3-rebrand--s6: remove T3 analytics, relay and cloud link from server | merge (no own content) | n/a |
-| `de6133dfbe` | refactor: finish removing T3-hosted services | b (T3 service removals) | 2 |
-| `0804450de5` | Merge task/l3-rebrand--s67: finish removing T3-hosted services | merge (no own content) | n/a |
-| `1efd276cf4` | chore(rebrand): add L3 rename codemod | e (repo infra) | 4 |
-| `3cc1209948` | chore(rebrand): rename T3 Code to L3 Code | a (codemod output) | 1 (residue) |
-| `3db3ccc864` | Merge task/l3-rebrand--r1: rename T3 Code to L3 Code | merge (no own content) | n/a |
-| `aa7a333d5c` | ci(release): publish stable L3 Code Linux builds | e (repo infra) | 4 |
-| `a75452b202` | Merge task/l3-rebrand--u1: L3 release workflow and updater config | merge (no own content) | n/a |
-| `2df8e9c6ad` | docs: rebrand L3 Code guides, sites, and About | d (branding and assets) | 3 |
-| `2c7f425ae3` | Merge task/l3-rebrand--x1: rebrand docs, README, NOTICE and sites | merge (no own content) | n/a |
-| `ceee07ba06` | chore(mobile): use L3 Code app identity | d (branding and assets) | 3 |
-| `71aab17a0f` | Merge task/l3-rebrand--m1: L3 Code mobile identity | merge (no own content) | n/a |
-| `dae3e7c536` | feat(branding): generate app icons from L3 masters | d (branding and assets) | 3 |
-| `595b98894e` | Merge task/l3-rebrand--a1: generate app icons from L3 masters | merge (no own content) | n/a |
-| `e22dc431c2` | fix: restore third-party assets and update metadata | d (branding and assets) | 3 |
-| `e3337a5bb2` | Merge task/l3-rebrand--f1: restore third-party assets and fix metadata | merge (no own content) | n/a |
-| `36800dde41` | fix(branding): wire generated L3 icons into app entry points | d (branding and assets) | 3 |
-| `1815162a5b` | Merge task/l3-rebrand--a2: wire generated L3 icons into app entry points | merge (no own content) | n/a |
-| `75846849c7` | feat(server): choose L3's data home and add `l3 data` | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `340ff94e6d` | feat(desktop): ask where L3's data lives on first launch | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `4b579db8c6` | Merge task/l3-rebrand--d1: L3 data home and first-launch choice | merge (no own content) | n/a |
-| `8f4744ad18` | feat(push): send agent notifications directly to Expo | c (Expo push) | 7 |
-| `b653874176` | Merge task/l3-rebrand--p1: send agent notifications directly to Expo | merge (no own content) | n/a |
-| `5e2469d58a` | fix(rebrand): restore legacy project and browser settings | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `59fa672db0` | Merge task/l3-rebrand--fx1: fix V1 findings | merge (no own content) | n/a |
-| `9389d59993` | fix(data): keep copied L3 data private and independent of T3 | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `612fe79ec3` | fix(server): leave T3's settings keys and checkpoint refs to T3 | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `77f9dc7a5f` | fix(cli): choose the data home before installing the service | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `f70a798a62` | fix(server): record the data mode only when T3 data is used in place | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `0ae10a813b` | Merge task/l3-rebrand--fx2a: fix data-home review findings | merge (no own content) | n/a |
-| `f8c0c55ad6` | fix(push): bind push registrations to their session | c (Expo push) | 7 |
-| `5cc2193911` | fix(mobile): read the Expo push token only when it may have changed | c (Expo push) | 7 |
-| `2d480ec57c` | Merge task/l3-rebrand--fx2b: fix push review findings | merge (no own content) | n/a |
-| `a30b0e0f5d` | fix(rebrand): preserve legacy project and pairing data | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `3bc169fc5f` | Merge task/l3-rebrand--fx2c: legacy readers, pairing codes and stale copy | merge (no own content) | n/a |
-| `fb5712291e` | fix(shared): serialize data-home choices and harden the T3 copy | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `29f5742d12` | fix(server): never delete T3 checkpoint refs outside in-place mode | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `9a8d4c0364` | fix(server): keep push registrations when forgetting the fork migration | c (Expo push) | 7 |
-| `7c7d240735` | fix(server): keep push devices when Expo refuses a split request | c (Expo push) | 7 |
-| `a918f535df` | fix(server): keep T3's nested settings fields in place | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `bc5e18008c` | fix(mobile): register push with servers upgraded to support it | c (Expo push) | 7 |
-| `b927492e0f` | Merge task/l3-rebrand--fx3: fix round-2 review findings | merge (no own content) | n/a |
-| `ea9c25d4fb` | fix(server): delete checkpoint refs without following symbolic refs | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `d8a406ac8f` | fix(shared): keep concurrent data-home choices and refuse unsafe copies | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `f7d6dc6a7c` | fix(server): keep in-place settings decodable when restoring upstream fields | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `e4bd1dbaba` | fix(server): end migration waits on failure and tighten the fork-table proof | c (data home, T3 in place, and legacy persisted-format readers) | 6 |
-| `8ee539df40` | Merge task/l3-rebrand--fx4: fix re-check findings | merge (no own content) | n/a |
-| `57fb759d08` | ci: fetch source without submodule credential cleanup | e (repo infra) | 4 |
-| `ff66d9a12c` | Merge task/l3-rebrand--ci1: fix CI checkout of vendored gitlinks | merge (no own content) | n/a |
-| `cbb4d2031a` | ci(marketing): drop the test script now that the app has no tests | e (repo infra) | 4 |
-| `eb7410b7d0` | Merge task/l3-rebrand--ci2: drop empty marketing test script | merge (no own content) | n/a |
-| `60158c8318` | fix(github): align repository fixtures after rebrand | a (codemod residue) | 1 |
-| `dc4b09ef97` | Merge task/l3-rebrand--ci3: fix GitHub source-control test fixtures | merge (no own content) | n/a |
-| `0ba604fcf1` | fix(install): name the l3 command in the install summary | a (codemod residue) | 1 |
-| `74ab64c8f8` | Merge task/l3-rebrand--ci4: name the l3 command in the install summary | merge (no own content) | n/a |
-| `5dfdd67e03` | ci: install libsecret and test system deps | e (repo infra) | 4 |
-| `8acf9a2882` | Merge task/l3-rebrand--ci5: install libsecret for CI tests | merge (no own content) | n/a |
-| `8655de019a` | Merge pull request #2 from luinbytes/task/l3-rebrand | merge (no own content) | n/a |
-| `2dc9f048ff` | fix(desktop): only offer L3 releases from luinbytes/l3code | c (updater) | 8 |
-| `87ec2da275` | Merge task/l3-updater--up1: pin desktop update feed to luinbytes/l3code | merge (no own content) | n/a |
-| `954ef5ee32` | feat(server): restore self-update from L3 GitHub releases | c (updater) | 8 |
-| `ba8b2aab9b` | Merge task/l3-updater--up2: restore server and CLI self-update from L3 releases | merge (no own content) | n/a |
-| `3c0a847a99` | feat(client): restore L3 server update controls | c (updater) | 8 |
-| `3af348a0d7` | Merge task/l3-updater--up3: restore update server controls in web and mobile | merge (no own content) | n/a |
-| `1ad60e79c6` | feat(desktop): restore desktop update handoff and manual updates off Linux | c (updater) | 8 |
-| `52687e2e96` | Merge task/l3-updater--up4: macOS manual updates and desktop-managed server handoff | merge (no own content) | n/a |
-| `7e14d130b0` | fix(server): pin updates to the fork's GitHub releases and harden staging | c (updater) | 8 |
-| `2bbe76a100` | Merge task/l3-updater--upf1: pin updater downloads and verify staged runtimes | merge (no own content) | n/a |
-| `2d261a69dc` | fix(updates): restore the combined L3 update flow | c (updater) | 8 |
-| `4cdee92f1a` | Merge task/l3-updater--upf2: harden desktop feed and restore update everything | merge (no own content) | n/a |
-| `2805650473` | fix(server): stage runtime replacements and verify provenance before reuse | c (updater) | 8 |
-| `9067506484` | Merge task/l3-updater--upf3: safe runtime staging and provenance checks | merge (no own content) | n/a |
-| `1ff716802b` | fix(web): order desktop updates last and refresh stale offers | c (updater) | 8 |
-| `4ece03f2b8` | Merge task/l3-updater--upf4: update-all ordering, stale offer retry, sidebar refresh | merge (no own content) | n/a |
-| `1cdb056e50` | fix(server): recover interrupted runtime swaps and harden archive metadata | c (updater) | 8 |
-| `425d8c4448` | Merge task/l3-updater--upf5: swap recovery and archive metadata hardening | merge (no own content) | n/a |
-| `26309953bb` | fix(web): gate desktop restarts and settle rejected update offers | c (updater) | 8 |
-| `10a7ed3509` | Merge task/l3-updater--upf6: gate desktop restarts, settle rejected offers | merge (no own content) | n/a |
-| `3983e5763b` | fix(server): list l3 update among feedback CLI commands | c (updater) | 8 |
-| `64f2c7dd36` | Merge task/l3-updater--ci1: list l3 update in feedback commands | merge (no own content) | n/a |
-| `fcbcec3d6b` | Merge pull request #3 from luinbytes/task/l3-updater | merge (no own content) | n/a |
+| Short SHA    | Subject                                                                              | Category                                                        |        Stack commit # |
+| ------------ | ------------------------------------------------------------------------------------ | --------------------------------------------------------------- | --------------------: |
+| `0681fe0c1b` | feat: add an Improve prompt button to the composer                                   | c (Improve prompt)                                              |                     5 |
+| `848f7ce424` | Merge remote-tracking branch 'upstream/main' into HEAD                               | merge (no own content)                                          |                   n/a |
+| `3604b99d11` | chore(branding): add L3 Code mark and wordmark                                       | d (branding and assets)                                         |                     3 |
+| `fb26a5be6f` | chore(branding): refine L3 mark and wordmark                                         | d (branding and assets)                                         |                     3 |
+| `6afafcd8b4` | Merge task/l3-rebrand--logo: L3 Code mark and wordmark                               | merge (no own content)                                          |                   n/a |
+| `ea9e4f033a` | docs(rebrand): add L3 Code rebrand plan and owner decisions                          | e (repo infra)                                                  |                     4 |
+| `84c8210175` | chore(rebrand): remove T3 infrastructure and CI                                      | b (T3 service removals)                                         |                     2 |
+| `e7b6516b7e` | Merge task/l3-rebrand--s1: remove T3 infrastructure and CI                           | merge (no own content)                                          |                   n/a |
+| `328ef6dd87` | refactor(web): remove T3 cloud, sign-in and hosted mode                              | b (T3 service removals)                                         |                     2 |
+| `a0eb19e327` | Merge task/l3-rebrand--s2: remove T3 cloud, sign-in and hosted mode from web         | merge (no own content)                                          |                   n/a |
+| `22b807f97a` | refactor(desktop): remove T3 sign-in and passkeys                                    | b (T3 service removals)                                         |                     2 |
+| `5a23224113` | Merge task/l3-rebrand--s4: remove T3 sign-in and passkeys from desktop               | merge (no own content)                                          |                   n/a |
+| `e81305a973` | refactor(mobile): remove T3 cloud, sign-in and OTA updates                           | b (T3 service removals)                                         |                     2 |
+| `530135ab7c` | Merge task/l3-rebrand--s3: remove T3 cloud, sign-in and OTA updates from mobile      | merge (no own content)                                          |                   n/a |
+| `b07ad7ff2e` | refactor: remove T3 update channels and self-update                                  | b (T3 service removals)                                         |                     2 |
+| `8daafc81ff` | refactor(client-runtime): remove T3 relay and cloud session                          | b (T3 service removals)                                         |                     2 |
+| `ac972a8ec8` | Merge task/l3-rebrand--s5: remove T3 relay and cloud session from client-runtime     | merge (no own content)                                          |                   n/a |
+| `96f8c2456a` | Merge task/l3-rebrand into task/l3-rebrand--u0                                       | merge (conflict resolution)                                     | 8 (and derived files) |
+| `f56eae02fd` | Merge task/l3-rebrand--u0: remove T3 update channels and self-update                 | merge (no own content)                                          |                   n/a |
+| `6d9d8b83ed` | refactor(contracts): remove relay, hosted links and cloud contracts                  | b (T3 service removals)                                         |                     2 |
+| `db7105865c` | Merge task/l3-rebrand--s7: remove relay, hosted links and cloud contracts            | merge (no own content)                                          |                   n/a |
+| `176338b1ca` | refactor(server): remove T3 analytics, relay and cloud link                          | b (T3 service removals)                                         |                     2 |
+| `77812f5812` | Merge task/l3-rebrand--s6: remove T3 analytics, relay and cloud link from server     | merge (no own content)                                          |                   n/a |
+| `de6133dfbe` | refactor: finish removing T3-hosted services                                         | b (T3 service removals)                                         |                     2 |
+| `0804450de5` | Merge task/l3-rebrand--s67: finish removing T3-hosted services                       | merge (no own content)                                          |                   n/a |
+| `1efd276cf4` | chore(rebrand): add L3 rename codemod                                                | e (repo infra)                                                  |                     4 |
+| `3cc1209948` | chore(rebrand): rename T3 Code to L3 Code                                            | a (codemod output)                                              |           1 (residue) |
+| `3db3ccc864` | Merge task/l3-rebrand--r1: rename T3 Code to L3 Code                                 | merge (no own content)                                          |                   n/a |
+| `aa7a333d5c` | ci(release): publish stable L3 Code Linux builds                                     | e (repo infra)                                                  |                     4 |
+| `a75452b202` | Merge task/l3-rebrand--u1: L3 release workflow and updater config                    | merge (no own content)                                          |                   n/a |
+| `2df8e9c6ad` | docs: rebrand L3 Code guides, sites, and About                                       | d (branding and assets)                                         |                     3 |
+| `2c7f425ae3` | Merge task/l3-rebrand--x1: rebrand docs, README, NOTICE and sites                    | merge (no own content)                                          |                   n/a |
+| `ceee07ba06` | chore(mobile): use L3 Code app identity                                              | d (branding and assets)                                         |                     3 |
+| `71aab17a0f` | Merge task/l3-rebrand--m1: L3 Code mobile identity                                   | merge (no own content)                                          |                   n/a |
+| `dae3e7c536` | feat(branding): generate app icons from L3 masters                                   | d (branding and assets)                                         |                     3 |
+| `595b98894e` | Merge task/l3-rebrand--a1: generate app icons from L3 masters                        | merge (no own content)                                          |                   n/a |
+| `e22dc431c2` | fix: restore third-party assets and update metadata                                  | d (branding and assets)                                         |                     3 |
+| `e3337a5bb2` | Merge task/l3-rebrand--f1: restore third-party assets and fix metadata               | merge (no own content)                                          |                   n/a |
+| `36800dde41` | fix(branding): wire generated L3 icons into app entry points                         | d (branding and assets)                                         |                     3 |
+| `1815162a5b` | Merge task/l3-rebrand--a2: wire generated L3 icons into app entry points             | merge (no own content)                                          |                   n/a |
+| `75846849c7` | feat(server): choose L3's data home and add `l3 data`                                | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `340ff94e6d` | feat(desktop): ask where L3's data lives on first launch                             | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `4b579db8c6` | Merge task/l3-rebrand--d1: L3 data home and first-launch choice                      | merge (no own content)                                          |                   n/a |
+| `8f4744ad18` | feat(push): send agent notifications directly to Expo                                | c (Expo push)                                                   |                     7 |
+| `b653874176` | Merge task/l3-rebrand--p1: send agent notifications directly to Expo                 | merge (no own content)                                          |                   n/a |
+| `5e2469d58a` | fix(rebrand): restore legacy project and browser settings                            | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `59fa672db0` | Merge task/l3-rebrand--fx1: fix V1 findings                                          | merge (no own content)                                          |                   n/a |
+| `9389d59993` | fix(data): keep copied L3 data private and independent of T3                         | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `612fe79ec3` | fix(server): leave T3's settings keys and checkpoint refs to T3                      | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `77f9dc7a5f` | fix(cli): choose the data home before installing the service                         | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `f70a798a62` | fix(server): record the data mode only when T3 data is used in place                 | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `0ae10a813b` | Merge task/l3-rebrand--fx2a: fix data-home review findings                           | merge (no own content)                                          |                   n/a |
+| `f8c0c55ad6` | fix(push): bind push registrations to their session                                  | c (Expo push)                                                   |                     7 |
+| `5cc2193911` | fix(mobile): read the Expo push token only when it may have changed                  | c (Expo push)                                                   |                     7 |
+| `2d480ec57c` | Merge task/l3-rebrand--fx2b: fix push review findings                                | merge (no own content)                                          |                   n/a |
+| `a30b0e0f5d` | fix(rebrand): preserve legacy project and pairing data                               | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `3bc169fc5f` | Merge task/l3-rebrand--fx2c: legacy readers, pairing codes and stale copy            | merge (no own content)                                          |                   n/a |
+| `fb5712291e` | fix(shared): serialize data-home choices and harden the T3 copy                      | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `29f5742d12` | fix(server): never delete T3 checkpoint refs outside in-place mode                   | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `9a8d4c0364` | fix(server): keep push registrations when forgetting the fork migration              | c (Expo push)                                                   |                     7 |
+| `7c7d240735` | fix(server): keep push devices when Expo refuses a split request                     | c (Expo push)                                                   |                     7 |
+| `a918f535df` | fix(server): keep T3's nested settings fields in place                               | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `bc5e18008c` | fix(mobile): register push with servers upgraded to support it                       | c (Expo push)                                                   |                     7 |
+| `b927492e0f` | Merge task/l3-rebrand--fx3: fix round-2 review findings                              | merge (no own content)                                          |                   n/a |
+| `ea9c25d4fb` | fix(server): delete checkpoint refs without following symbolic refs                  | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `d8a406ac8f` | fix(shared): keep concurrent data-home choices and refuse unsafe copies              | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `f7d6dc6a7c` | fix(server): keep in-place settings decodable when restoring upstream fields         | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `e4bd1dbaba` | fix(server): end migration waits on failure and tighten the fork-table proof         | c (data home, T3 in place, and legacy persisted-format readers) |                     6 |
+| `8ee539df40` | Merge task/l3-rebrand--fx4: fix re-check findings                                    | merge (no own content)                                          |                   n/a |
+| `57fb759d08` | ci: fetch source without submodule credential cleanup                                | e (repo infra)                                                  |                     4 |
+| `ff66d9a12c` | Merge task/l3-rebrand--ci1: fix CI checkout of vendored gitlinks                     | merge (no own content)                                          |                   n/a |
+| `cbb4d2031a` | ci(marketing): drop the test script now that the app has no tests                    | e (repo infra)                                                  |                     4 |
+| `eb7410b7d0` | Merge task/l3-rebrand--ci2: drop empty marketing test script                         | merge (no own content)                                          |                   n/a |
+| `60158c8318` | fix(github): align repository fixtures after rebrand                                 | a (codemod residue)                                             |                     1 |
+| `dc4b09ef97` | Merge task/l3-rebrand--ci3: fix GitHub source-control test fixtures                  | merge (no own content)                                          |                   n/a |
+| `0ba604fcf1` | fix(install): name the l3 command in the install summary                             | a (codemod residue)                                             |                     1 |
+| `74ab64c8f8` | Merge task/l3-rebrand--ci4: name the l3 command in the install summary               | merge (no own content)                                          |                   n/a |
+| `5dfdd67e03` | ci: install libsecret and test system deps                                           | e (repo infra)                                                  |                     4 |
+| `8acf9a2882` | Merge task/l3-rebrand--ci5: install libsecret for CI tests                           | merge (no own content)                                          |                   n/a |
+| `8655de019a` | Merge pull request #2 from luinbytes/task/l3-rebrand                                 | merge (no own content)                                          |                   n/a |
+| `2dc9f048ff` | fix(desktop): only offer L3 releases from luinbytes/l3code                           | c (updater)                                                     |                     8 |
+| `87ec2da275` | Merge task/l3-updater--up1: pin desktop update feed to luinbytes/l3code              | merge (no own content)                                          |                   n/a |
+| `954ef5ee32` | feat(server): restore self-update from L3 GitHub releases                            | c (updater)                                                     |                     8 |
+| `ba8b2aab9b` | Merge task/l3-updater--up2: restore server and CLI self-update from L3 releases      | merge (no own content)                                          |                   n/a |
+| `3c0a847a99` | feat(client): restore L3 server update controls                                      | c (updater)                                                     |                     8 |
+| `3af348a0d7` | Merge task/l3-updater--up3: restore update server controls in web and mobile         | merge (no own content)                                          |                   n/a |
+| `1ad60e79c6` | feat(desktop): restore desktop update handoff and manual updates off Linux           | c (updater)                                                     |                     8 |
+| `52687e2e96` | Merge task/l3-updater--up4: macOS manual updates and desktop-managed server handoff  | merge (no own content)                                          |                   n/a |
+| `7e14d130b0` | fix(server): pin updates to the fork's GitHub releases and harden staging            | c (updater)                                                     |                     8 |
+| `2bbe76a100` | Merge task/l3-updater--upf1: pin updater downloads and verify staged runtimes        | merge (no own content)                                          |                   n/a |
+| `2d261a69dc` | fix(updates): restore the combined L3 update flow                                    | c (updater)                                                     |                     8 |
+| `4cdee92f1a` | Merge task/l3-updater--upf2: harden desktop feed and restore update everything       | merge (no own content)                                          |                   n/a |
+| `2805650473` | fix(server): stage runtime replacements and verify provenance before reuse           | c (updater)                                                     |                     8 |
+| `9067506484` | Merge task/l3-updater--upf3: safe runtime staging and provenance checks              | merge (no own content)                                          |                   n/a |
+| `1ff716802b` | fix(web): order desktop updates last and refresh stale offers                        | c (updater)                                                     |                     8 |
+| `4ece03f2b8` | Merge task/l3-updater--upf4: update-all ordering, stale offer retry, sidebar refresh | merge (no own content)                                          |                   n/a |
+| `1cdb056e50` | fix(server): recover interrupted runtime swaps and harden archive metadata           | c (updater)                                                     |                     8 |
+| `425d8c4448` | Merge task/l3-updater--upf5: swap recovery and archive metadata hardening            | merge (no own content)                                          |                   n/a |
+| `26309953bb` | fix(web): gate desktop restarts and settle rejected update offers                    | c (updater)                                                     |                     8 |
+| `10a7ed3509` | Merge task/l3-updater--upf6: gate desktop restarts, settle rejected offers           | merge (no own content)                                          |                   n/a |
+| `3983e5763b` | fix(server): list l3 update among feedback CLI commands                              | c (updater)                                                     |                     8 |
+| `64f2c7dd36` | Merge task/l3-updater--ci1: list l3 update in feedback commands                      | merge (no own content)                                          |                   n/a |
+| `fcbcec3d6b` | Merge pull request #3 from luinbytes/task/l3-updater                                 | merge (no own content)                                          |                   n/a |
 
 </details>
 
@@ -131,17 +131,17 @@ Merge trees match the appropriate parent when one parent contains the other. For
 
 The counts come from `partition.tsv`. For each stack SHA, `git diff --no-renames --name-status <sha>^ <sha>` returns the same paths and statuses. The 1,461 paths are unique. Every path has a non-merge touch.
 
-| Stack commit # | SHA | Paths | A | M | D | Top-level areas |
-| ---: | --- | ---: | ---: | ---: | ---: | --- |
-| 1 | `f5e62b03e2` | 32 | 1 | 31 | 0 | `apps`, `packages` |
-| 2 | `d397d16c87` | 938 | 2 | 381 | 555 | `.coderabbit.config.ts`, `.env.example`, `.github`, `.macroscope`, `.task-cache.json`, `apps`, `docs`, `infra`, `l3.json`, `package.json`, `packages`, `packaging`, `patches`, `pnpm-workspace.yaml`, `scripts`, `vite.config.ts` |
-| 3 | `1b8bfdf270` | 211 | 32 | 157 | 22 | `.github`, `AGENTS.md`, `CONTRIBUTING.md`, `NOTICE`, `README.md`, `SECURITY.md`, `TRADEMARK.md`, `apps`, `assets`, `branding`, `docs`, `scripts` |
-| 4 | `9e6c28686a` | 19 | 4 | 10 | 5 | `.github`, `apps`, `packages`, `scripts` |
-| 5 | `67359e591d` | 48 | 8 | 40 | 0 | `apps`, `docs`, `packages` |
-| 6 | `c5d094849e` | 97 | 10 | 87 | 0 | `.agents`, `.devcontainer`, `apps`, `docs`, `evals`, `oxlint-plugin-l3code`, `packages`, `scripts` |
-| 7 | `57a2c8b6fd` | 29 | 12 | 17 | 0 | `apps`, `knip.jsonc`, `packages` |
-| 8 | `2d9cb09e50` | 87 | 9 | 77 | 1 | `apps`, `docs`, `packages`, `scripts` |
-| Total |  | 1461 | 78 | 800 | 583 |  |
+| Stack commit # | SHA          | Paths |   A |   M |   D | Top-level areas                                                                                                                                                                                                                   |
+| -------------: | ------------ | ----: | --: | --: | --: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|              1 | `f5e62b03e2` |    32 |   1 |  31 |   0 | `apps`, `packages`                                                                                                                                                                                                                |
+|              2 | `d397d16c87` |   938 |   2 | 381 | 555 | `.coderabbit.config.ts`, `.env.example`, `.github`, `.macroscope`, `.task-cache.json`, `apps`, `docs`, `infra`, `l3.json`, `package.json`, `packages`, `packaging`, `patches`, `pnpm-workspace.yaml`, `scripts`, `vite.config.ts` |
+|              3 | `1b8bfdf270` |   211 |  32 | 157 |  22 | `.github`, `AGENTS.md`, `CONTRIBUTING.md`, `NOTICE`, `README.md`, `SECURITY.md`, `TRADEMARK.md`, `apps`, `assets`, `branding`, `docs`, `scripts`                                                                                  |
+|              4 | `9e6c28686a` |    19 |   4 |  10 |   5 | `.github`, `apps`, `packages`, `scripts`                                                                                                                                                                                          |
+|              5 | `67359e591d` |    48 |   8 |  40 |   0 | `apps`, `docs`, `packages`                                                                                                                                                                                                        |
+|              6 | `c5d094849e` |    97 |  10 |  87 |   0 | `.agents`, `.devcontainer`, `apps`, `docs`, `evals`, `oxlint-plugin-l3code`, `packages`, `scripts`                                                                                                                                |
+|              7 | `57a2c8b6fd` |    29 |  12 |  17 |   0 | `apps`, `knip.jsonc`, `packages`                                                                                                                                                                                                  |
+|              8 | `2d9cb09e50` |    87 |   9 |  77 |   1 | `apps`, `docs`, `packages`, `scripts`                                                                                                                                                                                             |
+|          Total |              |  1461 |  78 | 800 | 583 |                                                                                                                                                                                                                                   |
 
 ### What each stack commit carries
 
@@ -159,40 +159,40 @@ The counts come from `partition.tsv`. For each stack SHA, `git diff --no-renames
 
 Each row describes the remaining change in `git diff 27c43b6bcb main -- <path>`.
 
-| Path | Why the codemod leaves the change |
-| --- | --- |
-| `apps/mobile/modules/l3-terminal/android/src/main/cpp/l3_terminal_jni.cpp` | The snapshot magic is a hexadecimal value. The rename rules only update its text label. |
-| `apps/mobile/modules/l3-terminal/android/src/main/java/expo/modules/l3terminal/TerminalFrame.kt` | The decoder's matching snapshot magic is also a hexadecimal value. |
-| `apps/mobile/src/features/prompt-links/prompt-link-model.test.ts` | The owner and repository are separate fields. The repository rule matches the joined slug. |
-| `apps/mobile/src/lib/enrichedLinkPresentation.ts` | Stored thread links need a character class for both schemes. The rename rules only substitute the prefix. |
-| `apps/mobile/src/native/SelectableMarkdownText.tsx` | Detecting legacy citations requires a dual-scheme regex in place of the literal substring check. |
-| `apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts` | The rules protect upstream pull request URLs, including fixture URLs. |
-| `apps/server/src/orchestration-v2/ProjectionStore.test.ts` | The rules protect the upstream issue-style reference in the watch task ID. |
-| `apps/server/src/orchestration-v2/ProjectionStore.ts` | The search over stored output needs a second key in both the prefilter and SQL predicate. |
-| `apps/server/src/orchestration-v2/WireProjection.ts` | The projection needs a fallback for the legacy MCP app output key. |
-| `apps/server/src/orchestration-v2/runtimeLayer.test.ts` | The rules protect upstream issue-style references and pull request URLs. |
-| `apps/server/src/persistence/Migrations/081_ProjectionMessageSearchText.ts` | Migration rewrites are limited to imports. The SQL matches both citation schemes. |
-| `apps/server/src/persistence/Migrations/095_TurnItemInlineWorkOutput.ts` | Migration rewrites are limited to imports. The SQL adds a match for `l3McpApp` alongside `t3McpApp`. |
-| `apps/web/src/components/CommandPalette.logic.test.ts` | The rules protect upstream issue-style references in the fixtures. |
-| `apps/web/src/components/ReopenClosedViewShortcut.browser.test.tsx` | The rules protect the upstream issue-style reference embedded in the fixture ID. |
-| `apps/web/src/terminal/ghostty/vendor/ghostty-write-pty.wasm` | The codemod skips binaries. This WASM export changes from `t3_write_pty` to `l3_write_pty`. |
-| `apps/web/src/themePalette.ts` | The web theme lookup needs an explicit merge of the legacy aliases. |
-| `packages/client-runtime/src/changeRequestLinks.test.ts` | The fixture has a standalone owner field. The repository rule matches the joined slug. |
-| `packages/client-runtime/src/promptLinks.test.ts` | The fixture passes the owner separately from the repository name. |
-| `packages/client-runtime/src/state/filesystem.test.ts` | The completion query `tcd` changes to `lcd`. The rules do not match that abbreviation. |
-| `packages/client-runtime/src/threadPullRequests.test.ts` | The rules protect upstream issue-style references and pull request URLs in the fixtures. |
-| `packages/provider-acp-registry/package.json` | The rename preserves key order. The manifest sorts `@l3tools/*` before `@noble/hashes`. |
-| `packages/provider-muse/package.json` | The rename preserves key order. The manifest sorts `@l3tools/*` before `@muse-code/sdk`. |
-| `packages/provider-opencode/package.json` | The rename preserves key order. The manifest sorts `@l3tools/*` before the OpenCode dependencies. |
-| `packages/shared/src/assistantCitations.ts` | Stored citations need both a dual-scheme matcher and normalization before parsing. |
-| `packages/shared/src/l3McpToolPresentation.ts` | Stored tool names need normalization before label resolution. |
-| `packages/shared/src/legacyT3.test.ts` | The codemod skips this compatibility test file. Its fixtures exercise both spellings. |
-| `packages/shared/src/markdownHast.ts` | The sanitizer needs explicit allowances for legacy link and image protocols. |
-| `packages/shared/src/themePalettes.ts` | The reserved theme IDs need the keys of the legacy alias map. |
-| `packages/shared/src/toolOutput.ts` | Compacting stored output needs a fallback lookup for the legacy MCP app key. |
-| `packages/source-control-github/src/server/GitHubAppSignIn.test.ts` | The fixture uses a neutral `globex/widgets` slug and aligns the account owner with it. The rules have no neutral fixture mapping. |
-| `packages/source-control-github/src/server/gitHubPullRequestEvents.test.ts` | The fixture uses `acme/widgets` and a matching event URL. The rules preserve upstream pull request URLs. |
-| `packages/source-control-github/src/server/gitHubRepositoryResolution.test.ts` | The fixture has a standalone owner field. The repository rule matches the joined slug. |
+| Path                                                                                             | Why the codemod leaves the change                                                                                                 |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/mobile/modules/l3-terminal/android/src/main/cpp/l3_terminal_jni.cpp`                       | The snapshot magic is a hexadecimal value. The rename rules only update its text label.                                           |
+| `apps/mobile/modules/l3-terminal/android/src/main/java/expo/modules/l3terminal/TerminalFrame.kt` | The decoder's matching snapshot magic is also a hexadecimal value.                                                                |
+| `apps/mobile/src/features/prompt-links/prompt-link-model.test.ts`                                | The owner and repository are separate fields. The repository rule matches the joined slug.                                        |
+| `apps/mobile/src/lib/enrichedLinkPresentation.ts`                                                | Stored thread links need a character class for both schemes. The rename rules only substitute the prefix.                         |
+| `apps/mobile/src/native/SelectableMarkdownText.tsx`                                              | Detecting legacy citations requires a dual-scheme regex in place of the literal substring check.                                  |
+| `apps/server/src/mcp/toolkits/pullRequests/handlers.test.ts`                                     | The rules protect upstream pull request URLs, including fixture URLs.                                                             |
+| `apps/server/src/orchestration-v2/ProjectionStore.test.ts`                                       | The rules protect the upstream issue-style reference in the watch task ID.                                                        |
+| `apps/server/src/orchestration-v2/ProjectionStore.ts`                                            | The search over stored output needs a second key in both the prefilter and SQL predicate.                                         |
+| `apps/server/src/orchestration-v2/WireProjection.ts`                                             | The projection needs a fallback for the legacy MCP app output key.                                                                |
+| `apps/server/src/orchestration-v2/runtimeLayer.test.ts`                                          | The rules protect upstream issue-style references and pull request URLs.                                                          |
+| `apps/server/src/persistence/Migrations/081_ProjectionMessageSearchText.ts`                      | Migration rewrites are limited to imports. The SQL matches both citation schemes.                                                 |
+| `apps/server/src/persistence/Migrations/095_TurnItemInlineWorkOutput.ts`                         | Migration rewrites are limited to imports. The SQL adds a match for `l3McpApp` alongside `t3McpApp`.                              |
+| `apps/web/src/components/CommandPalette.logic.test.ts`                                           | The rules protect upstream issue-style references in the fixtures.                                                                |
+| `apps/web/src/components/ReopenClosedViewShortcut.browser.test.tsx`                              | The rules protect the upstream issue-style reference embedded in the fixture ID.                                                  |
+| `apps/web/src/terminal/ghostty/vendor/ghostty-write-pty.wasm`                                    | The codemod skips binaries. This WASM export changes from `t3_write_pty` to `l3_write_pty`.                                       |
+| `apps/web/src/themePalette.ts`                                                                   | The web theme lookup needs an explicit merge of the legacy aliases.                                                               |
+| `packages/client-runtime/src/changeRequestLinks.test.ts`                                         | The fixture has a standalone owner field. The repository rule matches the joined slug.                                            |
+| `packages/client-runtime/src/promptLinks.test.ts`                                                | The fixture passes the owner separately from the repository name.                                                                 |
+| `packages/client-runtime/src/state/filesystem.test.ts`                                           | The completion query `tcd` changes to `lcd`. The rules do not match that abbreviation.                                            |
+| `packages/client-runtime/src/threadPullRequests.test.ts`                                         | The rules protect upstream issue-style references and pull request URLs in the fixtures.                                          |
+| `packages/provider-acp-registry/package.json`                                                    | The rename preserves key order. The manifest sorts `@l3tools/*` before `@noble/hashes`.                                           |
+| `packages/provider-muse/package.json`                                                            | The rename preserves key order. The manifest sorts `@l3tools/*` before `@muse-code/sdk`.                                          |
+| `packages/provider-opencode/package.json`                                                        | The rename preserves key order. The manifest sorts `@l3tools/*` before the OpenCode dependencies.                                 |
+| `packages/shared/src/assistantCitations.ts`                                                      | Stored citations need both a dual-scheme matcher and normalization before parsing.                                                |
+| `packages/shared/src/l3McpToolPresentation.ts`                                                   | Stored tool names need normalization before label resolution.                                                                     |
+| `packages/shared/src/legacyT3.test.ts`                                                           | The codemod skips this compatibility test file. Its fixtures exercise both spellings.                                             |
+| `packages/shared/src/markdownHast.ts`                                                            | The sanitizer needs explicit allowances for legacy link and image protocols.                                                      |
+| `packages/shared/src/themePalettes.ts`                                                           | The reserved theme IDs need the keys of the legacy alias map.                                                                     |
+| `packages/shared/src/toolOutput.ts`                                                              | Compacting stored output needs a fallback lookup for the legacy MCP app key.                                                      |
+| `packages/source-control-github/src/server/GitHubAppSignIn.test.ts`                              | The fixture uses a neutral `globex/widgets` slug and aligns the account owner with it. The rules have no neutral fixture mapping. |
+| `packages/source-control-github/src/server/gitHubPullRequestEvents.test.ts`                      | The fixture uses `acme/widgets` and a matching event URL. The rules preserve upstream pull request URLs.                          |
+| `packages/source-control-github/src/server/gitHubRepositoryResolution.test.ts`                   | The fixture has a standalone owner field. The repository rule matches the joined slug.                                            |
 
 </details>
 
@@ -203,33 +203,33 @@ On `main` at `fcbcec3d6b`, `node scripts/rebrand/l3-codemod.ts --check` reports 
 <details>
 <summary>All 17 files reported by the codemod check</summary>
 
-| Path | Stack commit # | Retained spelling |
-| --- | ---: | --- |
-| `apps/desktop/src/app/DesktopConnectionCatalogStore.ts` | 6 | Comment identifying legacy T3 Connect relay entries. |
-| `apps/desktop/src/updates/DesktopUpdates.test.ts` | 8 | Foreign update feed with the repo name `t3code`. |
-| `apps/mobile/src/features/threads/new-task-flow-provider.test.tsx` | 6 | Legacy `t3.json` project fallback. |
-| `apps/server/src/auth/EnvironmentAuth.ts` | 6 | Comments identifying T3 Connect sessions and pairing links to revoke. |
-| `apps/server/src/auth/EnvironmentAuthAdmin.test.ts` | 6 | Legacy T3 Connect session revocation test. |
-| `apps/server/src/auth/replayMarkers.ts` | 6 | Comment identifying replay markers left by T3 Connect. |
-| `apps/server/src/mcp/toolkits/project/handlers.test.ts` | 6 | Legacy `t3.json` project fallback. |
-| `apps/server/src/persistence/AuthPairingLinks.ts` | 6 | SQL comment identifying old T3 Connect requests. |
-| `apps/server/src/storageCleanup.test.ts` | 6 | Legacy `refs/t3/` checkpoint cleanup fixture. |
-| `apps/server/src/vcs/GitVcsDriver.ts` | 6 | Legacy checkpoint matcher for `refs/t3/` and `refs/t3code/`. |
-| `apps/server/src/workspace/TaskFolders.test.ts` | 6 | Legacy `t3.json` task folder fixture. |
-| `apps/server/src/workspace/WorkspaceFolders.test.ts` | 6 | Legacy `t3.json` workspace folder fixture. |
-| `apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx` | 6 | Legacy `t3.json` project refresh fixture. |
-| `apps/web/src/lib/l3ProjectFileDefaults.logic.test.ts` | 6 | Legacy `t3.json` defaults and fallback fixtures. |
-| `packages/shared/src/composerContextReferences.test.ts` | 6 | Stored `t3_context` envelope fixtures. |
-| `packages/shared/src/composerContextReferences.ts` | 6 | Legacy `t3_context` envelope reader. |
-| `scripts/build-desktop-artifact.test.ts` | 8 | Rejection tests for `pingdotgg/t3code` release configuration. |
+| Path                                                                    | Stack commit # | Retained spelling                                                     |
+| ----------------------------------------------------------------------- | -------------: | --------------------------------------------------------------------- |
+| `apps/desktop/src/app/DesktopConnectionCatalogStore.ts`                 |              6 | Comment identifying legacy T3 Connect relay entries.                  |
+| `apps/desktop/src/updates/DesktopUpdates.test.ts`                       |              8 | Foreign update feed with the repo name `t3code`.                      |
+| `apps/mobile/src/features/threads/new-task-flow-provider.test.tsx`      |              6 | Legacy `t3.json` project fallback.                                    |
+| `apps/server/src/auth/EnvironmentAuth.ts`                               |              6 | Comments identifying T3 Connect sessions and pairing links to revoke. |
+| `apps/server/src/auth/EnvironmentAuthAdmin.test.ts`                     |              6 | Legacy T3 Connect session revocation test.                            |
+| `apps/server/src/auth/replayMarkers.ts`                                 |              6 | Comment identifying replay markers left by T3 Connect.                |
+| `apps/server/src/mcp/toolkits/project/handlers.test.ts`                 |              6 | Legacy `t3.json` project fallback.                                    |
+| `apps/server/src/persistence/AuthPairingLinks.ts`                       |              6 | SQL comment identifying old T3 Connect requests.                      |
+| `apps/server/src/storageCleanup.test.ts`                                |              6 | Legacy `refs/t3/` checkpoint cleanup fixture.                         |
+| `apps/server/src/vcs/GitVcsDriver.ts`                                   |              6 | Legacy checkpoint matcher for `refs/t3/` and `refs/t3code/`.          |
+| `apps/server/src/workspace/TaskFolders.test.ts`                         |              6 | Legacy `t3.json` task folder fixture.                                 |
+| `apps/server/src/workspace/WorkspaceFolders.test.ts`                    |              6 | Legacy `t3.json` workspace folder fixture.                            |
+| `apps/web/src/components/files/projectFilesQueryState.refresh.test.tsx` |              6 | Legacy `t3.json` project refresh fixture.                             |
+| `apps/web/src/lib/l3ProjectFileDefaults.logic.test.ts`                  |              6 | Legacy `t3.json` defaults and fallback fixtures.                      |
+| `packages/shared/src/composerContextReferences.test.ts`                 |              6 | Stored `t3_context` envelope fixtures.                                |
+| `packages/shared/src/composerContextReferences.ts`                      |              6 | Legacy `t3_context` envelope reader.                                  |
+| `scripts/build-desktop-artifact.test.ts`                                |              8 | Rejection tests for `pingdotgg/t3code` release configuration.         |
 
 </details>
 
 ## Derived files
 
-| Files | Regeneration |
-| --- | --- |
-| `pnpm-lock.yaml` | Run `pnpm install --no-frozen-lockfile` against the assembled workspace manifests. |
+| Files                                                    | Regeneration                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm-lock.yaml`                                         | Run `pnpm install --no-frozen-lockfile` against the assembled workspace manifests.                                                                                                                                                                                                                                                                                                                                              |
 | `apps/{web,mobile,desktop}/src/i18n/translations/*.json` | `scripts/sync/i18n-derive.ts` runs `vp run i18n:generate` in each app to generate the GT catalogs from the assembled sources. Rekey translations from the codemod commit by matching renamed English text to the new hash keys. Merge each key three ways against the previous codemod commit as the base, so a translation changed only on `main` survives; when both sides changed, `main` wins and the report lists the key. |
 
 The stack leaves these files at the codemod commit's versions. The proof excludes the lockfile and all 33 catalogs because dependency resolution and generated hash keys follow the assembled upstream tree. Their regeneration follows stack application.
@@ -243,16 +243,16 @@ None. `scripts/sync/gate-exclude.txt` mirrors the empty list. The gate excludes 
 `upstream/main` at `0e82795b8dca96ca277e55c88303253da5225fa8` is 492 commits past the fork point, as counted by `git rev-list --count 276d1ee5fa..upstream/main`. `git diff --name-only 276d1ee5fa upstream/main` reports 4,853 changed paths. Applying `loadCodemod(repoRoot).rewritePath` to each upstream path and intersecting with `partition.tsv` gives 590 overlaps. The list uses L3 path names and includes stack additions, modifications, and deletions that overlap the upstream diff.
 
 | Stack commit # | Overlapping paths |
-| ---: | ---: |
-| 1 | 18 |
-| 2 | 386 |
-| 3 | 41 |
-| 4 | 9 |
-| 5 | 23 |
-| 6 | 51 |
-| 7 | 12 |
-| 8 | 50 |
-| Total | 590 |
+| -------------: | ----------------: |
+|              1 |                18 |
+|              2 |               386 |
+|              3 |                41 |
+|              4 |                 9 |
+|              5 |                23 |
+|              6 |                51 |
+|              7 |                12 |
+|              8 |                50 |
+|          Total |               590 |
 
 <details>
 <summary>All 590 overlapping paths, by stack commit</summary>

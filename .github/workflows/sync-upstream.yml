@@ -126,8 +126,14 @@ jobs:
           fi
           git bundle verify --quiet "$RUNNER_TEMP/sync/sync.bundle"
           git fetch --quiet --no-tags "$RUNNER_TEMP/sync/sync.bundle" "+refs/heads/$BRANCH:refs/heads/$BRANCH"
-          if [[ "$(git rev-parse "refs/heads/$BRANCH^1")" != "$MAIN_SHA" ]]; then
-            echo "::error::the first parent of $BRANCH is not main $MAIN_SHA"
+          # Publish trusts the assembled tree because the sync PR goes to human review; it checks only the adopt shape.
+          read -r _ first second extra <<<"$(git rev-list --parents -n 1 "refs/heads/$BRANCH")"
+          if [[ -z "$second" || -n "$extra" || "$first" != "$MAIN_SHA" ]]; then
+            echo "::error::the tip of $BRANCH must be a two-parent commit whose first parent is main $MAIN_SHA"
+            exit 1
+          fi
+          if [[ "$(git log -1 --format=%s "refs/heads/$BRANCH")" != "chore(sync): adopt upstream"* ]]; then
+            echo "::error::the tip of $BRANCH is not an adopt commit (subject must start \"chore(sync): adopt upstream\")"
             exit 1
           fi
       - name: Push and open the PR
@@ -144,15 +150,24 @@ jobs:
           fi
           export GH_TOKEN=$token
           auth=$(printf 'x-access-token:%s' "$token" | base64 -w0)
-          status=0
-          git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null || status=$?
-          if [[ $status -ne 2 ]]; then
-            echo "::error::$BRANCH already exists on origin (or ls-remote failed with $status); not overwriting it."
+          local_sha=$(git rev-parse "refs/heads/$BRANCH")
+          remote=$(git ls-remote --heads origin "refs/heads/$BRANCH")
+          if [[ -z "$remote" ]]; then
+            # The empty lease means the ref must not exist, so a branch created meanwhile is never overwritten.
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              push --force-with-lease="refs/heads/$BRANCH:" origin "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          elif [[ "${remote%%[[:space:]]*}" != "$local_sha" ]]; then
+            echo "::error::$BRANCH already exists on origin at another commit; not overwriting it."
             exit 1
+          else
+            # A retry after the push succeeded but the PR did not open: open it, unless one already exists.
+            open_prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq length)
+            if [[ "$open_prs" != 0 ]]; then
+              echo "::error::$BRANCH is already on origin with an open PR."
+              exit 1
+            fi
+            echo "$BRANCH is already on origin at $local_sha without an open PR; opening the PR."
           fi
-          # Never force: a sync branch may hold reviewed or amended commits.
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-            push origin "refs/heads/$BRANCH:refs/heads/$BRANCH"
           gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
             --title "chore(sync): adopt upstream ${BRANCH#sync/upstream-}" \
             --body-file "$RUNNER_TEMP/sync/sync-report.md"
