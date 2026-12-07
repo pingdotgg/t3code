@@ -469,8 +469,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
           });
+        // A task delegated over a link inherits its parent's mode, which the link passes on
+        // as this request's ceiling (`T3-Mode-Limit`), as a local delegate_task does.
+        const delegatedOverLink = linkOrigin !== undefined && input.delegatedFrom !== undefined;
         let startedRuntimeMode =
-          projectDefaults !== undefined && input.runtimeMode === undefined
+          projectDefaults !== undefined && input.runtimeMode === undefined && !delegatedOverLink
             ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
                 Effect.orElseSucceed(() => runtimeMode),
               )
