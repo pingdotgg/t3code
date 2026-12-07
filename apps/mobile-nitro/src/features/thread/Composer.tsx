@@ -20,6 +20,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
@@ -46,6 +47,7 @@ import {
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -109,19 +111,21 @@ import {
   type ComposerEditorHandle,
   type ComposerEditorState,
 } from "../../ui/ComposerEditor.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
-import { AttachButton, AttachmentStrip } from "./AttachmentStrip.tsx";
+import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import {
   assistantCitationDraftWithinLimit,
   openAssistantCitationSheet,
 } from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
+import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
   type ComposerMenuEdit,
@@ -144,14 +148,16 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 
-// apps/mobile's composer: a 44 pt row in a pill (52 pt / r26 on phone, 62 pt / r31 on iPad split).
+// apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
-// The Nitro TextInput's system 17 pt; the inset centres one line on the 44 pt buttons.
-const FONT_SIZE = 17;
-const LINE_HEIGHT = 22;
+// apps/mobile's body role; the inset centres one line on the 44 pt buttons.
+const FONT_SIZE = 16;
+const LINE_HEIGHT = 23;
 const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
+// Narrower than a few characters, the inline slot cannot tell a wrapped draft from a squeezed one.
+const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
 
@@ -192,7 +198,7 @@ function RoundButton(props: {
   const theme = useTheme();
   const enabled = props.enabled ?? true;
   const danger = props.tone === "danger";
-  const sendSize = props.large ? 42 : 32;
+  const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
   return (
@@ -366,6 +372,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           fontSize={13}
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
@@ -428,6 +435,7 @@ export function Composer(props: {
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
+  readonly onFocusChange?: (focused: boolean) => void;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
@@ -438,14 +446,17 @@ export function Composer(props: {
   };
 }) {
   const theme = useTheme();
+  const { uiFonts } = useAppearanceTypography();
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =
     Platform.OS === "ios" && usesLargeIOSComposerControls(chromePosture, splitExpanded);
-  const minHeight = usesLargeControls ? 62 : 52;
-  const rowPadding = usesLargeControls ? 9 : 4;
+  // apps/mobile's useComposerChrome: 9 pt around the large row, 2 pt above and below the regular one.
+  const minHeight = usesLargeControls ? 62 : 48;
+  const rowPadding = usesLargeControls ? 9 : 0;
+  const rowPaddingVertical = usesLargeControls ? 9 : 2;
   const pillRadius = minHeight / 2;
   // Matches apps/mobile's ComposerSurface: align large controls with iPad/Duo portrait sidebar picker.
   const duoPortraitOffset = chromePosture === "duo-unfolded-portrait" ? -3 : 0;
@@ -455,7 +466,11 @@ export function Composer(props: {
           0,
           (usesLargeControls
             ? Math.max(props.bottomInset, 12) + 2
-            : Math.max(props.bottomInset, 12)) + duoPortraitOffset,
+            : // apps/mobile's COMPOSER_BOTTOM_GUTTER. The folded Duo's native inset still drops the resting
+              // composer level with its rail, so there this only shows above the keyboard.
+              Math.max(props.bottomInset, 12) +
+              (chromePosture === "phone" || chromePosture === "duo-folded" ? 6 : 0)) +
+            duoPortraitOffset,
         )
       : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -547,6 +562,11 @@ export function Composer(props: {
   const clearDraft = () => {
     replaceDraft("");
     clearComposerDraft(composerKey);
+  };
+  // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
+  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
+    restoreComposerDraft(composerKey, text, records);
+    replaceDraft(text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -688,7 +708,7 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const text = draftRef.current.trim();
+    const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -769,8 +789,7 @@ export function Composer(props: {
       }
       setError(failure);
       if (restoreText) {
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
       }
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
@@ -822,8 +841,7 @@ export function Composer(props: {
       }
       if (!declined) {
         release();
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
@@ -1054,13 +1072,15 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      <RoundButton
-        icon="mic"
-        onPress={dictation.start}
-        filled={false}
-        large={usesLargeControls}
-        enabled={dictation.isAvailable}
-      />
+      {/* apps/mobile hides dictation where no transcriber is available. */}
+      {dictation.isAvailable ? (
+        <RoundButton
+          icon="mic"
+          onPress={dictation.start}
+          filled={false}
+          large={usesLargeControls}
+        />
+      ) : null}
       {showStop ? (
         <RoundButton
           icon="stop.fill"
@@ -1125,7 +1145,13 @@ export function Composer(props: {
           }}
         >
           <Icon name="pencil" size={12} color={theme.muted} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={{ flex: 1 }}
+          >
             {m(msg("Editing queued message"))}
           </Text>
           <Pressable
@@ -1218,7 +1244,8 @@ export function Composer(props: {
               layout={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1 }}
             />
           )}
-          {attachments.length > 0 || keptAttachments.length > 0 ? (
+          {/* One-line drafts carry their attachments in the bar, like apps/mobile. */}
+          {(expanded && attachments.length > 0) || keptAttachments.length > 0 ? (
             <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
               <AttachmentStrip
                 environmentId={environmentId}
@@ -1241,8 +1268,8 @@ export function Composer(props: {
               minHeight,
               paddingLeft: capturing ? 16 : rowPadding,
               paddingRight: rowPadding,
-              paddingTop: rowPadding,
-              paddingBottom: rowPadding,
+              paddingTop: rowPaddingVertical,
+              paddingBottom: rowPaddingVertical,
             }}
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
@@ -1273,6 +1300,7 @@ export function Composer(props: {
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
+                    font={uiFonts.regular}
                     lineHeight={LINE_HEIGHT}
                     contentInsetVertical={TEXT_INSET}
                     editable={editable}
@@ -1286,6 +1314,9 @@ export function Composer(props: {
                     }
                     textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                     maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+                    {...(props.onFocusChange === undefined
+                      ? {}
+                      : { onFocusChange: props.onFocusChange })}
                     onAttach={(handle) => {
                       editor.current = handle;
                       const text = draftRef.current;
@@ -1296,6 +1327,8 @@ export function Composer(props: {
                       );
                       return () => {
                         if (editor.current === handle) editor.current = null;
+                        // A removed editor (dictation takes its place) reports no blur of its own.
+                        props.onFocusChange?.(false);
                       };
                     }}
                     onChange={(state) => {
@@ -1322,34 +1355,22 @@ export function Composer(props: {
                     onPasteText={(text, state) => void pasteText(text, state)}
                     onChipPress={openChip}
                     onContentSizeChange={(width, height, viewWidth) =>
-                      setTextSize((size) => {
-                        const multiline = height > LINE_HEIGHT * 1.5;
-                        // A draft that fits the inline slot again collapses; measuring against
-                        // that slot keeps the wider row from bouncing it back and forth.
-                        const next = size.expanded
-                          ? {
-                              height,
-                              expanded:
-                                draftRef.current !== "" &&
-                                (multiline || width === 0 || width > size.inlineWidth - 8),
-                              inlineWidth: size.inlineWidth,
-                            }
-                          : {
-                              height,
-                              expanded: draftRef.current !== "" && multiline,
-                              inlineWidth: viewWidth,
-                            };
-                        return next.height === size.height &&
-                          next.expanded === size.expanded &&
-                          next.inlineWidth === size.inlineWidth
-                          ? size
-                          : next;
-                      })
+                      setTextSize((size) =>
+                        nextComposerTextSize(size, { width, height, viewWidth }, draftRef.current, {
+                          lineHeight: LINE_HEIGHT,
+                          minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                        }),
+                      )
                     }
                     layout={{
                       flex: 1,
+                      // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
+                      // one-row composer unless attachments or the compaction control need it.
+                      minWidth:
+                        expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
                       height: editorHeight,
-                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+                      // apps/mobile's inline editor starts 4 pt after the attach button.
+                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
                       marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
                     }}
                   />
@@ -1366,7 +1387,24 @@ export function Composer(props: {
                   />
                 </>
               ) : expanded ? null : (
-                trailingControls
+                <>
+                  {attachments.length > 0 && keptAttachments.length === 0 ? (
+                    <CompactAttachments
+                      attachments={attachments}
+                      environmentId={environmentId}
+                      limit={splitExpanded ? 3 : 1}
+                      {...(editable
+                        ? {
+                            onRemove: (id) => removeDraftAttachment(composerKey, environmentId, id),
+                          }
+                        : {})}
+                      onPreview={(id) => {
+                        if (editable) previewDraftAttachments(attachments, id);
+                      }}
+                    />
+                  ) : null}
+                  {trailingControls}
+                </>
               )}
             </View>
             {expanded && !transcribing ? (

@@ -221,6 +221,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     fontSize={14}
                     color={isEditing ? theme.muted : theme.foreground}
                     numberOfLines={1}
+                    iosRenderer="core-text"
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
@@ -326,8 +327,6 @@ export function openQueueSheet(target: QueueTarget): void {
     sheet,
     mNow(msg({ context: "title of the queued messages sheet" })`Queued`),
     "",
-    [],
-    () => {},
     () => {},
     () => appAtomRegistry.set(targetAtom, null),
   );

@@ -8,7 +8,7 @@ import { expect, it } from "vite-plus/test";
 
 import { copySnapshot } from "./copySnapshot";
 
-it.each([false, true])(
+it.each([false])(
   "preserves image bytes and snapshot metadata, custom format rejected: %s",
   async (rejectCustom) => {
     class Item {

@@ -272,7 +272,12 @@ export function LicensesScreen() {
                     <Text fontSize={16} color={theme.foreground} numberOfLines={2}>
                       {entry.name}
                     </Text>
-                    <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+                    <Text
+                      fontSize={13}
+                      color={theme.secondary}
+                      numberOfLines={1}
+                      iosRenderer="core-text"
+                    >
                       {`${m(entry.version)} · ${entry.license}`}
                     </Text>
                   </View>

@@ -344,6 +344,21 @@ describe("inspector visibility state machine", () => {
     expect(poppedBack.showsColumn).toBe(true);
   });
 
+  it("keeps a closed inspector's state while the root detail key changes on every render", () => {
+    // A split opened on a nested screen (Home's Add environment, a pairing link) re-keys that
+    // route each render until it commits; a new state object per key never let the render settle.
+    let visibility = EMPTY_INSPECTOR_VISIBILITY_STATE;
+    for (const rootDetailKey of ["Environments-1", "Environments-2", null, "Environments-3"]) {
+      const next = reconcileInspectorVisibility(visibility, {
+        rootDetailKey,
+        baseRouteKeys: new Set(["Settings", ...(rootDetailKey === null ? [] : [rootDetailKey])]),
+        inspectorColumnSupported: false,
+      });
+      expect(next).toBe(visibility);
+      visibility = next;
+    }
+  });
+
   it("resets inspector visibility when switching root detail from the sidebar", () => {
     const opened = openInspectorVisibility(EMPTY_INSPECTOR_VISIBILITY_STATE, {
       rootDetailKey: "Thread-1",
@@ -384,7 +399,10 @@ describe("inspector visibility state machine", () => {
       baseRouteKeys: new Set(["Chats", "Thread-1"]),
       inspectorColumnSupported: true,
     });
-    const autoOpened = autoRevealInspectorVisibility(initial, "ThreadReview-1");
+    const autoOpened = autoRevealInspectorVisibility(initial, {
+      rootDetailKey: "Thread-1",
+      routeKey: "ThreadReview-1",
+    });
     expect(autoOpened).toEqual({
       rootDetailKey: "Thread-1",
       showsColumn: true,
@@ -413,7 +431,10 @@ describe("inspector visibility state machine", () => {
       focusedKey: "Thread-1",
       inspectorColumnSupported: true,
     });
-    const reviewAutoNoop = autoRevealInspectorVisibility(userOpened, "ThreadReview-2");
+    const reviewAutoNoop = autoRevealInspectorVisibility(userOpened, {
+      rootDetailKey: "Thread-1",
+      routeKey: "ThreadReview-2",
+    });
     expect(reviewAutoNoop).toBe(userOpened);
     expect(reviewAutoNoop.autoRevealedRouteKey).toBeNull();
 
