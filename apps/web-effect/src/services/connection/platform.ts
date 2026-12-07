@@ -1,6 +1,4 @@
 import {
-  ConnectionCatalogDocument,
-  EMPTY_CONNECTION_CATALOG_DOCUMENT,
   PlatformConnectionSource,
   Persistence,
   ClientCapabilities,
@@ -39,10 +37,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 
@@ -54,15 +50,9 @@ import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publ
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
 import * as EnvironmentCacheStore from "./cacheStore.ts";
+import { makeCatalog, platformCatalogBackend, storageError } from "./catalog.ts";
 import { currentClientMetadata } from "./clientMetadata.ts";
 import * as DesktopConnection from "./desktop.ts";
-
-// Its own key: apps/web keeps its catalog in IndexedDB, and the two apps must not share one. In
-// Electron both keep it in the desktop's secure store, as only one of them runs in a profile.
-const CATALOG_KEY = "t3code:web-effect:connection-catalog";
-const CatalogJson = Schema.fromJsonString(ConnectionCatalogDocument);
-const decodeCatalog = Schema.decodeUnknownEffect(CatalogJson);
-const encodeCatalog = Schema.encodeEffect(CatalogJson);
 
 // Its own key, as the catalog's: which machines may read each other's pull requests.
 const PULL_REQUEST_ROUTING_KEY = "t3code:web-effect:pull-request-routing";
@@ -72,96 +62,13 @@ const PullRequestRoutingJson = Schema.fromJsonString(
 const decodePullRequestRouting = Schema.decodeUnknownEffect(PullRequestRoutingJson);
 const encodePullRequestRouting = Schema.encodeEffect(PullRequestRoutingJson);
 
-const storageError = (cause: unknown) =>
-  new ConnectionTransientError({
-    reason: "remote-unavailable",
-    detail: `Could not use saved connections: ${String(cause)}`,
-  });
-
-interface CatalogBackend {
-  readonly read: Effect.Effect<string | null, ConnectionTransientError>;
-  readonly write: (
-    raw: string,
-    sshTunnelClaim?: string,
-  ) => Effect.Effect<void, ConnectionTransientError>;
-}
-
-const browserCatalogBackend: CatalogBackend = {
-  read: Effect.try({
-    try: () => window.localStorage.getItem(CATALOG_KEY),
-    catch: storageError,
-  }),
-  write: (raw) =>
-    Effect.try({
-      try: () => window.localStorage.setItem(CATALOG_KEY, raw),
-      catch: storageError,
-    }),
-};
-
-// The desktop keeps saved connections (and their credentials) encrypted, and settles an SSH add's
-// tunnel claim with the save that records it.
-const desktopCatalogBackend = (bridge: NonNullable<typeof desktopBridge>): CatalogBackend => ({
-  read: Effect.tryPromise({ try: () => bridge.getConnectionCatalog(), catch: storageError }),
-  write: (raw, sshTunnelClaim) =>
-    Effect.tryPromise({
-      try: () => bridge.setConnectionCatalog(raw, sshTunnelClaim),
-      catch: storageError,
-    }).pipe(
-      Effect.flatMap((stored) =>
-        stored
-          ? Effect.void
-          : Effect.fail(
-              storageError(msg("Desktop secure storage is unavailable in this system context.")),
-            ),
-      ),
-    ),
-});
-
-/** The connection catalog, cached in memory and written behind a lock. */
-const makeCatalog = Effect.gen(function* () {
-  const backend =
-    desktopBridge === undefined ? browserCatalogBackend : desktopCatalogBackend(desktopBridge);
-  const state = yield* Ref.make(Option.none<ConnectionCatalogDocument>());
-  const lock = yield* Semaphore.make(1);
-  const load = Effect.gen(function* () {
-    const cached = yield* Ref.get(state);
-    if (Option.isSome(cached)) return cached.value;
-    const raw = yield* backend.read.pipe(Effect.orElseSucceed(() => null));
-    const catalog =
-      raw === null || raw.trim() === ""
-        ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* decodeCatalog(raw).pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning("Discarding a corrupt connection catalog.", { error }),
-            ),
-            Effect.orElseSucceed(() => EMPTY_CONNECTION_CATALOG_DOCUMENT),
-          );
-    yield* Ref.set(state, Option.some(catalog));
-    return catalog;
-  });
-  const read = lock.withPermits(1)(load);
-  const update = (
-    transform: (catalog: ConnectionCatalogDocument) => ConnectionCatalogDocument,
-    sshTunnelClaim?: string,
-  ) =>
-    lock.withPermits(1)(
-      Effect.gen(function* () {
-        const next = transform(yield* load);
-        const raw = yield* encodeCatalog(next).pipe(Effect.mapError(storageError));
-        yield* backend.write(raw, sshTunnelClaim);
-        yield* Ref.set(state, Option.some(next));
-      }),
-    );
-  return { read, update };
-});
-
 const persistenceError =
   (operation: Persistence.ConnectionPersistenceError["operation"]) => (cause: unknown) =>
     new Persistence.ConnectionPersistenceError({ operation, message: String(cause) });
 
 const layerStorage = Layer.effectContext(
   Effect.gen(function* () {
-    const catalog = yield* makeCatalog;
+    const catalog = yield* makeCatalog(platformCatalogBackend());
     const targets = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
         Effect.map((document) => document.targets),
