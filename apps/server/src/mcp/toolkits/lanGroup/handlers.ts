@@ -65,31 +65,42 @@ const resolveTarget = Effect.fn("mcp.lanGroupTarget")(function* (
   return { type: target.type, memberId: found.id } satisfies LanGroupAssignee;
 });
 
-/** The group job this thread runs now, or a refusal saying the tool is only for those. */
+/** The group job this thread runs now, and the thread, or a refusal saying the tool is only for those. */
 const runningJob = Effect.fn("mcp.lanGroupRunningJob")(function* (refusal: string) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const jobThreads = yield* LanGroupJobThreads;
   const threadId = scope.thread?.threadId;
   const job = threadId === undefined ? null : yield* jobThreads.runningJob(threadId);
-  return job ?? (yield* refuse(refusal));
+  if (threadId === undefined || job === null) return yield* refuse(refusal);
+  return { job, threadId };
 });
 
-/** The same call made again (a retry) gives the same id, so the group acts on it once. */
-const callIdOf = Effect.fn("mcp.lanGroupCallId")(function* (command: unknown) {
+// How many calls with the same content each thread made that the group took. MCP gives a tool no
+// id of its call, so the id is the content (the parent job, round included) and this count: a
+// call retried after it failed sends the same id and is done once; the same call made again after
+// one went through is a new one.
+const madeCalls = new Map<string, number>();
+
+const callIdOf = Effect.fn("mcp.lanGroupCallId")(function* (threadId: string, command: unknown) {
   const digest = yield* Digest.Digest;
   // @effect-diagnostics-next-line globalJsonInEffect:off - plain data the schema already checked.
   const bytes = new TextEncoder().encode(JSON.stringify(command));
-  return Hex.encode(
+  const hash = Hex.encode(
     yield* digest
       .digest(Digest.sha256, bytes)
       .pipe(Effect.mapError(() => refuse("The group could not be asked. Try again."))),
   );
+  const key = `${threadId}:${hash}`;
+  return {
+    callId: `${hash}:${madeCalls.get(key) ?? 0}`,
+    made: Effect.sync(() => madeCalls.set(key, (madeCalls.get(key) ?? 0) + 1)),
+  };
 });
 
 export const layer = McpToolAccess.toLayer(LanGroupToolkit, {
   lan_group_delegate: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const job = yield* runningJob(
+      const { job, threadId } = yield* runningJob(
         "This thread is not working on a LAN group task now, so it cannot hand out group work.",
       );
       const assignee = yield* resolveTarget(job.groupId, input.target);
@@ -108,11 +119,12 @@ export const layer = McpToolAccess.toLayer(LanGroupToolkit, {
         afterParent: input.afterParent,
         ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
       };
-      const callId = yield* callIdOf(command);
+      const { callId, made } = yield* callIdOf(threadId, command);
       const uplink = yield* LanGroupUplink;
       const result = yield* uplink
         .send(job.groupId, { ...command, callId })
         .pipe(Effect.mapError((error) => refuse(error.message)));
+      yield* made;
       const taskId = result.taskIds?.[0];
       if (taskId === undefined) return yield* refuse("The group did not create the task.");
       return { taskId };
@@ -120,7 +132,7 @@ export const layer = McpToolAccess.toLayer(LanGroupToolkit, {
   ),
   lan_group_propose_task_change: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const job = yield* runningJob(
+      const { job, threadId } = yield* runningJob(
         "This thread is not working on a LAN group task now, so it cannot propose task changes.",
       );
       let change: LanGroupTaskChange = { kind: "delete" };
@@ -143,11 +155,12 @@ export const layer = McpToolAccess.toLayer(LanGroupToolkit, {
         change,
         reason: input.reason,
       };
-      const callId = yield* callIdOf(command);
+      const { callId, made } = yield* callIdOf(threadId, command);
       const uplink = yield* LanGroupUplink;
       const result = yield* uplink
         .send(job.groupId, { ...command, callId })
         .pipe(Effect.mapError((error) => refuse(error.message)));
+      yield* made;
       if (result.proposalId === undefined) {
         return yield* refuse("The group did not take the proposal.");
       }

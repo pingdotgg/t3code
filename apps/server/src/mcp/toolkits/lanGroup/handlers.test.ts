@@ -2,6 +2,7 @@ import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  LanGroupError,
   lanGroupJobId,
   ProviderInstanceId,
   ThreadId,
@@ -67,8 +68,9 @@ interface ProposeParams {
   readonly reason: string;
 }
 
-const run = (threadId: ThreadId) => {
+const run = (threadId: ThreadId, options: { readonly failFirst?: boolean } = {}) => {
   const sent: Array<LanGroupCommand> = [];
+  let failNext = options.failFirst === true;
   const snapshot = {
     members: [
       { id: LISI, name: "李四", ai: { status: "idle" } },
@@ -98,13 +100,18 @@ const run = (threadId: ThreadId) => {
       subscribe: () => Stream.make({ type: "snapshot" as const, snapshot }),
     }),
     Layer.mock(LanGroupUplink)({
-      send: (_groupId, command) =>
-        Effect.sync(() => {
-          sent.push(command);
-          return command.type === "task-change.propose"
+      send: (_groupId, command) => {
+        sent.push(command);
+        if (failNext) {
+          failNext = false;
+          return Effect.fail(new LanGroupError({ message: "unreachable", code: "unreachable" }));
+        }
+        return Effect.succeed(
+          command.type === "task-change.propose"
             ? { proposalId: "proposal-1" as LanGroupTaskChangeId }
-            : { taskIds: ["task-new" as LanGroupTaskId] };
-        }),
+            : { taskIds: ["task-new" as LanGroupTaskId] },
+        );
+      },
     }),
     PlatformCrypto.layer,
   );
@@ -136,8 +143,11 @@ it.effect("refuses to hand out work from a thread that is not working on a group
   });
 });
 
-it.effect("hands out a task by member name, once however often the same call is made", () => {
-  const { sent, call } = run(JOB_THREAD);
+const callIdOf = (command: LanGroupCommand | undefined) =>
+  command !== undefined && "callId" in command ? command.callId : undefined;
+
+it.effect("hands out a task by member name; a call tried again is one, a new call is new", () => {
+  const { sent, call } = run(JOB_THREAD, { failFirst: true });
   return Effect.gen(function* () {
     const params = {
       target: { type: "member-ai" as const, member: "李四" },
@@ -145,7 +155,11 @@ it.effect("hands out a task by member name, once however often the same call is 
       acceptanceCriteria: ["三组测试都通过"],
       afterParent: true,
     };
+    // The group could not be reached; the same call again goes under the same id.
+    expect(yield* call(params)).toMatchObject({ code: "invalid_request" });
     expect(yield* call(params)).toEqual({ taskId: "task-new" });
+    expect(sent[1]).toEqual(sent[0]);
+    // Asking for the same once more, after it went through, is a separate hand-off.
     yield* call(params);
     expect(sent[0]).toMatchObject({
       type: "job.delegate",
@@ -155,7 +169,8 @@ it.effect("hands out a task by member name, once however often the same call is 
       details: "",
       afterParent: true,
     });
-    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[2]).toMatchObject({ type: "job.delegate", title: "补导出测试" });
+    expect(callIdOf(sent[2])).not.toBe(callIdOf(sent[0]));
     // 小王 has no AI of their own; a file that is not the task's is not passed on.
     expect(
       yield* call({
@@ -172,12 +187,12 @@ it.effect("hands out a task by member name, once however often the same call is 
         attachmentIds: ["file-elsewhere" as LanGroupAttachmentId],
       }),
     ).toMatchObject({ code: "invalid_request" });
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(3);
   });
 });
 
 it.effect(
-  "proposes a task change only from a thread working on a group task, once per call",
+  "proposes a task change only from a thread working on a group task, each call its own",
   () => {
     const propose = (threadId: ThreadId, params: ProposeParams) =>
       run(threadId).call(params, "lan_group_propose_task_change");
@@ -212,7 +227,9 @@ it.effect(
         },
         reason: "导入也要测",
       });
-      expect(sent[1]).toEqual(sent[0]);
+      // Proposing the same again, say after the first was declined, is a new proposal.
+      expect(sent[1]).toMatchObject({ type: "task-change.propose", reason: "导入也要测" });
+      expect(callIdOf(sent[1])).not.toBe(callIdOf(sent[0]));
       expect(
         yield* propose(JOB_THREAD, {
           taskId: "task-tests",
