@@ -1349,7 +1349,7 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadE
           .loadEarlier(threadId, {
             ...(throughEntryId === undefined ? {} : { throughEntryId }),
             ...(gapSeamItemId === undefined ? {} : { gapSeamItemId }),
-            ...(runId === undefined ? {} : { runId }),
+            ...(runId == null ? {} : { runId }),
           })
           .pipe(
             Effect.match({

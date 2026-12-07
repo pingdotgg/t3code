@@ -314,7 +314,7 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/sideChat/Loa
             threadId,
             throughEntryId === undefined
               ? undefined
-              : { throughEntryId, ...(runId === undefined ? {} : { runId }) },
+              : { throughEntryId, ...(runId == null ? {} : { runId }) },
           ),
         );
     }),
