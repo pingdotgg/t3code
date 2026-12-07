@@ -2675,7 +2675,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                 ),
               ],
             }),
-          onSuccess: ({ value: environment }) => {
+          onSuccess: ({ value: fetched }) => {
+            // Status pushes (checks, sign-ins) show as they arrive, as apps/web's live providers.
+            const environment = environmentOf(h.queries) ?? fetched;
             const rows = buildProviderRows(environment, model.selectedInstanceId);
             const selected =
               rows.find((row) => row.instanceId === model.selectedInstanceId) ??

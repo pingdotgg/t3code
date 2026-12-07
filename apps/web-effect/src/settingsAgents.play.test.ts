@@ -25,6 +25,7 @@ import * as Toast from "./ui/Toast.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { EnvironmentId } from "@t3tools/contracts";
 
 const props: SettingsSectionProps = { serverSummary: null, projects: [], environmentId: null };
@@ -128,6 +129,42 @@ it.effect("providers: Refresh also reloads the providers' secrets, as apps/web",
     ),
   );
 });
+
+it.effect("providers: a pushed status check shows without a reload, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("providers", { ...props, environmentId: memoryEnvironmentId });
+    // The fetched snapshot says Codex is signed in; the server's latest check says it is gone.
+    yield* play.expect(Locator.text("Not found · Codex CLI went missing.")).toExist();
+    yield* play.expect(Locator.text("Authenticated · ChatGPT Pro")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {},
+        Layer.merge(
+          SettingsAgentsApiFixtures.makeMemory(),
+          ServerConfigFixtures.makeMemory(
+            ServerConfigFixtures.serverConfig({
+              providers: [
+                {
+                  instanceId: "codex",
+                  driver: "codex",
+                  enabled: true,
+                  installed: false,
+                  version: null,
+                  status: "error",
+                  auth: { status: "unknown" },
+                  checkedAt: "2026-12-07T12:00:00.000Z",
+                  message: "Codex CLI went missing.",
+                  models: [],
+                },
+              ],
+            }),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
 
 it.effect("providers: toggle, update, add and remove an instance", () =>
   Effect.gen(function* () {
