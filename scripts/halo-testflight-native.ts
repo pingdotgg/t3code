@@ -49,6 +49,15 @@ class HaloNativeError extends Schema.TaggedError<
 }) {}
 
 const failure = (message: string) => new HaloNativeError({ message });
+
+export class HaloPodLockChangedError extends Schema.TaggedError<
+  HaloPodLockChangedError,
+  { readonly brand: unique symbol }
+>()("HaloPodLockChangedError", { lock: Schema.String, staged: Schema.String }) {
+  override get message(): string {
+    return `The native pods changed since apps/mobile/native/ios/Podfile.lock was committed, usually after an upstream sync. A release from a clean main checkout commits the new lock itself; otherwise commit ${this.staged} there.`;
+  }
+}
 const GROUP = `group.${HALO_BUNDLE_ID}`;
 const RECEIPT_NAME = "native-archive.json";
 const REGISTRY_NAME = "ExpoWidgetsLayoutRegistry";
@@ -604,9 +613,7 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     if (!matchesHaloPodLock(committedLock, lock)) {
       const staged = path.join(input.releaseDir, "Podfile.lock");
       yield* fs.writeFileString(staged, lock);
-      return yield* failure(
-        `The native pods changed since apps/mobile/native/ios/Podfile.lock was committed, usually after an upstream sync. Review and commit the new lock, then release again:\n  cp '${staged}' '${path.join(input.repoRoot, "apps", "mobile", "native", "ios", "Podfile.lock")}'`,
-      );
+      return yield* new HaloPodLockChangedError({ lock, staged });
     }
     if (lock !== installedLock || !workspaceData.includes("Pods/Pods.xcodeproj")) {
       return yield* failure("The generated Halo CocoaPods workspace or install lock is stale.");

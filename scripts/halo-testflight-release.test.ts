@@ -3,11 +3,13 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { type HaloBuild } from "./halo-testflight-asc.ts";
 import { readHaloUploadId } from "./halo-testflight.ts";
 
 import {
+  commitPodLock,
   decodeHaloReleaseState,
   deliverHaloRelease,
   findComparison,
@@ -446,6 +448,59 @@ it.layer(NodeServices.layer)("findComparison timestamp ordering", (it) => {
         buildId: "build-later",
         source: null,
       });
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("pod lock adoption", (it) => {
+  const setup = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const origin = path.join(root, "origin.git");
+    const repo = path.join(root, "repo");
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const run = (cwd: string, ...args: string[]) =>
+      spawner.string(ChildProcess.make("git", args, { cwd })).pipe(Effect.map((out) => out.trim()));
+    yield* run(root, "init", "--quiet", "--bare", "--initial-branch=main", origin);
+    yield* run(root, "init", "--quiet", "--initial-branch=main", repo);
+    for (const [key, value] of [
+      ["user.name", "Halo Test"],
+      ["user.email", "halo-test@example.com"],
+      ["core.hooksPath", "/dev/null"],
+    ]) {
+      yield* run(repo, "config", key!, value!);
+    }
+    const lockPath = path.join(repo, "apps", "mobile", "native", "ios", "Podfile.lock");
+    yield* fs.makeDirectory(path.dirname(lockPath), { recursive: true });
+    yield* fs.writeFileString(lockPath, "PODS:\n  - ClerkExpo (0.4.8)\n");
+    yield* run(repo, "add", ".");
+    yield* run(repo, "commit", "--quiet", "-m", "initial");
+    yield* run(repo, "remote", "add", "origin", origin);
+    yield* run(repo, "push", "--quiet", "origin", "main");
+    return { fs, path, repo, origin, lockPath, run, source: yield* run(repo, "rev-parse", "HEAD") };
+  });
+  const lock = "PODS:\n  - ClerkExpo (1.0.0)\n";
+
+  it.effect("commits the new lock on a clean main checkout and pushes it to origin", () =>
+    Effect.gen(function* () {
+      const { fs, repo, origin, lockPath, run, source } = yield* setup;
+      const updated = yield* commitPodLock(repo, source, lock);
+      assert.strictEqual(yield* fs.readFileString(lockPath), lock);
+      assert.strictEqual(yield* run(repo, "rev-parse", "HEAD^"), source);
+      assert.strictEqual(yield* run(origin, "rev-parse", "main"), updated);
+      assert.strictEqual(yield* run(repo, "status", "--porcelain"), "");
+    }),
+  );
+
+  it.effect("leaves a checkout that does not match origin untouched", () =>
+    Effect.gen(function* () {
+      const { fs, path, repo, origin, lockPath, run, source } = yield* setup;
+      yield* fs.writeFileString(path.join(repo, "scratch.txt"), "local edit\n");
+      const result = yield* Effect.flip(commitPodLock(repo, source, lock));
+      assert.include(result.message, "clean main checkout");
+      assert.strictEqual(yield* run(origin, "rev-parse", "main"), source);
+      assert.notStrictEqual(yield* fs.readFileString(lockPath), lock);
     }),
   );
 });

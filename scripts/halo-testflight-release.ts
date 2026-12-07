@@ -353,6 +353,43 @@ const resolveCommit = Effect.fn("haloRelease.resolveCommit")(function* (
   return yield* decodeCommit(commit);
 });
 
+const PodLockPath = "apps/mobile/native/ios/Podfile.lock";
+
+/** Commits and pushes a pod lock that drifted from `source`; only a clean main checkout of origin's main qualifies. */
+export const commitPodLock = Effect.fn("haloRelease.commitPodLock")(function* (
+  repoRoot: string,
+  source: string,
+  lock: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const branch = (yield* git(repoRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"]).pipe(
+    Effect.orElseSucceed(() => ""),
+  )).trim();
+  yield* git(repoRoot, ["fetch", "--quiet", "--no-tags", "origin", "main"]);
+  const head = yield* resolveCommit(repoRoot, "HEAD");
+  const remote = yield* resolveCommit(repoRoot, "FETCH_HEAD");
+  const dirty = (yield* git(repoRoot, ["status", "--porcelain"])).trim();
+  if (branch !== "main" || head !== source || remote !== source || dirty !== "") {
+    return yield* new HaloReleaseError({
+      message: `The native pods changed since ${PodLockPath} was committed. Release from a clean main checkout that matches origin to commit the new lock automatically.`,
+    });
+  }
+  yield* fs.writeFileString(path.join(repoRoot, PodLockPath), lock);
+  yield* git(repoRoot, [
+    "commit",
+    "--quiet",
+    "-m",
+    "fix(mobile): update the iOS pod lock",
+    "--",
+    PodLockPath,
+  ]);
+  yield* git(repoRoot, ["push", "--quiet", "origin", "HEAD:main"]);
+  const updated = yield* resolveCommit(repoRoot, "HEAD");
+  yield* Console.log(`Committed and pushed the updated pod lock as ${updated}.`);
+  return updated;
+});
+
 const compareUploadedDatesDesc = (a: string, b: string) => {
   const timeA = Date.parse(a);
   const timeB = Date.parse(b);
@@ -712,7 +749,18 @@ const release = Command.make(
     if (!options.upload || !uploadStarted(state) || options.retryUpload) {
       const verified = archiveHashOf(state)
         ? yield* verifyHaloArchive(artifact)
-        : yield* archiveHaloNative(native);
+        : yield* archiveHaloNative(native).pipe(
+            Effect.catchTags({
+              HaloPodLockChangedError: (changed) =>
+                Effect.gen(function* () {
+                  const source = yield* commitPodLock(repoRoot, state.source, changed.lock);
+                  state = { ...state, source };
+                  yield* save(state);
+                  yield* writeComparison(repoRoot, releaseDir, source, state.previousBuild);
+                  return yield* archiveHaloNative({ ...native, source });
+                }),
+            }),
+          );
       const hash = yield* getArchiveHash(verified.app);
       if (archiveHashOf(state) && archiveHashOf(state) !== hash) {
         return yield* new HaloReleaseError({
