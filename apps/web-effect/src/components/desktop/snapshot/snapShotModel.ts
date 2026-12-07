@@ -123,6 +123,8 @@ export const Message = UiSchema.TaggedEnum({
   FailedConfig: { failure: ConfigFailure },
   PressedDismissPreview: {},
   PressedCopyBinding: {},
+  CopiedBinding: { copied: Schema.Boolean },
+  ResetCopiedBinding: {},
   PressedOpenSetup: { requested: CaptureSetupRequest },
   OpenedSetup: {
     step: CaptureSetupStep,
@@ -176,6 +178,8 @@ export const Model = Schema.Struct({
   config: ConfigPanel,
   /** The app's light or dark appearance, for the config review's diff. */
   appearance: Schema.Literals(["light", "dark"]),
+  /** The manual binding was just copied, so its button says so for a moment. */
+  bindingCopied: Schema.Boolean,
   wizard: Schema.NullOr(SetupWizard),
   /**
    * apps/web's resume marker as the page found it: whether capture was on before a setup macOS

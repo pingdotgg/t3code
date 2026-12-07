@@ -14,11 +14,13 @@ import { Toast } from "../../../ui/index.ts";
 import {
   CheckSetupAccess,
   ConfigCommands,
+  CopyBinding,
   EnableForSetup,
   PrepareSetup,
   RunSetup,
   SaveSettings,
   SnapShotDesktopSettings,
+  WaitCopiedReset,
 } from "./SnapShotDesktopSettings.ts";
 import { Message, type Model, type SetupWizard } from "./snapShotModel.ts";
 import { PlaySnapShotSound } from "./snapShotSound.ts";
@@ -358,6 +360,17 @@ describe("SnapShot setup on Linux", () => {
         .click(button("Review changes"))
         .expectExact(ConfigCommands)
         .resolve(ConfigCommands, Message.ReadConfig({ preview: null }));
+
+      // apps/web's useCopyToClipboard: "Copied" for a moment after the binding is copied.
+      s.click(button("Copy shortcut")).expectExact(CopyBinding);
+      assert.deepStrictEqual(s.pending[0]?.command.args, { text: niri.shortcutBinding });
+      s.resolve(CopyBinding, Message.CopiedBinding({ copied: true }))
+        .expect(button("Copied"))
+        .toExist()
+        .expectExact(WaitCopiedReset)
+        .resolve(WaitCopiedReset, Message.ResetCopiedBinding())
+        .expect(button("Copy shortcut"))
+        .toExist();
 
       const first = yield* scene(niri, access());
       first.expect(text("Capture is ready")).toExist().expect(button("Continue")).toExist();

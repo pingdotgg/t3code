@@ -318,7 +318,7 @@ export function CaptureShortcutConfig(
           variant: "outline",
           disabled: actionBusy || !state.shortcutBinding,
           onPress: Message.PressedCopyBinding(),
-        }).children(m(msg("Copy shortcut"))),
+        }).children(model.bindingCopied ? m(msg("Copied")) : m(msg("Copy shortcut"))),
         text(
           "",
           m(

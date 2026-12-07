@@ -348,16 +348,30 @@ export class ConfigCommands extends Command.Service<ConfigCommands>()("t3/snapSh
   );
 }
 
-class CopyBinding extends Command.Service<CopyBinding>()("t3/snapShot/CopyBinding", {
+export class CopyBinding extends Command.Service<CopyBinding>()("t3/snapShot/CopyBinding", {
   args: { text: Schema.String },
+  success: Message,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ text }) => core.copyText(text).pipe(Effect.ignore);
+      return ({ text }) =>
+        core.copyText(text).pipe(
+          Effect.match({
+            onSuccess: () => Message.CopiedBinding({ copied: true }),
+            onFailure: () => Message.CopiedBinding({ copied: false }),
+          }),
+        );
     }),
   );
 }
+
+/** apps/web's useCopyToClipboard: "Copied" shows for two seconds after the latest copy. */
+export const WaitCopiedReset = Command.make(
+  "WaitCopiedReset",
+  { args: {}, success: Message, mode: "switch" },
+  () => Effect.as(Effect.sleep("2 seconds"), Message.ResetCopiedBinding()),
+);
 
 /**
  * Pauses the registered capture shortcut while a shortcut records, so pressing the current keys
@@ -480,6 +494,7 @@ export const SnapShotDesktopSettings = Html.component({
       check: null,
       config: CLOSED_CONFIG,
       appearance: "light",
+      bindingCopied: false,
       wizard: null,
       resume: readSnapShotSetupResume(),
     }),
@@ -745,6 +760,9 @@ export const SnapShotDesktopSettings = Html.component({
         const binding = $.model.state?.shortcutBinding;
         return binding ? $.run(CopyBinding.make({ text: binding })) : $.model;
       },
+      CopiedBinding: ($, { copied }) =>
+        copied ? $.evolve({ bindingCopied: true }).run(WaitCopiedReset.make({})) : $.model,
+      ResetCopiedBinding: ($) => $.evolve({ bindingCopied: false }),
       PressedOpenSetup: ($, { requested }) => openSetup($, requested),
       OpenedSetup: ($, { step, wasEnabled, state, error }) =>
         $.evolve({
