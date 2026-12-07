@@ -249,6 +249,15 @@ const guestRows = (projection: OrchestrationV2ThreadProjection) => {
   return rows;
 };
 
+/** As the app composer: Enter sends; Shift/Alt+Enter and IME composition are left alone. */
+export const sendsGuestMessage = ({
+  key,
+  shift,
+  alt,
+  composing,
+}: Pick<Html.KeyPayload, "key" | "shift" | "alt" | "composing">) =>
+  key === "Enter" && !shift && !alt && !composing;
+
 const attachmentUrl = (shareId: GuestShareId, id: string) =>
   `${GUEST_ATTACHMENT_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&id=${encodeURIComponent(id)}`;
 
@@ -681,10 +690,8 @@ export const GuestView = Html.component({
                 .on("input", ({ value }) => GuestMessage.UpdatedText({ value }))
                 .on(
                   "keydown",
-                  ({ key, shift, composing }) =>
-                    key === "Enter" && !shift && !composing
-                      ? GuestMessage.SubmittedMessage()
-                      : undefined,
+                  (press) =>
+                    sendsGuestMessage(press) ? GuestMessage.SubmittedMessage() : undefined,
                   { preventDefault: true },
                 ),
               h.div.class("flex items-center gap-3").children(
