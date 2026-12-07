@@ -25,6 +25,7 @@ import {
   type OrchestrationV2TurnItemStatus,
   type ToolActivityIcon,
   type ToolActivityNativeAppReference,
+  type PreviewAnnotationContextRecord,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
@@ -81,6 +82,7 @@ import {
   Smartphone,
   CalendarClock,
   Check,
+  Paintbrush,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -171,6 +173,7 @@ import { BUBBLE_CHIP_INK, fileExtension, fileLabel, MEDIA_EDGE } from "./userMes
 import { formatBytes } from "../settings/DataFormat.ts";
 import { Icons } from "../Icons.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
+import { previewAnnotationTargetText } from "../preview/previewAnnotation.ts";
 import { McpAppEvent, MountMcpApp } from "./frames.ts";
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts";
 import { McpSignIn } from "./McpSignIn.ts";
@@ -703,6 +706,53 @@ function downloadButton(h: H, m: M, file: FileRef) {
 const annotationLabel = (m: M, chip: ContextChip) =>
   m(msg`Preview annotation, ${{ label: chip.label }}`);
 
+/** apps/web's preview annotation details: what the annotation marks, then its selected elements. */
+function annotationTargets(h: H, m: M, record: PreviewAnnotationContextRecord) {
+  const targetText = previewAnnotationTargetText(record, m);
+  const styleChanges = record.styleChanges.length;
+  const elements = record.elements ?? [];
+  return [
+    h.div
+      .class("mt-1 flex items-center gap-2 text-3xs text-muted-foreground")
+      .children(
+        targetText && h.span.class("truncate").children(targetText),
+        styleChanges > 0 &&
+          h.span
+            .class("inline-flex shrink-0 items-center gap-1")
+            .children(LucideIcon(h, Paintbrush, { size: 12 }), String(styleChanges)),
+      ),
+    elements.length > 0 &&
+      h.div.class("mt-2 space-y-2 border-t border-border/60 pt-2").children(
+        elements.map((element, index) => {
+          const source = element.source;
+          const sourceLabel = source?.fileName
+            ? `${source.fileName}${source.lineNumber === null ? "" : `:${source.lineNumber}`}`
+            : null;
+          return h.div
+            .key(`element:${index}`)
+            .class("min-w-0")
+            .children(
+              h.div
+                .class("flex min-w-0 items-center gap-2 text-xs")
+                .children(
+                  h.code
+                    .class("truncate text-foreground")
+                    .children(element.selector || `<${element.tagName}>`),
+                  sourceLabel &&
+                    h.span.class("ml-auto shrink-0 text-muted-foreground").children(sourceLabel),
+                ),
+              element.htmlPreview.trim() &&
+                h.pre
+                  .class(
+                    "mt-1 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-muted/60 px-2 py-1.5 text-3xs leading-relaxed",
+                  )
+                  .children(element.htmlPreview.trim()),
+            );
+        }),
+      ),
+  ];
+}
+
 /** apps/web's preview annotation chip details: its screenshot and comment, over the chip. */
 function annotationPopover(
   h: H,
@@ -757,11 +807,16 @@ function annotationPopover(
                       .children(
                         h.div
                           .class("text-xs font-medium text-foreground")
-                          .children(chip.heading || m(msg("Preview annotation"))),
+                          .children(
+                            chip.annotation?.pageTitle?.trim() ||
+                              chip.annotation?.pageUrl ||
+                              m(msg("Preview annotation")),
+                          ),
                         chip.detail &&
                           h.div
                             .class("mt-1 whitespace-pre-wrap break-words text-sm")
                             .children(chip.detail),
+                        chip.annotation !== null && annotationTargets(h, m, chip.annotation),
                       ),
                   ),
               ),

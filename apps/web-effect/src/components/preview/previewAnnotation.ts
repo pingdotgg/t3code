@@ -17,7 +17,7 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { mFallback, msg } from "gt-i18n";
+import { mFallback, msg, part, plural, type M } from "gt-i18n";
 
 // apps/web's lib/composerContextRecords.ts and lib/elementContext.ts, for the one record kind the
 // preview produces.
@@ -157,6 +157,65 @@ export const previewAnnotationContextRecord = (
     ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
   };
 };
+
+/** apps/web's previewAnnotationTargetText: the record's `targetSummary` in the UI language when it has counts. */
+export function previewAnnotationTargetText(
+  record: Pick<
+    PreviewAnnotationContextRecord,
+    "targetSummary" | "elementIds" | "regionCount" | "strokeCount"
+  >,
+  m: M,
+): string {
+  const parts: Array<string> = [];
+  // The stored summary also counts selected elements whose details failed to normalize.
+  const summaryElements = /^(\d+) selected elements?\b/.exec(record.targetSummary)?.[1];
+  const elements =
+    summaryElements === undefined ? (record.elementIds?.length ?? 0) : Number(summaryElements);
+  // Older records keep region and drawing counts only in the English summary.
+  const summaryCount = (pattern: RegExp) => Number(pattern.exec(record.targetSummary)?.[1] ?? 0);
+  const regions = record.regionCount ?? summaryCount(/(?:^|, )(\d+) marked regions?\b/);
+  const strokes = record.strokeCount ?? summaryCount(/(?:^|, )(\d+) drawings?\b/);
+  if (elements > 0) {
+    parts.push(
+      m(
+        msg`${plural(
+          { count: elements },
+          {
+            one: part`${{ count: elements }} selected element`,
+            other: part`${{ count: elements }} selected elements`,
+          },
+        )}`,
+      ),
+    );
+  }
+  if (regions > 0) {
+    parts.push(
+      m(
+        msg`${plural(
+          { count: regions },
+          {
+            one: part`${{ count: regions }} marked region`,
+            other: part`${{ count: regions }} marked regions`,
+          },
+        )}`,
+      ),
+    );
+  }
+  if (strokes > 0) {
+    parts.push(
+      m(
+        msg`${plural(
+          { count: strokes },
+          {
+            one: part`${{ count: strokes }} drawing`,
+            other: part`${{ count: strokes }} drawings`,
+          },
+        )}`,
+      ),
+    );
+  }
+  return parts.length === 0 ? record.targetSummary : parts.join(", ");
+}
 
 /** Electron's PNG crop of the annotated area, decoded locally; a data URL fetch breaks connect-src. */
 export const previewAnnotationScreenshot = (

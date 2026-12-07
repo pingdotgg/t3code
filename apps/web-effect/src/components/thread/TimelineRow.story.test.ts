@@ -150,7 +150,7 @@ describe("TimelineRow user message", () => {
               threadId: other,
               attachmentId: null,
               screenshot: null,
-              heading: "",
+              annotation: null,
               review: null,
             },
           ],

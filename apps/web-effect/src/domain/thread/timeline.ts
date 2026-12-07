@@ -111,6 +111,7 @@ import {
   ProviderApprovalPushHooks,
   ToolActivityIcon,
   ToolActivitySurface,
+  PreviewAnnotationContextRecord,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTING_LABELS,
@@ -324,8 +325,8 @@ export const ContextChip = Schema.Struct({
   attachmentId: Schema.NullOr(Schema.String),
   /** The screenshot a preview annotation names, which its details show. */
   screenshot: Schema.NullOr(ImageRef),
-  /** A preview annotation's page, above its comment. */
-  heading: Schema.String,
+  /** A preview annotation's record, which its details show. */
+  annotation: Schema.NullOr(PreviewAnnotationContextRecord),
   /** A review comment's lines and text, which its details card shows. */
   review: Schema.NullOr(
     Schema.Struct({
@@ -2171,7 +2172,7 @@ function contextChips(
       threadId,
       attachmentId: null,
       screenshot: null,
-      heading: "",
+      annotation: null,
       review: null,
     });
     if ("payload" in record) return chip("");
@@ -2201,7 +2202,7 @@ function contextChips(
         return {
           ...chip(record.comment),
           screenshot: annotationScreenshot(records, record.screenshotContextId),
-          heading: record.pageTitle?.trim() || record.pageUrl,
+          annotation: record,
         };
       case "mention":
         return chip(record.path);

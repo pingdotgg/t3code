@@ -1,4 +1,10 @@
-import { EnvironmentId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  ComposerContextId,
+  EnvironmentId,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
@@ -926,7 +932,7 @@ describe("TimelineRow sent review comment", () => {
           threadId: null,
           attachmentId: null,
           screenshot: null,
-          heading: "",
+          annotation: null,
           review: {
             sectionId: fields.sectionId,
             sectionTitle: "File comment",
@@ -972,6 +978,69 @@ describe("TimelineRow sent review comment", () => {
         .expect(Locator.attr("data-review-lines", "fence"))
         .toExist();
     }),
+  );
+});
+
+describe("TimelineRow sent preview annotation", () => {
+  it.effect(
+    "an older annotation chip keeps the regions and drawings its summary lists, as apps/web (#50498)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: ThreadRow.UserMessage({
+            id: "u1",
+            messageId: "u1",
+            runId: null,
+            text: "Look [Checkout](t3-context://v1/preview-annotation/preview-annotation_a1)",
+            createdAt: "",
+            attachments: [],
+            images: [],
+            context: [
+              {
+                id: "preview-annotation_a1",
+                kind: "preview-annotation",
+                label: "Checkout",
+                detail: "Make this bigger",
+                threadId: null,
+                attachmentId: null,
+                screenshot: null,
+                annotation: {
+                  version: 1,
+                  contextId: ComposerContextId.make("preview-annotation_a1"),
+                  kind: "preview-annotation",
+                  label: "Checkout",
+                  annotationId: "a1",
+                  pageUrl: "http://localhost:3000/checkout",
+                  pageTitle: "Checkout",
+                  comment: "Make this bigger",
+                  // Older records keep their region and drawing counts only here.
+                  targetSummary: "1 selected element, 2 marked regions, 3 drawings",
+                  styleChanges: [],
+                },
+                review: null,
+              },
+            ],
+            guest: null,
+            attribution: null,
+            sender: null,
+            intent: "turn_start",
+            unread: false,
+            rewind: null,
+          }),
+        });
+        s.expectMount(MeasureTallEnoughToFold({}))
+          .childEmit(
+            ChatMarkdown,
+            "markdown",
+            ChatMarkdownEvents.PressedContextChip({
+              contextId: "preview-annotation_a1",
+              anchorId: "t3-context-chip-1",
+            }),
+          )
+          .expect(Locator.text("1 selected element, 2 marked regions, 3 drawings"))
+          .toExist();
+      }),
   );
 });
 
