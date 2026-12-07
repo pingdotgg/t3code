@@ -173,3 +173,24 @@ it.effect("undoMove with stale moveId fails", () =>
     assert.equal(error.message, "This move can no longer be undone.");
   }).pipe(provideBoard),
 );
+
+it.effect("a non-undoable move invalidates an earlier undoable move", () =>
+  Effect.gen(function* () {
+    const board = yield* BoardService.BoardService;
+    const added = yield* board.addCard(issue("1"));
+    const card = added.cards[0]!;
+    const { moveId } = yield* board.moveCard(
+      { projectId, id: card.id, columnId: added.columns[3]!.id, position: 0, undoable: true },
+      actor,
+    );
+    yield* board.moveCard(
+      { projectId, id: card.id, columnId: added.columns[4]!.id, position: 0, undoable: false },
+      actor,
+    );
+    const error = yield* board
+      .undoMove({ projectId, id: card.id, moveId: moveId! })
+      .pipe(Effect.flip);
+    assert.equal(error.message, "This move can no longer be undone.");
+    assert.isNull((yield* board.get(projectId)).cards[0]!.pendingMove);
+  }).pipe(provideBoard),
+);

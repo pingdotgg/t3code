@@ -415,7 +415,13 @@ export const layer = Layer.effect(
           target.splice(Math.min(input.position, target.length), 0, input.id);
           if (!sameColumn) yield* closeGap(card.column_id, input.id);
           yield* placeCards(input.columnId, target);
-          if (sameColumn || !input.undoable) {
+          if (sameColumn) return { moveId: null } satisfies BoardCardMoveResult;
+          if (!input.undoable) {
+            yield* sql`
+              UPDATE board_cards SET pending_move_id = NULL, pending_from_column_id = NULL,
+                pending_from_position = NULL, pending_effects_at = NULL
+              WHERE card_id = ${input.id}
+            `;
             return { moveId: null } satisfies BoardCardMoveResult;
           }
           const moveId = BoardMoveId.make(`move:${yield* newId()}`);
