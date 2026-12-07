@@ -1076,20 +1076,25 @@ const decodeStrictUtf8 = (bytes: Uint8Array, truncated: boolean): string => {
   }
 };
 
-const decodeUtf8OrGb18030 = (bytes: Uint8Array, truncated: boolean): string => {
+const decodeUtf8OrLegacy = (
+  bytes: Uint8Array,
+  truncated: boolean,
+  legacy: "gb18030" | "euc-kr",
+): string => {
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
-    // Nearly every CP949 byte pair is valid GB18030 too, so Korean lines read as Chinese without this.
-    const detector = createLegacyTextEncodingDetector();
-    detector.push(bytes);
     const fallback =
-      detector.encoding() === "euc-kr"
+      legacy === "euc-kr"
         ? new TextDecoder("euc-kr", { ignoreBOM: true }).decode(bytes)
         : gb18030Decoder.decode(bytes);
     return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback;
   }
 };
+
+const DIFF_FILE_HEADER = Buffer.from("diff --git ");
+const startsWithDiffFileHeader = (line: Uint8Array): boolean =>
+  DIFF_FILE_HEADER.equals(line.subarray(0, DIFF_FILE_HEADER.length));
 
 // Git emits file bytes as stored; without a working-tree-encoding attribute, GBK/GB18030
 // sources are not UTF-8. Decode per LF line or NUL record (`-z` output) so one such file or
@@ -1098,14 +1103,33 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
-    let text = "";
+    const lines: Array<Uint8Array> = [];
     let start = 0;
     while (start < bytes.length) {
       let end = start;
       while (end < bytes.length && bytes[end] !== 0x0a && bytes[end] !== 0x00) end += 1;
       end = Math.min(end + 1, bytes.length);
-      text += decodeUtf8OrGb18030(bytes.subarray(start, end), truncated && end === bytes.length);
+      lines.push(bytes.subarray(start, end));
       start = end;
+    }
+    // Nearly every CP949 byte pair is valid GB18030 too, and one short line rarely tells them
+    // apart, so each file's (or diff file section's) non-UTF-8 lines share one guess.
+    let text = "";
+    for (let first = 0; first < lines.length;) {
+      let next = first + 1;
+      while (next < lines.length && !startsWithDiffFileHeader(lines[next]!)) next += 1;
+      const detector = createLegacyTextEncodingDetector();
+      for (const line of lines.slice(first, next)) {
+        try {
+          strictUtf8Decoder.decode(line);
+        } catch {
+          detector.push(line);
+        }
+      }
+      const legacy = detector.encoding();
+      for (let index = first; index < next; index++)
+        text += decodeUtf8OrLegacy(lines[index]!, truncated && index === lines.length - 1, legacy);
+      first = next;
     }
     return text;
   }
