@@ -427,3 +427,10 @@ export function kanbanCardTitleForThread(threadKey: string): string | null {
     useKanbanStore.getState().cards.find((card) => card.threadKey === threadKey)?.title ?? null
   );
 }
+
+/** The board AI's own threads answer in the board, so they raise no notification. */
+export function isKanbanAssistantThread(environmentId: string, threadId: string): boolean {
+  return Object.values(useKanbanStore.getState().assistantThreads).some(
+    (thread) => thread.environmentId === environmentId && thread.threadId === threadId,
+  );
+}
