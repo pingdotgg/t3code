@@ -464,8 +464,10 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
                         Effect.orElseSucceed(() => null),
                       ),
                       Effect.promise(() => composerImageThumbnail(file)),
+                      // apps/web keeps every image's bytes with the draft, so it can upload again.
+                      HtmlFiles.readAsDataUrl(file).pipe(Effect.orElseSucceed(() => null)),
                     ]).pipe(
-                      Effect.map(([dedupKey, thumbnail]) => {
+                      Effect.map(([dedupKey, thumbnail, dataUrl]) => {
                         const fullUrl =
                           typeof URL.createObjectURL === "function"
                             ? URL.createObjectURL(file)
@@ -477,6 +479,7 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
                           ...(snapShotId === undefined ? {} : { snapShotId }),
                           ...(pendingId === undefined ? {} : { pendingId }),
                           ...(dedupKey === null ? {} : { dedupKey }),
+                          ...(dataUrl === null ? {} : { dataUrl }),
                         });
                       }),
                     ),
@@ -4954,9 +4957,14 @@ const succeededUpload = (
   {
     attachment,
     previewUrl,
-  }: { readonly attachment: UploadedAttachment; readonly previewUrl: string | null },
+    dataUrl,
+  }: {
+    readonly attachment: UploadedAttachment;
+    readonly previewUrl: string | null;
+    readonly dataUrl?: string | undefined;
+  },
 ) =>
-  landAttachments($, [{ attachment, previewUrl, inlineChip: true }], {
+  landAttachments($, [{ attachment, previewUrl, inlineChip: true, dataUrl: dataUrl ?? null }], {
     uploading: Math.max(0, $.model.uploading - 1),
   });
 
@@ -5034,6 +5042,7 @@ const succeededPendingUpload = (
     readonly attachment: UploadedAttachment;
     readonly previewUrl: string | null;
     readonly dedupKey?: string | undefined;
+    readonly dataUrl?: string | undefined;
   },
 ) =>
   flushPending(
@@ -5046,6 +5055,8 @@ const succeededPendingUpload = (
             uploaded: payload.attachment,
             previewUrl: payload.previewUrl,
             dedupKey: payload.dedupKey ?? null,
+            // A read that had not finished yet leaves the bytes the upload read.
+            dataUrl: entry.dataUrl ?? (entry.type === "image" ? (payload.dataUrl ?? null) : null),
           }
         : entry,
     ),
@@ -5293,7 +5304,7 @@ const draftPendingOf = (entry: QuestionAttachment): PendingAttachment => ({
   pastedText: false,
   annotation: null,
   replaces: [],
-  dataUrl: null,
+  dataUrl: entry.type === "image" ? (entry.dataUrl ?? null) : null,
   notSaved: false,
 });
 
@@ -5408,9 +5419,13 @@ const pickQuestionOption = (
     );
     const attachments = [...$.model.attachments, ...landed];
     const imageKeys = { ...$.model.imageKeys };
+    const imageBytes = { ...$.model.imageBytes };
     for (const entry of moved) {
       if (entry.uploaded !== null && entry.dedupKey !== undefined) {
         imageKeys[entry.uploaded.id] = entry.dedupKey;
+      }
+      if (entry.uploaded !== null && entry.dataUrl !== undefined) {
+        imageBytes[entry.uploaded.id] = entry.dataUrl;
       }
     }
     const previews = { ...$.model.previews };
@@ -5428,6 +5443,7 @@ const pickQuestionOption = (
       stored: {
         attachments,
         previews,
+        imageBytes,
         files: draftFiles({ reattach: $.model.reattach, pending }, text),
       },
     })
@@ -5436,6 +5452,7 @@ const pickQuestionOption = (
         attachments,
         previews,
         imageKeys,
+        imageBytes,
         pending,
         uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
         questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
@@ -6905,6 +6922,7 @@ export const ComposerNoDeps = ComposerDef.make({
           uploaded: payload.attachment,
           previewUrl: payload.previewUrl,
           ...(payload.dedupKey === undefined ? {} : { dedupKey: payload.dedupKey }),
+          ...(payload.dataUrl === undefined ? {} : { dataUrl: payload.dataUrl }),
         })).run(
           ...(fullUrl === undefined || fullUrl === payload.previewUrl
             ? []

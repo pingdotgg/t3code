@@ -300,6 +300,64 @@ it.effect("a reloaded draft's image goes up again on the new machine from its ke
   }),
 );
 
+it.effect("an image keeps its uploaded bytes when its own read is late, or it is a capture", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    settle();
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const image = (id: string) => ({
+      type: "image" as const,
+      id: ChatAttachmentId.make(id),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      environmentId: memoryEnvironmentId,
+    });
+    const dataUrl = "data:image/png;base64,iVBORw==";
+    // A picked image whose upload lands before the draft's own read of it.
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+      }),
+    );
+    settle();
+    const staged = s.current.model.pending[0]!;
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: image("upload-picked"),
+        previewUrl: null,
+        pendingId: staged.id,
+        dataUrl,
+      }),
+    );
+    settle();
+    // A desktop capture, which no read covers.
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: image("upload-capture"),
+        previewUrl: null,
+        snapShotId: "capture-1",
+        dataUrl,
+      }),
+    );
+    const saved = s.current.pending.findLast(
+      (pending) => pending.command.name === "t3/ComposerPersistDraft",
+    )?.command.args as { readonly draft: StoredDraft } | undefined;
+    settle();
+    assert.deepStrictEqual(saved?.draft.imageBytes, {
+      "upload-picked": dataUrl,
+      "upload-capture": dataUrl,
+    });
+  }),
+);
+
 it.effect("a draft saved while a file was uploading reloads with that file to attach again", () =>
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)

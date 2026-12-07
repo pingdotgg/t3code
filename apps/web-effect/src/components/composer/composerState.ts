@@ -433,6 +433,8 @@ export const QuestionAttachment = Schema.Struct({
   previewUrl: Schema.NullOr(Schema.String),
   /** An uploaded image's content key, which tells a copy of an image the draft holds. */
   dedupKey: Schema.optional(Schema.String),
+  /** An uploaded image's bytes as a data URL, kept as the draft keeps its own images'. */
+  dataUrl: Schema.optional(Schema.String),
 });
 export type QuestionAttachment = typeof QuestionAttachment.Type;
 
@@ -841,6 +843,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     snapShotId: Schema.optional(Schema.String),
     pendingId: Schema.optional(Schema.String),
     dedupKey: Schema.optional(Schema.String),
+    /** An image's uploaded bytes as a data URL, which the draft keeps to upload it again. */
+    dataUrl: Schema.optional(Schema.String),
   },
   /** The draft moved to another machine while it held uploads on the one it left. */
   MovedUploadsMachine: { environmentId: EnvironmentId },
