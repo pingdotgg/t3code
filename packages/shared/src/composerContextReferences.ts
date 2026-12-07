@@ -14,7 +14,8 @@ import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { expandAssistantCitationsForProvider, splitsSurrogatePair } from "./assistantCitations.ts";
+import { trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "t3-context:";
@@ -73,16 +74,33 @@ export function parseComposerContextHref(
   return { kind, contextId: contextId as ComposerContextId };
 }
 
+const EMOJI_SEQUENCE =
+  /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
+const EXTENDER_START = /^[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200d]/u;
+const TRAILING_EXTENDED_BASE =
+  /[^\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200d]?[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200d]*$/u;
+
 export function sanitizeComposerContextLabel(label: string, kind: ComposerContextKind): string {
   const normalized = label
     .replace(/[[\]\\\r\n]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  let end = COMPOSER_CONTEXT_LABEL_MAX_CHARS;
-  const before = normalized.charCodeAt(end - 1);
-  const after = normalized.charCodeAt(end);
-  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-  const cleaned = normalized.slice(0, end);
+  const max = COMPOSER_CONTEXT_LABEL_MAX_CHARS;
+  if (normalized.length <= max) return normalized || kind;
+  let end = splitsSurrogatePair(normalized, max) ? max - 1 : max;
+  for (const match of normalized.matchAll(EMOJI_SEQUENCE)) {
+    if (match.index >= max) break;
+    if (max < match.index + match[0].length) {
+      end = match.index;
+      break;
+    }
+  }
+  if (EXTENDER_START.test(normalized.slice(end))) {
+    end = normalized.slice(0, end).search(TRAILING_EXTENDED_BASE);
+  }
+  const flagsBefore = (normalized.slice(0, end).match(/\p{RI}+$/u)?.[0].length ?? 0) / 2;
+  if (flagsBefore % 2 === 1 && /^\p{RI}/u.test(normalized.slice(end))) end -= 2;
+  const cleaned = trimCutPrefix(normalized.slice(0, end), normalized.slice(end));
   return cleaned.length > 0 ? cleaned : kind;
 }
 
