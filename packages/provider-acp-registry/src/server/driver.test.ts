@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -420,6 +421,10 @@ describe("acpRegistrySnapshotReadiness", () => {
         probeError: new AcpRegistryOperationError({
           reason: "authentication_failed",
           message: "Login required.",
+          cause: new EffectAcpErrors.AcpRequestError({
+            code: -32000,
+            errorMessage: "Authentication required: Missing API key for openai auth.",
+          }),
           authMethods: [
             {
               id: "api-key",
@@ -447,7 +452,8 @@ describe("acpRegistrySnapshotReadiness", () => {
           type: "agent",
           label: "Log in with Grok",
         },
-        message: 'Sign in in provider settings using "Log in with Grok".',
+        message:
+          'Sign in in provider settings using "Log in with Grok". Authentication required: Missing API key for openai auth.',
       });
     },
   );

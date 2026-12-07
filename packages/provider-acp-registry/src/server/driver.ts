@@ -25,6 +25,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
@@ -53,6 +54,8 @@ import {
   type AcpRegistryConfigurationProbeResult,
   type AcpRegistryLiveConfiguration,
   type AcpRegistryModelDiscovery,
+  acpRequestErrorReason,
+  appendDetail,
   deleteAcpRegistrySession,
   disableAcpRegistryProvider,
   listAcpRegistrySessions,
@@ -440,6 +443,8 @@ const buildInitialAcpRegistrySnapshot = Effect.fn("AcpRegistryDriver.buildInitia
   },
 );
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
 export function buildCheckedAcpRegistrySnapshot(
   input: SnapshotIdentity & {
     readonly settings: AcpRegistrySettings;
@@ -467,6 +472,8 @@ export function buildCheckedAcpRegistrySnapshot(
         ? `Set ${advertisedAuthMethod.envVarNames!.join(", ")} under this instance's environment variables in provider settings. T3 Code will detect it on the next provider refresh.`
         : `Sign in in provider settings using "${advertisedAuthMethod.name}".`
     : undefined;
+  const probeCause = input.probeError?.cause;
+  const agentReason = isAcpRequestError(probeCause) ? acpRequestErrorReason(probeCause) : "";
   return baseSnapshot({
     ...input,
     ...(input.inspection.status === "ready" && input.inspection.documentationUrl
@@ -497,7 +504,11 @@ export function buildCheckedAcpRegistrySnapshot(
           }
         : { status: "unknown" },
     ...(input.probeError
-      ? { message: authenticationMessage ?? input.probeError.message }
+      ? {
+          message: authenticationMessage
+            ? appendDetail(authenticationMessage, agentReason)
+            : input.probeError.message,
+        }
       : readiness.message
         ? { message: readiness.message }
         : {}),
