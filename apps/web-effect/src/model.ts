@@ -253,6 +253,8 @@ export const UserInputQuestion = Schema.Struct({
   /** An answer the provider proposes, which the prompt starts with and sends as typed. */
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  /** The fewest options a non-empty multi-select answer may check. */
+  minSelections: Schema.optional(Schema.Number),
 });
 export type UserInputQuestion = typeof UserInputQuestion.Type;
 
@@ -270,6 +272,7 @@ export const userInputQuestionOf = (q: OrchestrationV2UserInputQuestion): UserIn
   allowCustomAnswer: q.allowCustomAnswer ?? true,
   ...(q.initialAnswer === undefined ? {} : { initialAnswer: q.initialAnswer }),
   ...(q.required === undefined ? {} : { required: q.required }),
+  ...(q.minSelections === undefined ? {} : { minSelections: q.minSelections }),
 });
 
 /** An agent question waiting for its answer, which the composer asks. */

@@ -36,6 +36,7 @@ import {
   type ClientSettings,
   type ServerConfig,
   VoiceMicrophoneEntry,
+  type ProviderRuntimeModeLimit,
 } from "@t3tools/contracts";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import {
@@ -288,6 +289,7 @@ import {
 import { microphoneOrder, preferMicrophone } from "../domain/composer/microphones.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
+import { GetProviderRuntimeModeLimits } from "../queries/GetProviderRuntimeModeLimits.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
@@ -3698,6 +3700,10 @@ interface ComposerDataResults {
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
   readonly notices: AsyncResult.AsyncResult<ComposerEnvironmentNotices, unknown>;
   readonly serverConfig: AsyncResult.AsyncResult<ServerConfig, unknown>;
+  readonly runtimeModeLimits: AsyncResult.AsyncResult<
+    ReadonlyArray<ProviderRuntimeModeLimit>,
+    unknown
+  >;
 }
 
 /**
@@ -3797,6 +3803,15 @@ const ComposerDef = Html.component({
       args: ({ model, props }) =>
         model.usageLimits !== null || model.draft.trimStart().startsWith("/")
           ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
+    // apps/web's useProviderRuntimeModeLimits, which the local path fallback checks in full access.
+    runtimeModeLimits: {
+      query: GetProviderRuntimeModeLimits,
+      args: ({ model, props }) =>
+        props.cwd.length > 0 && effectiveRuntimeMode(model, props) === "full-access"
+          ? { environmentId: props.environmentId, instanceId: props.provider, cwd: props.cwd }
           : undefined,
       restore: false,
     },
@@ -4422,11 +4437,49 @@ const admitFile = (
  */
 const localPathFallback = ($: ComposerStep) => {
   const catalogProvider = findCatalogProvider(viewOf($).catalog, $.props.provider);
+  const limits = Option.getOrElse(AsyncResult.value($.queries.runtimeModeLimits), () => []);
   return (
     effectiveRuntimeMode($.model, $.props) === "full-access" &&
     compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes).includes("full-access") &&
-    $.props.runtimeModeDenials?.["full-access"] === undefined
+    $.props.runtimeModeDenials?.["full-access"] === undefined &&
+    // apps/web: a provider that cannot run full access in this folder cannot read the path either.
+    !limits.some((limit) => limit.mode === "full-access")
   );
+};
+
+/**
+ * apps/web's canInsertComposerText for an answer: writing it clears picked options, and a
+ * multi-select that needs a few picks ignores typed text.
+ */
+const answerTakesPaths = (progress: QuestionProgress, props: ComposerProps) =>
+  answerTyping(progress, props) &&
+  progress.selected.length === 0 &&
+  !(
+    progress.question.multiSelect === true &&
+    progress.question.required === true &&
+    progress.question.minSelections !== undefined
+  );
+
+/**
+ * apps/web's commitLocalFileFallbackPaths: the paths go in at the caret, a space before them when
+ * the text runs up to it and one after; an answer with a literal starting text takes them bare.
+ */
+const insertLocalPaths = ($: ComposerStep, paths: ReadonlyArray<string>) => {
+  const question = openQuestion($.model, $.props);
+  if (question !== null && !answerTakesPaths(question, $.props)) return $.model;
+  const literal = question !== null && question.question.initialAnswer !== undefined;
+  const text = `${paths.map((path) => (literal ? path : serializeComposerFileLink(path))).join(" ")} `;
+  const prompt = question === null ? $.model.draft : question.customAnswer;
+  const caret = Math.min(
+    (question === null ? $.model.cursor : question.draft.cursor) ?? prompt.length,
+    prompt.length,
+  );
+  const leading = caret > 0 && !/\s/.test(prompt[caret - 1] ?? "") ? " " : "";
+  const end = prompt[caret] === " " ? caret + 1 : caret;
+  const next = replaceRange(prompt, caret, end, `${leading}${text}`);
+  return question === null
+    ? writeDraft($, next.text, next.cursor, { placeCaret: true })
+    : $.evolve({ questionDraft: typeAnswer(question, next.text, next.cursor) });
 };
 
 /** Why the server cannot take `source`, when the path fallback can stand in for it. */
@@ -4680,7 +4733,20 @@ const attachToQuestion = (
     reservedRequestAttachments($.model, target.requestId) - (landed?.live === true ? 1 : 0);
   let error: string | null = null;
   const accepted: Array<QuestionAttachment> = [];
+  const progress = openQuestion($.model, $.props);
+  const fallback =
+    progress !== null &&
+    progress.pending.requestId === target.requestId &&
+    progress.question.id === target.questionId &&
+    answerTakesPaths(progress, $.props) &&
+    localPathFallback($);
+  const byPath: Array<{ readonly file: File; readonly error: string }> = [];
   for (const source of files) {
+    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    if (unstageable !== null) {
+      byPath.push({ file: source, error: unstageable });
+      continue;
+    }
     const empty = emptyImageError(source, m);
     if (empty !== null) {
       error = empty;
@@ -4716,7 +4782,18 @@ const attachToQuestion = (
     questionImports: (list) => list.filter((entry) => entry !== landed),
     uploadError: error,
     dragActive: false,
-  }).run(...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })));
+  }).run(
+    ...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })),
+    ...(byPath.length === 0
+      ? []
+      : [
+          ResolveLocalFilePaths.make({
+            environmentId: $.props.environmentId,
+            files: byPath.map((entry) => entry.file),
+            errors: byPath.map((entry) => entry.error),
+          }),
+        ]),
+  );
 };
 
 const questionAttachment = ($: ComposerStep, id: string | undefined) =>
@@ -6963,6 +7040,12 @@ export const ComposerNoDeps = ComposerDef.make({
         },
         ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
         ($) => (files.length === 0 && mentions.length === 0 ? $.model : $.run(focusPrompt())),
+      ),
+    ResolvedLocalFilePaths: ($, { paths, errors }) =>
+      $.combine(
+        ($) => (paths.length === 0 ? $.model : insertLocalPaths($, paths)),
+        ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
+        ($) => (paths.length === 0 ? $.model : $.run(focusPrompt())),
       ),
     // An annotation's Send waits for its screenshot, as apps/web sends both in one message.
     ReceivedPreviewDelivery: ($, { files, annotation, send }) =>
@@ -9253,6 +9336,7 @@ export const Composer = ComposerNoDeps.pipe(
       ImportPastedAttachment.layer,
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,
+      GetProviderRuntimeModeLimits.layer,
       LiveComposerNotices.layer,
       LiveServerConfig.layer,
       ReadUsageLimitsClock.layer,

@@ -1070,22 +1070,60 @@ describe("Composer attachments", () => {
   it("in full access, a file the server cannot take goes in as its local path (#49745)", () => {
     const bitmap = () => new File(["log"], "scan.log", { type: "text/plain" });
     const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
-    const full = started({ runtimeMode: "full-access" }).loaded("catalog", noFiles);
+    const full = started({ runtimeMode: "full-access" })
+      .loaded("catalog", noFiles)
+      .loaded("runtimeModeLimits", []);
+    full.send(ComposerMessage.UpdatedDraft({ value: "See and" }));
+    settle(full);
+    // apps/web inserts at the caret, a space on each side of the path.
+    full.send(ComposerMessage.EditedPrompt({ value: "See and", cursor: 3, textChanged: false }));
     full.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
     const [resolve] = pendingNamed(full, "t3/ComposerResolveLocalFilePaths");
     assert.deepNestedInclude(resolve?.command.args, { "files[0].name": "scan.log" });
     assert.isNull(full.current.model.uploadError);
     full.resolve(
       ResolveLocalFilePaths,
-      ComposerMessage.ResolvedDrop({ files: [], mentions: ["@/Users/me/scan.log"], errors: [] }),
+      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
     );
     settle(full);
-    assert.strictEqual(full.current.model.draft, "@/Users/me/scan.log ");
+    assert.strictEqual(full.current.model.draft, "See [scan.log](/Users/me/scan.log) and");
 
     const asked = started({ runtimeMode: "approval-required" }).loaded("catalog", noFiles);
     asked.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
     assert.lengthOf(pendingNamed(asked, "t3/ComposerResolveLocalFilePaths"), 0);
     assert.match(asked.current.model.uploadError ?? "", /does not support file attachments/);
+
+    // apps/web: a provider that cannot run full access in this folder takes no path either.
+    const limited = started({ runtimeMode: "full-access" })
+      .loaded("catalog", noFiles)
+      .loaded("runtimeModeLimits", [{ mode: "full-access", reason: "managed-settings" }]);
+    limited.send(ComposerMessage.ChoseFiles({ files: [bitmap()] }));
+    assert.lengthOf(pendingNamed(limited, "t3/ComposerResolveLocalFilePaths"), 0);
+    assert.match(limited.current.model.uploadError ?? "", /does not support file attachments/);
+  });
+
+  it("in full access, a file an answer cannot take goes into the answer as its path (#49745)", () => {
+    const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
+    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion, runtimeMode: "full-access" })
+      .shared(DraftReviewComments, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    settle(s);
+    s.keepPending("settings").keepPending("notices");
+    s.loaded("catalog", noFiles).loaded("runtimeModeLimits", []);
+    s.send(ComposerMessage.ArrivedQuestion({ requestId }));
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["log"], "scan.log")] }));
+    assert.lengthOf(s.current.model.questionAttachments, 0);
+    s.resolve(
+      ResolveLocalFilePaths,
+      ComposerMessage.ResolvedLocalFilePaths({ paths: ["/Users/me/scan.log"], errors: [] }),
+    );
+    settle(s);
+    assert.strictEqual(s.current.model.draft, "");
+    assert.strictEqual(
+      s.current.model.questionDraft?.answers["db"]?.customAnswer,
+      "[scan.log](/Users/me/scan.log) ",
+    );
   });
 
   it("an empty image is refused without a broken tile", () => {
@@ -1753,7 +1791,7 @@ describe("Composer standalone command", () => {
       checkoutBranch: "main",
       runtimeMode: "full-access",
       interactionMode: "plan",
-    });
+    }).keepPending("runtimeModeLimits");
     s.send(ComposerMessage.UpdatedDraft({ value: "half a thought" }));
     s.send(ComposerMessage.SelectedModelOption({ id: "reasoningEffort", value: "high" }));
     // apps/web keeps the pick in the draft; the send saves it.

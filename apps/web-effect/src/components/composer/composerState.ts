@@ -786,6 +786,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     mentions: Schema.Array(Schema.String),
     errors: Schema.Array(Schema.String),
   },
+  /** apps/web's local path fallback: the paths of files the server could not take, to insert. */
+  ResolvedLocalFilePaths: {
+    paths: Schema.Array(Schema.String),
+    errors: Schema.Array(Schema.String),
+  },
   /** apps/web's preview hand-off: a capture's files, and an annotation to cite and maybe send. */
   ReceivedPreviewDelivery: {
     files: Schema.Array(Schema.instanceOf(File)),

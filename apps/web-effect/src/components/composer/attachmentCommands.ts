@@ -240,9 +240,8 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
       return ({ environmentId, files, errors }) =>
         Effect.gen(function* () {
           const bridge = desktopBridge;
-          const failed = ComposerMessage.ResolvedDrop({
-            files: [],
-            mentions: [],
+          const failed = ComposerMessage.ResolvedLocalFilePaths({
+            paths: [],
             errors: errors.slice(-1),
           });
           if (bridge === undefined || Option.isNone(environments)) return failed;
@@ -264,11 +263,8 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
                 );
           });
           const lastFailed = errors.filter((_, index) => resolved[index] === null).at(-1);
-          return ComposerMessage.ResolvedDrop({
-            files: [],
-            mentions: resolved.flatMap((path) =>
-              path === null ? [] : [serializeComposerFileLink(path)],
-            ),
+          return ComposerMessage.ResolvedLocalFilePaths({
+            paths: resolved.flatMap((path) => (path === null ? [] : [path])),
             errors: lastFailed === undefined ? [] : [lastFailed],
           });
         });
