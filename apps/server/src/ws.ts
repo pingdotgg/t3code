@@ -124,6 +124,7 @@ import {
   usageLimitSourceCheckStamps,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
+  AssetAttachmentNotFoundError,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -154,6 +155,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import * as McpAppPages from "./mcpApps/McpAppPages.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -2024,6 +2026,7 @@ export const layerWsRpc = (
 
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
+      const mcpAppPages = yield* McpAppPages.McpAppPages;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
@@ -3437,6 +3440,8 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
+        [WS_METHODS.mcpAppsListPages]: () => mcpAppPages.list,
+        [WS_METHODS.mcpAppsOpenPage]: (input) => mcpAppPages.open(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
         [WS_METHODS.mcpGatewayServers]: () => mcpSignIn.gatewayServers,
@@ -4052,6 +4057,13 @@ export const layerWsRpc = (
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
             const path = yield* Path.Path;
+            if (
+              input.resource._tag === "attachment" &&
+              input.resource.attachmentId.startsWith(McpAppPages.PAGE_DOCUMENT_PREFIX) &&
+              !(yield* mcpAppPages.documentAllowed(input.resource.attachmentId))
+            ) {
+              return yield* new AssetAttachmentNotFoundError({ resource: input.resource });
+            }
             if (
               input.resource._tag === "attachment" ||
               input.resource._tag === "native-app-icon" ||

@@ -15,6 +15,10 @@ import {
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
+  McpAppListPagesInput,
+  McpAppOpenPageInput,
+  McpAppPageOpened,
+  McpAppPagesState,
   McpAppReadResourceInput,
   McpAppReadResourceResult,
   McpAppRequestError,
@@ -550,6 +554,8 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
+  mcpAppsListPages: "mcpApps.listPages",
+  mcpAppsOpenPage: "mcpApps.openPage",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1951,6 +1957,18 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsMcpAppsListPagesRpc = Rpc.make(WS_METHODS.mcpAppsListPages, {
+  payload: McpAppListPagesInput,
+  success: McpAppPagesState,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
+  payload: McpAppOpenPageInput,
+  success: McpAppPageOpened,
+  error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -2878,6 +2896,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
+  WsMcpAppsListPagesRpc,
+  WsMcpAppsOpenPageRpc,
   WsMcpAppsUpdateModelContextRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,

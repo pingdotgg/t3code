@@ -217,6 +217,7 @@ export const SERVER_SETTING_ADMIN = {
   mcpServers: null,
   disabledSkills: null,
   workspaceMcp: null,
+  mcpAppPages: null,
 } satisfies AdminTable<typeof ServerSettings.fields>;
 
 export const CLIENT_SETTING_ADMIN = {

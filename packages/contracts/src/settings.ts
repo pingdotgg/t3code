@@ -1760,7 +1760,6 @@ const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
 
 const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "storageCleanup",
-  "mcpAppPages",
   "agentFeedback",
   "cloudSpeechCredentials",
   "observability",

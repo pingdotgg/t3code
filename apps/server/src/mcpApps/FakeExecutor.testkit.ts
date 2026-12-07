@@ -1,6 +1,13 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
+
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as McpAppPages from "./McpAppPages.ts";
 
 /** One app as Executor declares it: tools named `<slug>.<tool>`, pages wrapped as `ui://<slug>/…`. */
 export interface FakeExecutorApp {
@@ -213,3 +220,79 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
     },
   };
 };
+
+export const fastigheter: FakeExecutorApp = {
+  slug: "fastigheter",
+  tools: [
+    { name: "open", title: "Fastigheter", uri: "ui://fastigheter/index.html" },
+    {
+      name: "property",
+      title: "Fastighet",
+      required: ["id"],
+      uri: "ui://fastigheter/property.html",
+    },
+    { name: "save", visibility: ["app"], uri: "ui://fastigheter/index.html" },
+  ],
+  pages: {
+    "ui://fastigheter/index.html": "<!doctype html><p>Fastigheter</p>",
+    "ui://fastigheter/property.html": "<!doctype html><p>Fastighet</p>",
+  },
+  items: [
+    {
+      id: "p1",
+      title: "Södra Hamnen 11",
+      subtitle: "Malmö",
+      tool: "fastigheter.property",
+      arguments: { id: "p1" },
+    },
+    { id: "elsewhere", title: "Another app's page", tool: "mallar.open", arguments: {} },
+    { id: "operation", title: "Not a page", tool: "fastigheter.save", arguments: {} },
+    { id: "", title: "No id", tool: "fastigheter.property", arguments: {} },
+  ],
+};
+
+export const mallar: FakeExecutorApp = {
+  slug: "mallar",
+  tools: [{ name: "open", title: "Mallar", uri: "ui://mallar/index.html" }],
+  pages: { "ui://mallar/index.html": "<!doctype html><p>Mallar</p>" },
+};
+
+const settingsWith = (overrides: { readonly server?: string; readonly hidden?: Array<string> }) =>
+  ServerSettings.ServerSettingsService.layerTest({
+    mcpServers: {
+      executor: {
+        enabled: false,
+        transport: {
+          type: "http",
+          url: "https://executor.test/mcp",
+          headers: [
+            {
+              name: "Authorization",
+              value: "Bearer ${T3CODE_WORKSPACE_MCP_TOKEN}",
+              sensitive: false,
+            },
+          ],
+        },
+      },
+    },
+    mcpAppPages: { server: overrides.server ?? "executor", hidden: overrides.hidden ?? [] },
+  });
+
+/** The real `McpAppPages` against a fake Executor named `executor` in `mcpServers`. */
+export const pagesLayer = (
+  fake: ReturnType<typeof makeFakeExecutor>,
+  overrides: { readonly server?: string; readonly hidden?: Array<string> } = {},
+) =>
+  McpAppPages.layer.pipe(
+    Layer.provideMerge(settingsWith(overrides)),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-app-pages-" })),
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, fake.client)),
+    Layer.provideMerge(NodeServices.layer),
+    Layer.orDie,
+  );
+
+/** The token the `executor` entry's `${T3CODE_WORKSPACE_MCP_TOKEN}` header reads. */
+export const withToken = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provideService(HostProcess.Environment, { T3CODE_WORKSPACE_MCP_TOKEN: "env-token" }),
+  );

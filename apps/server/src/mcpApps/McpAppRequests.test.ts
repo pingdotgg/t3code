@@ -17,7 +17,15 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  makeFakeExecutor,
+  fastigheter,
+  mallar,
+  pagesLayer,
+  withToken,
+} from "./FakeExecutor.testkit.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
+import * as McpAppPages from "./McpAppPages.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
 
 const threadId = ThreadId.make("thread-app");
@@ -68,10 +76,12 @@ function makeLayer(input: {
   readonly item: OrchestrationV2TurnItem | null;
   readonly mcpApps?: ProviderAdapter.ProviderAdapterV2McpApps;
   readonly live?: boolean;
+  readonly pages?: Layer.Layer<McpAppPages.McpAppPages>;
 }) {
   return McpAppRequests.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.pages ?? Layer.mock(McpAppPages.McpAppPages)({}),
         Layer.mock(McpAppModelContext.McpAppModelContext)({
           set: (entry) =>
             Effect.sync(() => {
@@ -259,4 +269,88 @@ describe("McpAppRequests", () => {
       assert.isTrue(storedContext.has(`${deepForkId(70)}/${itemId}`));
     }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), live: false }))),
   );
+
+  describe("page target", () => {
+    const pageLayer = (hidden: Array<string> = []) =>
+      makeLayer({
+        item: null,
+        pages: pagesLayer(makeFakeExecutor({ apps: [fastigheter, mallar] }), { hidden }),
+      });
+
+    it.effect("calls its own app's tools, app-only ones included", () =>
+      Effect.gen(function* () {
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const result = yield* requests.callTool({
+          pageTool: "fastigheter.open",
+          name: "fastigheter.save",
+          arguments: { name: "x" },
+        });
+        assert.deepEqual(result.structuredContent, {
+          tool: "fastigheter.save",
+          arguments: { name: "x" },
+        });
+        const info = yield* requests.toolInfo({
+          pageTool: "fastigheter.open",
+          name: "fastigheter.save",
+        });
+        assert.isTrue(info.callable);
+      }).pipe(withToken, Effect.provide(pageLayer())),
+    );
+
+    it.effect("refuses model-only tools, other apps' tools and hidden apps", () =>
+      Effect.gen(function* () {
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const call = (pageTool: string, name: string) =>
+          reason(requests.callTool({ pageTool, name, arguments: {} }));
+        assert.equal(yield* call("fastigheter.open", "mallar.open"), "tool-not-callable");
+        assert.equal(yield* call("fastigheter.open", "fastigheter.gone"), "tool-not-callable");
+        assert.equal(yield* call("mallar.open", "mallar.open"), "app-hidden");
+        assert.equal(
+          yield* reason(requests.readResource({ pageTool: "mallar.open", uri: "ui://mallar/x" })),
+          "app-hidden",
+        );
+        assert.isFalse(
+          (yield* requests.toolInfo({ pageTool: "fastigheter.open", name: "mallar.open" }))
+            .callable,
+        );
+      }).pipe(withToken, Effect.provide(pageLayer(["mallar"]))),
+    );
+
+    it.effect("refuses a tool only the model may call", () =>
+      Effect.gen(function* () {
+        const requests = yield* McpAppRequests.McpAppRequests;
+        assert.equal(
+          yield* reason(
+            requests.callTool({
+              pageTool: "modelonly.open",
+              name: "modelonly.secret",
+              arguments: {},
+            }),
+          ),
+          "tool-not-callable",
+        );
+      }).pipe(
+        withToken,
+        Effect.provide(
+          makeLayer({
+            item: null,
+            pages: pagesLayer(
+              makeFakeExecutor({
+                apps: [
+                  {
+                    slug: "modelonly",
+                    tools: [
+                      { name: "open", uri: "ui://modelonly/index.html" },
+                      { name: "secret", visibility: ["model"], uri: "ui://modelonly/index.html" },
+                    ],
+                    pages: { "ui://modelonly/index.html": "<p>x</p>" },
+                  },
+                ],
+              }),
+            ),
+          }),
+        ),
+      ),
+    );
+  });
 });

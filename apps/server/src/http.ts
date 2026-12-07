@@ -53,6 +53,7 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import * as McpAppPages from "./mcpApps/McpAppPages.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -693,6 +694,15 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     ),
   );
 
+/** A page document stops being served once its app is hidden or its server changes. */
+const pageDocumentServable = Effect.fn("http.pageDocumentServable")(function* (filePath: string) {
+  const path = yield* Path.Path;
+  const name = path.basename(filePath, ".html");
+  if (!name.startsWith(McpAppPages.PAGE_DOCUMENT_PREFIX)) return true;
+  const pages = yield* Effect.serviceOption(McpAppPages.McpAppPages);
+  return Option.isSome(pages) && (yield* pages.value.documentAllowed(name));
+});
+
 export const layerAssetRoute = HttpRouter.add(
   "GET",
   `${ASSET_ROUTE_PREFIX}/*`,
@@ -755,6 +765,9 @@ export const layerAssetRoute = HttpRouter.add(
           }),
         ),
       );
+    }
+    if (!(yield* pageDocumentServable(asset.path))) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
     }
     return yield* assetFileResponse(
       { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },

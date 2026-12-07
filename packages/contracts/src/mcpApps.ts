@@ -4,16 +4,29 @@ import { McpServerName } from "./agentTools.ts";
 import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 
 // The producing tool call restricts each app to its source server.
-const McpAppTarget = {
+const McpAppThreadTarget = {
   threadId: ThreadId,
   itemId: TurnItemId,
 };
 
-export const McpAppCallToolInput = Schema.Struct({
-  ...McpAppTarget,
-  name: TrimmedNonEmptyString,
-  arguments: Schema.Record(Schema.String, Schema.Unknown),
-});
+const ToolArguments = Schema.Record(Schema.String, Schema.Unknown);
+
+/** A page-bearing tool on the environment's pages server, such as `fastigheter.open`. */
+const McpAppPageTarget = { pageTool: TrimmedNonEmptyString };
+
+/** Either target: an app item in a thread, or a page outside threads. */
+export type McpAppTarget =
+  | { readonly threadId: ThreadId; readonly itemId: TurnItemId }
+  | { readonly pageTool: string };
+
+export const isMcpAppPageTarget = <T extends McpAppTarget>(
+  target: T,
+): target is Extract<T, { readonly pageTool: string }> => "pageTool" in target;
+
+export const McpAppCallToolInput = Schema.Union([
+  Schema.Struct({ ...McpAppThreadTarget, name: TrimmedNonEmptyString, arguments: ToolArguments }),
+  Schema.Struct({ ...McpAppPageTarget, name: TrimmedNonEmptyString, arguments: ToolArguments }),
+]);
 export type McpAppCallToolInput = typeof McpAppCallToolInput.Type;
 
 export const McpAppCallToolResult = Schema.Struct({
@@ -24,10 +37,10 @@ export const McpAppCallToolResult = Schema.Struct({
 });
 export type McpAppCallToolResult = typeof McpAppCallToolResult.Type;
 
-export const McpAppToolInfoInput = Schema.Struct({
-  ...McpAppTarget,
-  name: TrimmedNonEmptyString,
-});
+export const McpAppToolInfoInput = Schema.Union([
+  Schema.Struct({ ...McpAppThreadTarget, name: TrimmedNonEmptyString }),
+  Schema.Struct({ ...McpAppPageTarget, name: TrimmedNonEmptyString }),
+]);
 export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 
 export const McpAppToolInfo = Schema.Struct({
@@ -38,10 +51,10 @@ export const McpAppToolInfo = Schema.Struct({
 });
 export type McpAppToolInfo = typeof McpAppToolInfo.Type;
 
-export const McpAppReadResourceInput = Schema.Struct({
-  ...McpAppTarget,
-  uri: TrimmedNonEmptyString,
-});
+export const McpAppReadResourceInput = Schema.Union([
+  Schema.Struct({ ...McpAppThreadTarget, uri: TrimmedNonEmptyString }),
+  Schema.Struct({ ...McpAppPageTarget, uri: TrimmedNonEmptyString }),
+]);
 export type McpAppReadResourceInput = typeof McpAppReadResourceInput.Type;
 
 export const McpAppReadResourceResult = Schema.Struct({
@@ -51,17 +64,12 @@ export type McpAppReadResourceResult = typeof McpAppReadResourceResult.Type;
 
 /** Replaces prior context; no content clears it. */
 export const McpAppUpdateModelContextInput = Schema.Struct({
-  ...McpAppTarget,
+  ...McpAppThreadTarget,
   conversationThreadId: ThreadId,
   content: Schema.optional(Schema.Array(Schema.Unknown)),
   structuredContent: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
 export type McpAppUpdateModelContextInput = typeof McpAppUpdateModelContextInput.Type;
-
-const ToolArguments = Schema.Record(Schema.String, Schema.Unknown);
-
-/** A page-bearing tool on the environment's pages server, such as `fastigheter.open`. */
-const McpAppPageTarget = { pageTool: TrimmedNonEmptyString };
 
 export const McpAppPage = Schema.Struct({
   pageTool: TrimmedNonEmptyString,
