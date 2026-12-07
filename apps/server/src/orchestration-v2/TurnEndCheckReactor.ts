@@ -209,6 +209,14 @@ export function checkDepth(
   return steered ? 0 : pushDepth(userMessageId);
 }
 
+/** The run's newest user message, the opening one or a later steer. */
+export function lastUserMessage(items: ReadonlyArray<OrchestrationV2TurnItem>) {
+  const item = items
+    .toSorted((a, b) => a.ordinal - b.ordinal)
+    .findLast((candidate) => candidate.type === "user_message");
+  return item?.type === "user_message" ? item : undefined;
+}
+
 /**
  * What the run wrote after its last user message: the newest non-blank assistant text, "" when
  * it answered nothing, or null when there is nothing to check (a compaction turn, or a run
@@ -329,6 +337,7 @@ const make = Effect.gen(function* () {
           messageIds: [run.userMessageId],
         });
         const opening = started.messages.at(0);
+        const asked = lastUserMessage(records.turnItems);
         const assistantTexts = assistantTextsOf(
           records.messages.filter((message) => !message.streaming).map((message) => message.text),
         );
@@ -344,9 +353,14 @@ const make = Effect.gen(function* () {
           cwd,
           last_assistant_message: reply,
           assistant_texts: assistantTexts,
-          // The message that started the run; created_by is "user" only when a person typed it.
+          // The newest message the run answers, a steer included; created_by is "user" only when a
+          // person typed it.
           user_message:
-            opening === undefined ? null : { text: opening.text, created_by: opening.createdBy },
+            asked !== undefined
+              ? { text: asked.text, created_by: asked.createdBy }
+              : opening === undefined
+                ? null
+                : { text: opening.text, created_by: opening.createdBy },
           stop_hook_active: depth > 0,
           // This reactor already pushes such an ending, so a hook judging the same need not.
           announced_work_matched: sentence !== null,

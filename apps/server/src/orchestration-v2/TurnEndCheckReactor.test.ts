@@ -5,6 +5,7 @@ import {
   firstSighting,
   hookLabel,
   hookRefusal,
+  lastUserMessage,
   mcpToolOf,
   parseHooks,
   pushDepth,
@@ -187,4 +188,6 @@ it("checks a steered turn like a fresh user turn", () => {
   );
   // Only a person's steer starts the count over, so pushes stay bounded.
   assert.strictEqual(checkDepth(pushed, runItems([{ ...steer, createdBy: "agent" }])), 1);
+  // Hooks judge the steer, the newest message the turn has to answer.
+  assert.strictEqual(lastUserMessage(runItems([steer]))?.text, "and?");
 });
