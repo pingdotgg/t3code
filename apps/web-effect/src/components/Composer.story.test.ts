@@ -18,6 +18,7 @@ import {
   formatComposerContextReference,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { mFallback } from "gt-i18n";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,7 @@ import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
 import { ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
+import { permissionItems } from "./composer/ComposerControls.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
 import {
   attachmentContextId,
@@ -1124,6 +1126,30 @@ describe("Composer attachments", () => {
     mimeType: "image/png",
     sizeBytes: 4,
   };
+
+  it("an open permissions picker asks which modes the folder rules out, and lists them unavailable", () => {
+    const s = started({ runtimeMode: "approval-required" }).loaded(
+      "catalog",
+      MEMORY_COMPOSER_CATALOG,
+    );
+    const limitsArgs = () =>
+      s.current.queryInfo().find((info) => info.name === "runtimeModeLimits")?.args;
+    assert.isUndefined(limitsArgs());
+    s.send(ComposerMessage.RequestedOpenPanel({ panel: "runtime" }));
+    settle(s);
+    assert.deepStrictEqual(limitsArgs(), {
+      environmentId: props.environmentId,
+      instanceId: props.provider,
+      cwd: props.cwd,
+    });
+    s.loaded("runtimeModeLimits", [{ mode: "auto", reason: "user-settings" }]);
+    assert.deepStrictEqual(
+      permissionItems(mFallback, ["approval-required", "auto"], "approval-required", {
+        auto: "Your Claude settings turn auto mode off.",
+      }).map((item) => item.disabled ?? false),
+      [false, true],
+    );
+  });
 
   it("in full access, a file the server cannot take goes in as its local path (#49745)", () => {
     const bitmap = () => new File(["log"], "scan.log", { type: "text/plain" });

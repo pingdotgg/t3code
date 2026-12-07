@@ -438,6 +438,7 @@ const permissionPreview = <M>(
   mode: RuntimeModeValue,
   current: boolean,
   className: string,
+  reason: string | undefined,
 ) =>
   h.div
     .key(key)
@@ -449,8 +450,11 @@ const permissionPreview = <M>(
       // Two lines reserved so the menu does not shift while you preview modes.
       h.span
         .class("min-h-8 text-xs leading-4 text-muted-foreground")
-        .children(m(RUNTIME_MODE_CONFIG[mode].description)),
+        .children(reason ?? m(RUNTIME_MODE_CONFIG[mode].description)),
     );
+
+/** Why each unavailable mode can't be picked: the policy refuses it, or the provider can't run it here. */
+export type RuntimeModeReasons = Partial<Record<RuntimeModeValue, string>>;
 
 /**
  * apps/web's ComposerPermissionsSection: the modes as one segmented row, the shown one named below.
@@ -464,6 +468,7 @@ export const PermissionsSection = <M>(
     readonly m: Messages;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
+    readonly reasons?: RuntimeModeReasons | undefined;
   },
 ) =>
   h.div
@@ -484,7 +489,7 @@ export const PermissionsSection = <M>(
                 element: h.div
                   .key(mode)
                   .class(
-                    "flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent",
+                    "flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent",
                   ),
                 value: mode,
                 closeOnClick: true,
@@ -492,6 +497,7 @@ export const PermissionsSection = <M>(
               .ref(PermissionModeRef.at(mode))
               .attr("data-permission-mode", mode)
               .attr("aria-label", options.m(RUNTIME_MODE_CONFIG[mode].label))
+              .attr("aria-description", options.reasons?.[mode])
               .children(RuntimeModeIcon(h, mode, 14)),
           ),
         ),
@@ -506,6 +512,7 @@ export const PermissionsSection = <M>(
             options.mode,
             true,
             "grid group-has-[[data-highlighted]]/permissions:hidden",
+            options.reasons?.[options.mode],
           ),
           options.modes.map((mode) =>
             permissionPreview(
@@ -515,6 +522,7 @@ export const PermissionsSection = <M>(
               mode,
               mode === options.mode,
               `hidden ${PERMISSION_PREVIEW[mode]}`,
+              options.reasons?.[mode],
             ),
           ),
         ),
@@ -524,11 +532,13 @@ export const permissionItems = (
   m: Messages,
   modes: ReadonlyArray<RuntimeModeValue>,
   current: RuntimeModeValue,
+  reasons?: RuntimeModeReasons,
 ) =>
   modes.map((mode) => ({
     value: mode,
     label: m(RUNTIME_MODE_CONFIG[mode].label),
     checked: mode === current,
+    ...(reasons?.[mode] === undefined ? {} : { disabled: true }),
   }));
 
 const pickRuntimeMode = (value: string) =>
@@ -559,6 +569,7 @@ export const PermissionsChip = (
     readonly compact?: boolean;
     /** The mode differs from the user's default, so the icon takes the label's color. */
     readonly emphasized?: boolean;
+    readonly reasons?: RuntimeModeReasons | undefined;
   },
 ) =>
   Menu.Root(h, {
@@ -567,7 +578,7 @@ export const PermissionsChip = (
       open: options.open,
       side: "top",
       align: "start",
-      items: permissionItems(options.m, options.modes, options.mode),
+      items: permissionItems(options.m, options.modes, options.mode, options.reasons),
     },
     onEmit: Menu.events(h, {
       onOpen: () =>
@@ -1087,6 +1098,7 @@ interface ModelPickerOptions {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly runtimeMode: RuntimeModeValue | null;
   readonly runtimeModes: ReadonlyArray<RuntimeModeValue>;
+  readonly runtimeModeReasons?: RuntimeModeReasons | undefined;
   readonly permissionsOpen: boolean;
   /** Providers whose older models show. */
   readonly expandedLegacy: ReadonlyArray<ProviderInstanceId>;
@@ -1732,6 +1744,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                 open: options.permissionsOpen,
                 mode: options.runtimeMode,
                 modes: options.runtimeModes,
+                reasons: options.runtimeModeReasons,
               }),
           ),
       ),
@@ -1750,6 +1763,7 @@ const PickerPermissionsMenu = (
     readonly open: boolean;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
+    readonly reasons?: RuntimeModeReasons | undefined;
   },
 ) =>
   Menu.Root(h, {
@@ -1759,7 +1773,7 @@ const PickerPermissionsMenu = (
       side: "top",
       align: "end",
       modal: false,
-      items: permissionItems(options.m, options.modes, options.mode),
+      items: permissionItems(options.m, options.modes, options.mode, options.reasons),
     },
     onEmit: Menu.events(h, {
       onOpen: () => ComposerMessage.ToggledPickerPermissions({ open: true }),

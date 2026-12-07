@@ -172,6 +172,7 @@ import {
   recoveryDeadlines,
 } from "./composer/ComposerBanner.ts";
 import { ReadAloudBar } from "./thread/ReadAloud.ts";
+import { providerRuntimeModeLimitMessage } from "@t3tools/client-runtime/contract-labels";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
 import { runtimeModePickOf, SaveRuntimeModePick } from "./composer/runtimeModePicks.ts";
@@ -183,6 +184,7 @@ import {
   ModelPickerRailRef,
   PermissionModeRef,
   PermissionsChip,
+  type RuntimeModeReasons,
   StashDrawer,
   StashEntryRef,
   SuggestionDrawer,
@@ -2531,6 +2533,26 @@ const PermissionsSlot = (h: Html.H<ComposerMessage>, slot: "chip" | "overflow", 
     .attr("inert", shown ? undefined : "")
     .class("flex shrink-0 items-center", !shown && "pointer-events-none invisible absolute end-0");
 
+const NO_LIMITS: ReadonlyArray<ProviderRuntimeModeLimit> = [];
+
+/**
+ * apps/web's resolveRuntimeModeOptions: a mode the policy refuses, or one the provider cannot run
+ * in this folder, stays listed but can't be picked, and says why.
+ */
+const runtimeModeReasonsOf = (
+  props: ComposerProps,
+  modes: ReadonlyArray<RuntimeModeValue>,
+  limits: ReadonlyArray<ProviderRuntimeModeLimit>,
+  m: Messages,
+): RuntimeModeReasons =>
+  Object.fromEntries(
+    modes.flatMap((mode) => {
+      const reason =
+        props.runtimeModeDenials?.[mode]?.title ?? providerRuntimeModeLimitMessage(limits, mode, m);
+      return reason === undefined ? [] : [[mode, reason]];
+    }),
+  );
+
 function ComposerFooter(
   h: Html.H<ComposerMessage>,
   props: ComposerProps,
@@ -2549,6 +2571,8 @@ function ComposerFooter(
   promptUltrathink: boolean,
   /** apps/web's showInlineRestingControls: the resting phone composer keeps only its controls. */
   resting: boolean,
+  /** The modes the provider cannot run in this folder, from the server. */
+  runtimeModeLimits: ReadonlyArray<ProviderRuntimeModeLimit>,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
@@ -2667,6 +2691,7 @@ function ComposerFooter(
         : sendLabel);
   const stopButton = StopButton(h, m, model.stopPhase === "pending");
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
+  const runtimeModeReasons = runtimeModeReasonsOf(props, runtimeModes, runtimeModeLimits, m);
   const providers = model.catalog?.providers ?? [];
   const pickerProvider = pickerTabOf(model, props);
   // apps/web's ComposerControlsBar: the model picker, or the way to set a provider up.
@@ -2707,6 +2732,7 @@ function ComposerFooter(
         descriptors,
         runtimeMode,
         runtimeModes,
+        runtimeModeReasons,
         permissionsOpen: model.pickerPermissionsOpen,
         expandedLegacy: model.expandedLegacy,
         expandedSubProviders: model.expandedSubProviders,
@@ -2755,6 +2781,7 @@ function ComposerFooter(
                         open: model.panel === "runtime",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         iconOnly: true,
                         emphasized: true,
                       }),
@@ -2765,6 +2792,7 @@ function ComposerFooter(
                         open: model.panel === "overflow",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         overflow: true,
                       }),
                     ),
@@ -2807,6 +2835,7 @@ function ComposerFooter(
                         open: model.panel === "runtime",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         compact: model.permissionsCompact,
                       }),
                     ),
@@ -2818,6 +2847,7 @@ function ComposerFooter(
                         open: model.panel === "overflow",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        reasons: runtimeModeReasons,
                         overflow: true,
                       }),
                     ),
@@ -3850,11 +3880,16 @@ const ComposerDef = Html.component({
           : undefined,
       restore: false,
     },
-    // apps/web's useProviderRuntimeModeLimits, which the local path fallback checks in full access.
+    // apps/web's useProviderRuntimeModeLimits: the local path fallback checks it in full access, and
+    // an open permissions picker asks again so it shows the modes this folder rules out.
     runtimeModeLimits: {
       query: GetProviderRuntimeModeLimits,
       args: ({ model, props }) =>
-        props.cwd.length > 0 && effectiveRuntimeMode(model, props) === "full-access"
+        props.cwd.length > 0 &&
+        (effectiveRuntimeMode(model, props) === "full-access" ||
+          model.panel === "runtime" ||
+          model.panel === "overflow" ||
+          model.pickerPermissionsOpen)
           ? { environmentId: props.environmentId, instanceId: props.provider, cwd: props.cwd }
           : undefined,
       restore: false,
@@ -9307,6 +9342,7 @@ export const ComposerNoDeps = ComposerDef.make({
                   question !== null && questionTakesFiles(model.catalog, question),
                   isClaudeUltrathinkPrompt(model.draft),
                   resting && !voiceShown(model),
+                  Option.getOrElse(AsyncResult.value(h.queries.runtimeModeLimits), () => NO_LIMITS),
                   ...footerInputs(model),
                 ),
               ),
