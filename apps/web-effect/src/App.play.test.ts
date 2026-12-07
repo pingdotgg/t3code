@@ -25,6 +25,8 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import { TimelineItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import { Toast } from "./ui/index.ts";
+import * as DeviceApi from "./services/DeviceApi.ts";
+import * as DeviceApiFixtures from "./services/DeviceApi.test-fixtures.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import {
   MountPromptEditor,
@@ -884,4 +886,29 @@ it.effect("a right panel opened again does not reopen a file tab its ask opened 
     yield* play.expect(HtmlLocator.role("complementary", { name: "Workspace panel" })).toExist();
     yield* play.expect(readme).toBeAbsent();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+// apps/web's applyDeviceSnapshot with Auto-show floating preview off: the agent's device opens
+// its thread's panel on a tab of its own.
+it.effect("a device the agent opens gets its own tab in its thread's panel, as apps/web", () =>
+  Effect.gen(function* () {
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({ browserAutoShowFloatingPreview: false });
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toBeAbsent();
+
+    const devices = yield* DeviceApi.DeviceApi;
+    yield* devices.open({
+      threadId: ThreadId.make("thread-1"),
+      hostId: "local",
+      deviceId: "ios-17-pro",
+      platform: "ios",
+    });
+    yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/local/thread-1" }, DeviceApiFixtures.makeMemory()),
+    ),
+  ),
 );

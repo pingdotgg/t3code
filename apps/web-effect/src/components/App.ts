@@ -156,6 +156,13 @@ import { Confirmations } from "../ui/Confirmations.ts";
 import { HoverGroup } from "../ui/HoverGroup.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
+import {
+  agentOpenedDevices,
+  dismissedDevicesIn,
+  QueueAgentDevice,
+  savedPanelTabIds,
+} from "./device/agentOpenedDevices.ts";
+import { deviceTabId } from "./device/deviceTarget.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
 
 export { AppMessage, AppModel, AppProps };
@@ -562,6 +569,22 @@ export const AppNoDeps = Html.component({
     update: {
       PaintedRoute: ($, { key }) =>
         key === $.model.paintedRoute ? $ : $.evolve({ paintedRoute: key }),
+      // apps/web's applyDeviceSnapshot: the agent's device opens its thread's panel on its tab,
+      // unless the panel has that tab or the user closed it there.
+      AgentOpenedDevice: ($, { thread, target }) => {
+        const key = scopedThreadKey(thread);
+        const id = deviceTabId(target);
+        if (
+          dismissedDevicesIn($.reads.rightPanelStore, key).includes(id) ||
+          savedPanelTabIds(thread.threadId).includes(id)
+        ) {
+          return $;
+        }
+        return $.run(
+          RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
+          QueueAgentDevice.make({ opened: { thread, target } }),
+        );
+      },
       ChangedDraftThread: ($, { draftId, thread }) =>
         $.evolve({ draftThread: thread === null ? null : { draftId, thread } }),
       ChangedRoute: ($, { route }) => {
@@ -1522,6 +1545,10 @@ export const AppNoDeps = Html.component({
             )?.projectId;
       return [
         Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        Subscription.make(
+          "agent-opened-devices",
+          agentOpenedDevices.pipe(Stream.map((opened) => AppMessage.AgentOpenedDevice(opened))),
+        ),
         rememberLastUsedProject(
           routeProjectOf(
             model.route,
@@ -1843,7 +1870,7 @@ export const AppNoDeps = Html.component({
     Component.provide(CheckAuth.layer),
     Component.provide([OpenWelcomeOnFirstRun.layer, CloseAppModal.layer]),
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
-    Component.provide([CreateThread.layer, ReopenClosedView.layer]),
+    Component.provide([CreateThread.layer, ReopenClosedView.layer, QueueAgentDevice.layer]),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide(UpdateTheme.layer),

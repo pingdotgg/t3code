@@ -10,7 +10,8 @@ import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { AppNoDeps } from "../App.ts";
 import { CheckAuth, RightPanelStore, TerminalStore } from "./appCommands.ts";
 import { AppMessage } from "./appSchema.ts";
-import { emptyStore } from "./appState.ts";
+import { emptyStore, withRightPanelOpen } from "./appState.ts";
+import { QueueAgentDevice } from "../device/agentOpenedDevices.ts";
 
 const thread = { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") };
 const key = scopedThreadKey(thread);
@@ -94,6 +95,43 @@ describe("App panel stores", () => {
       s.send(AppMessage.RequestedOpenTerminal())
         .expectExact(opened)
         .resolve(opened, Component.noop);
+    }),
+  );
+
+  it.effect("a device the agent opens leaves alone a panel where apps/web's user closed it", () =>
+    Effect.gen(function* () {
+      const target = {
+        hostId: "mac",
+        deviceId: "sim-1",
+        platform: "ios",
+        name: "iPhone 17",
+      } as const;
+      const opened = AppMessage.AgentOpenedDevice({ thread, target });
+      // apps/web's dismissedDeviceSurfaceIds, as its right-panel store saves them.
+      const dismissed = {
+        ...rightPanel,
+        state: {
+          ...rightPanel.state,
+          byThreadKey: {
+            ...rightPanel.state.byThreadKey,
+            [key]: {
+              ...rightPanel.state.byThreadKey[key],
+              dismissedDeviceSurfaceIds: ["device:mac:sim-1"],
+            },
+          },
+        },
+      };
+      const kept = yield* appStory({ rightPanel: dismissed, terminal });
+      kept.send(opened).expectNone();
+
+      const shown = yield* appStory({ rightPanel, terminal });
+      const open = RightPanelStore.set(withRightPanelOpen(rightPanel, key, true));
+      const queued = QueueAgentDevice.make({ opened: { thread, target } });
+      shown
+        .send(opened)
+        .expectExact(open, queued)
+        .resolve(open, Component.noop)
+        .resolve(queued, Component.noop);
     }),
   );
 });

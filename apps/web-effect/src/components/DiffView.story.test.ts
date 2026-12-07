@@ -13,6 +13,7 @@ import { RememberClosedViews } from "./panel/closedViews.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { AppRoute } from "../routes.ts";
 import { DiffViewEvents, DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
+import { dismissedDevicesIn, withDismissedDevices } from "./device/agentOpenedDevices.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -33,7 +34,10 @@ const pendingOf = (s: {
 }) => s.current.pending.map(({ command }) => ({ name: command.name, args: command.args }));
 
 it("opening a surface focuses its tab's default control once the tab has drawn it", () => {
-  const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext");
   // An empty panel focuses its launcher only after a user gesture opened it.
   assert.deepInclude(pendingOf(s), {
     name: "t3/panel/FocusSurface",
@@ -68,6 +72,7 @@ it("a new browser tab whose session arrived first is drawn once", () => {
     updatedAt: "2026-12-02T00:00:00.000Z",
   } as const;
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
@@ -84,6 +89,7 @@ it("a new browser tab whose session arrived first is drawn once", () => {
 
 it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in front", () => {
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
@@ -133,6 +139,7 @@ it("a linked thread opens as its own tab, named for the thread once read, and mo
   };
   const id = linkedTabId(target);
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
@@ -181,6 +188,7 @@ it("a linked thread's tab closes once this device connects there, and the thread
     title: "Audit tests",
   };
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
@@ -207,6 +215,7 @@ it("a linked thread's tab closes once paired, but moves nobody who left the page
   const id = linkedTabId(target);
   const open = () =>
     Story.start(DiffViewNoDeps, props)
+      .shared(RightPanelStore, emptyStore("rightPanel"))
       .keepPending("config")
       .keepPending("diffContext")
       .resolve(FocusSurface, true)
@@ -237,6 +246,7 @@ it("a linked thread's tab closes once paired, but moves nobody who left the page
 it("a side chat's Open in main view closes its tab and keeps the side chat", () => {
   const threadId = ThreadId.make("thread-side-1");
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
@@ -291,7 +301,10 @@ it("a thread's first open here shows the tabs apps/web had open for it, and save
   ]);
   vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
   try {
-    const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
+    const s = Story.start(DiffViewNoDeps, props)
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .keepPending("config")
+      .keepPending("diffContext");
     assert.deepStrictEqual(
       s.current.model.surfaces.map((surface) => surface.id),
       ["diff", "file:README.md"],
@@ -322,7 +335,10 @@ it("each thread's panel keeps its own width in apps/web's key, so both apps open
     localStorage: { getItem: (name: string) => values.get(name) ?? null },
   });
   try {
-    const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
+    const s = Story.start(DiffViewNoDeps, props)
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .keepPending("config")
+      .keepPending("diffContext");
     assert.strictEqual(s.current.model.width, 612);
     s.resolve(FocusSurface, true).send(DiffViewMessage.ResizedPanel({ width: 700 }));
     assert.deepInclude(pendingOf(s), {
@@ -359,6 +375,7 @@ it("the panel's maximized state is apps/web's, in its right-panel store and shap
 it("each pull request opens in a tab of its own beside the list, as apps/web's openPullRequest", () => {
   const link = (number: number) => ({ host: "github.com", repository: "acme/app", number });
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
@@ -394,15 +411,21 @@ it("each pull request opens in a tab of its own beside the list, as apps/web's o
 
 it("a device opened from the device tab gets its own tab, as apps/web's openDevice", () => {
   const phone = { hostId: "mac", deviceId: "sim-1", platform: "ios", name: "iPhone 17" } as const;
+  const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+  const empty = emptyStore("rightPanel");
+  // apps/web's userAction remembers the picking tab it replaced as a dismissed device tab.
+  const pickerGone = RightPanelStore.set(withDismissedDevices(empty, key, { add: ["device"] }));
   const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, empty)
     .keepPending("config")
     .keepPending("diffContext")
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
     .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
-    .send(DiffViewMessage.OpenedDeviceTab({ id: "device", target: phone }))
+    .send(DiffViewMessage.OpenedDeviceTab({ target: phone }))
     .resolve(PersistStoredValue, Component.noop)
+    .resolve(pickerGone, Component.noop)
     .resolve(FocusSurface, true);
   assert.deepStrictEqual(s.current.model.surfaces, [
     { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: phone },
@@ -411,11 +434,45 @@ it("a device opened from the device tab gets its own tab, as apps/web's openDevi
   s.send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
     .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
-    .send(DiffViewMessage.OpenedDeviceTab({ id: "device", target: phone }))
+    .send(DiffViewMessage.OpenedDeviceTab({ target: phone }))
     .resolve(PersistStoredValue, Component.noop)
+    .resolve(pickerGone, Component.noop)
     .resolve(FocusSurface, true);
   assert.deepStrictEqual(
     s.current.model.surfaces.map((surface) => surface.id),
     ["device:mac:sim-1"],
   );
+  // Closing it keeps it dismissed in apps/web's store and shape.
+  const closed = RightPanelStore.set(
+    withDismissedDevices(empty, key, { add: ["device:mac:sim-1"] }),
+  );
+  s.send(DiffViewMessage.PressedCloseTab({ id: "device:mac:sim-1" }));
+  assert.deepInclude(pendingOf(s), { name: closed.name, args: closed.args });
+});
+
+it("a device the agent opens gets its tab unless the user closed it there, as apps/web", () => {
+  const phone = { hostId: "mac", deviceId: "sim-1", platform: "ios", name: "iPhone 17" } as const;
+  const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+  const opened = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [phone] }));
+  assert.deepStrictEqual(opened.current.model.surfaces, [
+    { id: "device:mac:sim-1", kind: "device", path: "", revealLine: 0, device: phone },
+  ]);
+  assert.strictEqual(opened.current.model.activeId, "device:mac:sim-1");
+  // apps/web's dismissedDeviceSurfaceIds, as it saves them.
+  const dismissed = withDismissedDevices(emptyStore("rightPanel"), key, {
+    add: ["device:mac:sim-1"],
+  });
+  assert.deepStrictEqual(dismissedDevicesIn(dismissed, key), ["device:mac:sim-1"]);
+  const kept = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, dismissed)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ReceivedAgentDevices({ targets: [phone] }));
+  assert.deepStrictEqual(kept.current.model.surfaces, []);
 });

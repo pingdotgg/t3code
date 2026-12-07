@@ -73,6 +73,12 @@ import { FilePreview } from "./files/FilePreview.ts";
 import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DeviceTabTarget, deviceTabId } from "./device/deviceTarget.ts";
+import {
+  ClearAgentDevices,
+  dismissedDevicesIn,
+  pendingAgentDevicesAtom,
+  withDismissedDevices,
+} from "./device/agentOpenedDevices.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
 import {
   APPS_WEB_RIGHT_PANEL_KEY,
@@ -380,8 +386,10 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedFloatPreviewTab: { tabId: Schema.String },
   RequestedCloseDevicePanel: { id: Schema.String },
   ChangedDeviceDetail: { id: Schema.String, detail: Schema.NullOr(Schema.String) },
-  /** The device tab `id` opened a device, which gets its own tab (apps/web's openDevice). */
-  OpenedDeviceTab: { id: Schema.String, target: DeviceTabTarget },
+  /** A device tab opened a device, which gets its own tab (apps/web's openDevice). */
+  OpenedDeviceTab: { target: DeviceTabTarget },
+  /** Devices the agent opened for this thread (apps/web's automatic openDevice). */
+  ReceivedAgentDevices: { targets: Schema.Array(DeviceTabTarget) },
   ChangedTabFavicon: { tabId: Schema.String, favicon: Schema.NullOr(CapturedFavicon) },
   FailedTabFavicon: { src: Schema.String },
   ChangedEnvironmentHostname: { hostname: Schema.NullOr(Schema.String) },
@@ -836,7 +844,66 @@ const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbac
     ? activeId
     : (surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? "");
 
-type Update = Component.Update<DiffViewModel, DiffViewMessage, DiffViewEvents, DiffViewProps>;
+type Update = Component.Update<
+  DiffViewModel,
+  DiffViewMessage,
+  DiffViewEvents,
+  DiffViewProps,
+  {},
+  DiffViewMessage,
+  { readonly rightPanelStore: typeof RightPanelStore }
+>;
+
+/** apps/web's userAction: device tabs a user action removes are remembered as dismissed. */
+const dismissingDevices = ($: Update, removed: ReadonlyArray<Surface>) => {
+  const ids = removed.flatMap((surface) => (surface.kind === "device" ? [surface.id] : []));
+  const store = $.reads.rightPanelStore;
+  const next =
+    ids.length === 0 ? store : withDismissedDevices(store, panelKey($.props), { add: ids });
+  return next === store ? [] : [RightPanelStore.set(next)];
+};
+
+/**
+ * apps/web's openDevice: the device's tab, in front; the picking tab becomes it, or gives way to
+ * the device's open tab. A device the agent opened leaves alone a panel that has its tab or where
+ * the user closed it.
+ */
+function openDeviceTab($: Update, target: DeviceTabTarget, automatic: boolean) {
+  const id = deviceTabId(target);
+  const store = $.reads.rightPanelStore;
+  const key = panelKey($.props);
+  const existing = $.model.surfaces.find((surface) => surface.id === id);
+  if (automatic && (existing !== undefined || dismissedDevicesIn(store, key).includes(id))) {
+    return $.evolve({});
+  }
+  const opened: Surface = existing ?? {
+    id,
+    kind: "device",
+    path: "",
+    revealLine: 0,
+    device: target,
+  };
+  const replaced =
+    existing === undefined
+      ? $.model.surfaces.map((surface) => (surface.id === DEVICE_SURFACE.id ? opened : surface))
+      : $.model.surfaces.filter((surface) => surface.id !== DEVICE_SURFACE.id);
+  const surfaces = replaced.some((surface) => surface.id === id) ? replaced : [...replaced, opened];
+  const removed = automatic
+    ? []
+    : $.model.surfaces.filter(
+        (surface) =>
+          surface.kind === "device" && !surfaces.some((entry) => entry.id === surface.id),
+      );
+  const dismissed = withDismissedDevices(store, key, {
+    add: removed.map((surface) => surface.id),
+    remove: id,
+  });
+  return $.evolve({ surfaces, activeId: id, addMenuOpen: false }).run(
+    persistPanel($.props, { surfaces, activeId: id }),
+    ...(dismissed === store ? [] : [RightPanelStore.set(dismissed)]),
+    ...(automatic ? [] : focusChanged($.model.activeId, id)),
+  );
+}
 
 /**
  * Closes tabs; a side chat that never ran is deleted with its tab, unless its pane already did
@@ -885,6 +952,7 @@ function closeSurfaces(
   ];
   const persisted = $.evolve({ surfaces, activeId }).run(
     persistPanel($.props, { surfaces, activeId }),
+    ...dismissingDevices($, closing),
     ...(inOrder.length === 0
       ? []
       : [
@@ -925,6 +993,10 @@ function restoreClosedView($: Update, view: ClosedView) {
   }
   if (view._tag !== "PanelTab") return $.evolve({});
   const surface = view.surface;
+  // apps/web's reopenClosedView opens a device tab again through openDevice.
+  if (surface.kind === "device" && surface.device !== undefined) {
+    return openDeviceTab($, surface.device, false);
+  }
   const workspaceAvailable = $.props.cwd.length > 0;
   if (
     (!workspaceAvailable &&
@@ -1739,28 +1811,12 @@ export const DiffViewNoDeps = Html.component({
     },
     RequestedFloatPreviewTab: ($, { tabId }) =>
       $.emit(DiffViewEvents.RequestedFloatPreview({ tabId })),
-    OpenedDeviceTab: ($, { id, target }) => {
-      const tabId = deviceTabId(target);
-      const existing = $.model.surfaces.find((surface) => surface.id === tabId);
-      const opened: Surface = existing ?? {
-        id: tabId,
-        kind: "device",
-        path: "",
-        revealLine: 0,
-        device: target,
-      };
-      // The picking tab becomes the device's, or gives way to the device's open tab.
-      const surfaces =
-        existing === undefined
-          ? id === DEVICE_SURFACE.id
-            ? $.model.surfaces.map((surface) => (surface.id === id ? opened : surface))
-            : [...$.model.surfaces, opened]
-          : $.model.surfaces.filter((surface) => surface.id !== DEVICE_SURFACE.id);
-      return $.evolve({ surfaces, activeId: tabId }).run(
-        persistPanel($.props, { surfaces, activeId: tabId }),
-        ...focusChanged($.model.activeId, tabId),
-      );
-    },
+    OpenedDeviceTab: ($, { target }) => openDeviceTab($, target, false),
+    ReceivedAgentDevices: ($, { targets }) =>
+      $.combine(
+        ($) => $.run(ClearAgentDevices.make({ threadKey: panelKey($.props) })),
+        ...targets.map((target) => ($: Update) => openDeviceTab($, target, true)),
+      ),
     ChangedDeviceDetail: ($, { id, detail }) => {
       if (($.model.deviceDetails[id] ?? null) === detail) return $;
       const { [id]: _previous, ...rest } = $.model.deviceDetails;
@@ -1769,7 +1825,13 @@ export const DiffViewNoDeps = Html.component({
     RequestedCloseDevicePanel: ($, { id }) => {
       const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
       const activeId = activeAfter(surfaces, $.model.activeId);
-      return $.evolve({ surfaces, activeId }).run(...focusChanged($.model.activeId, activeId));
+      return $.evolve({ surfaces, activeId }).run(
+        ...dismissingDevices(
+          $,
+          $.model.surfaces.filter((surface) => surface.id === id),
+        ),
+        ...focusChanged($.model.activeId, activeId),
+      );
     },
     FailedPreviewCommand: ($, { message }) => $.evolve({ panelError: message }),
     SucceededClosePreview: ($, { lastTab, remember }) => {
@@ -1803,6 +1865,20 @@ export const DiffViewNoDeps = Html.component({
         surfaceAvailability(props, model).browser,
     };
     return [
+      // The devices the agent opened for this thread, now or before the panel mounted.
+      threadId.length > 0 &&
+        Subscription.make("agent-devices", panelKey(props), (key) =>
+          Stream.unwrap(
+            Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+              AtomRegistry.toStream(registry, pendingAgentDevicesAtom(key)),
+            ),
+          ).pipe(
+            Stream.filter((targets) => targets.length > 0),
+            Stream.map((targets) =>
+              DiffViewMessage.ReceivedAgentDevices({ targets: [...targets] }),
+            ),
+          ),
+        ),
       // What reopening put back into this panel, now or before it mounted.
       Subscription.make("panel-restores", restoresOwner, (key) =>
         Stream.unwrap(
@@ -2624,10 +2700,7 @@ export const DiffViewNoDeps = Html.component({
                         detail: event.detail,
                       });
                     case "OpenedDevice":
-                      return DiffViewMessage.OpenedDeviceTab({
-                        id: surface.id,
-                        target: event.target,
-                      });
+                      return DiffViewMessage.OpenedDeviceTab({ target: event.target });
                     case "RequestedClose":
                       return DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id });
                   }
@@ -2962,6 +3035,7 @@ export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(RememberClosedViews.layer),
   Component.provide(DeferClosedView.layer),
   Component.provide(ClearPanelRestores.layer),
+  Component.provide(ClearAgentDevices.layer),
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
   Component.provide(ShowNativeMenu.layer),

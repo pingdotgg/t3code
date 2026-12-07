@@ -1,15 +1,23 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ThreadId } from "@t3tools/contracts";
+import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { DiffView, DiffViewProps } from "./components/DiffView.ts";
 import { DevicePanel, DevicePanelProps } from "./components/device/DevicePanel.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as DeviceApiFixtures from "./services/DeviceApi.test-fixtures.ts";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { Confirmations } from "./ui/Confirmations.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
+import { Toast } from "./ui/index.ts";
 
 const layerWith = (state = DeviceApiFixtures.MEMORY_DEVICE_STATE) =>
   LayersFixtures.makeTestWith({}, DeviceApiFixtures.makeMemory(state));
@@ -73,4 +81,78 @@ it.effect("walks the setup wizard before the first device", () =>
       layerWith({ ...DeviceApiFixtures.MEMORY_DEVICE_STATE, onboardingCompleted: false }),
     ),
   ),
+);
+
+const HostedPanel = Html.component({
+  name: "HostedPanel",
+  props: DiffViewProps,
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () => DiffView(h, { props: h.props }),
+              }),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+
+it.effect(
+  "a device opened from the panel's device tab becomes its own tab, and closing it stays in apps/web's store",
+  () => {
+    const values = new Map<string, string>();
+    return Effect.gen(function* () {
+      vi.stubGlobal("window", {
+        ...globalThis.window,
+        localStorage: {
+          get length() {
+            return values.size;
+          },
+          key: (index: number) => [...values.keys()][index] ?? null,
+          getItem: (key: string) => values.get(key) ?? null,
+          setItem: (key: string, value: string) => void values.set(key, value),
+          removeItem: (key: string) => void values.delete(key),
+          clear: () => values.clear(),
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const threadId = ThreadId.make("thread-device-tab");
+      const play = yield* HtmlPlay.make(HostedPanel, {
+        cwd: "/repo/acme",
+        files: [],
+        theme: "dark",
+        threadId,
+        environmentId: memoryEnvironmentId,
+      });
+      yield* play.click(HtmlLocator.role("button", { name: /^Device/ }));
+      yield* play.click(HtmlLocator.role("button", { name: "Open iPhone 17 Pro" }));
+      // The device panel reports the device it opened; the picking tab becomes the device's.
+      yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toExist();
+      yield* play.expect(HtmlLocator.role("tab", { name: "Device" })).toBeAbsent();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Close iPhone 17 Pro" }));
+      yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toBeAbsent();
+      // apps/web's dismissedDeviceSurfaceIds: the picking tab it replaced, then the closed tab.
+      const key = scopedThreadKey({ environmentId: memoryEnvironmentId, threadId });
+      assert.include(
+        values.get("t3code:right-panel-state:v2"),
+        JSON.stringify({ dismissedDeviceSurfaceIds: ["device", "device:local:ios-17-pro"] }).slice(
+          1,
+          -1,
+        ),
+      );
+      assert.include(values.get("t3code:right-panel-state:v2"), JSON.stringify(key));
+    }).pipe(Effect.scoped, Effect.provide(layerWith()));
+  },
 );

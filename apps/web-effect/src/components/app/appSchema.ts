@@ -21,6 +21,7 @@ import { UnlistedThread } from "./appRouting.ts";
 import { PromptLinkOpener } from "../promptLinks/hostedPromptLink.ts";
 import { ClosedView } from "../panel/closedViews.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
+import { DeviceTabTarget } from "../device/deviceTarget.ts";
 
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
 const WorkflowsSearch: Schema.Codec<WorkflowsSearchType, (typeof WorkflowsSearchType)["Encoded"]> =
@@ -143,6 +144,8 @@ export type AppModel = typeof AppModel.Type;
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   ChangedDraftThread: { draftId: Schema.String, thread: Schema.NullOr(ScopedThreadRef) },
+  /** A device the agent opened, which gets its thread's panel tab (apps/web's openDevice). */
+  AgentOpenedDevice: { thread: ScopedThreadRef, target: DeviceTabTarget },
   PaintedRoute: { key: Schema.String },
   ChangedLocale: { locale: Schema.String },
   CheckedAuth: {
