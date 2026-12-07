@@ -179,7 +179,7 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
 /** The git work a move sent with its import, so a retry confirms that import as sent. */
-export const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
+const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
   attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   branch: Schema.NullOr(GitRefName),
   tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
