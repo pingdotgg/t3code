@@ -12,6 +12,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 const FOLLOW_UP_OPTIONS: ReadonlyArray<{
@@ -67,57 +68,76 @@ export function SettingsFollowUpRouteScreen() {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes an edited quick prompt to preferences when leaving the screen without blurring first
   useEffect(() => () => flushQuickPromptOnUnmount(), []);
+  const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.streamingHapticsEnabled === true
+    : false;
 
   const content = (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       showsVerticalScrollIndicator={false}
       className="flex-1"
-      contentContainerClassName="gap-3 px-5 pt-4"
+      contentContainerClassName="gap-6 px-5 pt-4"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
     >
-      <SettingsSection title={gt`While the agent is running`}>
-        {FOLLOW_UP_OPTIONS.map((option, index) => (
-          <SettingsChoiceRow
-            key={option.behavior}
-            label={m(option.label)}
-            description={m(option.description)}
-            selected={selectedBehavior === option.behavior}
-            separated={index > 0}
-            disabled={!preferencesReady}
-            onPress={() => {
-              void savePreferences({ followUpBehavior: option.behavior });
-            }}
-          />
-        ))}
+      <View className="gap-3">
+        <SettingsSection title={gt`While the agent is running`}>
+          {FOLLOW_UP_OPTIONS.map((option, index) => (
+            <SettingsChoiceRow
+              key={option.behavior}
+              label={m(option.label)}
+              description={m(option.description)}
+              selected={selectedBehavior === option.behavior}
+              separated={index > 0}
+              disabled={!preferencesReady}
+              onPress={() => {
+                void savePreferences({ followUpBehavior: option.behavior });
+              }}
+            />
+          ))}
+        </SettingsSection>
+        <Text className="px-2 text-sm text-foreground-muted">
+          <T>
+            Long-press the send button to use the other option for a single message. With a hardware
+            keyboard, hold <Var>{Platform.OS === "android" ? "Ctrl" : "Command"}</Var> while
+            sending.
+          </T>
+        </Text>
+      </View>
+      <View className="gap-3">
+        <SettingsSection title={gt`Quick prompt`}>
+          <View className="p-4">
+            <AppTextInput
+              accessibilityLabel={gt`Quick prompt`}
+              className="min-h-11 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+              value={draftQuickPrompt ?? savedQuickPrompt}
+              placeholder={gt`e.g. where are we at?`}
+              onChangeText={handleQuickPromptChange}
+              onBlur={commitQuickPrompt}
+              onSubmitEditing={commitQuickPrompt}
+              returnKeyType="done"
+              editable={preferencesReady}
+            />
+          </View>
+        </SettingsSection>
+        <Text className="px-2 text-sm text-foreground-muted">
+          <T>
+            Shown in the empty composer after a turn, even while the agent is working. Tap the
+            insert button beside send to fill it in. Clear the field to turn it off.
+          </T>
+        </Text>
+      </View>
+      <SettingsSection title={gt({ context: "settings section for haptic feedback" })`Feedback`}>
+        <SettingsSwitchRow
+          label={gt`Streaming haptics`}
+          subtitle={gt`Vibrate while replies stream in.`}
+          value={streamingHapticsEnabled}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ streamingHapticsEnabled: value });
+          }}
+        />
       </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">
-        <T>
-          Long-press the send button to use the other option for a single message. With a hardware
-          keyboard, hold <Var>{Platform.OS === "android" ? "Ctrl" : "Command"}</Var> while sending.
-        </T>
-      </Text>
-      <SettingsSection title={gt`Quick prompt`}>
-        <View className="p-4">
-          <AppTextInput
-            accessibilityLabel={gt`Quick prompt`}
-            className="min-h-11 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
-            value={draftQuickPrompt ?? savedQuickPrompt}
-            placeholder={gt`e.g. where are we at?`}
-            onChangeText={handleQuickPromptChange}
-            onBlur={commitQuickPrompt}
-            onSubmitEditing={commitQuickPrompt}
-            returnKeyType="done"
-            editable={preferencesReady}
-          />
-        </View>
-      </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">
-        <T>
-          Shown in the empty composer after a turn, even while the agent is working. Tap the insert
-          button beside send to fill it in. Clear the field to turn it off.
-        </T>
-      </Text>
     </ScrollView>
   );
 

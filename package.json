@@ -71,11 +71,11 @@
     "@effect/tsgo": "0.67.1",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
-    "knip": "6.34.0",
+    "knip": "6.53.0",
     "vite-plus": "catalog:"
   },
   "engines": {
-    "node": "26.13.1"
+    "node": "26.14.0"
   },
-  "packageManager": "pnpm@12.14.0"
+  "packageManager": "pnpm@12.26.0"
 }

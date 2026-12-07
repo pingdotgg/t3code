@@ -13107,18 +13107,6 @@
   "85ed7d87f9d82e97": "Przechowywane osobno na hoście.",
   "85ee6e84044167f7": "mowa głos transkrypcja słownik współdzielony słownik zespół środowisko glosariusz",
   "85f5f7c3376675f8": "Strona powitalna",
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Zaimportuj ", ["count"], " projekty i ich wątki"],
-        "many": ["Zaimportuj ", ["count"], " projektów i ich wątki"],
-        "one": ["Zaimportuj ", ["count"], " projekt i jego wątki"],
-        "other": ["Zaimportuj ", ["count"], " projektów i ich wątki"]
-      }
-    ]
-  ],
   "8606cf0257c46069": ["Commit, push i ", ["shortLabel"]],
   "861dd46ff249853c": "Scalenie fast-forward",
   "8627a289f40dea43": [
@@ -15021,6 +15009,18 @@
   ],
   "9aede2e3f482a399": "Nie udało się usunąć powiązania konta T3 Chat:",
   "9af1bc483925f286": ["Zwiń ", ["name"]],
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaimportuj ", ["count"], " projekty i ich wątki"],
+        "many": ["Zaimportuj ", ["count"], " projektów i ich wątki"],
+        "one": ["Zaimportuj ", ["count"], " projekt i jego wątki"],
+        "other": ["Zaimportuj ", ["count"], " projektów i ich wątki"]
+      }
+    ]
+  ],
   "9af41779502534ed": "Tekst",
   "9af8c46d11370074": "Brak",
   "9b06e8601b5b3727": "Skopiuj wzmiankę",

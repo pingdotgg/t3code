@@ -12317,16 +12317,6 @@
   "85ed7d87f9d82e97": "Se guarda por separado en el host.",
   "85ee6e84044167f7": "voz habla transcripción vocabulario diccionario compartido equipo entorno glosario",
   "85f5f7c3376675f8": "Página de bienvenida",
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Importar ", ["count"], " proyecto y sus hilos"],
-        "other": ["Importar ", ["count"], " proyectos y sus hilos"]
-      }
-    ]
-  ],
   "8606cf0257c46069": ["Commit, push y ", ["shortLabel"]],
   "861dd46ff249853c": "Fusión fast-forward",
   "8627a289f40dea43": [
@@ -14131,6 +14121,16 @@
   ],
   "9aede2e3f482a399": "No se pudo desvincular la cuenta de T3 Chat:",
   "9af1bc483925f286": ["Contraer ", ["name"]],
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importar ", ["count"], " proyecto y sus hilos"],
+        "other": ["Importar ", ["count"], " proyectos y sus hilos"]
+      }
+    ]
+  ],
   "9af41779502534ed": "Texto",
   "9af8c46d11370074": "Ninguno",
   "9b06e8601b5b3727": "Copiar mención",

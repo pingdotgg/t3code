@@ -12233,16 +12233,6 @@
   "85ed7d87f9d82e97": "Lagras separat på värden.",
   "85ee6e84044167f7": "tal röst transkribering ordförråd delad ordbok team miljö ordlista",
   "85f5f7c3376675f8": "Välkomstsida",
-  "86035892a3da1db2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Importera ", ["count"], " projekt och dess trådar"],
-        "other": ["Importera ", ["count"], " projekt och deras trådar"]
-      }
-    ]
-  ],
   "8606cf0257c46069": ["Committa, pusha och ", ["shortLabel"]],
   "861dd46ff249853c": "Fast-forward-merge",
   "8627a289f40dea43": [
@@ -14032,6 +14022,16 @@
   ],
   "9aede2e3f482a399": "Kunde inte ta bort länken till T3 Chat-kontot:",
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
+  "9af3044441db5f02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importera ", ["count"], " projekt och dess trådar"],
+        "other": ["Importera ", ["count"], " projekt och deras trådar"]
+      }
+    ]
+  ],
   "9af41779502534ed": "Text",
   "9af8c46d11370074": "Inga",
   "9b06e8601b5b3727": "Kopiera omnämnande",

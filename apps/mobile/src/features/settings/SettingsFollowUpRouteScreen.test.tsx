@@ -59,6 +59,9 @@ vi.mock("../../components/ui/ListChoiceRow", () => ({
 vi.mock("./components/SettingsSection", () => ({
   SettingsSection: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
 }));
+vi.mock("./components/SettingsSwitchRow", () => ({
+  SettingsSwitchRow: () => null,
+}));
 vi.mock("./components/SettingsScreen", () => ({
   SettingsScreen: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
