@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -81,6 +82,17 @@ export class EnvironmentCredentials extends Context.Service<
     }) => Effect.Effect<boolean, EnvironmentCredentialRevokePersistenceError>;
   }
 >()("t3code-relay/environments/EnvironmentCredentials") {}
+
+// A rejected credential never authenticates again: relinking issues a new credential and revokes
+// the old one. Revoked hosts retry every thread every minute, so remembering the rejection keeps
+// that traffic off Postgres.
+const REJECTED_CREDENTIAL_TTL_MS = 10 * 60_000;
+const REJECTED_CREDENTIAL_CACHE_LIMIT = 10_000;
+const isolateRejectedCredentials = new Map<string, number>();
+
+export function __resetRejectedCredentialCacheForTest(): void {
+  isolateRejectedCredentials.clear();
+}
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
@@ -188,6 +200,15 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const nowMs = yield* Clock.currentTimeMillis;
+      const rejectedUntil = isolateRejectedCredentials.get(credentialHash);
+      if (rejectedUntil !== undefined) {
+        if (rejectedUntil > nowMs) {
+          yield* Effect.annotateCurrentSpan({ "relay.auth.rejected_credential_cached": true });
+          return Option.none();
+        }
+        isolateRejectedCredentials.delete(credentialHash);
+      }
       const rows = yield* db
         .select({
           credentialId: relayEnvironmentCredentials.credentialId,
@@ -232,6 +253,13 @@ const make = Effect.gen(function* () {
       const row = rows[0];
       if (row) {
         yield* Effect.annotateCurrentSpan({ "relay.environment_id": row.environmentId });
+      } else {
+        if (isolateRejectedCredentials.size >= REJECTED_CREDENTIAL_CACHE_LIMIT) {
+          // Maps iterate in insertion order, so this drops the oldest rejection.
+          const oldest = isolateRejectedCredentials.keys().next();
+          if (!oldest.done) isolateRejectedCredentials.delete(oldest.value);
+        }
+        isolateRejectedCredentials.set(credentialHash, nowMs + REJECTED_CREDENTIAL_TTL_MS);
       }
       return row
         ? Option.some({
