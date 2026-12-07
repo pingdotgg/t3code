@@ -413,7 +413,11 @@ export function changeDraftProject(draft: DraftState, projectId: string): DraftS
 }
 
 export function matchesDestinationQuery(title: string, query: string): boolean {
-  const fold = (text: string) => foldLatinDiacritics(text).toLocaleLowerCase();
+  const fold = (text: string) =>
+    text
+      .toLocaleLowerCase()
+      .normalize("NFC")
+      .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
   return fold(title).includes(fold(query.trim()));
 }
 
