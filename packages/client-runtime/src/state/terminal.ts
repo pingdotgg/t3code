@@ -386,7 +386,10 @@ export interface TerminalSessionOptions {
     readonly terminalId: string;
   };
   readonly gridSize: TerminalGridSize;
-  /** Written once, after the first attachment snapshot lands and the shell has the measured grid. */
+  /**
+   * A project action's command, written once after the first attachment snapshot lands and the
+   * shell has the measured grid.
+   */
   readonly initialInput?: string | undefined;
   /** Read right before every command, so revoking operate stops them at once. */
   readonly canOperate: () => boolean;
@@ -466,7 +469,7 @@ export function createTerminalSession(
       initialInputPending = false;
       void runAtomCommand(registry, atoms.write, {
         environmentId,
-        input: { threadId, terminalId, data },
+        input: { threadId, terminalId, data, projectScript: true },
       });
     });
   };

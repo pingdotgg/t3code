@@ -110,4 +110,26 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
       expect([...ids]).toEqual([marker.threadId, later.threadId]);
     }),
   );
+
+  it.effect(
+    "marks a shell typed into, but not one that only ran a project script or got focus reports",
+    () =>
+      Effect.gen(function* () {
+        const { manager, input } = yield* createManager;
+        const typed = input("typed");
+        const scripted = input("scripted");
+        yield* manager.open(typed);
+        yield* manager.open(scripted);
+        yield* manager.write({ ...typed, data: "c" });
+        yield* manager.write({ ...scripted, data: " pwd\r", projectScript: true });
+        yield* manager.write({ ...scripted, data: "\x1b[I" });
+        yield* manager.write({ ...scripted, data: "\x1b[O" });
+
+        const summaries = yield* manager.listMetadata;
+        const hasUserInput = (threadId: string) =>
+          summaries.find((summary) => summary.threadId === threadId)?.hasUserInput;
+        expect(hasUserInput(typed.threadId)).toBe(true);
+        expect(hasUserInput(scripted.threadId)).toBe(false);
+      }),
+  );
 });

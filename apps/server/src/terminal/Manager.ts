@@ -369,6 +369,7 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
+  hasUserInput: boolean;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
@@ -591,6 +592,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
+    hasUserInput: session.hasUserInput,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -3469,6 +3471,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             };
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
+              session.hasUserInput = false;
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
@@ -3891,6 +3894,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
+        hasUserInput: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
@@ -4446,6 +4450,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          // Renderers send DEC 1004 focus reports on their own; ConPTY turns that mode on.
+          const focusReport = data === "\x1b[I" || data === "\x1b[O";
+          if (!input.reply && !input.projectScript && !focusReport && !session.hasUserInput) {
+            session.hasUserInput = true;
+            enqueueMetadataChange({ type: "changed", threadId: input.threadId, terminalId });
+          }
         },
         catch: writeError,
       });
