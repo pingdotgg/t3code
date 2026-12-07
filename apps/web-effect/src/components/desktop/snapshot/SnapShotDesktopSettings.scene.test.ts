@@ -665,8 +665,16 @@ describe("SnapShot sound and flash", () => {
   it.effect("the sound menu picks Off or a sound, and its play buttons play without saving", () =>
     Effect.gen(function* () {
       const s = yield* scene(ready, null);
+      // apps/web's <T>Whoosh <span>(Default)</span></T>: the marker reads quieter than the name.
       s.expect(button("Snapshot sound: Whoosh (Default)"))
-        .toExist()
+        .toHaveText("Whoosh (Default)")
+        .expect(
+          Locator.inside(
+            button("Snapshot sound: Whoosh (Default)"),
+            Locator.and(Locator.attr("class", "text-muted-foreground"), Locator.text("(Default)")),
+          ),
+        )
+        .toHaveCount(1)
         .childEmit(Menu, "snap-shot-sound", MenuEvents.Picked({ value: "play:camera-shutter" }))
         .expectExact(PlaySnapShotSound);
       assert.deepStrictEqual(s.pending[0]?.command.args, { sound: "camera-shutter" });

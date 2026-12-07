@@ -431,6 +431,9 @@ const holdShortcut = Stream.unwrap(
 
 const isSnapShotSound = Schema.is(SnapShotSound);
 
+// Where the sound menu's muted "(Default)" sits in the translated name.
+const DEFAULT_SLOT = "\uE000";
+
 const PERMISSION_POLL = "1500 millis";
 
 /**
@@ -1087,6 +1090,18 @@ export const SnapShotDesktopSettings = Html.component({
         const off = m(msg({ context: "snapshot sound turned off" })`Off`);
         const click = m(msg({ context: "name of a camera-shutter sound" })`Click`);
         const whoosh = m(msg("Whoosh (Default)"));
+        // apps/web's <T>Whoosh <span>(Default)</span></T>: the marker is muted inside the name.
+        const [before = "", after = ""] = m(msg`Whoosh ${{ default: DEFAULT_SLOT }}`).split(
+          DEFAULT_SLOT,
+        );
+        const whooshName = () =>
+          h.span.children(
+            before,
+            h.span
+              .class("text-muted-foreground")
+              .children(m(msg({ context: "snapshot sound default marker" })`(Default)`)),
+            after,
+          );
         const label = selection === "off" ? off : selection === "soft-pop" ? whoosh : click;
         const sounds = [
           { value: "soft-pop", name: whoosh, play: m(msg("Play Whoosh")) },
@@ -1123,7 +1138,9 @@ export const SnapShotDesktopSettings = Html.component({
                   .disabled(!available)
                   .class(selectButtonClass("sm"), "w-auto min-w-0")
                   .children(
-                    h.span.class("min-w-0 flex-1 truncate text-left").children(label),
+                    h.span
+                      .class("min-w-0 flex-1 truncate text-left")
+                      .children(selection === "soft-pop" ? whooshName() : label),
                     Icons.chevronDown(h, 14).class("-me-1 opacity-70"),
                   ),
                 Menu.Popup(h, menu).children(
@@ -1139,7 +1156,7 @@ export const SnapShotDesktopSettings = Html.component({
                           Menu.RadioItem(h, menu, {
                             value: sound.value,
                             closeOnClick: true,
-                          }).children(sound.name),
+                          }).children(sound.value === "soft-pop" ? whooshName() : sound.name),
                           Menu.Item(h, menu, {
                             value: `play:${sound.value}`,
                             closeOnClick: false,
