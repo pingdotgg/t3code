@@ -60,6 +60,7 @@ export function ConfirmDialogHost() {
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
+  const choices = state.status === "idle" ? undefined : state.choices;
   const onCancel = () => queue.respond(state, false);
   const onConfirm = () => queue.respond(state, true);
 
@@ -86,7 +87,17 @@ export function ConfirmDialogHost() {
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          {focusConfirm && confirmVariant === "default" ? (
+          {choices ? (
+            choices.map((choice) => (
+              <Button
+                key={choice.id}
+                variant={choice.variant}
+                onClick={() => queue.respond(state, choice.id)}
+              >
+                {choice.label}
+              </Button>
+            ))
+          ) : focusConfirm && confirmVariant === "default" ? (
             <AlertDialogAction onClick={onConfirm}>
               <T>Confirm</T>
             </AlertDialogAction>

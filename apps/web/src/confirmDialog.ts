@@ -2,21 +2,31 @@ import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contra
 
 import { useThreadPopoutStore } from "./threadPopoutStore";
 
+/** A button beside Cancel; Cancel and every other way of closing the dialog answer null. */
+export type DialogChoice<Id extends string = string> = {
+  readonly id: Id;
+  readonly label: string;
+  readonly variant: "outline" | ConfirmDialogVariant;
+};
+
 type Confirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
+  /** Replaces the Confirm button. */
+  readonly choices?: readonly DialogChoice[];
 };
 
 type ConfirmDialogState =
   | { readonly status: "idle" }
   | (Confirmation & { readonly status: "confirming" | "closing" });
 
+const CONFIRM_CHOICE = "confirm";
 const idleState: ConfirmDialogState = { status: "idle" };
 
 function createConfirmDialogQueue() {
   let state: ConfirmDialogState = idleState;
-  const pending: Array<Confirmation & { resolve: (confirmed: boolean) => void }> = [];
+  const pending: Array<Confirmation & { resolve: (choice: string | null) => void }> = [];
   const listeners = new Set<() => void>();
 
   function publish(next: ConfirmDialogState) {
@@ -27,13 +37,13 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus } = next;
-    publish({ status: "confirming", message, variant, initialFocus });
+    const { resolve: _resolve, ...confirmation } = next;
+    publish({ status: "confirming", ...confirmation });
   }
 
   function reset() {
     listeners.clear();
-    for (const confirmation of pending.splice(0)) confirmation.resolve(false);
+    for (const confirmation of pending.splice(0)) confirmation.resolve(null);
     state = idleState;
   }
 
@@ -45,22 +55,20 @@ function createConfirmDialogQueue() {
         if (listeners.delete(listener) && listeners.size === 0) reset();
       };
     },
-    request(message: string, options?: ConfirmDialogOptions) {
+    request(confirmation: Confirmation) {
       if (listeners.size === 0) return undefined;
-      return new Promise<boolean>((resolve) => {
-        pending.push({
-          message,
-          variant: options?.variant ?? "default",
-          initialFocus: options?.initialFocus,
-          resolve,
-        });
+      return new Promise<string | null>((resolve) => {
+        pending.push({ ...confirmation, resolve });
         if (state.status === "idle") showNext();
       });
     },
+    /** `true` is the Confirm button, `false` is Cancel, and a string is a choice's id. */
     // A late click or animation callback must never answer the next question.
-    respond(shown: ConfirmDialogState, confirmed: boolean) {
+    respond(shown: ConfirmDialogState, response: boolean | string) {
       if (state !== shown || state.status !== "confirming") return;
-      pending.shift()?.resolve(confirmed);
+      pending
+        .shift()
+        ?.resolve(response === true ? CONFIRM_CHOICE : response === false ? null : response);
       publish({ ...state, status: "closing" });
     },
     completeClose(shown: ConfirmDialogState) {
@@ -96,7 +104,25 @@ export function requestConfirmDialog(
   view = workingWindow(),
 ): Promise<boolean> | undefined {
   if (view?.closed) return undefined;
-  return confirmDialogsFor(view).request(message, options);
+  return confirmDialogsFor(view)
+    .request({
+      message,
+      variant: options?.variant ?? "default",
+      initialFocus: options?.initialFocus,
+    })
+    ?.then((choice) => choice === CONFIRM_CHOICE);
+}
+
+/** Resolves the chosen id, or null when cancelled. Undefined means no themed host is available. */
+export function requestChoiceDialog<Id extends string>(
+  message: string,
+  choices: readonly DialogChoice<Id>[],
+  view = workingWindow(),
+): Promise<Id | null> | undefined {
+  if (view?.closed) return undefined;
+  return confirmDialogsFor(view)
+    .request({ message, variant: "default", initialFocus: undefined, choices })
+    ?.then((chosen) => choices.find((choice) => choice.id === chosen)?.id ?? null);
 }
 
 export function isConfirmDialogActive(): boolean {
