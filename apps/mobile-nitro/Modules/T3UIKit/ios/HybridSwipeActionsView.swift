@@ -413,7 +413,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       apply()
     case .ended, .cancelled, .failed:
       let velocity = recognizer.velocity(in: self).x
-      if recognizer.state == .ended, armed {
+      if recognizer.state == .ended, armed, canCommitFullSwipe, reveal >= fullSwipeThreshold {
         commitFullSwipe()
         return
       }
