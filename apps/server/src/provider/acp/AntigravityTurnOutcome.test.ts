@@ -6315,6 +6315,287 @@ describe("watchAntigravityPromptOutcome", () => {
         "older ambiguous watcher must stay conservative after oversized-row overflow compaction",
       );
       assert.isFalse(yield* largeOverflowOlderCheck.hasUserInputSinceBaseline!());
+
+      // Compaction triggered by reading a later watcher E first must preserve each earlier
+      // watcher's baseline capture floor so B does not match A's pre-capture row or inherit A's 502.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const orderIndepBaseA = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const orderIndepEntryA = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const orderIndepEntryB = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const orderIndepEntryC = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const orderIndepEntryD = {
+        needle: "order-indep-finish",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const orderIndepEntryE = {
+        needle: "order-indep-final",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const orderIndepChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          orderIndepEntryA,
+          orderIndepEntryB,
+          orderIndepEntryC,
+          orderIndepEntryD,
+          orderIndepEntryE,
+        ],
+      };
+      orderIndepBaseA.attachPromptSequence!({
+        chain: orderIndepChain,
+        targetEntry: orderIndepEntryA,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("continue")]]);
+      const orderIndepBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        orderIndepBaseA,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: orderIndepBaseA,
+          promptSequence: { chain: orderIndepChain, targetIndex: 1 },
+        },
+      );
+      orderIndepBCheck.attachPromptSequence!({
+        chain: orderIndepChain,
+        targetEntry: orderIndepEntryB,
+        targetIndex: 1,
+      });
+      const orderIndepCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        orderIndepBaseA,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: orderIndepBaseA,
+          promptSequence: { chain: orderIndepChain, targetIndex: 2 },
+        },
+      );
+      orderIndepCCheck.attachPromptSequence!({
+        chain: orderIndepChain,
+        targetEntry: orderIndepEntryC,
+        targetIndex: 2,
+      });
+      const orderIndepDCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        orderIndepBaseA,
+        {
+          priorPromptCount: 3,
+          promptCountBaseline: orderIndepBaseA,
+          promptSequence: { chain: orderIndepChain, targetIndex: 3 },
+        },
+      );
+      orderIndepDCheck.attachPromptSequence!({
+        chain: orderIndepChain,
+        targetEntry: orderIndepEntryD,
+        targetIndex: 3,
+      });
+      const orderIndepECheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        orderIndepBaseA,
+        {
+          priorPromptCount: 4,
+          promptCountBaseline: orderIndepBaseA,
+          promptSequence: { chain: orderIndepChain, targetIndex: 4 },
+        },
+      );
+      orderIndepECheck.attachPromptSequence!({
+        chain: orderIndepChain,
+        targetEntry: orderIndepEntryE,
+        targetIndex: 4,
+      });
+      writeResumedEdgeSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [USER_INPUT, 3, Buffer.from("order-indep-finish")],
+        [USER_INPUT, 3, Buffer.from("order-indep-final")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      // Read E first (triggering compaction through D), then verify B still ignores A's row and 502.
+      const orderIndepEIdx = yield* orderIndepECheck.ownUserInputIndex!();
+      assert.isDefined(orderIndepEIdx);
+      assert.isAbove(orderIndepChain.baseIndex, 0);
+      const orderIndepBIdx = yield* orderIndepBCheck.ownUserInputIndex!();
+      assert.isDefined(orderIndepBIdx);
+      const orderIndepAIdx = yield* orderIndepBaseA.ownUserInputIndex!();
+      assert.isDefined(orderIndepAIdx);
+      assert.isAbove(
+        orderIndepBIdx!,
+        orderIndepAIdx!,
+        "compaction triggered by reading E first must not assign A's pre-capture row to B",
+      );
+      assert.equal(
+        yield* orderIndepBCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+        "B must ignore A's 502 and complete even when E compacted the chain first",
+      );
+
+      // Compacting an ambiguous entry B whose resolvedBounds completionIndex is filtered out by
+      // upper bound C must not fall back to boundsIndex for provenOwnIndex and make a 404 retryable.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const compactBoundsBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const compactBoundsEntryA = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const compactBoundsEntryB = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactBoundsEntryC = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactBoundsEntryD = {
+        needle: "continue",
+        settled: true,
+        maybeRejected: true,
+        confirmedAbsent: false,
+      };
+      const compactBoundsEntryE = {
+        needle: "compact-bounds-finish",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactBoundsEntryF = {
+        needle: "compact-bounds-final",
+        settled: true,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      const compactBoundsChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          compactBoundsEntryA,
+          compactBoundsEntryB,
+          compactBoundsEntryC,
+          compactBoundsEntryD,
+          compactBoundsEntryE,
+          compactBoundsEntryF,
+        ],
+      };
+      compactBoundsBase.attachPromptSequence!({
+        chain: compactBoundsChain,
+        targetEntry: compactBoundsEntryA,
+        targetIndex: 0,
+        anchorAtSelfBaseline: true,
+      });
+      const compactBoundsBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        compactBoundsBase,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: compactBoundsBase,
+          promptSequence: { chain: compactBoundsChain, targetIndex: 1 },
+        },
+      );
+      compactBoundsBCheck.attachPromptSequence!({
+        chain: compactBoundsChain,
+        targetEntry: compactBoundsEntryB,
+        targetIndex: 1,
+      });
+      const compactBoundsCCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        compactBoundsBase,
+        {
+          priorPromptCount: 2,
+          promptCountBaseline: compactBoundsBase,
+          promptSequence: { chain: compactBoundsChain, targetIndex: 2 },
+        },
+      );
+      compactBoundsCCheck.attachPromptSequence!({
+        chain: compactBoundsChain,
+        targetEntry: compactBoundsEntryC,
+        targetIndex: 2,
+      });
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [USER_INPUT, 3, Buffer.from("continue")],
+      ]);
+      const preCompact404 = failureOf(
+        yield* compactBoundsBCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => compactBoundsCCheck,
+            requireUserInputUpperBound: true,
+            boundTurnStartToOwnUserInput: true,
+          },
+        ),
+      );
+      assert.equal(preCompact404?.failure.code, "NOT_FOUND");
+      assert.isFalse(preCompact404?.failure.retryable);
+      assert.isUndefined(preCompact404?.resumeWith);
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("compact-bounds-finish")]]);
+      const postCompact404 = failureOf(
+        yield* compactBoundsBCheck(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => compactBoundsCCheck,
+            requireUserInputUpperBound: true,
+            boundTurnStartToOwnUserInput: true,
+          },
+        ),
+      );
+      assert.isAbove(
+        compactBoundsChain.baseIndex,
+        0,
+        "appending E's unique finish row must compact A..E",
+      );
+      assert.equal(postCompact404?.failure.code, "NOT_FOUND");
+      assert.isFalse(
+        postCompact404?.failure.retryable,
+        "compacting B's bounds must not promote filtered-out completionIndex to boundsIndex and mark the 404 retryable",
+      );
+      assert.isUndefined(
+        postCompact404?.resumeWith,
+        "compacting B's bounds must not trigger a 404 resume from an earlier ambiguous planner response",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

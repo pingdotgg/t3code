@@ -862,6 +862,31 @@ const compactAlignedSequenceChain = (
   return true;
 };
 
+const buildEntryMinRowIndexes = (
+  seq: ReadonlyArray<PromptSequenceEntry>,
+  targetIndex?: number,
+  minTargetRowIndex?: number,
+): Array<number> => {
+  const result = new Array<number>(seq.length);
+  let runningMin = -1;
+  for (let i = 0; i < seq.length; i += 1) {
+    const entryMin = seq[i]!.minRowIndex;
+    if (entryMin !== undefined && entryMin > runningMin) {
+      runningMin = entryMin;
+    }
+    if (
+      targetIndex !== undefined &&
+      minTargetRowIndex !== undefined &&
+      i >= targetIndex &&
+      minTargetRowIndex > runningMin
+    ) {
+      runningMin = minTargetRowIndex;
+    }
+    result[i] = runningMin;
+  }
+  return result;
+};
+
 const compactOverflowUniqueAnchor = (
   database: NodeSqlite.DatabaseSync,
   chain: PromptSequenceChain,
@@ -922,12 +947,22 @@ const compactOverflowUniqueAnchor = (
   }
   const requiredBefore = new Int32Array(n + 1);
   const activeBefore = new Int32Array(n + 1);
+  const entryMinRowIndexes = buildEntryMinRowIndexes(chain.entries);
+  const firstActiveMinRowBefore = new Int32Array(n + 1);
+  let runningFirstActiveMin = Number.POSITIVE_INFINITY;
   for (let i = 0; i < n; i += 1) {
     const entry = chain.entries[i]!;
+    firstActiveMinRowBefore[i] = Number.isFinite(runningFirstActiveMin)
+      ? runningFirstActiveMin
+      : -1;
+    if (!entry.confirmedAbsent && !Number.isFinite(runningFirstActiveMin)) {
+      runningFirstActiveMin = entryMinRowIndexes[i]!;
+    }
     requiredBefore[i + 1] =
       requiredBefore[i]! + (!entry.confirmedAbsent && !canSkipSequenceEntry(entry) ? 1 : 0);
     activeBefore[i + 1] = activeBefore[i]! + (entry.confirmedAbsent ? 0 : 1);
   }
+  firstActiveMinRowBefore[n] = Number.isFinite(runningFirstActiveMin) ? runningFirstActiveMin : -1;
   const totalActive = activeBefore[n]!;
   // Compact at the earliest unique anchor that brings the remaining tail within the DP budget.
   const minK = Math.max(1, n - MAX_PROMPT_SEQUENCE_ALIGNMENT_ENTRIES);
@@ -949,6 +984,7 @@ const compactOverflowUniqueAnchor = (
     }
     if (!uniqueRow || matchPos === undefined || matchPos < effectiveExtraCompletion) continue;
     const matchRow = rows[matchPos]!;
+    if (matchRow.idx <= entryMinRowIndexes[k]!) continue;
     let uniqueEntry = true;
     for (const candidate of matchRow.candidates!) {
       const owner = needleOwner.get(candidate);
@@ -970,7 +1006,7 @@ const compactOverflowUniqueAnchor = (
     for (let j = effectiveExtraCompletion; j < matchPos; j += 1) {
       const row = rows[j]!;
       if (row.overBudget || row.candidates === undefined) {
-        if (maxPrefixActive === 0) {
+        if (maxPrefixActive === 0 || row.idx <= firstActiveMinRowBefore[k]!) {
           rowsFeasible = false;
           break;
         }
@@ -979,7 +1015,7 @@ const compactOverflowUniqueAnchor = (
       let rowMatched = false;
       for (const candidate of row.candidates) {
         const firstIdx = firstEntryForNeedle.get(candidate);
-        if (firstIdx !== undefined && firstIdx < k) {
+        if (firstIdx !== undefined && firstIdx < k && row.idx > entryMinRowIndexes[firstIdx]!) {
           rowMatched = true;
           break;
         }
@@ -1045,6 +1081,7 @@ const compactOverflowUniqueAnchor = (
     return lo;
   };
   const prefixTotalRequired = requiredBefore[anchorK]!;
+  const prefixRowIndexes = rows.slice(0, anchorMatchPos).map((row) => row.idx);
   const earliestMatchingRowIdx: Array<number | undefined> = Array.from(
     { length: anchorK },
     () => undefined,
@@ -1054,20 +1091,23 @@ const compactOverflowUniqueAnchor = (
     if (entry.confirmedAbsent) continue;
     const reqBefore = requiredBefore[i]!;
     const reqAfter = prefixTotalRequired - requiredBefore[i + 1]!;
+    const minRowIdx = entryMinRowIndexes[i]!;
+    const minJByRowIdx = minRowIdx >= 0 ? lowerBound(prefixRowIndexes, minRowIdx + 1) : 0;
+    const minJ = Math.max(reqBefore, minJByRowIdx);
     const maxJ = anchorMatchPos - 1 - reqAfter;
     let bestJ: number | undefined = undefined;
-    if (reqBefore <= maxJ) {
+    if (minJ <= maxJ) {
       for (const needle of prepared[i]!.needles) {
         const list = prefixCandidateRows.get(needle);
         if (list === undefined) continue;
-        const idx = lowerBound(list, reqBefore);
+        const idx = lowerBound(list, minJ);
         const pos = idx < list.length ? list[idx] : undefined;
         if (pos !== undefined && pos <= maxJ && (bestJ === undefined || pos < bestJ)) {
           bestJ = pos;
         }
       }
       if (overBudgetPrefixPositions.length > 0) {
-        const overIdx = lowerBound(overBudgetPrefixPositions, reqBefore);
+        const overIdx = lowerBound(overBudgetPrefixPositions, minJ);
         const overPos =
           overIdx < overBudgetPrefixPositions.length
             ? overBudgetPrefixPositions[overIdx]
@@ -1170,6 +1210,7 @@ const compactCleanSettledPrefix = (
           )
           .all(anchorStartIndex, maxInclusiveIndex, USER_INPUT_STEP_TYPE, activeCount);
   if (rows.length === 0) return;
+  const entryMinRowIndexes = buildEntryMinRowIndexes(chain.entries);
   let matchedRows = 0;
   let compactCount = 0;
   let lastMatchedIdx: number | undefined = undefined;
@@ -1180,7 +1221,7 @@ const compactCleanSettledPrefix = (
     }
     if (matchedRows >= rows.length) break;
     const rowIdx = rows[matchedRows]?.idx;
-    if (typeof rowIdx !== "number") break;
+    if (typeof rowIdx !== "number" || rowIdx <= entryMinRowIndexes[i]!) break;
     entry.resolvedRowIndex = rowIdx;
     lastMatchedIdx = rowIdx;
     matchedRows += 1;
@@ -1240,12 +1281,14 @@ const alignPromptSequenceTarget = (
   | { readonly matched: false } => {
   const n = seq.length;
   const m = rows.length;
+  const entryMinRowIndexes = buildEntryMinRowIndexes(seq, targetIndex, minTargetRowIndex);
   const canMatch: Array<Uint8Array> = Array.from({ length: n }, (_, i) => {
     const matchRow = new Uint8Array(m);
     const prep = prepared[i]!;
+    const entryMinRowIdx = entryMinRowIndexes[i]!;
     for (let j = 0; j < m; j += 1) {
       const row = rows[j]!;
-      if (i >= targetIndex && row.idx <= minTargetRowIndex) continue;
+      if (row.idx <= entryMinRowIdx) continue;
       if (i <= targetIndex && maxTargetRowIndex !== undefined && row.idx >= maxTargetRowIndex) {
         continue;
       }
@@ -1545,7 +1588,7 @@ const resolvePromptSequenceUserInputIndex = (
       const boundsCompletionIndex = filterUpper(activeTargetEntry.resolvedBounds.completionIndex);
       return {
         index: boundsIndex,
-        provenOwnIndex: boundsCompletionIndex ?? boundsIndex,
+        provenOwnIndex: boundsCompletionIndex,
         completionIndex: boundsCompletionIndex,
         errorExclusionIndex:
           filterUpper(activeTargetEntry.resolvedBounds.errorExclusionIndex) ??
@@ -3218,6 +3261,7 @@ interface PromptSequenceEntry {
   settled: boolean;
   maybeRejected: boolean;
   confirmedAbsent: boolean;
+  minRowIndex?: number | undefined;
   resolvedRowIndex?: number | undefined;
   resolvedPredecessorIndex?: number | undefined;
   resolvedBounds?:
@@ -3807,10 +3851,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                     return shiftedPrior;
                   }
                 }
-                const canMatch = prepared.map((prep) => {
+                const activePrefixMinRowIndexes = buildEntryMinRowIndexes(activePrefix);
+                const canMatch = prepared.map((prep, i) => {
                   const matchRow = new Uint8Array(m);
+                  const minRowIdx = activePrefixMinRowIndexes[i]!;
                   for (let j = 0; j < m; j += 1) {
-                    if (canMatchPreparedSequenceEntry(prep, priorRows[j]!)) {
+                    const row = priorRows[j]!;
+                    if (row.idx > minRowIdx && canMatchPreparedSequenceEntry(prep, row)) {
                       matchRow[j] = 1;
                     }
                   }
@@ -4201,6 +4248,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       upperBoundBaselines: sameFile && afterLookup._tag === "managed" ? candidates : [],
     } as const;
   };
+  const initialTargetEntry =
+    initialSequenceChain !== undefined
+      ? initialSequenceChain.entries[
+          watchOptions!.promptSequence!.targetIndex - initialSequenceChain.baseIndex
+        ]
+      : undefined;
+  if (initialTargetEntry !== undefined) {
+    initialTargetEntry.minRowIndex = maxDefined(initialTargetEntry.minRowIndex, startIndex);
+  }
   const selfBaseline: PromptBaseline = {
     root: before.root,
     sessionId,
@@ -4214,10 +4270,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       initialSequenceChain !== undefined
         ? {
             chain: initialSequenceChain,
-            targetEntry:
-              initialSequenceChain.entries[
-                watchOptions!.promptSequence!.targetIndex - initialSequenceChain.baseIndex
-              ],
+            targetEntry: initialTargetEntry,
             targetIndex: watchOptions!.promptSequence!.targetIndex,
             extraCompletionPromptCount: effectiveChainExtraCompletionPromptCount,
           }
@@ -4379,6 +4432,14 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           : selfBaseline.startIndex;
     if (attach.chain.anchorStartIndex === undefined || attach.anchorAtSelfBaseline === true) {
       attach.chain.anchorStartIndex = resolvedAnchor;
+    }
+    const attachedTargetEntry =
+      attach.targetEntry ?? attach.chain.entries[attach.targetIndex - attach.chain.baseIndex];
+    if (attachedTargetEntry !== undefined) {
+      attachedTargetEntry.minRowIndex = maxDefined(
+        attachedTargetEntry.minRowIndex,
+        selfBaseline.startIndex,
+      );
     }
     selfBaseline.promptSequence = {
       chain: attach.chain,
