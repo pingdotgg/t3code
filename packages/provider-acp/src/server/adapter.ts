@@ -553,6 +553,8 @@ export interface AcpAdapterV2Flavor {
   readonly modelOptionArrivesLate?: boolean;
   /** Reopen a session with `session/resume` when the agent offers both it and `session/load`. */
   readonly preferResumeSession?: boolean;
+  /** The agent answers a reopened session with a notice that a server restart stopped its work. */
+  readonly resumeReportsRestart?: boolean;
   readonly getModelContextWindow?: (
     selection: ModelSelection,
     session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -12348,6 +12350,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          ...(flavor.resumeReportsRestart === true ? { resumeReportsRestart: true } : {}),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
             ? {}

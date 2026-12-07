@@ -95,7 +95,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
-// A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
+// A runtime that cannot restore its session comes back as a summary of the thread, and one whose
+// agent is told on resume that a restart stopped its work would be misled, so both stay longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
@@ -679,8 +680,9 @@ export const layerWithOptions = (
         Math.max(
           1,
           options.idleTimeoutMs ??
-            ((runtime.canResumeAfterRestart ??
-            runtime.providerSession.capabilities.turns.supportsNativeResume === true)
+            (runtime.resumeReportsRestart !== true &&
+            (runtime.canResumeAfterRestart ??
+              runtime.providerSession.capabilities.turns.supportsNativeResume === true)
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_RESUME_IDLE_TIMEOUT_MS),
         );
