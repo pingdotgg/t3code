@@ -16,6 +16,12 @@ const normalize = (text: string) => text.replace(/\s+/gu, " ").trim();
 const longer = (left: string, right: string) =>
   normalize(left).length >= normalize(right).length ? left : right;
 
+const isStaticallyFalsy = (node: ESTree.Expression) =>
+  (node.type === "Literal" && !node.value) ||
+  (node.type === "TemplateLiteral" &&
+    node.expressions.length === 0 &&
+    (node.quasis[0]?.value.cooked ?? "") === "");
+
 const staticText = (node: Node): string => {
   if (!node) return "";
   switch (node.type) {
@@ -37,7 +43,7 @@ const staticText = (node: Node): string => {
       return node.operator === "+" ? staticText(node.left) + staticText(node.right) : "";
     case "LogicalExpression":
       if (node.operator === "&&") {
-        return node.left.type === "Literal" && !node.left.value ? "" : staticText(node.right);
+        return isStaticallyFalsy(node.left) ? "" : staticText(node.right);
       }
       return longer(staticText(node.left), staticText(node.right));
     case "ConditionalExpression":
@@ -56,6 +62,10 @@ const staticText = (node: Node): string => {
     case "JSXElement":
     case "JSXFragment":
       return node.children.map(staticText).join("");
+    case "TSAsExpression":
+    case "TSSatisfiesExpression":
+    case "TSNonNullExpression":
+      return staticText(node.expression);
     default:
       return "";
   }
@@ -80,7 +90,10 @@ const toastOptions = (node: ESTree.CallExpression) => {
   return undefined;
 };
 
-const isDescriptionKey = (property: ESTree.ObjectProperty | ESTree.ObjectMethodProperty) =>
+const isDescriptionKey = (property: {
+  readonly computed: boolean;
+  readonly key: ESTree.PropertyKey;
+}) =>
   !property.computed &&
   ((property.key.type === "Identifier" && property.key.name === "description") ||
     (property.key.type === "Literal" && property.key.value === "description"));

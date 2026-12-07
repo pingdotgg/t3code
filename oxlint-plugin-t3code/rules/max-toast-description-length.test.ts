@@ -73,6 +73,20 @@ describe("t3code/max-toast-description-length", () => {
     `toastManager.add({ title: "Done", description: "${long}" && "Saved." });`,
   );
 
+  rule.valid(
+    "ignores over-limit right-hand operand of && when left-hand is an empty template literal",
+    `toastManager.add({ title: "Done", description: \`\` && "${long}" });`,
+  );
+
+  rule.invalid(
+    "unwraps TypeScript assertion wrappers when measuring static descriptions",
+    `
+      toastManager.add({ title: "Failed", description: "${long}" as const });
+      toastManager.add({ title: "Failed", description: ("${long}" satisfies string) });
+    `,
+    (output) => assert.match(output, /Found 0 warnings and 2 errors/u),
+  );
+
   rule.invalid(
     "compares normalized lengths so indentation does not hide an over-limit branch",
     `toastManager.add({ title: "Failed", description: failed ? "${" ".repeat(200)}" : "${long}" });`,
