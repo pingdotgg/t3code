@@ -9,7 +9,7 @@ import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 test(
   "A queued message being edited waits for the edit when the turn ends",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ t3, app, screen, browser }) => {
     const updateRuntimeMode = (mode: "approval-required" | "full-access") =>
       runPromise(
         Effect.gen(function* () {
@@ -48,22 +48,25 @@ test(
         WHERE thread_id = ? AND effect_type = 'checkpoint.capture'
         ORDER BY created_at LIMIT 1
       `);
+      const userTexts = db.prepare(`
+        SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages
+        WHERE thread_id = ? AND role = 'user' ORDER BY created_at
+      `);
       await screen.getByRole("button", "Approve", { exact: true }).tap();
       await expect.poll(() => runStatus.get(thread.threadId, 1)?.status).toBe("completed");
       // The queue advances once the turn-end checkpoint capture settles.
       await expect
         .poll(() => capture.get(thread.threadId)?.status)
         .toMatch(/^(succeeded|failed)$/u);
-      try {
-        expect(runStatus.get(thread.threadId, 2)?.status).toBe("queued");
-        await expect(screen.getByText("Editing in the composer")).toBeVisible();
-      } finally {
-        await app.screenshot("turn-ended-during-queued-edit");
-      }
+      await app.screenshot("turn-ended-during-queued-edit");
 
-      await screen.getByRole("button", "Update queued message", { exact: false }).tap();
-      await expect(screen.getByText("Edited queued message", { exact: true })).toBeVisible();
-      await expect(screen.getByText("Queued message", { exact: true })).toHaveCount(0);
+      // Enter saves the edit; the queued message must not have been sent with its old text.
+      await screen.getByRole("textbox").tap();
+      await browser.keyboard.press("Enter");
+      await expect.poll(() => runStatus.get(thread.threadId, 2)?.status).not.toBe("queued");
+      await expect
+        .poll(() => userTexts.all(thread.threadId).map((row) => row.text))
+        .toEqual(["Change the file", "Edited queued message"]);
       await app.screenshot("saved-edit-sent");
     } finally {
       await updateRuntimeMode("full-access");
