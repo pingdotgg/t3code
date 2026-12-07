@@ -38098,98 +38098,98 @@
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
   "7fb949a3145125c8": "Pareando…",
-  "85409ca587990be9": "Open board",
-  "1d3af446aa4c4a78": "Could not add the issue",
-  "c533c257c1818fb4": "Add issues to the board",
-  "fc2d1c0387ae0cc9": "No open issues to add.",
+  "85409ca587990be9": "Abrir quadro",
+  "1d3af446aa4c4a78": "Não foi possível adicionar a issue",
+  "c533c257c1818fb4": "Adicionar issues ao quadro",
+  "fc2d1c0387ae0cc9": "Nenhuma issue aberta para adicionar.",
   "0e523f2dbfc00b64": [
-    "Actions for ",
+    "Ações para ",
     [
       "key"
     ]
   ],
   "d59f9d5f41e0b377": [
-    "Takes effect in ",
+    "Entra em vigor em ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "d473ca1946ffe1b8": "Move to",
-  "661d616d3e485d85": "Remove from board",
-  "046cffef6afcfebb": "Retry",
-  "01b67db3a223bc40": "Undo",
+  "d473ca1946ffe1b8": "Mover para",
+  "661d616d3e485d85": "Remover do quadro",
+  "046cffef6afcfebb": "Tentar novamente",
+  "01b67db3a223bc40": "Desfazer",
   "013e2463500bf214": [
-    "Actions for ",
+    "Ações para ",
     [
       "column"
     ]
   ],
   "6e95353944a48d5c": [
-    "Settings for ",
+    "Configurações de ",
     [
       "column"
     ]
   ],
   "16bc0f8a09bc6c91": [
-    "Drag a card here to start ",
+    "Arraste um card aqui para iniciar ",
     [
       "stage"
     ]
   ],
-  "3ad53555100628a9": "Drop issues here",
-  "2a2934633612ac89": "Settings",
-  "1f8f34d59b8ea057": "Delete",
-  "e7b0414d59520f46": "Move its cards first",
-  "8f26e3a2605b17dc": "New session",
-  "b6fc6ba00719e1cf": "Continue last session",
-  "0d430f33f7180773": "Could not save the stage",
-  "165fdde191d89f83": "New stage",
+  "3ad53555100628a9": "Solte as issues aqui",
+  "2a2934633612ac89": "Configurações",
+  "1f8f34d59b8ea057": "Excluir",
+  "e7b0414d59520f46": "Mova os cards dela primeiro",
+  "8f26e3a2605b17dc": "Nova sessão",
+  "b6fc6ba00719e1cf": "Continuar a última sessão",
+  "0d430f33f7180773": "Não foi possível salvar a etapa",
+  "165fdde191d89f83": "Nova etapa",
   "b57e00b2f6d1e58d": [
+    "Etapa ",
     [
       "name"
-    ],
-    " stage"
+    ]
   ],
-  "57ff15e725f60406": "When a card arrives",
-  "e3f9f5dee130f35e": "e.g. In Progress",
-  "ae4ea6adee0a9045": "Project default",
-  "24c791ed5d43648f": "Name",
-  "b27f6da88c7d0e62": "Instruction for the agent",
-  "263bd0f116b40449": "Sent with the issue title, link and description. Leave empty to only move the card.",
-  "525b28840849983a": "When a card arrives",
-  "68dae51454d23924": "Fresh agent, same branch",
-  "6a484d2b60ab7a67": "Message the latest agent",
-  "fa1f9a2c6d0837e1": "Set tracker state",
-  "81c9fa2bcb61c6da": "Use project default",
-  "c6fb100af7ebedaa": "Save stage",
+  "57ff15e725f60406": "Quando um card chega",
+  "e3f9f5dee130f35e": "ex.: Em andamento",
+  "ae4ea6adee0a9045": "Padrão do projeto",
+  "24c791ed5d43648f": "Nome",
+  "b27f6da88c7d0e62": "Instrução para o agente",
+  "263bd0f116b40449": "Enviada com o título, o link e a descrição da issue. Deixe em branco para apenas mover o card.",
+  "525b28840849983a": "Quando um card chega",
+  "68dae51454d23924": "Novo agente, mesma branch",
+  "6a484d2b60ab7a67": "Enviar mensagem ao agente mais recente",
+  "fa1f9a2c6d0837e1": "Definir estado no tracker",
+  "81c9fa2bcb61c6da": "Usar o padrão do projeto",
+  "c6fb100af7ebedaa": "Salvar etapa",
   "18cf1fee2031ee3a": [
-    "Moved to ",
+    "Movido para ",
     [
       "column"
     ]
   ],
-  "0a3a2956402462ba": "Undo",
-  "a14cd05459c6a7aa": "Board breadcrumb",
-  "b65beb399fe41a67": "Could not undo the move",
-  "8491e69860a2cf03": "Could not move the card",
+  "0a3a2956402462ba": "Desfazer",
+  "a14cd05459c6a7aa": "Trilha do quadro",
+  "b65beb399fe41a67": "Não foi possível desfazer a movimentação",
+  "8491e69860a2cf03": "Não foi possível mover o card",
   "07934f9b45587471": [
-    "Delete the ",
+    "Excluir a etapa ",
     [
       "column"
     ],
-    " stage?"
+    "?"
   ],
-  "5a5011761cc7467c": "Could not delete the stage",
-  "2ccf537fd32a361f": "Could not remove the card",
-  "47abdbe068c7efca": "Could not retry the card",
-  "867324ea8f4a8079": "To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
-  "7431a129d9c0e79e": "Board",
-  "a7194ab1b21b04c8": "Choose a project",
-  "24d3a0d227b4a812": "Each project has its own board of issues.",
-  "f000d019ed47faaa": "Add issue",
-  "4bc9aedbb0aee43e": "Add stage",
-  "e19bd7be82f99290": "Added to the board",
-  "898123df35e92d3e": "Add to board",
-  "8bd7c4a230951341": "Board"
+  "5a5011761cc7467c": "Não foi possível excluir a etapa",
+  "2ccf537fd32a361f": "Não foi possível remover o card",
+  "47abdbe068c7efca": "Não foi possível tentar o card novamente",
+  "867324ea8f4a8079": "Para pegar um card, pressione Espaço ou Enter. Use as setas para movê-lo, Espaço ou Enter para soltá-lo e Escape para cancelar.",
+  "7431a129d9c0e79e": "Quadro",
+  "a7194ab1b21b04c8": "Escolher um projeto",
+  "24d3a0d227b4a812": "Cada projeto tem seu próprio quadro de issues.",
+  "f000d019ed47faaa": "Adicionar issue",
+  "4bc9aedbb0aee43e": "Adicionar etapa",
+  "e19bd7be82f99290": "Adicionada ao quadro",
+  "898123df35e92d3e": "Adicionar ao quadro",
+  "8bd7c4a230951341": "Quadro"
 }

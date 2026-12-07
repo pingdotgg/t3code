@@ -34441,98 +34441,97 @@
   "d26940b4c84bc412": "직접 페어링하지 못했습니다",
   "cf60d69dc03bf548": "페어링 중에 이 경로가 변경되거나 삭제되었습니다.",
   "7fb949a3145125c8": "페어링 중…",
-  "85409ca587990be9": "Open board",
-  "1d3af446aa4c4a78": "Could not add the issue",
-  "c533c257c1818fb4": "Add issues to the board",
-  "fc2d1c0387ae0cc9": "No open issues to add.",
+  "85409ca587990be9": "보드 열기",
+  "1d3af446aa4c4a78": "이슈를 추가하지 못했습니다",
+  "c533c257c1818fb4": "보드에 이슈 추가",
+  "fc2d1c0387ae0cc9": "추가할 열린 이슈가 없습니다.",
   "0e523f2dbfc00b64": [
-    "Actions for ",
     [
       "key"
-    ]
+    ],
+    " 작업"
   ],
   "d59f9d5f41e0b377": [
-    "Takes effect in ",
     [
       "seconds"
     ],
-    "s"
+    "초 후 적용"
   ],
-  "d473ca1946ffe1b8": "Move to",
-  "661d616d3e485d85": "Remove from board",
-  "046cffef6afcfebb": "Retry",
-  "01b67db3a223bc40": "Undo",
+  "d473ca1946ffe1b8": "이동",
+  "661d616d3e485d85": "보드에서 제거",
+  "046cffef6afcfebb": "다시 시도",
+  "01b67db3a223bc40": "실행 취소",
   "013e2463500bf214": [
-    "Actions for ",
     [
       "column"
-    ]
+    ],
+    " 작업"
   ],
   "6e95353944a48d5c": [
-    "Settings for ",
     [
       "column"
-    ]
+    ],
+    " 설정"
   ],
   "16bc0f8a09bc6c91": [
-    "Drag a card here to start ",
+    "카드를 여기로 끌어 ",
     [
       "stage"
-    ]
+    ],
+    "을(를) 시작하세요"
   ],
-  "3ad53555100628a9": "Drop issues here",
-  "2a2934633612ac89": "Settings",
-  "1f8f34d59b8ea057": "Delete",
-  "e7b0414d59520f46": "Move its cards first",
-  "8f26e3a2605b17dc": "New session",
-  "b6fc6ba00719e1cf": "Continue last session",
-  "0d430f33f7180773": "Could not save the stage",
-  "165fdde191d89f83": "New stage",
+  "3ad53555100628a9": "여기에 이슈를 놓으세요",
+  "2a2934633612ac89": "설정",
+  "1f8f34d59b8ea057": "삭제",
+  "e7b0414d59520f46": "먼저 카드를 이동하세요",
+  "8f26e3a2605b17dc": "새 세션",
+  "b6fc6ba00719e1cf": "마지막 세션 계속",
+  "0d430f33f7180773": "단계를 저장하지 못했습니다",
+  "165fdde191d89f83": "새 단계",
   "b57e00b2f6d1e58d": [
     [
       "name"
     ],
-    " stage"
+    " 단계"
   ],
-  "57ff15e725f60406": "When a card arrives",
-  "e3f9f5dee130f35e": "e.g. In Progress",
-  "ae4ea6adee0a9045": "Project default",
-  "24c791ed5d43648f": "Name",
-  "b27f6da88c7d0e62": "Instruction for the agent",
-  "263bd0f116b40449": "Sent with the issue title, link and description. Leave empty to only move the card.",
-  "525b28840849983a": "When a card arrives",
-  "68dae51454d23924": "Fresh agent, same branch",
-  "6a484d2b60ab7a67": "Message the latest agent",
-  "fa1f9a2c6d0837e1": "Set tracker state",
-  "81c9fa2bcb61c6da": "Use project default",
-  "c6fb100af7ebedaa": "Save stage",
+  "57ff15e725f60406": "카드가 도착하면",
+  "e3f9f5dee130f35e": "예: 진행 중",
+  "ae4ea6adee0a9045": "프로젝트 기본값",
+  "24c791ed5d43648f": "이름",
+  "b27f6da88c7d0e62": "에이전트 지침",
+  "263bd0f116b40449": "이슈 제목, 링크, 설명과 함께 전송됩니다. 비워 두면 카드만 이동합니다.",
+  "525b28840849983a": "카드가 도착하면",
+  "68dae51454d23924": "새 에이전트, 같은 브랜치",
+  "6a484d2b60ab7a67": "최근 에이전트에게 메시지 보내기",
+  "fa1f9a2c6d0837e1": "트래커 상태 설정",
+  "81c9fa2bcb61c6da": "프로젝트 기본값 사용",
+  "c6fb100af7ebedaa": "단계 저장",
   "18cf1fee2031ee3a": [
-    "Moved to ",
-    [
-      "column"
-    ]
-  ],
-  "0a3a2956402462ba": "Undo",
-  "a14cd05459c6a7aa": "Board breadcrumb",
-  "b65beb399fe41a67": "Could not undo the move",
-  "8491e69860a2cf03": "Could not move the card",
-  "07934f9b45587471": [
-    "Delete the ",
     [
       "column"
     ],
-    " stage?"
+    "(으)로 이동함"
   ],
-  "5a5011761cc7467c": "Could not delete the stage",
-  "2ccf537fd32a361f": "Could not remove the card",
-  "47abdbe068c7efca": "Could not retry the card",
-  "867324ea8f4a8079": "To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
-  "7431a129d9c0e79e": "Board",
-  "a7194ab1b21b04c8": "Choose a project",
-  "24d3a0d227b4a812": "Each project has its own board of issues.",
-  "f000d019ed47faaa": "Add issue",
-  "4bc9aedbb0aee43e": "Add stage",
-  "e19bd7be82f99290": "Added to the board",
-  "898123df35e92d3e": "Add to board",
-  "8bd7c4a230951341": "Board"
+  "0a3a2956402462ba": "실행 취소",
+  "a14cd05459c6a7aa": "보드 이동 경로",
+  "b65beb399fe41a67": "이동을 취소하지 못했습니다",
+  "8491e69860a2cf03": "카드를 이동하지 못했습니다",
+  "07934f9b45587471": [
+    [
+      "column"
+    ],
+    " 단계를 삭제할까요?"
+  ],
+  "5a5011761cc7467c": "단계를 삭제하지 못했습니다",
+  "2ccf537fd32a361f": "카드를 제거하지 못했습니다",
+  "47abdbe068c7efca": "카드를 다시 시도하지 못했습니다",
+  "867324ea8f4a8079": "카드를 집으려면 Space 또는 Enter를 누르세요. 화살표 키로 이동하고, Space 또는 Enter로 놓고, Escape로 취소합니다.",
+  "7431a129d9c0e79e": "보드",
+  "a7194ab1b21b04c8": "프로젝트 선택",
+  "24d3a0d227b4a812": "각 프로젝트에는 자체 이슈 보드가 있습니다.",
+  "f000d019ed47faaa": "이슈 추가",
+  "4bc9aedbb0aee43e": "단계 추가",
+  "e19bd7be82f99290": "보드에 추가됨",
+  "898123df35e92d3e": "보드에 추가",
+  "8bd7c4a230951341": "보드"
 }

@@ -45415,96 +45415,96 @@
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
   "7fb949a3145125c8": "Parowanie…",
   "85409ca587990be9": "Otwórz tablicę",
-  "1d3af446aa4c4a78": "Could not add the issue",
-  "c533c257c1818fb4": "Add issues to the board",
-  "fc2d1c0387ae0cc9": "No open issues to add.",
+  "1d3af446aa4c4a78": "Nie udało się dodać zgłoszenia",
+  "c533c257c1818fb4": "Dodaj zgłoszenia do tablicy",
+  "fc2d1c0387ae0cc9": "Brak otwartych zgłoszeń do dodania.",
   "0e523f2dbfc00b64": [
-    "Actions for ",
+    "Akcje dla ",
     [
       "key"
     ]
   ],
   "d59f9d5f41e0b377": [
-    "Takes effect in ",
+    "Zacznie działać za ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "d473ca1946ffe1b8": "Move to",
-  "661d616d3e485d85": "Remove from board",
-  "046cffef6afcfebb": "Retry",
-  "01b67db3a223bc40": "Undo",
+  "d473ca1946ffe1b8": "Przenieś do",
+  "661d616d3e485d85": "Usuń z tablicy",
+  "046cffef6afcfebb": "Ponów",
+  "01b67db3a223bc40": "Cofnij",
   "013e2463500bf214": [
-    "Actions for ",
+    "Akcje dla ",
     [
       "column"
     ]
   ],
   "6e95353944a48d5c": [
-    "Settings for ",
+    "Ustawienia: ",
     [
       "column"
     ]
   ],
   "16bc0f8a09bc6c91": [
-    "Drag a card here to start ",
+    "Przeciągnij tu kartę, aby rozpocząć etap ",
     [
       "stage"
     ]
   ],
-  "3ad53555100628a9": "Drop issues here",
-  "2a2934633612ac89": "Settings",
-  "1f8f34d59b8ea057": "Delete",
-  "e7b0414d59520f46": "Move its cards first",
-  "8f26e3a2605b17dc": "New session",
-  "b6fc6ba00719e1cf": "Continue last session",
-  "0d430f33f7180773": "Could not save the stage",
-  "165fdde191d89f83": "New stage",
+  "3ad53555100628a9": "Upuść zgłoszenia tutaj",
+  "2a2934633612ac89": "Ustawienia",
+  "1f8f34d59b8ea057": "Usuń",
+  "e7b0414d59520f46": "Najpierw przenieś jego karty",
+  "8f26e3a2605b17dc": "Nowa sesja",
+  "b6fc6ba00719e1cf": "Kontynuuj ostatnią sesję",
+  "0d430f33f7180773": "Nie udało się zapisać etapu",
+  "165fdde191d89f83": "Nowy etap",
   "b57e00b2f6d1e58d": [
+    "Etap ",
     [
       "name"
-    ],
-    " stage"
+    ]
   ],
-  "57ff15e725f60406": "When a card arrives",
-  "e3f9f5dee130f35e": "e.g. In Progress",
-  "ae4ea6adee0a9045": "Project default",
-  "24c791ed5d43648f": "Name",
-  "b27f6da88c7d0e62": "Instruction for the agent",
-  "263bd0f116b40449": "Sent with the issue title, link and description. Leave empty to only move the card.",
-  "525b28840849983a": "When a card arrives",
-  "68dae51454d23924": "Fresh agent, same branch",
-  "6a484d2b60ab7a67": "Message the latest agent",
-  "fa1f9a2c6d0837e1": "Set tracker state",
-  "81c9fa2bcb61c6da": "Use project default",
-  "c6fb100af7ebedaa": "Save stage",
+  "57ff15e725f60406": "Gdy karta trafi do kolumny",
+  "e3f9f5dee130f35e": "np. W toku",
+  "ae4ea6adee0a9045": "Domyślne ustawienie projektu",
+  "24c791ed5d43648f": "Nazwa",
+  "b27f6da88c7d0e62": "Instrukcja dla agenta",
+  "263bd0f116b40449": "Wysyłana razem z tytułem, linkiem i opisem zgłoszenia. Zostaw puste, aby tylko przenieść kartę.",
+  "525b28840849983a": "Gdy karta trafi do kolumny",
+  "68dae51454d23924": "Nowy agent, ta sama gałąź",
+  "6a484d2b60ab7a67": "Napisz do ostatniego agenta",
+  "fa1f9a2c6d0837e1": "Ustaw stan w trackerze",
+  "81c9fa2bcb61c6da": "Użyj domyślnego ustawienia projektu",
+  "c6fb100af7ebedaa": "Zapisz etap",
   "18cf1fee2031ee3a": [
-    "Moved to ",
+    "Przeniesiono do ",
     [
       "column"
     ]
   ],
-  "0a3a2956402462ba": "Undo",
-  "a14cd05459c6a7aa": "Board breadcrumb",
-  "b65beb399fe41a67": "Could not undo the move",
-  "8491e69860a2cf03": "Could not move the card",
+  "0a3a2956402462ba": "Cofnij",
+  "a14cd05459c6a7aa": "Ścieżka tablicy",
+  "b65beb399fe41a67": "Nie udało się cofnąć przeniesienia",
+  "8491e69860a2cf03": "Nie udało się przenieść karty",
   "07934f9b45587471": [
-    "Delete the ",
+    "Usunąć etap ",
     [
       "column"
     ],
-    " stage?"
+    "?"
   ],
-  "5a5011761cc7467c": "Could not delete the stage",
-  "2ccf537fd32a361f": "Could not remove the card",
-  "47abdbe068c7efca": "Could not retry the card",
-  "867324ea8f4a8079": "To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
+  "5a5011761cc7467c": "Nie udało się usunąć etapu",
+  "2ccf537fd32a361f": "Nie udało się usunąć karty",
+  "47abdbe068c7efca": "Nie udało się ponowić karty",
+  "867324ea8f4a8079": "Aby podnieść kartę, naciśnij spację lub Enter. Strzałkami przesuń ją, spacją lub Enter upuść, a Escape anuluje.",
   "7431a129d9c0e79e": "Tablica",
-  "a7194ab1b21b04c8": "Choose a project",
-  "24d3a0d227b4a812": "Each project has its own board of issues.",
-  "f000d019ed47faaa": "Add issue",
-  "4bc9aedbb0aee43e": "Add stage",
+  "a7194ab1b21b04c8": "Wybierz projekt",
+  "24d3a0d227b4a812": "Każdy projekt ma własną tablicę zgłoszeń.",
+  "f000d019ed47faaa": "Dodaj zgłoszenie",
+  "4bc9aedbb0aee43e": "Dodaj etap",
   "e19bd7be82f99290": "Dodano do tablicy",
   "898123df35e92d3e": "Dodaj do tablicy",
   "8bd7c4a230951341": "Tablica"

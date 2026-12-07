@@ -38062,98 +38062,98 @@
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
   "7fb949a3145125c8": "Parkopplar…",
-  "85409ca587990be9": "Open board",
-  "1d3af446aa4c4a78": "Could not add the issue",
-  "c533c257c1818fb4": "Add issues to the board",
-  "fc2d1c0387ae0cc9": "No open issues to add.",
+  "85409ca587990be9": "Öppna tavlan",
+  "1d3af446aa4c4a78": "Det gick inte att lägga till ärendet",
+  "c533c257c1818fb4": "Lägg till ärenden på tavlan",
+  "fc2d1c0387ae0cc9": "Inga öppna ärenden att lägga till.",
   "0e523f2dbfc00b64": [
-    "Actions for ",
+    "Åtgärder för ",
     [
       "key"
     ]
   ],
   "d59f9d5f41e0b377": [
-    "Takes effect in ",
+    "Gäller om ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "d473ca1946ffe1b8": "Move to",
-  "661d616d3e485d85": "Remove from board",
-  "046cffef6afcfebb": "Retry",
-  "01b67db3a223bc40": "Undo",
+  "d473ca1946ffe1b8": "Flytta till",
+  "661d616d3e485d85": "Ta bort från tavlan",
+  "046cffef6afcfebb": "Försök igen",
+  "01b67db3a223bc40": "Ångra",
   "013e2463500bf214": [
-    "Actions for ",
+    "Åtgärder för ",
     [
       "column"
     ]
   ],
   "6e95353944a48d5c": [
-    "Settings for ",
+    "Inställningar för ",
     [
       "column"
     ]
   ],
   "16bc0f8a09bc6c91": [
-    "Drag a card here to start ",
+    "Dra ett kort hit för att starta ",
     [
       "stage"
     ]
   ],
-  "3ad53555100628a9": "Drop issues here",
-  "2a2934633612ac89": "Settings",
-  "1f8f34d59b8ea057": "Delete",
-  "e7b0414d59520f46": "Move its cards first",
-  "8f26e3a2605b17dc": "New session",
-  "b6fc6ba00719e1cf": "Continue last session",
-  "0d430f33f7180773": "Could not save the stage",
-  "165fdde191d89f83": "New stage",
+  "3ad53555100628a9": "Släpp ärenden här",
+  "2a2934633612ac89": "Inställningar",
+  "1f8f34d59b8ea057": "Ta bort",
+  "e7b0414d59520f46": "Flytta dess kort först",
+  "8f26e3a2605b17dc": "Ny session",
+  "b6fc6ba00719e1cf": "Fortsätt senaste sessionen",
+  "0d430f33f7180773": "Det gick inte att spara steget",
+  "165fdde191d89f83": "Nytt steg",
   "b57e00b2f6d1e58d": [
+    "Steget ",
     [
       "name"
-    ],
-    " stage"
+    ]
   ],
-  "57ff15e725f60406": "When a card arrives",
-  "e3f9f5dee130f35e": "e.g. In Progress",
-  "ae4ea6adee0a9045": "Project default",
-  "24c791ed5d43648f": "Name",
-  "b27f6da88c7d0e62": "Instruction for the agent",
-  "263bd0f116b40449": "Sent with the issue title, link and description. Leave empty to only move the card.",
-  "525b28840849983a": "When a card arrives",
-  "68dae51454d23924": "Fresh agent, same branch",
-  "6a484d2b60ab7a67": "Message the latest agent",
-  "fa1f9a2c6d0837e1": "Set tracker state",
-  "81c9fa2bcb61c6da": "Use project default",
-  "c6fb100af7ebedaa": "Save stage",
+  "57ff15e725f60406": "När ett kort anländer",
+  "e3f9f5dee130f35e": "t.ex. Pågående",
+  "ae4ea6adee0a9045": "Projektets standard",
+  "24c791ed5d43648f": "Namn",
+  "b27f6da88c7d0e62": "Instruktion till agenten",
+  "263bd0f116b40449": "Skickas med ärendets titel, länk och beskrivning. Lämna tomt för att bara flytta kortet.",
+  "525b28840849983a": "När ett kort anländer",
+  "68dae51454d23924": "Ny agent, samma gren",
+  "6a484d2b60ab7a67": "Skicka meddelande till senaste agenten",
+  "fa1f9a2c6d0837e1": "Ange status i trackern",
+  "81c9fa2bcb61c6da": "Använd projektets standard",
+  "c6fb100af7ebedaa": "Spara steg",
   "18cf1fee2031ee3a": [
-    "Moved to ",
+    "Flyttades till ",
     [
       "column"
     ]
   ],
-  "0a3a2956402462ba": "Undo",
-  "a14cd05459c6a7aa": "Board breadcrumb",
-  "b65beb399fe41a67": "Could not undo the move",
-  "8491e69860a2cf03": "Could not move the card",
+  "0a3a2956402462ba": "Ångra",
+  "a14cd05459c6a7aa": "Tavlans sökväg",
+  "b65beb399fe41a67": "Det gick inte att ångra flytten",
+  "8491e69860a2cf03": "Det gick inte att flytta kortet",
   "07934f9b45587471": [
-    "Delete the ",
+    "Ta bort steget ",
     [
       "column"
     ],
-    " stage?"
+    "?"
   ],
-  "5a5011761cc7467c": "Could not delete the stage",
-  "2ccf537fd32a361f": "Could not remove the card",
-  "47abdbe068c7efca": "Could not retry the card",
-  "867324ea8f4a8079": "To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
-  "7431a129d9c0e79e": "Board",
-  "a7194ab1b21b04c8": "Choose a project",
-  "24d3a0d227b4a812": "Each project has its own board of issues.",
-  "f000d019ed47faaa": "Add issue",
-  "4bc9aedbb0aee43e": "Add stage",
-  "e19bd7be82f99290": "Added to the board",
-  "898123df35e92d3e": "Add to board",
-  "8bd7c4a230951341": "Board"
+  "5a5011761cc7467c": "Det gick inte att ta bort steget",
+  "2ccf537fd32a361f": "Det gick inte att ta bort kortet",
+  "47abdbe068c7efca": "Det gick inte att försöka igen med kortet",
+  "867324ea8f4a8079": "För att lyfta ett kort, tryck på mellanslag eller Enter. Flytta det med piltangenterna, släpp det med mellanslag eller Enter och avbryt med Escape.",
+  "7431a129d9c0e79e": "Tavla",
+  "a7194ab1b21b04c8": "Välj ett projekt",
+  "24d3a0d227b4a812": "Varje projekt har sin egen ärendetavla.",
+  "f000d019ed47faaa": "Lägg till ärende",
+  "4bc9aedbb0aee43e": "Lägg till steg",
+  "e19bd7be82f99290": "Lades till på tavlan",
+  "898123df35e92d3e": "Lägg till på tavlan",
+  "8bd7c4a230951341": "Tavla"
 }

@@ -38154,98 +38154,98 @@
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
   "7fb949a3145125c8": "Emparejando…",
-  "85409ca587990be9": "Open board",
-  "1d3af446aa4c4a78": "Could not add the issue",
-  "c533c257c1818fb4": "Add issues to the board",
-  "fc2d1c0387ae0cc9": "No open issues to add.",
+  "85409ca587990be9": "Abrir tablero",
+  "1d3af446aa4c4a78": "No se pudo añadir la incidencia",
+  "c533c257c1818fb4": "Añadir incidencias al tablero",
+  "fc2d1c0387ae0cc9": "No hay incidencias abiertas que añadir.",
   "0e523f2dbfc00b64": [
-    "Actions for ",
+    "Acciones para ",
     [
       "key"
     ]
   ],
   "d59f9d5f41e0b377": [
-    "Takes effect in ",
+    "Se aplica en ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "d473ca1946ffe1b8": "Move to",
-  "661d616d3e485d85": "Remove from board",
-  "046cffef6afcfebb": "Retry",
-  "01b67db3a223bc40": "Undo",
+  "d473ca1946ffe1b8": "Mover a",
+  "661d616d3e485d85": "Quitar del tablero",
+  "046cffef6afcfebb": "Reintentar",
+  "01b67db3a223bc40": "Deshacer",
   "013e2463500bf214": [
-    "Actions for ",
+    "Acciones para ",
     [
       "column"
     ]
   ],
   "6e95353944a48d5c": [
-    "Settings for ",
+    "Ajustes de ",
     [
       "column"
     ]
   ],
   "16bc0f8a09bc6c91": [
-    "Drag a card here to start ",
+    "Arrastra una tarjeta aquí para iniciar ",
     [
       "stage"
     ]
   ],
-  "3ad53555100628a9": "Drop issues here",
-  "2a2934633612ac89": "Settings",
-  "1f8f34d59b8ea057": "Delete",
-  "e7b0414d59520f46": "Move its cards first",
-  "8f26e3a2605b17dc": "New session",
-  "b6fc6ba00719e1cf": "Continue last session",
-  "0d430f33f7180773": "Could not save the stage",
-  "165fdde191d89f83": "New stage",
+  "3ad53555100628a9": "Suelta las incidencias aquí",
+  "2a2934633612ac89": "Ajustes",
+  "1f8f34d59b8ea057": "Eliminar",
+  "e7b0414d59520f46": "Mueve primero sus tarjetas",
+  "8f26e3a2605b17dc": "Sesión nueva",
+  "b6fc6ba00719e1cf": "Continuar la última sesión",
+  "0d430f33f7180773": "No se pudo guardar la etapa",
+  "165fdde191d89f83": "Etapa nueva",
   "b57e00b2f6d1e58d": [
+    "Etapa ",
     [
       "name"
-    ],
-    " stage"
+    ]
   ],
-  "57ff15e725f60406": "When a card arrives",
-  "e3f9f5dee130f35e": "e.g. In Progress",
-  "ae4ea6adee0a9045": "Project default",
-  "24c791ed5d43648f": "Name",
-  "b27f6da88c7d0e62": "Instruction for the agent",
-  "263bd0f116b40449": "Sent with the issue title, link and description. Leave empty to only move the card.",
-  "525b28840849983a": "When a card arrives",
-  "68dae51454d23924": "Fresh agent, same branch",
-  "6a484d2b60ab7a67": "Message the latest agent",
-  "fa1f9a2c6d0837e1": "Set tracker state",
-  "81c9fa2bcb61c6da": "Use project default",
-  "c6fb100af7ebedaa": "Save stage",
+  "57ff15e725f60406": "Cuando llega una tarjeta",
+  "e3f9f5dee130f35e": "p. ej. En curso",
+  "ae4ea6adee0a9045": "Valor predeterminado del proyecto",
+  "24c791ed5d43648f": "Nombre",
+  "b27f6da88c7d0e62": "Instrucción para el agente",
+  "263bd0f116b40449": "Se envía con el título, el enlace y la descripción de la incidencia. Déjalo vacío para solo mover la tarjeta.",
+  "525b28840849983a": "Cuando llega una tarjeta",
+  "68dae51454d23924": "Agente nuevo, misma rama",
+  "6a484d2b60ab7a67": "Enviar mensaje al último agente",
+  "fa1f9a2c6d0837e1": "Establecer estado del tracker",
+  "81c9fa2bcb61c6da": "Usar el valor predeterminado del proyecto",
+  "c6fb100af7ebedaa": "Guardar etapa",
   "18cf1fee2031ee3a": [
-    "Moved to ",
+    "Movida a ",
     [
       "column"
     ]
   ],
-  "0a3a2956402462ba": "Undo",
-  "a14cd05459c6a7aa": "Board breadcrumb",
-  "b65beb399fe41a67": "Could not undo the move",
-  "8491e69860a2cf03": "Could not move the card",
+  "0a3a2956402462ba": "Deshacer",
+  "a14cd05459c6a7aa": "Ruta del tablero",
+  "b65beb399fe41a67": "No se pudo deshacer el movimiento",
+  "8491e69860a2cf03": "No se pudo mover la tarjeta",
   "07934f9b45587471": [
-    "Delete the ",
+    "¿Eliminar la etapa ",
     [
       "column"
     ],
-    " stage?"
+    "?"
   ],
-  "5a5011761cc7467c": "Could not delete the stage",
-  "2ccf537fd32a361f": "Could not remove the card",
-  "47abdbe068c7efca": "Could not retry the card",
-  "867324ea8f4a8079": "To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
-  "7431a129d9c0e79e": "Board",
-  "a7194ab1b21b04c8": "Choose a project",
-  "24d3a0d227b4a812": "Each project has its own board of issues.",
-  "f000d019ed47faaa": "Add issue",
-  "4bc9aedbb0aee43e": "Add stage",
-  "e19bd7be82f99290": "Added to the board",
-  "898123df35e92d3e": "Add to board",
-  "8bd7c4a230951341": "Board"
+  "5a5011761cc7467c": "No se pudo eliminar la etapa",
+  "2ccf537fd32a361f": "No se pudo quitar la tarjeta",
+  "47abdbe068c7efca": "No se pudo reintentar la tarjeta",
+  "867324ea8f4a8079": "Para recoger una tarjeta, pulsa Espacio o Intro. Usa las teclas de flecha para moverla, Espacio o Intro para soltarla y Escape para cancelar.",
+  "7431a129d9c0e79e": "Tablero",
+  "a7194ab1b21b04c8": "Elegir un proyecto",
+  "24d3a0d227b4a812": "Cada proyecto tiene su propio tablero de incidencias.",
+  "f000d019ed47faaa": "Añadir incidencia",
+  "4bc9aedbb0aee43e": "Añadir etapa",
+  "e19bd7be82f99290": "Añadida al tablero",
+  "898123df35e92d3e": "Añadir al tablero",
+  "8bd7c4a230951341": "Tablero"
 }

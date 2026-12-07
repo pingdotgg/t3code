@@ -34350,98 +34350,97 @@
   "d26940b4c84bc412": "直接ペアリングできませんでした",
   "cf60d69dc03bf548": "ペアリング中にこのルートが変更または削除されました。",
   "7fb949a3145125c8": "ペアリング中…",
-  "85409ca587990be9": "Open board",
-  "1d3af446aa4c4a78": "Could not add the issue",
-  "c533c257c1818fb4": "Add issues to the board",
-  "fc2d1c0387ae0cc9": "No open issues to add.",
+  "85409ca587990be9": "ボードを開く",
+  "1d3af446aa4c4a78": "課題を追加できませんでした",
+  "c533c257c1818fb4": "ボードに課題を追加",
+  "fc2d1c0387ae0cc9": "追加できる未解決の課題はありません。",
   "0e523f2dbfc00b64": [
-    "Actions for ",
     [
       "key"
-    ]
+    ],
+    " の操作"
   ],
   "d59f9d5f41e0b377": [
-    "Takes effect in ",
     [
       "seconds"
     ],
-    "s"
+    " 秒後に反映"
   ],
-  "d473ca1946ffe1b8": "Move to",
-  "661d616d3e485d85": "Remove from board",
-  "046cffef6afcfebb": "Retry",
-  "01b67db3a223bc40": "Undo",
+  "d473ca1946ffe1b8": "移動先",
+  "661d616d3e485d85": "ボードから削除",
+  "046cffef6afcfebb": "再試行",
+  "01b67db3a223bc40": "元に戻す",
   "013e2463500bf214": [
-    "Actions for ",
     [
       "column"
-    ]
+    ],
+    " の操作"
   ],
   "6e95353944a48d5c": [
-    "Settings for ",
     [
       "column"
-    ]
+    ],
+    " の設定"
   ],
   "16bc0f8a09bc6c91": [
-    "Drag a card here to start ",
+    "カードをここにドラッグして",
     [
       "stage"
-    ]
+    ],
+    "を開始"
   ],
-  "3ad53555100628a9": "Drop issues here",
-  "2a2934633612ac89": "Settings",
-  "1f8f34d59b8ea057": "Delete",
-  "e7b0414d59520f46": "Move its cards first",
-  "8f26e3a2605b17dc": "New session",
-  "b6fc6ba00719e1cf": "Continue last session",
-  "0d430f33f7180773": "Could not save the stage",
-  "165fdde191d89f83": "New stage",
+  "3ad53555100628a9": "ここに課題をドロップ",
+  "2a2934633612ac89": "設定",
+  "1f8f34d59b8ea057": "削除",
+  "e7b0414d59520f46": "先にカードを移動してください",
+  "8f26e3a2605b17dc": "新しいセッション",
+  "b6fc6ba00719e1cf": "前回のセッションを続行",
+  "0d430f33f7180773": "ステージを保存できませんでした",
+  "165fdde191d89f83": "新しいステージ",
   "b57e00b2f6d1e58d": [
     [
       "name"
     ],
-    " stage"
+    " ステージ"
   ],
-  "57ff15e725f60406": "When a card arrives",
-  "e3f9f5dee130f35e": "e.g. In Progress",
-  "ae4ea6adee0a9045": "Project default",
-  "24c791ed5d43648f": "Name",
-  "b27f6da88c7d0e62": "Instruction for the agent",
-  "263bd0f116b40449": "Sent with the issue title, link and description. Leave empty to only move the card.",
-  "525b28840849983a": "When a card arrives",
-  "68dae51454d23924": "Fresh agent, same branch",
-  "6a484d2b60ab7a67": "Message the latest agent",
-  "fa1f9a2c6d0837e1": "Set tracker state",
-  "81c9fa2bcb61c6da": "Use project default",
-  "c6fb100af7ebedaa": "Save stage",
+  "57ff15e725f60406": "カードが到着したとき",
+  "e3f9f5dee130f35e": "例: 進行中",
+  "ae4ea6adee0a9045": "プロジェクトのデフォルト",
+  "24c791ed5d43648f": "名前",
+  "b27f6da88c7d0e62": "エージェントへの指示",
+  "263bd0f116b40449": "課題のタイトル、リンク、説明と一緒に送信されます。空のままにするとカードの移動のみ行います。",
+  "525b28840849983a": "カードが到着したとき",
+  "68dae51454d23924": "新しいエージェント、同じブランチ",
+  "6a484d2b60ab7a67": "最新のエージェントにメッセージ",
+  "fa1f9a2c6d0837e1": "トラッカーの状態を設定",
+  "81c9fa2bcb61c6da": "プロジェクトのデフォルトを使用",
+  "c6fb100af7ebedaa": "ステージを保存",
   "18cf1fee2031ee3a": [
-    "Moved to ",
-    [
-      "column"
-    ]
-  ],
-  "0a3a2956402462ba": "Undo",
-  "a14cd05459c6a7aa": "Board breadcrumb",
-  "b65beb399fe41a67": "Could not undo the move",
-  "8491e69860a2cf03": "Could not move the card",
-  "07934f9b45587471": [
-    "Delete the ",
     [
       "column"
     ],
-    " stage?"
+    " に移動しました"
   ],
-  "5a5011761cc7467c": "Could not delete the stage",
-  "2ccf537fd32a361f": "Could not remove the card",
-  "47abdbe068c7efca": "Could not retry the card",
-  "867324ea8f4a8079": "To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
-  "7431a129d9c0e79e": "Board",
-  "a7194ab1b21b04c8": "Choose a project",
-  "24d3a0d227b4a812": "Each project has its own board of issues.",
-  "f000d019ed47faaa": "Add issue",
-  "4bc9aedbb0aee43e": "Add stage",
-  "e19bd7be82f99290": "Added to the board",
-  "898123df35e92d3e": "Add to board",
-  "8bd7c4a230951341": "Board"
+  "0a3a2956402462ba": "元に戻す",
+  "a14cd05459c6a7aa": "ボードのパンくず",
+  "b65beb399fe41a67": "移動を元に戻せませんでした",
+  "8491e69860a2cf03": "カードを移動できませんでした",
+  "07934f9b45587471": [
+    [
+      "column"
+    ],
+    " ステージを削除しますか?"
+  ],
+  "5a5011761cc7467c": "ステージを削除できませんでした",
+  "2ccf537fd32a361f": "カードを削除できませんでした",
+  "47abdbe068c7efca": "カードを再試行できませんでした",
+  "867324ea8f4a8079": "カードを持ち上げるには、スペースキーまたは Enter キーを押します。矢印キーで移動し、スペースキーまたは Enter キーでドロップ、Escape キーでキャンセルします。",
+  "7431a129d9c0e79e": "ボード",
+  "a7194ab1b21b04c8": "プロジェクトを選択",
+  "24d3a0d227b4a812": "各プロジェクトには専用の課題ボードがあります。",
+  "f000d019ed47faaa": "課題を追加",
+  "4bc9aedbb0aee43e": "ステージを追加",
+  "e19bd7be82f99290": "ボードに追加しました",
+  "898123df35e92d3e": "ボードに追加",
+  "8bd7c4a230951341": "ボード"
 }
