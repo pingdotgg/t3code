@@ -33,6 +33,7 @@ const KIND_ICONS = {
   "gitty.push": GitBranchIcon,
   "gitty.conflict": PullRequestGlyph.conflicting,
   "jarvis.proposal": SplitIcon,
+  "reviewdesk.queue": PullRequestGlyph.pullRequest,
 } as const satisfies Record<PluginCardKind, LucideIcon>;
 
 export function PluginCardTimelineRow({

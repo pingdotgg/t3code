@@ -1,4 +1,6 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ThreadId,
   type DispatchDecisionCardData,
   type DispatchRunProgressCardData,
@@ -6,8 +8,12 @@ import {
   type PluginCard,
   type PluginCardAction,
 } from "@t3tools/contracts";
+import { decodeMsg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
+import { planScopedSettingsPatch } from "~/components/settings/scopedSettings";
+import { resolveSettingsScope } from "~/components/settings/settingsScope";
+import { searchSettings } from "~/components/settings/settingsSearch";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cardPresence, cardRendersAsLine, cardSummary } from "./cardPresence.logic";
 
@@ -231,6 +237,78 @@ const jarvisProposal = (
 
 const approve: PluginCardAction = { id: "approve", label: "Approve", type: "command" };
 
+const reviewdeskRow = {
+  ref: "group/app!51",
+  title: "Retry card auth on timeout",
+  url: "https://gitlab.example.com/group/app/-/merge_requests/51",
+  role: "author",
+  turn: { who: "you", name: "Ada" },
+  why: { text: "Tove replied on your thread", at },
+  ballSince: at,
+} as const;
+
+const reviewdeskQueue = {
+  ...shell("reviewdesk.queue:mine", [{ id: "refresh", label: "Refresh", type: "command" }]),
+  kind: "reviewdesk.queue",
+  data: { status: "ok", rows: [reviewdeskRow], total: 1, readAt: at },
+} as const;
+
+const emptyReviewdeskQueue = {
+  ...reviewdeskQueue,
+  data: { ...reviewdeskQueue.data, rows: [], total: 0 },
+} as const;
+
+const failedReviewdeskQueue = {
+  ...emptyReviewdeskQueue,
+  data: { ...emptyReviewdeskQueue.data, status: "failed" },
+} as const;
+
+const cappedReviewdeskQueue = {
+  ...reviewdeskQueue,
+  data: {
+    ...reviewdeskQueue.data,
+    rows: Array.from({ length: 50 }, () => reviewdeskRow),
+    total: 51,
+  },
+} as const;
+
+describe("reviewdesk queue in Labs", () => {
+  it.each(["reviewdesk", "merge request review queue"])(
+    "finds the environment setting by %s",
+    (query) => {
+      const results = searchSettings(query).filter((item) => item.id === "reviewdesk-whose-turn");
+      expect(
+        results.map(({ id, title, to, scope }) => ({ id, title: decodeMsg(title), to, scope })),
+      ).toStrictEqual([
+        {
+          id: "reviewdesk-whose-turn",
+          title: "Whose turn from reviewdesk",
+          to: "/settings/labs",
+          scope: "environment",
+        },
+      ]);
+    },
+  );
+
+  it.each([true, false])("plans an environment write of %s for the selected machine", (enabled) => {
+    const environments = ["local", "remote"].map((label) => ({
+      environmentId: EnvironmentId.make(label),
+      label,
+      connection: { phase: "connected" as const },
+      serverConfig: { settings: DEFAULT_SERVER_SETTINGS },
+    }));
+    const scope = resolveSettingsScope({ machine: EnvironmentId.make("remote") }, [], environments);
+    const plan = planScopedSettingsPatch(scope, environments, {
+      reviewdeskQueueCardEnabled: enabled,
+    });
+
+    expect(plan.clientPatch).toStrictEqual({});
+    expect(
+      plan.serverWrites.map(({ environmentId, patch }) => ({ environmentId, patch })),
+    ).toStrictEqual([{ environmentId: "remote", patch: { reviewdeskQueueCardEnabled: enabled } }]);
+  });
+});
+
 describe("cardPresence", () => {
   it.each([
     [
@@ -276,6 +354,10 @@ describe("cardPresence", () => {
     ["a refused Jarvis card", jarvisProposal("refused"), "needs-you"],
     ["a cancelled Jarvis card", jarvisProposal("cancelled"), "needs-you"],
     ["a stale Jarvis card", jarvisProposal("stale"), "needs-you"],
+    ["a reviewdesk queue with one row", reviewdeskQueue, "needs-you"],
+    ["a capped reviewdesk queue", cappedReviewdeskQueue, "needs-you"],
+    ["an empty reviewdesk queue", emptyReviewdeskQueue, "background"],
+    ["a failed reviewdesk queue", failedReviewdeskQueue, "failed"],
   ] as const)("shows %s as %s", (_label, card, presence) => {
     expect(cardPresence(card, [card])).toBe(presence);
   });
@@ -315,6 +397,15 @@ describe("cardRendersAsLine", () => {
 });
 
 describe("cardSummary", () => {
+  it.each([
+    ["a reviewdesk queue with one row", reviewdeskQueue, "Your turn · 1"],
+    ["a capped reviewdesk queue", cappedReviewdeskQueue, "Your turn · 51"],
+    ["an empty reviewdesk queue", emptyReviewdeskQueue, "Nothing waiting on you"],
+    ["a failed reviewdesk queue", failedReviewdeskQueue, "Could not read reviewdesk"],
+  ] as const)("summarizes %s", (_label, card, label) => {
+    expect(cardSummary(card, () => "09:00")).toStrictEqual({ label, outcome: null });
+  });
+
   const waiting = { label: "Waiting", tone: "warning" } as const;
   it.each([
     [

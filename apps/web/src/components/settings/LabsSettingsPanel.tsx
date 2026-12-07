@@ -46,6 +46,7 @@ export function LabsSettingsPanel() {
         <WorkflowSkippedRunsRow />
         <ReviewAskRow />
         <PromptSuggestionsRow />
+        <WhoseTurnCardRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -362,6 +363,33 @@ function PromptSuggestionsRow() {
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
           aria-label={gt("Suggest next prompt")}
+        />
+      }
+    />
+  );
+}
+
+function WhoseTurnCardRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("reviewdesk-whose-turn")}
+      settingKeys={["reviewdeskQueueCardEnabled"]}
+      description={gt(
+        "Show the merge requests waiting on you when an agent runs reviewdesk queue --mine.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["reviewdeskQueueCardEnabled"]}
+          checked={settings.reviewdeskQueueCardEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ reviewdeskQueueCardEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Whose turn from reviewdesk")}
         />
       }
     />

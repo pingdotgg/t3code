@@ -33,6 +33,7 @@ import {
   type PluginInitiativeBoard as PluginInitiativeBoardType,
 } from "./pluginCards.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
+import { ServerSettings, ServerSettingsPatch } from "./settings.ts";
 
 const threadId = ThreadId.make("thread-1");
 const base = {
@@ -104,6 +105,24 @@ const decisionData = {
   phase: "build",
   answerable: "yes",
   answer: { optionKey: "a", status: "failed", reason: "dp-failed", detail: "exit 1" },
+} as const;
+
+const reviewdeskRow = {
+  ref: "group/app!51",
+  title: "Retry card auth on timeout",
+  url: "https://gitlab.example.com/group/app/-/merge_requests/51",
+  role: "author",
+  turn: { who: "you", name: "Ada" },
+  why: { text: "Tove replied on your thread", at: "2026-11-21T09:00:00Z" },
+  ballSince: "2026-11-21T09:00:00Z",
+} as const;
+
+const reviewdeskQueue = {
+  ...base,
+  id: "reviewdesk.queue:mine",
+  kind: "reviewdesk.queue",
+  actions: [{ id: "refresh", label: "Refresh", type: "command" }],
+  data: { status: "ok", rows: [reviewdeskRow], total: 1, readAt: base.updatedAt },
 } as const;
 
 const cardOfEachKind: ReadonlyArray<PluginCardType> = [
@@ -231,6 +250,7 @@ const cardOfEachKind: ReadonlyArray<PluginCardType> = [
     },
   },
   jarvisProposal,
+  reviewdeskQueue,
 ];
 
 const decode = Schema.decodeUnknownSync(PluginCard);
@@ -255,6 +275,79 @@ describe("PluginCard", () => {
       expect(decode(wire(encode(card)))).toEqual(card);
     },
   );
+
+  it.each([
+    ["empty", { ...reviewdeskQueue.data, rows: [], total: 0 }],
+    ["failed", { ...reviewdeskQueue.data, status: "failed", rows: [], total: 0 }],
+    [
+      "50 rows with a larger total",
+      { ...reviewdeskQueue.data, rows: Array.from({ length: 50 }, () => reviewdeskRow), total: 51 },
+    ],
+    [
+      "a reviewer with unknown turn and reason",
+      {
+        ...reviewdeskQueue.data,
+        rows: [{ ...reviewdeskRow, role: "reviewer", turn: null, why: null }],
+      },
+    ],
+    [
+      "a named turn with no reason date",
+      {
+        ...reviewdeskQueue.data,
+        rows: [
+          {
+            ...reviewdeskRow,
+            turn: { who: "them", name: "Tove" },
+            why: { ...reviewdeskRow.why, at: null },
+          },
+        ],
+      },
+    ],
+  ])("decodes a reviewdesk queue with %s", (_label, data) => {
+    const card = { ...reviewdeskQueue, data };
+    expect(decode(wire(card))).toStrictEqual(card);
+  });
+
+  it.each([
+    ["data missing", undefined],
+    ["data null", null],
+    ["status pending", { ...reviewdeskQueue.data, status: "pending" }],
+    ["status empty", { ...reviewdeskQueue.data, status: "" }],
+    ["status missing", { ...reviewdeskQueue.data, status: undefined }],
+    ["status of the wrong type", { ...reviewdeskQueue.data, status: true }],
+    ["rows missing", { ...reviewdeskQueue.data, rows: undefined }],
+    ["rows null", { ...reviewdeskQueue.data, rows: null }],
+    [
+      "51 rows",
+      { ...reviewdeskQueue.data, rows: Array.from({ length: 51 }, () => reviewdeskRow), total: 51 },
+    ],
+    ["total missing", { ...reviewdeskQueue.data, total: undefined }],
+    ["a negative total", { ...reviewdeskQueue.data, total: -1 }],
+    ["a fractional total", { ...reviewdeskQueue.data, total: 1.5 }],
+    ["a string total", { ...reviewdeskQueue.data, total: "1" }],
+    ["readAt missing", { ...reviewdeskQueue.data, readAt: undefined }],
+    ["a non-string readAt", { ...reviewdeskQueue.data, readAt: 42 }],
+  ])("rejects a reviewdesk queue with %s", (_label, data) => {
+    expect(Exit.isFailure(decodeExit(wire({ ...reviewdeskQueue, data })))).toBe(true);
+  });
+
+  it.each([
+    ["a missing ref", { ref: undefined }],
+    ["a non-string title", { title: 42 }],
+    ["a non-string URL", { url: 42 }],
+    ["an unknown role", { role: "owner" }],
+    ["a missing turn", { turn: undefined }],
+    ["an unknown turn owner", { turn: { ...reviewdeskRow.turn, who: "unknown" } }],
+    ["a missing turn name", { turn: { ...reviewdeskRow.turn, name: undefined } }],
+    ["a missing reason", { why: undefined }],
+    ["a missing reason text", { why: { ...reviewdeskRow.why, text: undefined } }],
+    ["a missing reason date", { why: { ...reviewdeskRow.why, at: undefined } }],
+    ["a non-string reason date", { why: { ...reviewdeskRow.why, at: 42 } }],
+    ["a non-string ball-since date", { ballSince: 42 }],
+  ])("rejects a reviewdesk queue row with %s", (_label, fields) => {
+    const data = { ...reviewdeskQueue.data, rows: [{ ...reviewdeskRow, ...fields }] };
+    expect(Exit.isFailure(decodeExit(wire({ ...reviewdeskQueue, data })))).toBe(true);
+  });
 
   const settledJarvisProposal = {
     ...jarvisProposal,
@@ -328,6 +421,33 @@ describe("PluginCard", () => {
       Exit.isFailure(decodeExit(wire({ ...cardOfEachKind[0], placement: { type: "x" } }))),
     ).toBe(true);
     expect(Exit.isFailure(decodeExit(wire({ ...cardOfEachKind[0], id: "  " })))).toBe(true);
+  });
+});
+
+describe("reviewdesk queue settings", () => {
+  const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+  const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+
+  it.each([{}, { promptSuggestionsEnabled: true }])("defaults off with settings %j", (input) => {
+    expect(decodeSettings(input).reviewdeskQueueCardEnabled).toBe(false);
+  });
+
+  it.each([true, false])("preserves a stored value and a patch of %s", (enabled) => {
+    const input = { reviewdeskQueueCardEnabled: enabled };
+    expect(decodeSettings(input).reviewdeskQueueCardEnabled).toBe(enabled);
+    expect(decodePatch(input)).toStrictEqual(input);
+  });
+
+  it("leaves an unrelated patch unchanged", () => {
+    expect(decodePatch({ promptSuggestionsEnabled: true })).toStrictEqual({
+      promptSuggestionsEnabled: true,
+    });
+  });
+
+  it.each([null, "true"])("rejects a non-boolean value of %j", (value) => {
+    const input = { reviewdeskQueueCardEnabled: value };
+    expect(() => decodeSettings(input)).toThrow();
+    expect(() => decodePatch(input)).toThrow();
   });
 });
 
