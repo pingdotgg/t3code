@@ -373,6 +373,44 @@ export function acpRegistryProbeResult(
   });
 }
 
+export const MAX_ERROR_MESSAGE_LENGTH = 500;
+const errorGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export const appendDetail = (detail: string, reason: string): string => {
+  let message = reason.trim();
+  if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
+    let end = 0;
+    for (const { index, segment } of errorGraphemes.segment(message)) {
+      if (index + segment.length > MAX_ERROR_MESSAGE_LENGTH) break;
+      end = index + segment.length;
+    }
+    message = `${message.slice(0, end).trimEnd()}…`;
+  }
+  if (message.length === 0) return detail;
+  const trimmed = detail.trimEnd();
+  const prefix = trimmed.endsWith(".") ? `${trimmed} ` : `${trimmed}. `;
+  return `${prefix}${message}`;
+};
+
+// JSON-RPC puts the specifics in `data`; ACP's TypeScript SDK sends `{ details }` with -32603.
+export const acpRequestErrorReason = (error: EffectAcpErrors.AcpRequestError): string => {
+  const message = error.errorMessage.trim();
+  const data = error.data;
+  const details = (
+    typeof data === "string"
+      ? data
+      : typeof data === "object" &&
+          data !== null &&
+          "details" in data &&
+          typeof data.details === "string"
+        ? data.details
+        : ""
+  ).trim();
+  if (details.length === 0 || message.includes(details)) return message;
+  if (details.includes(message)) return details;
+  return `${message}: ${details}`;
+};
+
 export function acpRegistryProbeFailure(
   error: EffectAcpErrors.AcpError,
   authMethods: ReadonlyArray<AcpRegistryProbeAuthMethod> = [],
@@ -384,9 +422,12 @@ export function acpRegistryProbeFailure(
     /\b(?:authenticat(?:e|ed|es|ing|ion)|credentials?|log(?:[\s-]+)?in)\b/iu.test(detail);
   return new AcpRegistryOperationError({
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
-    message: authenticationFailed
-      ? "The ACP agent could not complete authentication."
-      : "The ACP agent could not create a test session.",
+    message: appendDetail(
+      authenticationFailed
+        ? "The ACP agent could not complete authentication."
+        : "The ACP agent could not create a test session.",
+      error._tag === "AcpRequestError" ? acpRequestErrorReason(error) : "",
+    ),
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),

@@ -464,7 +464,9 @@ describe("ACP Registry probe", () => {
     });
     const authFailure = acpRegistryProbeFailure(cause, advertised);
     expect(authFailure.reason).toBe("authentication_failed");
-    expect(authFailure.message).toBe("The ACP agent could not complete authentication.");
+    expect(authFailure.message).toBe(
+      "The ACP agent could not complete authentication. login required",
+    );
     expect(authFailure.cause).toBe(cause);
     expect(authFailure.authMethods).toEqual([
       {

@@ -21,35 +21,24 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
+import {
+  acpRequestErrorReason,
+  appendDetail,
+  MAX_ERROR_MESSAGE_LENGTH,
+  normalizeAcpRegistryAuthMethods,
+  normalizeAcpRegistryWebUrl,
+} from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
-const MAX_ERROR_MESSAGE_LENGTH = 500;
-const errorGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-const appendDetail = (detail: string, reason: string): string => {
-  let message = reason.trim();
-  if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
-    let end = 0;
-    for (const { index, segment } of errorGraphemes.segment(message)) {
-      if (index + segment.length > MAX_ERROR_MESSAGE_LENGTH) break;
-      end = index + segment.length;
-    }
-    message = `${message.slice(0, end).trimEnd()}…`;
-  }
-  if (message.length === 0) return detail;
-  const trimmed = detail.trimEnd();
-  const prefix = trimmed.endsWith(".") ? `${trimmed} ` : `${trimmed}. `;
-  return `${prefix}${message}`;
-};
-
 const formatFailureDetail = (detail: string, cause?: unknown): string => {
   const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
-  return isAcpRequestError(unwrapped) ? appendDetail(detail, unwrapped.errorMessage) : detail;
+  return isAcpRequestError(unwrapped)
+    ? appendDetail(detail, acpRequestErrorReason(unwrapped))
+    : detail;
 };
 
 const MAX_LOGIN_OUTPUT_LINES = 5;
