@@ -755,7 +755,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                               );
                               if (!stillPending) return;
                             }
-                            yield* refreshOnInterval(recheck === null);
+                            // Only a deferred-failure confirmation recheck skips ready-snapshot deferral;
+                            // startup retries still defer if streamed recovery landed while probing.
+                            yield* refreshOnInterval(!recheck?.deferredFailure);
                           }),
                         )
                       : Effect.void,
