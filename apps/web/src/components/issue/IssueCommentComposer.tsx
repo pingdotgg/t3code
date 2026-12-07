@@ -10,6 +10,7 @@ import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/con
 import { msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";
+import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
@@ -62,6 +63,8 @@ export function IssueCommentComposer({
     if (blocked !== null) return;
     const pending = beginIssueCommentPost(registry, draftAtom, text);
     if (pending === null) return;
+    const form = textareaRef.current?.form;
+    if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });
     const result = await comment({
       environmentId,
       input: {
@@ -70,7 +73,10 @@ export function IssueCommentComposer({
         ...(audiences ? { audience: pending.audience } : {}),
       },
     });
-    finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success");
+    flushSync(() =>
+      finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
+    );
+    if (document.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -93,7 +99,8 @@ export function IssueCommentComposer({
           className={audiences && audience === "internal" ? "bg-warning-surface" : undefined}
         >
           <form
-            className="relative z-10 flex flex-col"
+            tabIndex={-1}
+            className="relative z-10 flex flex-col outline-none"
             onSubmit={(event) => {
               event.preventDefault();
               submitAfterDictation();
@@ -107,8 +114,8 @@ export function IssueCommentComposer({
                 // Two full lines above the audience row; the padding counts against min-height.
                 audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
               )}
-              aria-label={gt("Add a comment")}
-              placeholder={blocked ?? gt("Leave a comment")}
+              aria-label={gt`Add a comment`}
+              placeholder={blocked ?? gt`Leave a comment`}
               value={body}
               // Lock while posting because success clears the draft.
               disabled={locked}
@@ -116,7 +123,12 @@ export function IssueCommentComposer({
               onChange={(event) => setBody(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+                if (
+                  event.key === "Enter" &&
+                  (event.metaKey || event.ctrlKey) &&
+                  !event.shiftKey &&
+                  !event.altKey
+                ) {
                   event.preventDefault();
                   if (!event.repeat) submitAfterDictation();
                 }
@@ -136,7 +148,7 @@ export function IssueCommentComposer({
                       />
                     }
                   >
-                    {audience === "internal" ? gt("Internal note") : gt("Reply to customer")}
+                    {audience === "internal" ? gt`Internal note` : gt`Reply to customer`}
                     <ChevronDownIcon aria-hidden className="size-3" />
                   </MenuTrigger>
                   <MenuPopup align="start">
@@ -147,10 +159,10 @@ export function IssueCommentComposer({
                       }
                     >
                       <MenuRadioItem value="internal" closeOnClick>
-                        {gt("Internal note")}
+                        {gt`Internal note`}
                       </MenuRadioItem>
                       <MenuRadioItem value="public" closeOnClick>
-                        {gt("Reply to customer")}
+                        {gt`Reply to customer`}
                       </MenuRadioItem>
                     </MenuRadioGroup>
                   </MenuPopup>
@@ -163,8 +175,8 @@ export function IssueCommentComposer({
                 disabled={submitDisabled}
                 aria-label={
                   submitting
-                    ? gt("Posting comment")
-                    : gt("Comment", { $context: "verb, posts the comment" })
+                    ? gt`Posting comment`
+                    : gt({ context: "verb, posts the comment" })`Comment`
                 }
               >
                 {submitting ? (
