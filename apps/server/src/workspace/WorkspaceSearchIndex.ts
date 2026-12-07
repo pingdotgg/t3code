@@ -1793,6 +1793,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const rawPageSize = input.wholeWord
       ? Math.max(input.limit, CONTENT_SEARCH_MAX_MATCHES_PER_FILE)
       : input.limit;
+    const maxMatchesPerFile = Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1;
     const matches: Array<ProjectSearchContentsResult["matches"][number]> = [];
     const matchesPerFile = new Map<string, number>();
     let fileCapped = false;
@@ -1807,7 +1808,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         finder.grepAsync(searchQuery, {
           mode: regexMode ? "regex" : "plain",
           smartCase: !input.caseSensitive && !regexMode,
-          maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
+          maxMatchesPerFile,
           pageSize: rawPageSize,
           cursor: nextCursor,
           timeBudgetMs: remainingTimeBudgetMs,
@@ -1821,7 +1822,33 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         continue;
       }
 
-      const visibleItems = result.items.filter(
+      // A plain query is checked as the same text, escaped, with the case rule plain search takes.
+      const confirmationQuery =
+        wholeWordPrefilter?.exact ??
+        buildWholeWordRegex(
+          regexMode
+            ? searchQuery
+            : `(?${input.caseSensitive ? "" : "i"}:${escapeRegExp(input.query)})`,
+        );
+      let confirmation: typeof result | undefined;
+      const confirmWholeWords = Effect.gen(function* () {
+        confirmation ??=
+          confirmationQuery === searchQuery
+            ? result
+            : yield* runSearch(input.query, input.limit, "grep", () =>
+                finder.grepAsync(confirmationQuery, {
+                  mode: "regex",
+                  smartCase: false,
+                  maxMatchesPerFile,
+                  pageSize: rawPageSize,
+                  cursor: pageCursor,
+                  timeBudgetMs: Math.max(1, Math.ceil(deadline - performance.now())),
+                }),
+              );
+        return confirmation;
+      });
+
+      let visibleItems = result.items.filter(
         (match) => !isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows),
       );
       const rawLineMatches = wholeWordPrefilter
@@ -1834,11 +1861,48 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           ? yield* readRawLinesForMatches(cwd, path, rawLineMatches)
           : undefined;
 
+      const confirmedLines = new Set<string>();
+      // Substring hits can use up a file's raw lines before its whole words, so fff finds the later
+      // whole words itself. Their native ranges take in the edges, so they are shown without one.
+      const nativeWholeWordItems = new Set<GrepMatch>();
+      if (input.wholeWord && !wholeWordPrefilter && result.regexFallbackError === undefined) {
+        const lastLineOfCappedFile = new Map<string, number>();
+        const linesPerFile = new Map<string, number>();
+        for (const match of visibleItems) {
+          const lines = (linesPerFile.get(match.relativePath) ?? 0) + 1;
+          linesPerFile.set(match.relativePath, lines);
+          if (lines >= maxMatchesPerFile) {
+            lastLineOfCappedFile.set(match.relativePath, match.lineNumber);
+          }
+        }
+        const { items, regexFallbackError: confirmationError } =
+          lastLineOfCappedFile.size > 0 ? yield* confirmWholeWords : { items: [] };
+        const laterItems = confirmationError
+          ? []
+          : items.filter(
+              (match) =>
+                match.lineNumber > (lastLineOfCappedFile.get(match.relativePath) ?? Infinity),
+            );
+        for (const match of laterItems) {
+          nativeWholeWordItems.add(match);
+          confirmedLines.add(`${match.relativePath}\0${match.lineNumber}`);
+        }
+        if (laterItems.length > 0) {
+          visibleItems = visibleItems.flatMap((match) =>
+            lastLineOfCappedFile.get(match.relativePath) === match.lineNumber
+              ? [match, ...laterItems.filter((later) => later.relativePath === match.relativePath)]
+              : [match],
+          );
+        }
+      }
+
       const itemRanges = visibleItems.map((match) =>
-        (wholeWordPrefilter
-          ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
-          : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
-        ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range)),
+        nativeWholeWordItems.has(match)
+          ? []
+          : (wholeWordPrefilter
+              ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
+              : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
+            ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range)),
       );
       if (input.wholeWord) {
         const edgeMatches = new Map<GrepMatch, number>();
@@ -1870,7 +1934,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       }
       // A hit past the preview has no range to check, so fff checks the whole line instead, over
       // the same page. A line it does not return again is dropped, as before.
-      const confirmedLines = new Set<string>();
       if (
         input.wholeWord &&
         result.regexFallbackError === undefined &&
@@ -1879,29 +1942,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             itemRanges[index]!.length === 0 && mayHaveMoreLineContent(match.lineContent),
         )
       ) {
-        // A plain query is checked as the same text, escaped, with the case rule plain search takes.
-        const confirmationQuery =
-          wholeWordPrefilter?.exact ??
-          buildWholeWordRegex(
-            regexMode
-              ? searchQuery
-              : `(?${input.caseSensitive ? "" : "i"}:${escapeRegExp(input.query)})`,
-          );
-        const confirmation =
-          confirmationQuery === searchQuery
-            ? result
-            : yield* runSearch(input.query, input.limit, "grep", () =>
-                finder.grepAsync(confirmationQuery, {
-                  mode: "regex",
-                  smartCase: false,
-                  maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
-                  pageSize: rawPageSize,
-                  cursor: pageCursor,
-                  timeBudgetMs: Math.max(1, Math.ceil(deadline - performance.now())),
-                }),
-              );
-        if (confirmation.regexFallbackError === undefined) {
-          for (const match of confirmation.items) {
+        const { items, regexFallbackError: confirmationError } = yield* confirmWholeWords;
+        if (confirmationError === undefined) {
+          for (const match of items) {
             confirmedLines.add(`${match.relativePath}\0${match.lineNumber}`);
           }
         }
