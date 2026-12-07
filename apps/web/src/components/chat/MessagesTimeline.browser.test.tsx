@@ -44,6 +44,8 @@ import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { LayoutPaneContext, type LayoutPaneState } from "../../layout/layoutPaneContext";
 import { ScrollToEndButton } from "./TimelineOverlays";
+import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { TimelineRowCtx } from "./timelineRowContext";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { TimelineApprovalCard } from "./TimelinePendingApprovalRow";
 import { usePendingThreadRequests } from "./usePendingThreadRequests";

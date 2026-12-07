@@ -73,7 +73,6 @@ import {
   type RefObject,
 } from "react";
 import { useLayoutStore } from "~/layout/layoutStore";
-import { useRightPanelStore } from "~/rightPanelStore";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";

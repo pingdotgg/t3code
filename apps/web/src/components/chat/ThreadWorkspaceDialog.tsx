@@ -4,7 +4,13 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, T, useGT } from "gt-react";
-import { EllipsisIcon, FolderMinusIcon, FolderOpenIcon, FolderXIcon, SearchIcon } from "lucide-react";
+import {
+  EllipsisIcon,
+  FolderMinusIcon,
+  FolderOpenIcon,
+  FolderXIcon,
+  SearchIcon,
+} from "lucide-react";
 import { useRef, useState } from "react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

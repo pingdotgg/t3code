@@ -784,16 +784,15 @@ function RightPanelTab(
                 onClick={(event) => onActivate(surface, event)}
               >
                 <span
-                  className={cn(
+                  className={
                     notched
                       ? active
                         ? PANE_TAB_TITLE_CLASS
                         : PANE_INACTIVE_TAB_TITLE_CLASS
-                      : cn("truncate", active && "max-w-60"),
-                    isPreviewFileSurface(surface) && "italic",
-                  )}
+                      : cn("truncate", active && "max-w-60")
+                  }
                 >
-                  {title}
+                  {isPreviewFileSurface(surface) ? <em>{title}</em> : title}
                 </span>
               </button>
             }
