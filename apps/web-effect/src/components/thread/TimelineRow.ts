@@ -515,6 +515,7 @@ function markdown(
     readonly findText?: boolean;
     readonly userMessage?: boolean;
     readonly contextChips?: ReadonlyArray<MarkdownContextChip>;
+    readonly insights?: boolean;
   } = {},
 ) {
   // Guests and read-only viewers get the copy items only; nothing reaches the host.
@@ -531,6 +532,7 @@ function markdown(
       ...(actions ? { threadId: row.threadId } : {}),
       ...(actions && row.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
       ...(options.userMessage === true ? { userMessage: true } : {}),
+      ...(options.insights === true ? { insights: true } : {}),
       ...(options.contextChips && options.contextChips.length > 0
         ? { contextChips: options.contextChips }
         : {}),
@@ -1427,7 +1429,11 @@ function renderAssistantMessage(
     .attr("data-timeline-row-id", row.id)
     .class("group min-w-0 px-1 py-0.5")
     .children(
-      citationSource(h, row.messageId, markdown(h, text, props, { findText: true })),
+      citationSource(
+        h,
+        row.messageId,
+        markdown(h, text, props, { findText: true, insights: true }),
+      ),
       !meta &&
         row.status === "interrupted" &&
         h.div.class("mt-1.5 flex").children(statusBadge(h, row.status)),

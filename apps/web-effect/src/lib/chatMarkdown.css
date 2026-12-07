@@ -75,6 +75,13 @@
 .t3-words-markdown.t3-chat-markdown strong {
   font-weight: 700;
 }
+.t3-words-markdown.t3-chat-markdown [data-markdown-math] {
+  font-weight: normal;
+  font-style: normal;
+}
+.t3-words-markdown.t3-chat-markdown [data-markdown-math] > svg {
+  font-size: 1.21em;
+}
 .t3-words-markdown.t3-chat-markdown blockquote {
   padding: 0;
   padding-inline-start: 0.8rem;

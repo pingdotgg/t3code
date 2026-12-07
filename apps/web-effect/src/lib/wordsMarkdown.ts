@@ -68,7 +68,15 @@ import {
   isFileChipMenuAction,
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
+import { drawAlerts } from "./markdown/alerts.ts";
 import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
+import { drawMath } from "./markdown/math.ts";
+import {
+  insightSource,
+  markBlockquoteAlerts,
+  mathSourceOffsets,
+  utf16Offsets,
+} from "./markdown/wordsSource.ts";
 import { replaceWithCitationCard } from "./markdown/citations.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
 import {
@@ -129,23 +137,11 @@ function ensureWordsInitialized(): boolean {
   }
 }
 
-/** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`, as apps/web's wordsHast. */
-function utf16Offsets(source: string): (byte: number) => number {
-  if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
-  const offsets: number[] = [];
-  for (let index = 0; index < source.length; index++) {
-    const code = source.codePointAt(index)!;
-    const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    for (let byte = 0; byte < bytes; byte++) offsets.push(index);
-    if (code >= 0x10000) index++;
-  }
-  offsets.push(source.length);
-  return (byte) => offsets[byte] ?? source.length;
-}
-
 /** apps/web's markdownMathRanges: the formulas Words reads in `text`, as source offsets. */
+const MATH_CANDIDATE = /[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/;
+
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text) || !ensureWordsInitialized()) return [];
+  if (!MATH_CANDIDATE.test(text) || !ensureWordsInitialized()) return [];
   let html: string;
   try {
     html = decoder.decode(
@@ -175,22 +171,24 @@ const MAX_RENDERED_CACHE = 300;
 /**
  * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
  * renders as apps/web's sent messages: raw HTML, math and a single `~` stay text and the
- * spaces typed at a line's start are kept.
+ * spaces typed at a line's start are kept. `insights` opens `★ Insight ───` blocks, as apps/web's
+ * assistant messages do.
  */
 export function renderWordsHtml(
   markdown: string,
   sourcePositions = false,
   userMessage = false,
   math = true,
+  insights = false,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${insights ? "\u0003" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
     renderedHtmlCache.set(key, cached);
     return cached;
   }
-  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage, math);
+  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage, math, insights);
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
     if (oldest !== undefined) renderedHtmlCache.delete(oldest);
@@ -214,6 +212,7 @@ function renderUncachedWordsHtml(
   sourcePositions: boolean,
   userMessage: boolean,
   math: boolean,
+  insights: boolean,
 ): string {
   if (!ensureWordsInitialized()) {
     return `<p>${markdown
@@ -223,11 +222,23 @@ function renderUncachedWordsHtml(
       .replaceAll("\n", "<br>")}</p>`;
   }
   try {
-    const bytes = wordsRenderToHtml(
-      markdown,
-      wordsRenderOptions(sourcePositions, userMessage, math),
+    const formulas = math && !userMessage && MATH_CANDIDATE.test(markdown);
+    const openInsights = insights && !userMessage && markdown.includes("★ Insight");
+    const options = wordsRenderOptions(
+      sourcePositions || formulas || openInsights,
+      userMessage,
+      math,
     );
-    const rawHtml = decoder.decode(bytes);
+    const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
+    const insight = openInsights ? insightSource(markdown, render) : null;
+    let rawHtml = markBlockquoteAlerts(insight?.html ?? render(markdown), insight?.marker ?? null);
+    if (formulas || openInsights) {
+      rawHtml = mathSourceOffsets(
+        rawHtml,
+        insight?.toOriginal ?? utf16Offsets(markdown),
+        sourcePositions,
+      );
+    }
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
@@ -1094,6 +1105,8 @@ const MarkdownArgs = {
   lineBreaks: Schema.optional(Schema.Boolean),
   /** How the message's `t3-context:` links draw. */
   contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
+  /** An assistant message: `★ Insight ───` blocks draw as insight callouts, as apps/web's. */
+  insights: Schema.optional(Schema.Boolean),
 };
 
 interface MarkdownInput {
@@ -1108,6 +1121,7 @@ interface MarkdownInput {
   readonly userMessage?: boolean | undefined;
   readonly lineBreaks?: boolean | undefined;
   readonly contextChips?: ReadonlyArray<MarkdownContextChip> | undefined;
+  readonly insights?: boolean | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -1278,7 +1292,11 @@ function renderMarkdown(
       input.markdown,
       input.editableTasks === true,
       input.userMessage === true,
+      true,
+      input.insights === true,
     );
+    drawMath(template.content);
+    drawAlerts(template.content, resolve);
     // Ahead of images: a context reference written as an image is a chip, not a picture.
     if (input.userMessage === true || input.lineBreaks === true) {
       breakSoftLines(template.content);
@@ -1352,6 +1370,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   sameLabels(a.environmentLabels, b.environmentLabels) &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
+  a.insights === b.insights &&
   sameChips(a.contextChips, b.contextChips);
 
 const sameChips = (
@@ -2001,6 +2020,8 @@ export const ChatMarkdown = Html.component({
     /** Single newlines break: see `MarkdownArgs.lineBreaks`. */
     lineBreaks: Schema.optional(Schema.Boolean),
     contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
+    /** See `MarkdownArgs.insights`. */
+    insights: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -2183,6 +2204,7 @@ export const ChatMarkdown = Html.component({
             ...(props.userMessage === true ? { userMessage: true } : {}),
             ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),
+            ...(props.insights === true ? { insights: true } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {
