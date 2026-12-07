@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
@@ -205,6 +206,8 @@ export function usePreviewAnnotation(input: {
   const [state, setState] = useState<PreviewAnnotationState>(IDLE_ANNOTATION_STATE);
   const stateRef = useRef<PreviewAnnotationState>(IDLE_ANNOTATION_STATE);
   const nextAttemptIdRef = useRef(0);
+  const threadKey = scopedThreadKey(threadRef);
+  const activeCommitScopeRef = useRef({ threadKey, active: true });
   const addPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
   const addImage = useComposerDraftStore((store) => store.addImage);
   const canSendAnnotation =
@@ -275,6 +278,9 @@ export function usePreviewAnnotation(input: {
           break;
         }
         case "commitAnnotation": {
+          const commitThreadRef = threadRef;
+          const commitThreadKey = scopedThreadKey(commitThreadRef);
+          const commitScope = activeCommitScopeRef.current;
           void settlePromise(async () => {
             const { annotation: picked, submission, screenshotFailed = false } = effect.result;
             // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
@@ -284,7 +290,7 @@ export function usePreviewAnnotation(input: {
             const annotation =
               capture.status === "failed" ? { ...picked, screenshot: null } : picked;
             if (capture.status === "captured") await readComposerImageBytes(capture.file);
-            addPreviewAnnotation(threadRef, annotation);
+            addPreviewAnnotation(commitThreadRef, annotation);
             if (cropDropped) {
               toastManager.add(
                 stackedThreadToast({
@@ -308,11 +314,13 @@ export function usePreviewAnnotation(input: {
                   } satisfies ComposerImageAttachment)
                 : null;
             if (image) {
-              addImage(threadRef, image);
+              addImage(commitThreadRef, image);
             }
             if (
               submission === "send" &&
-              readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+              commitScope.active &&
+              commitScope.threadKey === commitThreadKey &&
+              readEnvironmentScope(commitThreadRef.environmentId, AuthOrchestrationOperateScope)
             ) {
               onSendAnnotation?.(annotation, image);
             }
@@ -368,6 +376,18 @@ export function usePreviewAnnotation(input: {
   const onResetPick = useEffectEvent(() => {
     dispatch({ type: "reset" });
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks unmount and thread switches so an in-flight annotation commit cannot send into another thread
+  useEffect(() => {
+    const scope =
+      activeCommitScopeRef.current.active && activeCommitScopeRef.current.threadKey === threadKey
+        ? activeCommitScopeRef.current
+        : { threadKey, active: true };
+    activeCommitScopeRef.current = scope;
+    return () => {
+      scope.active = false;
+    };
+  }, [threadKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels an in-progress element pick on the preview bridge when the tab changes or on unmount
   useEffect(() => {

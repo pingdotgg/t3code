@@ -420,4 +420,93 @@ describe("PreviewView", () => {
     await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
     expect(mocks.pickElement).toHaveBeenCalledOnce();
   });
+
+  it.each(["same-thread", "unmount", "thread-switch"] as const)(
+    "handles a send annotation when %s occurs while reading its screenshot",
+    async (outcome) => {
+      setup();
+      const onSendAnnotation = vi.fn();
+      const annotation = {
+        id: `ann-${outcome}`,
+        pageUrl: "http://example.com/",
+        pageTitle: "Example",
+        comment: "fix spacing",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: {
+          dataUrl:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+          width: 1,
+          height: 1,
+          cropRect: { x: 0, y: 0, width: 1, height: 1 },
+        },
+        createdAt: "2026-07-13T00:00:00.000Z",
+      };
+      mocks.pickElement.mockResolvedValueOnce({ annotation, submission: "send" });
+
+      let readStarted!: () => void;
+      const readingBytes = new Promise<void>((resolve) => {
+        readStarted = resolve;
+      });
+      let finishRead!: (bytes: ArrayBuffer) => void;
+      const bytesPromise = new Promise<ArrayBuffer>((resolve) => {
+        finishRead = resolve;
+      });
+      const arrayBufferSpy = vi.spyOn(File.prototype, "arrayBuffer").mockImplementationOnce(() => {
+        readStarted();
+        return bytesPromise;
+      });
+
+      try {
+        await using screen = await render(view(onSendAnnotation));
+        await act(async () => {
+          for (const listener of mocks.annotateRequestListeners) {
+            listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
+          }
+        });
+        await readingBytes;
+
+        if (outcome === "unmount") {
+          await screen.unmount();
+        } else if (outcome === "thread-switch") {
+          await screen.rerender(
+            <PreviewView
+              threadRef={{
+                environmentId: TEST_THREAD_REF.environmentId,
+                threadId: ThreadId.make("thread-2"),
+              }}
+              tabId="tab-1"
+              visible
+              onSendAnnotation={onSendAnnotation}
+            />,
+          );
+        }
+
+        await act(async () => {
+          finishRead(new ArrayBuffer(1));
+          await bytesPromise;
+        });
+
+        await vi.waitFor(() => {
+          expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, annotation);
+          expect(mocks.addImage).toHaveBeenCalledWith(
+            TEST_THREAD_REF,
+            expect.objectContaining({ id: annotation.id }),
+          );
+        });
+        if (outcome === "same-thread") {
+          expect(onSendAnnotation).toHaveBeenCalledWith(
+            annotation,
+            expect.objectContaining({ id: annotation.id }),
+          );
+        } else {
+          expect(onSendAnnotation).not.toHaveBeenCalled();
+        }
+      } finally {
+        arrayBufferSpy.mockRestore();
+      }
+    },
+  );
 });

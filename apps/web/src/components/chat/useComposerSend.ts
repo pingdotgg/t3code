@@ -516,6 +516,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
+      (directAnnotation !== undefined && queuedRunEdit.isEditing) ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
@@ -848,7 +849,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
-      if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
+      if (parseSideChatCommand(promptAtSend)) {
         toastManager.add(
           stackedThreadToast({
             type: "warning",
