@@ -45,6 +45,7 @@ const LENS_GROW = 8;
 const LENS_READY_SWELL = 6;
 const LENS_HIDDEN_SHRINK = 16;
 const LENS_SYMBOL = 19;
+const LENS_SYMBOL_HEIGHT = LENS_SYMBOL + 5;
 const HOST_WIDTH = 280;
 const STACK_HEIGHT = BAR_HEIGHT + LENS_GROW + LENS_READY_SWELL;
 const HOST_HEIGHT = STACK_HEIGHT + 16;
@@ -212,7 +213,11 @@ function LensItem(props: {
     >
       <Image
         systemName={systemName(action)}
-        modifiers={[font({ size: LENS_SYMBOL, weight: "semibold" }), foregroundStyle(symbolColor)]}
+        modifiers={[
+          font({ size: LENS_SYMBOL, weight: "semibold" }),
+          foregroundStyle(symbolColor),
+          frame({ height: LENS_SYMBOL_HEIGHT }),
+        ]}
       />
       <Text modifiers={[font({ size: 10, weight: "semibold" }), foregroundStyle(labelColor)]}>
         {action.label}
