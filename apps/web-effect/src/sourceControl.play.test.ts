@@ -535,80 +535,82 @@ it.effect("an unsent pull request comment survives leaving the pull request", ()
 );
 
 const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);
-// A machine that is offline now, whose shell and server config are kept from an earlier session.
+// A machine that is not connected now, whose shell and server config are kept from an earlier
+// session.
 const offlineBox = EnvironmentId.make("build-box");
-const offlineBoxLayer = LayersFixtures.makeTestWith(
-  {
-    environments: [
-      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-      {
-        environmentId: offlineBox,
-        label: "Build box",
-        primary: false,
-        phase: "offline",
-        connectionPhase: "offline",
-        enabled: true,
-        error: null,
-        address: "https://build-box.example",
-      },
-    ],
-    connectionStates: new Map([
-      [offlineBox, { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: "offline" as const }],
-    ]),
-  },
-  // The app's list across machines, over the memory primary.
-  Layer.mergeAll(
-    ListPullRequests.layer,
-    ListPullRequestPartitions.layer,
-    RestoredPullRequestList.layer,
-    ImageLightbox.layer,
-  ),
-).pipe(
-  Layer.provide(
+const boxLayer = (phase: "offline" | "connecting") =>
+  LayersFixtures.makeTestWith(
+    {
+      environments: [
+        LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+        {
+          environmentId: offlineBox,
+          label: "Build box",
+          primary: false,
+          phase,
+          connectionPhase: phase,
+          enabled: true,
+          error: null,
+          address: "https://build-box.example",
+        },
+      ],
+      connectionStates: new Map([
+        [offlineBox, { ...AVAILABLE_CONNECTION_STATE, desired: true, phase }],
+      ]),
+    },
+    // The app's list across machines, over the memory primary.
     Layer.mergeAll(
-      Layer.mock(EnvironmentServers.EnvironmentServers, {
-        subscription: {},
-        config: () => Stream.make(ServerConfigFixtures.serverConfig()),
-      }),
-      Layer.succeed(
-        EnvironmentShells.EnvironmentShells,
-        EnvironmentShells.EnvironmentShells.of({
-          changes: (environmentId) =>
-            Stream.make({
-              ...EMPTY_SHELL_STATE,
-              snapshot: Option.some(
-                decodeShellSnapshot({
-                  schemaVersion: 1,
-                  snapshotSequence: 1,
-                  threads: [],
-                  archivedThreads: [],
-                  projects: [environmentId === offlineBox ? "infra" : "t3code"].map((id) => ({
-                    id,
-                    title: id,
-                    workspaceRoot: `/workspace/${id}`,
-                    repositoryIdentity: {
-                      canonicalKey: `github.com/pingdotgg/${id}`,
-                      locator: {
-                        source: "git-remote",
-                        remoteName: "origin",
-                        remoteUrl: `https://github.com/pingdotgg/${id}.git`,
-                      },
-                      displayName: id,
-                      provider: "github",
-                    },
-                    defaultModelSelection: null,
-                    scripts: [],
-                    createdAt: "2026-12-01T00:00:00.000Z",
-                    updatedAt: "2026-12-01T00:00:00.000Z",
-                  })),
-                }),
-              ),
-            }),
+      ListPullRequests.layer,
+      ListPullRequestPartitions.layer,
+      RestoredPullRequestList.layer,
+      ImageLightbox.layer,
+    ),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(EnvironmentServers.EnvironmentServers, {
+          subscription: {},
+          config: () => Stream.make(ServerConfigFixtures.serverConfig()),
         }),
+        Layer.succeed(
+          EnvironmentShells.EnvironmentShells,
+          EnvironmentShells.EnvironmentShells.of({
+            changes: (environmentId) =>
+              Stream.make({
+                ...EMPTY_SHELL_STATE,
+                snapshot: Option.some(
+                  decodeShellSnapshot({
+                    schemaVersion: 1,
+                    snapshotSequence: 1,
+                    threads: [],
+                    archivedThreads: [],
+                    projects: [environmentId === offlineBox ? "infra" : "t3code"].map((id) => ({
+                      id,
+                      title: id,
+                      workspaceRoot: `/workspace/${id}`,
+                      repositoryIdentity: {
+                        canonicalKey: `github.com/pingdotgg/${id}`,
+                        locator: {
+                          source: "git-remote",
+                          remoteName: "origin",
+                          remoteUrl: `https://github.com/pingdotgg/${id}.git`,
+                        },
+                        displayName: id,
+                        provider: "github",
+                      },
+                      defaultModelSelection: null,
+                      scripts: [],
+                      createdAt: "2026-12-01T00:00:00.000Z",
+                      updatedAt: "2026-12-01T00:00:00.000Z",
+                    })),
+                  }),
+                ),
+              }),
+          }),
+        ),
       ),
     ),
-  ),
-);
+  );
 
 it.effect(
   "a project only an offline machine holds shows that machine's failure over the list",
@@ -624,5 +626,16 @@ it.effect(
         )
         .toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Retry" })).toExist();
-    }).pipe(Effect.provide(offlineBoxLayer)),
+    }).pipe(Effect.provide(boxLayer("offline"))),
+);
+
+it.effect("a machine still connecting keeps the list loading, with the other rows shown", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Refresh pull requests" }))
+      .toBeDisabled();
+    yield* play.expect(Locator.text("Showing the last pull requests loaded")).toBeAbsent();
+  }).pipe(Effect.provide(boxLayer("connecting"))),
 );

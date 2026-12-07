@@ -1,4 +1,5 @@
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
@@ -11,12 +12,16 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as LayersFixtures from "./layers.test-fixtures.ts";
 import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
+import * as SourceControlAcrossEnvironments from "./SourceControlAcrossEnvironments.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
+import * as SourceControlApiFixtures from "./SourceControlApi.test-fixtures.ts";
+import { pullRequestListQueryKey } from "./pullRequestListQueryCache.ts";
 import { issueListErrors, mergedListAnswer } from "./SourceControlAcrossEnvironments.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 
@@ -68,7 +73,8 @@ const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapsho
 
 const twoMachines = (
   boxProjects: ReadonlyArray<{ readonly id: string; readonly key: string }>,
-  box: { readonly phase: "connected" | "offline" } = { phase: "connected" },
+  box: { readonly phase: "connected" | "offline" | "connecting" } = { phase: "connected" },
+  queryStore: Map<string, string> = new Map(),
 ) =>
   LayersFixtures.makeTest({
     url: "/",
@@ -80,6 +86,7 @@ const twoMachines = (
         primary: false,
         phase: box.phase,
         connectionPhase: box.phase,
+        attempt: 0,
         enabled: true,
         error: null,
         address: "https://build-box.example",
@@ -92,14 +99,23 @@ const twoMachines = (
       ],
     ]),
   }).pipe(
+    // apps/web's per-query cache, in memory.
+    Layer.provideMerge(
+      Layer.succeed(EnvironmentQueryStore, {
+        load: (environmentId, key) =>
+          Effect.sync(() => Option.fromNullishOr(queryStore.get(`${environmentId}:v1:${key}`))),
+        save: (environmentId, key, payload) =>
+          Effect.sync(() => void queryStore.set(`${environmentId}:v1:${key}`, payload)),
+      }),
+    ),
     // Its server config is kept from an earlier session, so the list still reads it.
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mock(EnvironmentServers.EnvironmentServers, {
         subscription: {},
         config: () => Stream.make(ServerConfigFixtures.serverConfig()),
       }),
     ),
-    Layer.provide(
+    Layer.provideMerge(
       Layer.succeed(
         EnvironmentShells.EnvironmentShells,
         EnvironmentShells.EnvironmentShells.of({
@@ -215,3 +231,172 @@ it.effect("a project only a disconnected machine holds is read there and its fai
     ),
   ),
 );
+
+const OWN_PROJECTS = [
+  { id: "t3code-box", key: "github.com/pingdotgg/t3code" },
+  { id: "infra", key: "github.com/pingdotgg/infra" },
+];
+const box = EnvironmentId.make("build-box");
+const openList = { state: "open", involvement: "all" } as const;
+
+/** This machine's server, counting its list reads and failing them while `failing` holds. */
+const countedPrimary = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>) =>
+  Layer.effect(
+    SourceControlApi.SourceControlApi,
+    Effect.gen(function* () {
+      const memory = yield* SourceControlApi.SourceControlApi;
+      return SourceControlApi.SourceControlApi.of({
+        ...memory,
+        listPullRequests: (input) =>
+          Effect.andThen(
+            Ref.update(calls, (count) => count + 1),
+            Effect.flatMap(Ref.get(failing), (fail) =>
+              fail
+                ? Effect.fail(
+                    new SourceControlApi.SourceControlRequestError({
+                      operation: "listPullRequests",
+                      cause: new Error("Bad credentials"),
+                    }),
+                  )
+                : memory.listPullRequests(input),
+            ),
+          ),
+      });
+    }),
+  ).pipe(Layer.provide(SourceControlApiFixtures.makeMemory(memoryEnvironmentId)));
+
+// The list across machines over that server; the machines come from the layer around it.
+const acrossWith = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>) =>
+  // Fresh: the layer around it already built the list over the memory server.
+  Layer.fresh(SourceControlAcrossEnvironments.layer).pipe(
+    Layer.provide(countedPrimary(calls, failing)),
+  );
+
+it.effect("this machine's failed read leaves the other machines' rows, with its failure", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make(0);
+    const failing = yield* Ref.make(true);
+    yield* Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const listed = yield* api.listPullRequests(openList);
+      assert.deepStrictEqual(listed.failed, {
+        environmentId: memoryEnvironmentId,
+        message: "Pull requests failed: Bad credentials",
+        phase: null,
+      });
+      assert.isTrue(listed.entries.length > 0);
+      assert.isTrue(listed.entries.every((entry) => entry.environmentId === box));
+    }).pipe(
+      Effect.provide(acrossWith(calls, failing)),
+      Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connected" })),
+    );
+  }),
+);
+
+it.effect("Retry repeats only the reads that failed, as apps/web's", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make(0);
+    const failing = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const first = yield* api.listPullRequests(openList);
+      assert.strictEqual(first.failed?.environmentId, box);
+      assert.strictEqual(yield* Ref.get(calls), 1);
+      // This machine answered, so Retry keeps its answer and asks only the offline one again.
+      yield* api.retryPullRequestLists;
+      const retried = yield* api.listPullRequests(openList);
+      assert.strictEqual(retried.failed?.environmentId, box);
+      assert.deepStrictEqual(retried.entries, first.entries);
+      assert.strictEqual(yield* Ref.get(calls), 1);
+      // A refresh reads every machine again.
+      yield* api.listPullRequests(openList);
+      assert.strictEqual(yield* Ref.get(calls), 2);
+    }).pipe(
+      Effect.provide(acrossWith(calls, failing)),
+      Effect.provide(twoMachines(OWN_PROJECTS, { phase: "offline" })),
+    );
+  }),
+);
+
+it.effect("a machine still connecting keeps the list waiting on it, with the others' rows", () =>
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    const listed = yield* api.listPullRequests(openList);
+    assert.isUndefined(listed.failed);
+    assert.deepStrictEqual(listed.waiting, [
+      { environmentId: box, phase: "connecting", attempt: 0 },
+    ]);
+    assert.isTrue(listed.entries.every((entry) => entry.environmentId === memoryEnvironmentId));
+  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connecting" }))),
+);
+
+const keptReads = new Map([
+  [
+    // apps/web's row key for the build box's read of its own project.
+    `build-box:v1:${JSON.stringify([
+      "environment-data:pull-requests:list",
+      { state: "open", involvement: "all", projectIds: ["infra"] },
+    ])}`,
+    JSON.stringify({
+      viewers: { "github.com": "theo" },
+      providers: [],
+      entries: [
+        {
+          provider: "github",
+          mergeability: "unknown",
+          number: 9,
+          title: "Kept infra change",
+          url: "https://github.com/pingdotgg/infra/pull/9",
+          state: "open",
+          isDraft: false,
+          author: { login: "theo", name: null, avatarUrl: null },
+          repository: "pingdotgg/infra",
+          host: "github.com",
+          projectId: "infra",
+          projectTitle: "infra",
+          headBranch: "kept",
+          baseBranch: "main",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          viewerReviewRequested: false,
+          labels: [],
+          additions: 0,
+          deletions: 0,
+        },
+      ],
+      errors: [],
+      truncated: false,
+      nextCursors: {},
+    }),
+  ],
+]);
+
+it.effect("an offline machine answers from apps/web's per-query cache, which reads save", () =>
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    const listed = yield* api.listPullRequests(openList);
+    assert.isUndefined(listed.failed);
+    assert.deepStrictEqual(
+      listed.entries.filter((entry) => entry.environmentId === box).map((entry) => entry.title),
+      ["Kept infra change"],
+    );
+    // This machine's answer is kept under its own row.
+    assert.isTrue(
+      [...keptReads.keys()].some((key) => key.startsWith(`${memoryEnvironmentId}:v1:`)),
+    );
+  }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "offline" }, keptReads))),
+);
+
+it("names a list read as apps/web's per-query cache does", () => {
+  assert.strictEqual(
+    pullRequestListQueryKey({
+      projectIds: [ProjectId.make("infra")],
+      involvement: "all",
+      state: "open",
+    }),
+    JSON.stringify([
+      "environment-data:pull-requests:list",
+      { state: "open", involvement: "all", projectIds: ["infra"] },
+    ]),
+  );
+});

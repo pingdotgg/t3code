@@ -60,6 +60,8 @@ const ListPage = Schema.Struct({
   errors: Schema.Array(Schema.String),
   /** The first machine whose read failed while others answered. */
   failed: Schema.optional(SourceControlApi.ListReadFailure),
+  /** Machines still connecting, whose reads wait. */
+  waiting: Schema.optional(Schema.Array(SourceControlApi.ListReadWaiting)),
   nextCursors: SourceControlApi.EnvironmentCursors,
   truncated: Schema.Boolean,
 });
@@ -217,6 +219,7 @@ export class ListPullRequests extends Query.InfiniteService<ListPullRequests>()(
             refinedProjects: result.refinedProjects ?? [],
             errors: result.errors.map((e) => `${e.projectTitle}: ${e.message}`),
             ...(result.failed === undefined ? {} : { failed: result.failed }),
+            ...(result.waiting === undefined ? {} : { waiting: result.waiting }),
             nextCursors: result.nextCursors,
             truncated: result.truncated,
           })),
@@ -334,6 +337,22 @@ export const missingStats = (
  * apps/web's refreshFromHost: each environment drops its host cache first, so the list read
  * again from its first page is the hosts' current answer rather than the cached one.
  */
+/**
+ * apps/web's Retry, and its read of a machine that finished connecting: repeats only the reads
+ * that failed or waited, keeping the others' answers.
+ */
+export class RetryPullRequestList extends Command.Service<RetryPullRequestList>()(
+  "pullRequests/RetryPullRequestList",
+  { args: {}, success: Component.Noop, invalidates: () => [PullRequestListTag] },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return () => Effect.as(api.retryPullRequestLists, Component.noop);
+    }),
+  );
+}
+
 /** Reads the list again after its server refreshed the hosts' data, as apps/web's refreshTrigger. */
 export class ReloadPullRequestList extends Command.Service<ReloadPullRequestList>()(
   "pullRequests/ReloadPullRequestList",

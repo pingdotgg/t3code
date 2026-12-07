@@ -6,9 +6,15 @@ import {
   rememberPullRequestHosts,
   resetPullRequestHosts,
 } from "@t3tools/client-runtime/pull-request-list-merge";
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestListInput,
+  PullRequestListResult,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,7 +25,11 @@ import * as Stream from "effect/Stream";
 import { failureReason } from "../lib/failureReason.ts";
 import * as Environments from "./Environments.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
-import { restorePullRequestListAnswers } from "./pullRequestListCache.ts";
+import { makeQueryStore } from "./connection/cacheStore.ts";
+import {
+  pullRequestListQueryKey,
+  pullRequestListQueryPersistence,
+} from "./pullRequestListQueryCache.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
 
 export interface Answer<A> {
@@ -56,6 +66,7 @@ export function issueListErrors(
 export function mergedListAnswer(
   answers: ReadonlyArray<Answer<SourceControlApi.PullRequestListAnswer>>,
   failed?: SourceControlApi.ListReadFailure,
+  waiting: ReadonlyArray<SourceControlApi.ListReadWaiting> = [],
 ): SourceControlApi.PullRequestListAnswer {
   const merged = mergePullRequestLists(
     answers.map(({ environmentId, value }) => [
@@ -79,8 +90,11 @@ export function mergedListAnswer(
     nextCursors,
     refinedProjects: [...(merged?.refinedProjectKeys ?? [])],
     ...(failed === undefined ? {} : { failed }),
+    ...(waiting.length === 0 ? {} : { waiting }),
   };
 }
+
+type ListInputOf = Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0];
 
 // apps/web's UNREACHABLE_PHASES: a project there is read on another machine when one has it.
 const UNREACHABLE_PHASES: ReadonlySet<string> = new Set([
@@ -98,6 +112,8 @@ const make = Effect.gen(function* () {
   const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
   // Hosts without client-runtime's server configs (component tests) read connected machines only.
   const servers = yield* Effect.serviceOption(EnvironmentServers.EnvironmentServers);
+  // apps/web's per-query cache; a host that provides none (tests) gets this app's database.
+  const queryStore = (yield* EnvironmentQueryStore) ?? (yield* makeQueryStore);
   /** apps/web's hostReads: which hosts each environment could read, for project assignment. */
   const hostReads = yield* Ref.make<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(new Map());
   // The primary (or its stand-in), then the other environments connected now.
@@ -298,52 +314,103 @@ const make = Effect.gen(function* () {
       Effect.map((answers) => answers.filter((answer): answer is Answer<A> => answer !== null)),
     );
 
+  type ListAnswer = SourceControlApi.PullRequestListAnswer;
   type ListRead =
-    | { readonly _tag: "Answered"; readonly answer: Answer<SourceControlApi.PullRequestListAnswer> }
-    | { readonly _tag: "Failed"; readonly failure: SourceControlApi.ListReadFailure }
-    | { readonly _tag: "Waiting" };
+    | { readonly _tag: "Answered"; readonly answer: Answer<ListAnswer> }
+    | {
+        readonly _tag: "Failed";
+        readonly failure: SourceControlApi.ListReadFailure;
+        readonly previous: Option.Option<Answer<ListAnswer>>;
+      }
+    | { readonly _tag: "Waiting"; readonly waiting: SourceControlApi.ListReadWaiting };
+
+  // apps/web keeps one query per machine and read: its last answer stays shown while it fails,
+  // and Retry repeats only the reads that failed or waited.
+  const lastAnswers = new Map<string, ListAnswer>();
+  const failedReads = new Set<string>();
+  const reusable = new Set<string>();
+
+  const persisted = <A>(effect: Effect.Effect<A>) =>
+    Effect.provideService(effect, EnvironmentQueryStore, queryStore);
+
+  /** One machine's read of `input`, as its own server takes it. */
+  const sentFor = (
+    environmentId: EnvironmentId,
+    { environmentId: _scope, cursors, ...input }: ListInputOf,
+  ): PullRequestListInput => {
+    const own = cursors?.[environmentId];
+    return own === undefined ? input : { ...input, cursors: own };
+  };
+
+  const answerOf = (environmentId: EnvironmentId, result: PullRequestListResult): ListAnswer => {
+    const list = SourceControlApi.ownList(environmentId);
+    return {
+      ...result,
+      entries: list.tag(result.entries),
+      nextCursors: list.nextCursors(result.nextCursors),
+      refinedProjects: result.providers.flatMap((provider) =>
+        (provider.projectIds ?? []).map((id) => SourceControlApi.projectRefKey(environmentId, id)),
+      ),
+    };
+  };
+
+  const resultOf = (environmentId: EnvironmentId, answer: ListAnswer): PullRequestListResult => {
+    const {
+      refinedProjects: _refined,
+      failed: _failed,
+      waiting: _waiting,
+      entries,
+      nextCursors,
+      ...rest
+    } = answer;
+    return {
+      ...rest,
+      entries: entries.map(({ environmentId: _environmentId, ...entry }) => entry),
+      nextCursors: nextCursors[environmentId] ?? {},
+    };
+  };
+
+  /** The read's last answer: this session's, else the one apps/web's per-query cache kept. */
+  const previousAnswer = (
+    environmentId: EnvironmentId,
+    sent: PullRequestListInput,
+    key: string,
+  ) => {
+    const held = lastAnswers.get(key);
+    if (held !== undefined) return Effect.succeedSome(held);
+    return persisted(
+      pullRequestListQueryPersistence.load(environmentId, pullRequestListQueryKey(sent)),
+    ).pipe(Effect.map(Option.map((result) => answerOf(environmentId, result))));
+  };
 
   /**
-   * client-runtime's environment query for a machine that is not connected: the answer it kept
-   * from its last read, else the failure that keeps it away. One still connecting with no failure
-   * yet stays waiting, as apps/web's read does, without holding up the others' rows.
+   * client-runtime's environment query for a machine that is not connected: its last answer,
+   * else the failure that keeps it away, else, while it is still connecting, a wait.
    */
-  const unconnectedRead = Effect.fnUntraced(function* (
-    environmentId: EnvironmentId,
-    input: Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0],
-  ) {
-    const { environmentId: _scope, cursors, ...scope } = input;
-    const [kept] =
-      cursors === undefined ? restorePullRequestListAnswers(scope, [environmentId]) : [];
-    if (kept !== undefined) {
-      const [, result] = kept;
-      const answer: SourceControlApi.PullRequestListAnswer = {
-        ...result,
-        entries: result.entries.map((entry) => ({ ...entry, environmentId })),
-        nextCursors: {},
-        refinedProjects: result.providers.flatMap((provider) =>
-          (provider.projectIds ?? []).map((id) =>
-            SourceControlApi.projectRefKey(environmentId, id),
-          ),
-        ),
-      };
-      return { _tag: "Answered", answer: { environmentId, value: answer } } satisfies ListRead;
-    }
+  const unconnectedRead = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
     const state = yield* Stream.runHead(environments.connectionState(environmentId)).pipe(
       Effect.map(Option.getOrNull),
       Effect.orElseSucceed(() => null),
     );
-    if (state === null) return { _tag: "Waiting" } satisfies ListRead;
     const failed = (
       message: string | null,
       phase: SourceControlApi.ListReadFailure["phase"],
-    ): ListRead => ({ _tag: "Failed", failure: { environmentId, message, phase } });
+    ): ListRead => ({
+      _tag: "Failed",
+      failure: { environmentId, message, phase },
+      previous: Option.none(),
+    });
+    const waiting = (phase: string, attempt: number): ListRead => ({
+      _tag: "Waiting",
+      waiting: { environmentId, phase, attempt },
+    });
+    if (state === null) return waiting("connecting", 0);
     switch (state.phase) {
       case "connected":
       case "connecting":
       case "backoff":
         return state.lastFailure === null
-          ? ({ _tag: "Waiting" } satisfies ListRead)
+          ? waiting(state.phase, state.attempt)
           : failed(failureReason(state.lastFailure), null);
       case "available":
       case "offline":
@@ -354,9 +421,71 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const readList = Effect.fnUntraced(function* (
+    query: {
+      readonly environmentId: EnvironmentId;
+      readonly projectIds?: ReadonlyArray<ProjectId>;
+    },
+    input: ListInputOf,
+    connected: boolean,
+  ) {
+    const { environmentId } = query;
+    const scoped =
+      query.projectIds === undefined ? input : { ...input, projectIds: query.projectIds };
+    const sent = sentFor(environmentId, scoped);
+    const key = `${environmentId}\n${pullRequestListQueryKey(sent)}`;
+    const held = lastAnswers.get(key);
+    if (reusable.delete(key) && held !== undefined) {
+      return { _tag: "Answered", answer: { environmentId, value: held } } satisfies ListRead;
+    }
+    if (!connected) {
+      const previous = yield* previousAnswer(environmentId, sent, key);
+      if (Option.isSome(previous)) {
+        return {
+          _tag: "Answered",
+          answer: { environmentId, value: previous.value },
+        } satisfies ListRead;
+      }
+      return yield* unconnectedRead(environmentId);
+    }
+    return yield* on(environmentId, (api) => api.listPullRequests(scoped)).pipe(
+      Effect.tap((value) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            lastAnswers.set(key, value);
+            failedReads.delete(key);
+          }),
+          persisted(
+            pullRequestListQueryPersistence.save(
+              environmentId,
+              pullRequestListQueryKey(sent),
+              resultOf(environmentId, value),
+            ),
+          ),
+        ),
+      ),
+      Effect.map((value): ListRead => ({ _tag: "Answered", answer: { environmentId, value } })),
+      Effect.catch((error) =>
+        Effect.andThen(
+          Effect.sync(() => failedReads.add(key)),
+          Effect.map(previousAnswer(environmentId, sent, key), (previous): ListRead => ({
+            _tag: "Failed",
+            failure: {
+              environmentId,
+              message: SourceControlApi.describeSourceControlError(error),
+              phase: null,
+            },
+            previous: Option.map(previous, (value) => ({ environmentId, value })),
+          })),
+        ),
+      ),
+    );
+  });
+
   /**
-   * apps/web's merged list reads: every machine's rows that answered, and the first failure among
-   * the others. The primary's failure still fails the list, which keeps the rows loaded before.
+   * apps/web's merged list reads: every machine's rows that answered, a failed one's last rows,
+   * the first failure, and the machines still connecting. A list with only such machines waits
+   * for one of them, as apps/web's first load does.
    */
   const listPullRequests: SourceControlApi.SourceControlApi["Service"]["listPullRequests"] =
     Effect.fnUntraced(function* (input) {
@@ -368,36 +497,37 @@ const make = Effect.gen(function* () {
       );
       const reads = yield* Effect.forEach(
         queries,
-        (query): Effect.Effect<ListRead, SourceControlApi.SourceControlError> => {
-          const sent =
-            query.projectIds === undefined ? input : { ...input, projectIds: query.projectIds };
-          if (query.environmentId !== primaryId && !connected.has(query.environmentId)) {
-            return unconnectedRead(query.environmentId, sent);
-          }
-          const attempt = Effect.map(
-            on(query.environmentId, (api) => api.listPullRequests(sent)),
-            (value): ListRead => ({
-              _tag: "Answered",
-              answer: { environmentId: query.environmentId, value },
-            }),
-          );
-          return query.environmentId === primaryId
-            ? attempt
-            : Effect.catch(attempt, (error) =>
-                Effect.succeed<ListRead>({
-                  _tag: "Failed",
-                  failure: {
-                    environmentId: query.environmentId,
-                    message: SourceControlApi.describeSourceControlError(error),
-                    phase: null,
-                  },
-                }),
-              );
-        },
+        (query) =>
+          readList(
+            query,
+            input,
+            query.environmentId === primaryId || connected.has(query.environmentId),
+          ),
         { concurrency: "unbounded" },
       );
-      const answers = reads.flatMap((read) => (read._tag === "Answered" ? [read.answer] : []));
-      const failed = reads.find((read) => read._tag === "Failed");
+      const answers = reads.flatMap((read) =>
+        read._tag === "Answered"
+          ? [read.answer]
+          : read._tag === "Failed"
+            ? Option.toArray(read.previous)
+            : [],
+      );
+      const failed = reads.flatMap((read) => (read._tag === "Failed" ? [read.failure] : []))[0];
+      const waiting = reads.flatMap((read) => (read._tag === "Waiting" ? [read.waiting] : []));
+      if (answers.length === 0 && failed === undefined && waiting.length > 0) {
+        yield* Stream.runHead(
+          Stream.mergeAll(
+            waiting.map(({ environmentId }) =>
+              environments.connectionState(environmentId).pipe(
+                Stream.drop(1),
+                Stream.catch(() => Stream.empty),
+              ),
+            ),
+            { concurrency: "unbounded" },
+          ),
+        );
+        return yield* listPullRequests(input);
+      }
       const observedAt = yield* Clock.currentTimeMillis;
       yield* Ref.update(hostReads, (hostReadsNow) =>
         rememberPullRequestHosts(
@@ -405,8 +535,14 @@ const make = Effect.gen(function* () {
           answers.map(({ environmentId, value }) => [environmentId, value, observedAt] as const),
         ),
       );
-      return mergedListAnswer(answers, failed?._tag === "Failed" ? failed.failure : undefined);
+      return mergedListAnswer(answers, failed, waiting);
     });
+
+  /** apps/web's Retry: the next read of each list repeats only the reads that failed or waited. */
+  const retryPullRequestLists = Effect.sync(() => {
+    reusable.clear();
+    for (const key of lastAnswers.keys()) if (!failedReads.has(key)) reusable.add(key);
+  });
 
   const listIssues: SourceControlApi.SourceControlApi["Service"]["listIssues"] = Effect.fnUntraced(
     function* (input) {
@@ -472,6 +608,7 @@ const make = Effect.gen(function* () {
       return [...new Set(queries.map(({ environmentId }) => environmentId))];
     }),
     listPullRequests,
+    retryPullRequestLists,
     pullRequestListStats,
     listIssues,
     pullRequestRefreshes,

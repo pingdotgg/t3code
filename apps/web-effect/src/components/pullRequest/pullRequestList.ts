@@ -397,6 +397,7 @@ export interface ListData {
   readonly refinedProjects: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
   readonly failed: SourceControlApi.ListReadFailure | null;
+  readonly waiting: ReadonlyArray<SourceControlApi.ListReadWaiting>;
   readonly truncated: boolean;
 }
 
@@ -408,6 +409,7 @@ export const EMPTY_LIST: ListData = {
   refinedProjects: [],
   errors: [],
   failed: null,
+  waiting: [],
   truncated: false,
 };
 
@@ -468,6 +470,7 @@ export function listDataOf(
     refinedProjects: pages.flatMap((page) => page.refinedProjects ?? []),
     errors: pages.flatMap((page) => page.errors),
     failed: pages.find((page) => page.failed !== undefined)?.failed ?? null,
+    waiting: pages.flatMap((page) => page.waiting ?? []),
     truncated: last?.truncated ?? false,
   };
 }

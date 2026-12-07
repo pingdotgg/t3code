@@ -213,9 +213,19 @@ export type PullRequestListAnswer = Omit<PullRequestListResult, "entries" | "nex
   readonly nextCursors: EnvironmentCursors;
   /** `projectRefKey`s of the projects a host answered for, under the host it resolved them to. */
   readonly refinedProjects?: ReadonlyArray<string>;
-  /** The first machine whose read failed while others answered (apps/web's list error). */
+  /** The first machine whose read failed (apps/web's list error). */
   readonly failed?: ListReadFailure | undefined;
+  /** Machines still connecting, whose reads wait (apps/web's pending list). */
+  readonly waiting?: ReadonlyArray<ListReadWaiting> | undefined;
 };
+
+/** A machine whose read waits for it to connect, with the connection state it waited in. */
+export const ListReadWaiting = Schema.Struct({
+  environmentId: EnvironmentId,
+  phase: Schema.String,
+  attempt: Schema.Number,
+});
+export type ListReadWaiting = typeof ListReadWaiting.Type;
 
 /**
  * A machine's failed list read: what it said, or, for one that is not connected, why not
@@ -268,6 +278,8 @@ export class SourceControlApi extends Context.Service<
   SourceControlApi,
   {
     readonly listPullRequests: Op<ListInput<PullRequestListInput>, PullRequestListAnswer>;
+    /** apps/web's Retry: the next read of each list repeats only the reads that failed or waited. */
+    readonly retryPullRequestLists: Effect.Effect<void>;
     /**
      * The machines a list with this input reads now, in the order their answers merge: each
      * project's one machine, as apps/web assigns them.
@@ -421,6 +433,7 @@ const make = Effect.gen(function* () {
 
   return {
     listEnvironmentIds: () => Effect.map(rpc.environmentId, (environmentId) => [environmentId]),
+    retryPullRequestLists: Effect.void,
     listPullRequests: Effect.fnUntraced(function* ({
       environmentId: _environmentId,
       cursors,

@@ -519,6 +519,7 @@ export const makeMemory = (environmentId: EnvironmentId) =>
 
       return {
         listEnvironmentIds: () => Effect.succeed([environmentId]),
+        retryPullRequestLists: Effect.void,
         listPullRequests: (input) =>
           Ref.get(prsRef).pipe(
             Effect.map((prs) => {
