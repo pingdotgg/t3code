@@ -148,6 +148,11 @@ function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph
     script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
+    off: (["u", "s"] as const).filter(
+      (mark) =>
+        found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
+        "none",
+    ),
   };
 }
 // Writer recomputes hidden-text and hidden-paragraph fields from text:condition on load and ignores
@@ -305,8 +310,9 @@ async function odfHtml(
       : undefined;
   // A paragraph in a frame inside raised text sits at its own style's position.
   const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
-  for (const child of node.children)
-    children += await odfHtml(
+  const parts: [string, readonly string[]][] = [];
+  for (const child of node.children) {
+    const html = await odfHtml(
       child,
       archive,
       listStyles,
@@ -318,6 +324,16 @@ async function odfHtml(
       childHidden,
       childScript,
     );
+    children += html;
+    const off =
+      paragraph && child.name === "text:span"
+        ? odfStyleMarks(listStyles, "text", child.attrs["text:style-name"]).off
+        : [];
+    const last = parts.at(-1);
+    if (last && last[1].join() === off.join()) last[0] += html;
+    else parts.push([html, off]);
+  }
+  if (!parts.length) parts.push(["", []]);
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
     "text:p": "p",
@@ -341,9 +357,14 @@ async function odfHtml(
     normalStyle: false,
   };
   // Writer's heading styles are bold; a <strong> inside an already bold heading would render heavier.
-  const content = marks
-    .filter((mark) => mark !== "strong" || node.name !== "text:h")
-    .reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
+  // CSS draws underline and strikethrough through every descendant, so a span that turns them off sits outside them.
+  const content = parts
+    .map(([html, off]) =>
+      marks
+        .filter((mark) => (mark !== "strong" || node.name !== "text:h") && !off.includes(mark))
+        .reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, html),
+    )
+    .join("");
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
