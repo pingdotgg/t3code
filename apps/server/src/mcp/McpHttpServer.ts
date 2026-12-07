@@ -1098,6 +1098,7 @@ const registerComputerContentTools = Effect.fn("McpHttpServer.registerComputerCo
   function* () {
     const server = yield* McpServer.McpServer;
     const computer = yield* ComputerUse.ComputerUse;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
     const built = yield* decodeAsAdvertised(ComputerContentToolkit);
     for (const tool of [ComputerSnapshotTool, ComputerActionTool, ComputerOpenTool]) {
       yield* server.addTool({
@@ -1128,6 +1129,7 @@ const registerComputerContentTools = Effect.fn("McpHttpServer.registerComputerCo
               Stream.run(Sink.last()),
               Effect.flatMap(Effect.fromOption),
               Effect.provideService(ComputerUse.ComputerUse, computer),
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
               Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
               Effect.matchCauseEffect({
                 onFailure: imageToolFailure(tool.name, tool.name, (error: unknown) =>

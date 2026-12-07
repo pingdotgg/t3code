@@ -3,9 +3,14 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ComputerUse from "../../../computerUse/ComputerUse.ts";
 import { ComputerStep, ComputerUseError } from "../../../computerUse/protocol.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const dependencies = [ComputerUse.ComputerUse, McpInvocationContext.McpInvocationContext];
+const dependencies = [
+  ComputerUse.ComputerUse,
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+];
 // McpToolAccess refuses a caller without a thread credential before the handler runs.
 const failure = Schema.Union([ComputerUseError, OrchestratorMcpFailure]);
 const AppName = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
