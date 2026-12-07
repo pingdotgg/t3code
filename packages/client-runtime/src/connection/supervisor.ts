@@ -46,6 +46,7 @@ import {
   entryWithLabel,
   entryWithRoutes,
   insertRoute,
+  routeHttpBaseUrl,
   usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -630,7 +631,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const silent = yield* Ref.get(silentRoutes);
     const better = connectionRoutes(latest)
       .slice(0, current)
+      // Upgrades only move to routes whose HTTP address answers a check.
       .filter((route) => {
+        if (routeHttpBaseUrl(route) === null) return false;
         const id = connectionRouteId(route.target);
         return (cooldowns.get(id) ?? 0n) <= now && (silent.routes.get(id)?.until ?? 0n) <= now;
       });

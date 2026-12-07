@@ -54,8 +54,8 @@ export interface EnvironmentConnectionLease extends RouteConnection {
 
 export type RouteCheck = "answered" | "silent" | "unchecked";
 /**
- * "unprepared" means the route answered its check but could not be prepared;
- * "refused" means its host refused this device's credential.
+ * "unprepared" means the route was not ruled out by its check but could not be
+ * prepared; "refused" means its host refused this device's credential.
  */
 export type RoutePreflight = "ready" | "refused" | "unprepared" | "silent" | "unchecked";
 
@@ -204,8 +204,9 @@ export const preflightRoute = (
   prepare: Effect.Effect<unknown, ConnectionAttemptError>,
 ): Effect.Effect<RoutePreflight> =>
   check.pipe(
+    // A route with no HTTP address to check, such as T3 Connect, proves itself by preparing.
     Effect.filterOrElse(
-      (check): check is Exclude<RouteCheck, "answered"> => check !== "answered",
+      (check): check is "silent" => check === "silent",
       () =>
         prepare.pipe(
           Effect.as<RoutePreflight>("ready"),
