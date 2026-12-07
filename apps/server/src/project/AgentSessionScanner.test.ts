@@ -366,6 +366,32 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("reads WSL projects that Claude Code for Windows recorded by share path", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-windows-profile-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-wsl-");
+        // claude.exe records a project inside the distro as its \\wsl.localhost share path.
+        const sharePath = `\\\\wsl.localhost\\Ubuntu${workspace.replaceAll("/", "\\")}`;
+
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "--wsl-localhost-Ubuntu-proj", "a.jsonl"),
+          contents: claudeSessionLine(sharePath),
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+
+        const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...process.env,
+            WSL_DISTRO_NAME: "Ubuntu",
+          }),
+        );
+
+        expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+      }),
+    );
+
     it.effect("merges the same cwd seen by both agents and flags imported projects", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
