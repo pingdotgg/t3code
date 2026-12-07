@@ -86,11 +86,15 @@ describe("claudeUsageResponseToLimits", () => {
       },
     },
   };
-  const monthlyWindow = {
+  const monthlyPercentWindow = {
     id: "monthly_spend",
     kind: "monthly",
     label: "Monthly spend",
     usedPercent: expect.closeTo(9.262, 10),
+  };
+  const monthlyWindow = {
+    ...monthlyPercentWindow,
+    spend: { usedMinor: 4_631, limitMinor: 50_000, currency: "USD", exponent: 2 },
   };
 
   it("maps the captured Enterprise budget precisely, preferring spend beside rolling windows", () => {
