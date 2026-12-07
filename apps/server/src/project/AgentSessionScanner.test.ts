@@ -393,7 +393,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("reads Claude Code for Windows sessions from the Windows profile by default", () =>
+    it.effect("reads Claude Code for Windows sessions by default, without WSL_DISTRO_NAME", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const wslHome = yield* makeTempDir("t3code-wsl-home-");
@@ -416,7 +416,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           stdoutInvalidUtf8: false,
           stderrInvalidUtf8: false,
         });
-        const { CLAUDE_CONFIG_DIR: _, ...environment } = process.env;
+        // A systemd service on WSL gets neither variable.
+        const { CLAUDE_CONFIG_DIR: _, WSL_DISTRO_NAME: __, ...environment } = process.env;
 
         const result = yield* runScan({
           claudeHomePath: wslHome,
@@ -432,17 +433,16 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               Effect.succeed(
                 input.command === "cmd.exe"
                   ? output("C:\\Users\\me\r\n")
-                  : input.command === "wslpath" && input.args?.[1] === "C:\\Users\\me"
-                    ? output(`${windowsProfile}\n`)
-                    : output("", 1),
+                  : input.command === "wslpath" && input.args?.[1] === "/"
+                    ? output("\\\\wsl.localhost\\Ubuntu\\\n")
+                    : input.command === "wslpath" && input.args?.[1] === "C:\\Users\\me"
+                      ? output(`${windowsProfile}\n`)
+                      : output("", 1),
               ),
           }),
         }).pipe(
           Effect.provideService(HostProcess.HomeDirectory, wslHome),
-          Effect.provideService(HostProcess.Environment, {
-            ...environment,
-            WSL_DISTRO_NAME: "Ubuntu",
-          }),
+          Effect.provideService(HostProcess.Environment, environment),
         );
 
         expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);

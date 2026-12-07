@@ -1038,35 +1038,44 @@ export const make = Effect.gen(function* () {
   const isExcludedProjectPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
     isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
 
+  const runWslTool = Effect.fnUntraced(function* (command: string, args: ReadonlyArray<string>) {
+    const result = yield* processRunner
+      .run({ command, args, timeout: GIT_FILE_READ_DEADLINE, timeoutBehavior: "timedOutResult" })
+      .pipe(Effect.option);
+    return Option.isSome(result) && result.value.code === 0 ? result.value.stdout.trim() : "";
+  });
+
+  // Services started by systemd lack WSL_DISTRO_NAME, so wslpath names the distro instead.
+  let wslDistroName: string | null = null;
+  const resolveWslDistroName = Effect.fnUntraced(function* () {
+    if (wslDistroName !== null || platform !== "linux") return wslDistroName;
+    const fromEnvironment = hostEnvironment.WSL_DISTRO_NAME?.trim();
+    const name = fromEnvironment
+      ? fromEnvironment
+      : (WSL_SHARE_PATH_PATTERN.exec(yield* runWslTool("wslpath", ["-w", "/"]))?.[1] ?? "");
+    wslDistroName = name.length > 0 ? name.toLowerCase() : null;
+    return wslDistroName;
+  });
+
   // On WSL, sessions from Claude Code for Windows record Windows paths: this distro's share path or a drive path.
-  const wslDistroName = isWindows
-    ? undefined
-    : hostEnvironment.WSL_DISTRO_NAME?.trim().toLowerCase();
   const wslDrivePaths = new Map<string, string | null>();
   const hostCwdPath = Effect.fnUntraced(function* (cwd: string) {
     const expanded = expandHomePath(cwd.trim(), homeDir);
     if (path.isAbsolute(expanded)) return path.resolve(expanded);
-    if (!wslDistroName) return null;
     const share = WSL_SHARE_PATH_PATTERN.exec(expanded);
     if (share !== null) {
-      return share[1]?.toLowerCase() === wslDistroName
+      const distroName = yield* resolveWslDistroName();
+      return distroName !== null && share[1]?.toLowerCase() === distroName
         ? path.resolve("/", (share[2] ?? "").replaceAll("\\", "/"))
         : null;
     }
-    if (!isWindowsDrivePath(expanded) || expanded.includes("\0")) return null;
+    if (platform !== "linux" || !isWindowsDrivePath(expanded) || expanded.includes("\0")) {
+      return null;
+    }
     const known = wslDrivePaths.get(expanded);
     if (known !== undefined) return known;
     // The automount root is configurable, so only wslpath knows where a drive is mounted.
-    const result = yield* processRunner
-      .run({
-        command: "wslpath",
-        args: ["-u", expanded],
-        timeout: GIT_FILE_READ_DEADLINE,
-        timeoutBehavior: "timedOutResult",
-      })
-      .pipe(Effect.option);
-    const linuxPath =
-      Option.isSome(result) && result.value.code === 0 ? result.value.stdout.trim() : "";
+    const linuxPath = yield* runWslTool("wslpath", ["-u", expanded]);
     const mapped = path.isAbsolute(linuxPath) ? path.resolve(linuxPath) : null;
     wslDrivePaths.set(expanded, mapped);
     return mapped;
@@ -1075,17 +1084,8 @@ export const make = Effect.gen(function* () {
   // Claude Code for Windows keeps its sessions in the Windows profile, which only Windows can name.
   let windowsProfile: string | null = null;
   const resolveWindowsProfile = Effect.fnUntraced(function* () {
-    if (windowsProfile !== null || !wslDistroName) return windowsProfile;
-    const result = yield* processRunner
-      .run({
-        command: "cmd.exe",
-        args: ["/d", "/c", "echo", "%USERPROFILE%"],
-        timeout: GIT_FILE_READ_DEADLINE,
-        timeoutBehavior: "timedOutResult",
-      })
-      .pipe(Effect.option);
-    const profile =
-      Option.isSome(result) && result.value.code === 0 ? result.value.stdout.trim() : "";
+    if (windowsProfile !== null || (yield* resolveWslDistroName()) === null) return windowsProfile;
+    const profile = yield* runWslTool("cmd.exe", ["/d", "/c", "echo", "%USERPROFILE%"]);
     windowsProfile = isWindowsDrivePath(profile) ? yield* hostCwdPath(profile) : null;
     return windowsProfile;
   });
