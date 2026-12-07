@@ -5318,6 +5318,76 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "does not shift subsequent prompt ownership when a dispatched steer is rejected before SQLite insertion",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-pre-insertion-reject-count-",
+        );
+        const turn2Reached = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: ({ attempt }) => {
+              if (attempt === 1) {
+                return Effect.fail(
+                  EffectAcpErrors.AcpRequestError.internalError("Rejected before insertion"),
+                );
+              }
+              return Deferred.succeed(turn2Reached, undefined).pipe(Effect.andThen(Effect.never));
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-pre-insertion-rejected-steer"),
+            text: "Steer rejected before insertion",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "failed");
+        // Turn 2 runs on the same reusable session and finishes silently in SQLite;
+        // because the rejected steer wrote no USER_INPUT row, Turn 2 must recognize its own input
+        // and recover as completed at the inactivity timeout instead of skipping its own input.
+        yield* opened.startTurn(2, false, "Turn 2 prompt");
+        yield* Deferred.await(turn2Reached);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Turn 2 prompt")],
+          [15, 3, Buffer.from("Turn 2 finished.")],
+        ]);
+        yield* TestClock.adjust("15 minutes");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "completed",
+          "confirmed pre-insertion steer rejection must not shift Turn 2's USER_INPUT offset",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "preserves QUOTA_EXHAUSTED classification on a replacement prompt refusal while background work runs",
     () =>
       Effect.gen(function* () {

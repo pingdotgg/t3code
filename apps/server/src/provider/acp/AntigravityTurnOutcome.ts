@@ -784,7 +784,7 @@ type PromptOutcomeCheck = ((
       readonly requireUserInputUpperBound?: boolean;
     },
   ) => Effect.Effect<number | undefined>;
-  readonly noteSubsequentPrompt?: () => void;
+  readonly noteSubsequentPrompt?: () => (() => void) | undefined;
 };
 
 interface PromptBaseline {
@@ -1246,7 +1246,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       selfBaseline.completionUserInputOffset !== selfBaseline.ownUserInputOffset
     ) {
       selfBaseline.subsequentDispatchedCount += 1;
+      let rolledBack = false;
+      return () => {
+        if (rolledBack) return;
+        rolledBack = true;
+        if (selfBaseline.subsequentDispatchedCount > 0) {
+          selfBaseline.subsequentDispatchedCount -= 1;
+        }
+      };
     }
+    return undefined;
   };
   const check: PromptOutcomeCheck = Object.assign(
     Effect.fn("AntigravityTurnOutcome.check")(function* (
