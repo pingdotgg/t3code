@@ -369,7 +369,7 @@ export class CopyBinding extends Command.Service<CopyBinding>()("t3/snapShot/Cop
 /** apps/web's useCopyToClipboard: "Copied" shows for two seconds after the latest copy. */
 export const WaitCopiedReset = Command.make(
   "WaitCopiedReset",
-  { args: {}, success: Message, mode: "switch" },
+  { args: {}, mode: "switch" },
   () => Effect.as(Effect.sleep("2 seconds"), Message.ResetCopiedBinding()),
 );
 
