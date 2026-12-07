@@ -38254,5 +38254,7 @@
   "fe3747ebcf8d9179": "Could not move the stage",
   "0e0555d13f4d94e5": "Move left",
   "f36c89ca1ef2a79a": "Move right",
-  "c73def3634f3a829": "Loading issues..."
+  "c73def3634f3a829": "Loading issues...",
+  "845b6bfc090c8677": "Remove from board",
+  "2f4f901e80338f02": "Drop here to remove from the board"
 }

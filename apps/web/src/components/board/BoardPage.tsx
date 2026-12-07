@@ -1,10 +1,12 @@
 import {
   closestCorners,
+  type CollisionDetection,
   DndContext,
   DragOverlay,
   type DragEndEvent,
   KeyboardSensor,
   PointerSensor,
+  pointerWithin,
   type UniqueIdentifier,
   useSensor,
   useSensors,
@@ -48,8 +50,22 @@ import { BoardAddIssueDialog } from "./BoardAddIssueDialog";
 import { BoardCard } from "./BoardCard";
 import { BoardColumn, SortableBoardCard } from "./BoardColumn";
 import { BoardColumnSettingsDialog } from "./BoardColumnSettingsDialog";
+import { BoardIssuePanel } from "./BoardIssuePanel";
 import { cardsByColumn, dropTarget, threadsForCard } from "./board.logic";
 import { reportBoardFailure } from "./boardFailure";
+import { BOARD_TRASH_ID, BoardTrashZone } from "./BoardTrashZone";
+
+const boardCollisions: CollisionDetection = (args) => {
+  const trash = pointerWithin({
+    ...args,
+    droppableContainers: args.droppableContainers.filter((c) => c.id === BOARD_TRASH_ID),
+  });
+  if (trash.length > 0) return trash;
+  return closestCorners({
+    ...args,
+    droppableContainers: args.droppableContainers.filter((c) => c.id !== BOARD_TRASH_ID),
+  });
+};
 
 export function BoardPage() {
   const gt = useGT();
@@ -171,6 +187,7 @@ function ProjectBoard(props: {
   const [overColumnId, setOverColumnId] = useState<BoardColumnId | null>(null);
   const [editing, setEditing] = useState<BoardColumnData | "new" | null>(null);
   const [addingIssues, setAddingIssues] = useState(false);
+  const [openCardId, setOpenCardId] = useState<string | null>(null);
 
   const board = query.data;
   if (board === null) {
@@ -183,7 +200,9 @@ function ProjectBoard(props: {
 
   const grouped = cardsByColumn(board);
   const activeCard = board.cards.find((card) => card.id === activeId);
+  const openCard = board.cards.find((card) => card.id === openCardId);
   const nameOf = (id: UniqueIdentifier) =>
+    (id === BOARD_TRASH_ID ? gt`Remove from board` : undefined) ??
     board.cards.find((card) => card.id === id)?.displayKey ??
     board.columns.find((column) => column.id === id)?.name ??
     String(id);
@@ -221,11 +240,17 @@ function ProjectBoard(props: {
     });
   };
 
+  const remove = (card: BoardCardData) =>
+    void removeCard({ environmentId, input: { projectId, id: card.id } }).then((result) =>
+      reportBoardFailure(result, gt`Could not remove the card`),
+    );
+
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveId(null);
     setOverColumnId(null);
     const card = board.cards.find((candidate) => candidate.id === event.active.id);
     if (card === undefined || event.over === null) return;
+    if (event.over.id === BOARD_TRASH_ID) return remove(card);
     const target = dropTarget(board, card.id, String(event.over.id));
     if (target === null) return;
     const from = grouped.get(card.columnId)!.indexOf(card);
@@ -258,122 +283,131 @@ function ProjectBoard(props: {
       canOperate={canOperate}
       lifted={lifted}
       onMove={(columnId) => void move(card, columnId, grouped.get(columnId)!.length)}
-      onRemove={() =>
-        void removeCard({ environmentId, input: { projectId, id: card.id } }).then((result) =>
-          reportBoardFailure(result, gt`Could not remove the card`),
-        )
-      }
+      onRemove={() => remove(card)}
       onRetry={() =>
         void retryCard({ environmentId, input: { projectId, id: card.id } }).then((result) =>
           reportBoardFailure(result, gt`Could not retry the card`),
         )
       }
       onUndo={(moveId) => void undo(card, moveId)}
+      onOpen={() => setOpenCardId(card.id)}
     />
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 px-5">
-      <div className="flex items-center gap-2">
-        {props.projectMenu}
-        <div className="min-w-0 flex-1" />
-        <Button size="sm" disabled={!canOperate} onClick={() => setAddingIssues(true)}>
-          <PlusIcon />
-          <T>Add issue</T>
-        </Button>
-      </div>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCorners}
-        accessibility={{
-          screenReaderInstructions: {
-            draggable: gt`To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.`,
-          },
-          announcements: {
-            onDragStart: ({ active }) => gt`Picked up ${{ item: nameOf(active.id) }}.`,
-            onDragOver: ({ active, over }) =>
-              over === null || over.id === active.id
-                ? undefined
-                : gt`${{ item: nameOf(active.id) }} is over ${{ target: nameOf(over.id) }}.`,
-            onDragMove: () => undefined,
-            onDragEnd: ({ active, over }) =>
-              over === null || over.id === active.id
-                ? gt`Put ${{ item: nameOf(active.id) }} back.`
-                : gt`Dropped ${{ item: nameOf(active.id) }} at ${{ target: nameOf(over.id) }}.`,
-            onDragCancel: ({ active }) => gt`Put ${{ item: nameOf(active.id) }} back.`,
-          },
-        }}
-        onDragStart={(event) => setActiveId(event.active.id)}
-        onDragOver={(event) =>
-          setOverColumnId(event.over === null ? null : columnOf(event.over.id))
-        }
-        onDragEnd={handleDragEnd}
-        onDragCancel={() => {
-          setActiveId(null);
-          setOverColumnId(null);
-        }}
-      >
-        <div className="flex min-h-0 flex-1 items-start gap-2.5 overflow-auto pb-3.5">
-          {board.columns.map((column, index) => (
-            <BoardColumn
-              key={column.id}
-              column={column}
-              cardIds={grouped.get(column.id)!.map((card) => card.id)}
-              isDropTarget={
-                activeCard !== undefined &&
-                overColumnId === column.id &&
-                activeCard.columnId !== column.id
-              }
-              canOperate={canOperate}
-              onEdit={() => setEditing(column)}
-              onMoveLeft={index === 0 ? null : () => void swapStages(index, index - 1)}
-              onMoveRight={
-                index === board.columns.length - 1 ? null : () => void swapStages(index, index + 1)
-              }
-              onDelete={() => void deleteStage(column)}
-            >
-              {grouped.get(column.id)!.map((card) => (
-                <SortableBoardCard key={card.id} id={card.id} disabled={!canOperate}>
-                  {renderCard(card, false)}
-                </SortableBoardCard>
-              ))}
-            </BoardColumn>
-          ))}
-          <button
-            type="button"
-            disabled={!canOperate}
-            onClick={() => setEditing("new")}
-            className="flex h-11 w-50 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-dashed text-sm text-muted-foreground hover:text-foreground"
-          >
-            <PlusIcon aria-hidden className="size-4" />
-            <T>Add stage</T>
-          </button>
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-5">
+        <div className="flex items-center gap-2">
+          {props.projectMenu}
+          <div className="min-w-0 flex-1" />
+          <Button size="sm" disabled={!canOperate} onClick={() => setAddingIssues(true)}>
+            <PlusIcon />
+            <T>Add issue</T>
+          </Button>
         </div>
-        {createPortal(
-          <DragOverlay dropAnimation={null}>
-            {activeCard === undefined ? null : (
-              <div className="w-62">{renderCard(activeCard, true)}</div>
-            )}
-          </DragOverlay>,
-          document.body,
+        <DndContext
+          sensors={sensors}
+          collisionDetection={boardCollisions}
+          accessibility={{
+            screenReaderInstructions: {
+              draggable: gt`To pick up a card, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.`,
+            },
+            announcements: {
+              onDragStart: ({ active }) => gt`Picked up ${{ item: nameOf(active.id) }}.`,
+              onDragOver: ({ active, over }) =>
+                over === null || over.id === active.id
+                  ? undefined
+                  : gt`${{ item: nameOf(active.id) }} is over ${{ target: nameOf(over.id) }}.`,
+              onDragMove: () => undefined,
+              onDragEnd: ({ active, over }) =>
+                over === null || over.id === active.id
+                  ? gt`Put ${{ item: nameOf(active.id) }} back.`
+                  : gt`Dropped ${{ item: nameOf(active.id) }} at ${{ target: nameOf(over.id) }}.`,
+              onDragCancel: ({ active }) => gt`Put ${{ item: nameOf(active.id) }} back.`,
+            },
+          }}
+          onDragStart={(event) => setActiveId(event.active.id)}
+          onDragOver={(event) =>
+            setOverColumnId(event.over === null ? null : columnOf(event.over.id))
+          }
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => {
+            setActiveId(null);
+            setOverColumnId(null);
+          }}
+        >
+          <div className="flex min-h-0 flex-1 items-start gap-2.5 overflow-auto pb-3.5">
+            {board.columns.map((column, index) => (
+              <BoardColumn
+                key={column.id}
+                column={column}
+                cardIds={grouped.get(column.id)!.map((card) => card.id)}
+                isDropTarget={
+                  activeCard !== undefined &&
+                  overColumnId === column.id &&
+                  activeCard.columnId !== column.id
+                }
+                canOperate={canOperate}
+                onEdit={() => setEditing(column)}
+                onMoveLeft={index === 0 ? null : () => void swapStages(index, index - 1)}
+                onMoveRight={
+                  index === board.columns.length - 1
+                    ? null
+                    : () => void swapStages(index, index + 1)
+                }
+                onDelete={() => void deleteStage(column)}
+              >
+                {grouped.get(column.id)!.map((card) => (
+                  <SortableBoardCard key={card.id} id={card.id} disabled={!canOperate}>
+                    {renderCard(card, false)}
+                  </SortableBoardCard>
+                ))}
+              </BoardColumn>
+            ))}
+            <button
+              type="button"
+              disabled={!canOperate}
+              onClick={() => setEditing("new")}
+              className="flex h-11 w-50 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-dashed text-sm text-muted-foreground hover:text-foreground"
+            >
+              <PlusIcon aria-hidden className="size-4" />
+              <T>Add stage</T>
+            </button>
+          </div>
+          <BoardTrashZone visible={activeCard !== undefined && canOperate} />
+          {createPortal(
+            <DragOverlay dropAnimation={null}>
+              {activeCard === undefined ? null : (
+                <div className="w-62">{renderCard(activeCard, true)}</div>
+              )}
+            </DragOverlay>,
+            document.body,
+          )}
+        </DndContext>
+        {editing === null ? null : (
+          <BoardColumnSettingsDialog
+            environmentId={environmentId}
+            projectId={projectId}
+            column={editing === "new" ? null : editing}
+            onClose={() => setEditing(null)}
+          />
         )}
-      </DndContext>
-      {editing === null ? null : (
-        <BoardColumnSettingsDialog
+        {addingIssues ? (
+          <BoardAddIssueDialog
+            project={props.project}
+            board={board}
+            onClose={() => setAddingIssues(false)}
+          />
+        ) : null}
+      </div>
+      {openCard === undefined ? null : (
+        <BoardIssuePanel
           environmentId={environmentId}
           projectId={projectId}
-          column={editing === "new" ? null : editing}
-          onClose={() => setEditing(null)}
+          card={openCard}
+          onClose={() => setOpenCardId(null)}
         />
       )}
-      {addingIssues ? (
-        <BoardAddIssueDialog
-          environmentId={environmentId}
-          projectId={projectId}
-          board={board}
-          onClose={() => setAddingIssues(false)}
-        />
-      ) : null}
     </div>
   );
 }

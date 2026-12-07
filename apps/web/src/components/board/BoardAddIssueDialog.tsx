@@ -1,18 +1,21 @@
+import { holdIssuePages, issueFilterScopes } from "@t3tools/client-runtime/issue-list";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   threadIssueKeysEqual,
   type Board,
-  type EnvironmentId,
+  type IssueInvolvement,
   type IssueListEntry,
-  type ProjectId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { SearchIcon } from "lucide-react";
 import { useState } from "react";
 
+import { INVOLVEMENT_TABS, IssueFiltersMenu } from "~/components/issue/IssueListFilterPickers";
 import { issueListTargets } from "~/components/issue/issuesSearch.logic";
 import { issueTrackerPresentation } from "~/components/issue/issuePresentation";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
+import { resolveFilterOptions } from "~/components/pullRequest/pullRequestListOptions";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -30,28 +33,35 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { reportBoardFailure } from "./boardFailure";
 
 export function BoardAddIssueDialog(props: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
+  readonly project: EnvironmentProject;
   readonly board: Board;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const navigate = useNavigate();
   const openTrackerSettings = () => {
     props.onClose();
     void navigate({ to: "/settings/source-control" });
   };
-  const { environmentId, projectId } = props;
+  const { environmentId, id: projectId } = props.project;
   const [query, setQuery] = useState("");
+  const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
+  const [labels, setLabels] = useState<ReadonlyArray<string>>([]);
+  const [assignee, setAssignee] = useState<string | undefined>(undefined);
   const debouncedQuery = useDebouncedValue(query.trim(), 300);
   const list = useIssueList(
     issueListTargets([environmentId], [], undefined, {
       state: "open",
       projectId,
       limit: 50,
+      involvement,
       ...(debouncedQuery ? { query: debouncedQuery } : {}),
+      ...(labels.length > 0 ? { labels } : {}),
+      ...(assignee ? { assignee } : {}),
     }),
   );
+  const filterScopes = issueFilterScopes(holdIssuePages(list.answers, new Map()), [props.project]);
   const entries = list.answers
     .flatMap(([, result]) => result.entries)
     .filter(
@@ -93,18 +103,30 @@ export function BoardAddIssueDialog(props: {
           </DialogTitle>
         </DialogHeader>
         <DialogPanel>
-          <InputGroup>
-            <InputGroupAddon>
-              <SearchIcon aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              autoFocus
-              value={query}
-              aria-label={gt`Search issues`}
-              placeholder={gt`Search issues`}
-              onChange={(event) => setQuery(event.target.value)}
+          <div className="flex gap-2">
+            <InputGroup>
+              <InputGroupAddon>
+                <SearchIcon aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                autoFocus
+                value={query}
+                aria-label={gt`Search issues`}
+                placeholder={gt`Search issues`}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </InputGroup>
+            <IssueFiltersMenu
+              involvement={involvement}
+              involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
+              onInvolvement={setInvolvement}
+              scopes={filterScopes}
+              labels={labels}
+              onLabels={setLabels}
+              assignee={assignee}
+              onAssignee={setAssignee}
             />
-          </InputGroup>
+          </div>
           {failures.length > 0 ? (
             <div className="flex items-start justify-between gap-3">
               <div className="grid gap-1">
@@ -138,7 +160,7 @@ export function BoardAddIssueDialog(props: {
               </p>
             ) : null
           ) : (
-            <ul className="grid gap-px">
+            <ul className="grid grid-cols-[minmax(0,1fr)] gap-px">
               {entries.map((entry) => {
                 const TrackerIcon = issueTrackerPresentation(entry.tracker).Icon;
                 return (

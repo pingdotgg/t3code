@@ -14,7 +14,6 @@ import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trac
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import type {
   EnvironmentId,
-  IssueInvolvement,
   IssueListCursors,
   IssueListInput,
   IssueListSort,
@@ -26,15 +25,11 @@ import type {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
-  AtSignIcon,
   CalendarArrowDownIcon,
   CircleCheckIcon,
   ClockIcon,
   LayersIcon,
-  PenLineIcon,
   Plug2Icon,
-  UserCheckIcon,
-  UsersIcon,
 } from "lucide-react";
 import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -72,7 +67,7 @@ import {
 } from "~/components/pullRequest/PullRequestListFilters";
 import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
-import { IssueFiltersMenu } from "./IssueListFilterPickers";
+import { INVOLVEMENT_TABS, IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
@@ -135,13 +130,6 @@ const STATE_TABS = [
   { value: "closed", label: msg({ context: "issue state" })`Closed`, Icon: CircleCheckIcon },
   { value: "all", label: msg({ context: "issue filter" })`All`, Icon: LayersIcon },
 ] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueListState>>>;
-
-const INVOLVEMENT_TABS = [
-  { value: "all", label: msg({ context: "issue filter" })`Everyone`, Icon: UsersIcon },
-  { value: "assigned", label: msg("Assigned to me"), Icon: UserCheckIcon },
-  { value: "authored", label: msg("Opened by me"), Icon: PenLineIcon },
-  { value: "mentioned", label: msg("Mentioning me"), Icon: AtSignIcon },
-] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueInvolvement>>>;
 
 const SORT_OPTIONS = [
   { value: "updated", label: msg("Recently updated"), Icon: ClockIcon },
@@ -785,9 +773,11 @@ export function IssuesPage() {
                   }
                 />
                 <IssueFiltersMenu
-                  state={search.status}
-                  stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
-                  onState={(status) => updateSearch({ status })}
+                  state={{
+                    value: search.status,
+                    options: resolveFilterOptions(STATE_TABS, resolve),
+                    onChange: (status) => updateSearch({ status }),
+                  }}
                   involvement={search.who}
                   involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
                   onInvolvement={(who) => updateSearch({ who })}
@@ -796,9 +786,11 @@ export function IssuesPage() {
                   onLabels={(label) => updateSearch({ label })}
                   assignee={search.assignee}
                   onAssignee={(assignee) => updateSearch({ assignee })}
-                  projects={filterProjects}
-                  hiddenProjects={hiddenProjects}
-                  onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
+                  projects={{
+                    all: filterProjects,
+                    hidden: hiddenProjects,
+                    onHidden: (hideProjects) => updateSearch({ hideProjects }),
+                  }}
                 />
                 <SavedViewsMenu
                   kind={ISSUE_SAVED_VIEWS}

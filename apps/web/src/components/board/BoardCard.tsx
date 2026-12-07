@@ -26,8 +26,6 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { useNowSecond } from "~/hooks/useNowSecond";
-import { ISSUES_PANEL_REF } from "~/rightPanelStore";
-import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { cn } from "~/lib/utils";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -43,9 +41,9 @@ export function BoardCard(props: {
   readonly onRemove: () => void;
   readonly onRetry: () => void;
   readonly onUndo: (moveId: BoardMoveId) => void;
+  readonly onOpen: () => void;
 }) {
   const gt = useGT();
-  const openIssueLink = useOpenIssueLink(undefined, ISSUES_PANEL_REF);
   const { card } = props;
   const TrackerIcon = issueTrackerPresentation(card.tracker).Icon;
   const current = props.columns.find((column) => column.id === card.columnId);
@@ -106,7 +104,11 @@ export function BoardCard(props: {
         target="_blank"
         rel="noreferrer"
         draggable={false}
-        onClick={(event) => openIssueLink(event, card.url, props.environmentId)}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          props.onOpen();
+        }}
         className="line-clamp-2 font-medium text-sm leading-snug hover:underline"
       >
         {card.title}
