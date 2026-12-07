@@ -1227,6 +1227,8 @@ export const layer: Layer.Layer<
         }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
+        // A failed stream settles this row; Codex gives each retry after a recovery its own row.
+        const runningRetryItem = yield* Ref.make<OrchestrationV2TurnItem | null>(null);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
@@ -2018,6 +2020,17 @@ export const layer: Layer.Layer<
               Math.max(current, event.turnItem.ordinal),
             );
           }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined &&
+            event.turnItem.threadId === input.run.threadId
+          ) {
+            const item = event.turnItem;
+            yield* Ref.update(runningRetryItem, (current) =>
+              item.status === "running" ? item : current?.id === item.id ? null : current,
+            );
+          }
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
             yield* Ref.set(rootTerminalSeen, true);
@@ -2208,6 +2221,7 @@ export const layer: Layer.Layer<
                         ),
                       )
                     : [];
+                  const retryItem = yield* Ref.get(runningRetryItem);
                   let nextRetryWarningAt = completedAt;
                   yield* writeFinalRunEvents({
                     run: input.run,
@@ -2237,8 +2251,8 @@ export const layer: Layer.Layer<
                         }),
                         latestItemOrdinal + 1,
                       ),
-                      // Lands on the root turn's failure row, where a provider retry in flight waits.
-                      providerTurnId: routing.rootProviderTurnId ?? failedProviderTurnId,
+                      providerTurnId: retryItem?.providerTurnId ?? failedProviderTurnId,
+                      ...(retryItem === null ? {} : { failureItemId: retryItem.id }),
                       ...(droppedPrompt ? { promptDropped: true as const } : {}),
                     },
                     failureItemPersisted: false,
