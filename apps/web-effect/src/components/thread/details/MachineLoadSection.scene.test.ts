@@ -87,3 +87,16 @@ it("the disk tooltip warns, adds every disk up, and lists each with its own use"
     ],
   });
 });
+
+it.effect("stops sampling the machine while the tab is hidden", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(MachineLoadSection, { environmentId: memoryEnvironmentId });
+    const key = `host-resources:${JSON.stringify(memoryEnvironmentId)}`;
+    s.keepPending("config");
+    assert.include(s.subscriptions, key);
+    s.visibility(false);
+    assert.notInclude(s.subscriptions, key);
+    s.visibility(true);
+    assert.include(s.subscriptions, key);
+  }),
+);

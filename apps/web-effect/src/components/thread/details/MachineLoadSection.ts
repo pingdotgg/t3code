@@ -1,5 +1,5 @@
 import { Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   EnvironmentId,
   type HostPressure,
@@ -34,6 +34,7 @@ const SAMPLE_INTERVAL = "5 seconds";
 export const MachineLoadMessage = UiSchema.TaggedEnum({
   /** A fresh sample, or null while the machine is not connected. */
   ReceivedSample: { sample: Schema.NullOr(HostResourcesSnapshot) },
+  ChangedPageVisibility: { visible: Schema.Boolean },
 });
 type MachineLoadMessage = typeof MachineLoadMessage.Type;
 
@@ -245,7 +246,8 @@ export function machineLoadRows(
 export const MachineLoadSection = Html.component({
   name: "ThreadDetailsMachineLoad",
   props: Schema.Struct({ environmentId: EnvironmentId }),
-  model: Schema.Struct({ sample: Schema.NullOr(HostResourcesSnapshot) }),
+  // Sampling stops while the tab is hidden, as apps/web's machine load stops polling.
+  model: Schema.Struct({ sample: Schema.NullOr(HostResourcesSnapshot), visible: Schema.Boolean }),
   message: MachineLoadMessage,
   reads: { i18n: I18n },
   queries: {
@@ -256,12 +258,17 @@ export const MachineLoadSection = Html.component({
     },
   },
 }).make({
-  init: () => ({ sample: null }),
+  init: () => ({ sample: null, visible: true }),
   update: {
     ReceivedSample: ($, { sample }) => $.evolve({ sample }),
+    ChangedPageVisibility: ($, { visible }) => $.evolve({ visible }),
   },
-  subscriptions: ({ props }) => [
-    Subscription.make("host-resources", props.environmentId, () => samples(props.environmentId)),
+  subscriptions: ({ props, model }) => [
+    HtmlSubscription.onVisibility((visible) =>
+      MachineLoadMessage.ChangedPageVisibility({ visible }),
+    ),
+    model.visible &&
+      Subscription.make("host-resources", props.environmentId, () => samples(props.environmentId)),
   ],
   view: (h, model) => {
     if (model.sample === null) return h.div.class("contents");
