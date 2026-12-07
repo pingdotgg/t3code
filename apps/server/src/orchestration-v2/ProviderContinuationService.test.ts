@@ -9,10 +9,12 @@ import {
   QuietRestartDrainingError,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2Notification,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -420,6 +422,74 @@ describe("ProviderContinuationService", () => {
           assert.equal(command.text, "Native background task completed.");
           assert.equal(yield* Ref.get(attempts), 3);
           assert.isFalse(yield* Ref.get(cleared));
+        }).pipe(
+          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
+          Effect.scoped,
+        );
+      });
+    },
+  );
+
+  it.effect(
+    "drops a quiet-restart retry and clears the continuation when the thread is stopped while waiting",
+    () => {
+      return Effect.gen(function* () {
+        const attempts = yield* Ref.make(0);
+        const cleared = yield* Ref.make(false);
+        const stopped = yield* Ref.make(false);
+        const dispatched = yield* Queue.unbounded<unknown>();
+        const stoppedProjection = {
+          ...projection,
+          turnItems: [
+            {
+              id: TurnItemId.make("turn-item-stop-request"),
+              type: "run_interrupt_request",
+              updatedAt: DateTime.makeUnsafe("2026-08-20T00:00:01.000Z"),
+            },
+          ],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () =>
+            Ref.get(stopped).pipe(
+              Effect.map((isStopped) => (isStopped ? stoppedProjection : projection)),
+            ),
+          dispatch: (command) =>
+            Ref.updateAndGet(attempts, (count) => count + 1).pipe(
+              Effect.flatMap((attempt) =>
+                attempt === 1
+                  ? Effect.fail(
+                      new Orchestrator.OrchestratorDispatchError({
+                        commandId: CommandId.make(String(command.commandId)),
+                        commandType: command.type,
+                        cause: new QuietRestartDrainingError(),
+                      }),
+                    )
+                  : Queue.offer(dispatched, command).pipe(Effect.as({} as never)),
+              ),
+            ),
+        });
+        const layerWorker = ProviderContinuationService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({
+            ...request(undefined, "Native background task completed."),
+            clearIfCurrent: () => Ref.set(cleared, true),
+          });
+          yield* Effect.yieldNow;
+          assert.equal(yield* Ref.get(attempts), 1);
+          assert.isFalse(yield* Ref.get(cleared));
+
+          yield* Ref.set(stopped, true);
+          yield* TestClock.adjust("100 millis");
+          yield* Effect.yieldNow;
+          assert.equal(yield* Ref.get(attempts), 1);
+          assert.isTrue(yield* Ref.get(cleared));
+          assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
         }).pipe(
           Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
           Effect.scoped,

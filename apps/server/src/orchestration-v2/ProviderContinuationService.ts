@@ -3,9 +3,12 @@ import {
   QuietRestartDrainingError,
   type MessageId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -83,12 +86,40 @@ function continuationRetryKey(
     : `${request.threadId}:${request.providerThreadId}:${request.driver}:${request.messageId ?? ""}`;
 }
 
+type StopMarkerSnapshot = ReadonlyMap<TurnItemId, number>;
+
+function snapshotStopMarkers(
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
+): StopMarkerSnapshot {
+  const markers = new Map<TurnItemId, number>();
+  for (const item of turnItems ?? []) {
+    if (item.type !== "run_interrupt_request") continue;
+    markers.set(item.id, DateTime.toEpochMillis(item.updatedAt));
+  }
+  return markers;
+}
+
+function hasNewStopMarker(
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
+  baseline: StopMarkerSnapshot,
+): boolean {
+  for (const item of turnItems ?? []) {
+    if (item.type !== "run_interrupt_request") continue;
+    const previous = baseline.get(item.id);
+    if (previous === undefined || DateTime.toEpochMillis(item.updatedAt) > previous) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const ids = yield* IdAllocator.IdAllocatorV2;
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
+    const retryStopBaselines = yield* Ref.make(new Map<string, StopMarkerSnapshot>());
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
     const clearRetryAttempt = (key: string) =>
@@ -97,7 +128,16 @@ export const layer = Layer.effectDiscard(
         const updated = new Map(current);
         updated.delete(key);
         return updated;
-      });
+      }).pipe(
+        Effect.andThen(
+          Ref.update(retryStopBaselines, (current) => {
+            if (!current.has(key)) return current;
+            const updated = new Map(current);
+            updated.delete(key);
+            return updated;
+          }),
+        ),
+      );
 
     const nextRetryDelay = (key: string) =>
       Ref.modify(retryAttempts, (current) => {
@@ -359,8 +399,66 @@ export const layer = Layer.effectDiscard(
               } else if (hasQuietRestartDrainingCause(cause)) {
                 const retryKey = continuationRetryKey(request);
                 const retryDelay = yield* nextRetryDelay(retryKey);
-                yield* Effect.sleep(`${retryDelay} millis`).pipe(
-                  Effect.andThen(requests.offer(request)),
+                const existingBaseline = (yield* Ref.get(retryStopBaselines)).get(retryKey);
+                const baseline =
+                  existingBaseline !== undefined
+                    ? existingBaseline
+                    : yield* threads
+                        .getThreadRecords(request.threadId, ["turnItems"], {
+                          turnItemTypes: ["run_interrupt_request"],
+                        })
+                        .pipe(
+                          Effect.map((records) => snapshotStopMarkers(records.turnItems)),
+                          Effect.tap((captured) =>
+                            Ref.update(retryStopBaselines, (current) => {
+                              const updated = new Map(current);
+                              updated.set(retryKey, captured);
+                              return updated;
+                            }),
+                          ),
+                          Effect.catchCause((baselineCause) =>
+                            Effect.logWarning(
+                              "orchestration-v2.provider-continuation.retry-check-failed",
+                              {
+                                threadId: request.threadId,
+                                providerThreadId: request.providerThreadId,
+                                cause: baselineCause,
+                              },
+                            ).pipe(Effect.as(undefined)),
+                          ),
+                        );
+                yield* Effect.gen(function* () {
+                  yield* Effect.sleep(`${retryDelay} millis`);
+                  const records = yield* threads.getThreadRecords(request.threadId, ["turnItems"], {
+                    turnItemTypes: ["run_interrupt_request"],
+                  });
+                  if (
+                    records.thread.archivedAt !== null ||
+                    records.thread.deletedAt !== null ||
+                    (baseline !== undefined && hasNewStopMarker(records.turnItems, baseline))
+                  ) {
+                    yield* clearRetryAttempt(retryKey);
+                    if (request.clearIfCurrent !== undefined) {
+                      yield* request.clearIfCurrent();
+                    }
+                    yield* Effect.logInfo(
+                      "orchestration-v2.provider-continuation.retry-dropped-after-stop",
+                      {
+                        threadId: request.threadId,
+                        providerThreadId: request.providerThreadId,
+                      },
+                    );
+                    return;
+                  }
+                  yield* requests.offer(request);
+                }).pipe(
+                  Effect.catchCause((retryCause) =>
+                    Effect.logWarning("orchestration-v2.provider-continuation.retry-check-failed", {
+                      threadId: request.threadId,
+                      providerThreadId: request.providerThreadId,
+                      cause: retryCause,
+                    }).pipe(Effect.andThen(requests.offer(request))),
+                  ),
                   Effect.forkScoped,
                 );
               } else {
