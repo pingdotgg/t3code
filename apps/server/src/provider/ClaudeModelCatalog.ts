@@ -179,8 +179,46 @@ function claudeReportedModelOffersUltracode(id: string): boolean {
   return CLAUDE_REPORTED_ULTRACODE_MODELS.has(id.replaceAll(".", "-"));
 }
 
+const CLAUDE_REPORTED_ULTRACODE_DESCRIPTOR = {
+  id: "ultracode",
+  label: "Ultracode",
+  type: "boolean",
+} as const;
+
 function stripClaudeContextWindowSuffix(value: string): string {
   return value.replace(/\[[^\]]*\]$/, "").trim();
+}
+
+/** A custom entry replaces the reported one, so it takes that entry's Ultracode toggle. */
+export function withClaudeReportedUltracode(
+  models: ReadonlyArray<ServerProviderModel>,
+  reported: ReadonlyArray<ClaudeModelInfo> | undefined,
+): ReadonlyArray<ServerProviderModel> {
+  const ultracodeIds = new Set(
+    (reported ?? []).flatMap((info) => {
+      const ids = [info.value, info.resolvedModel ?? ""].map((id) =>
+        stripClaudeContextWindowSuffix(id).toLowerCase(),
+      );
+      return ids.some(claudeReportedModelOffersUltracode) ? ids.filter(Boolean) : [];
+    }),
+  );
+  return models.map((model) => {
+    const descriptors = model.capabilities?.optionDescriptors ?? [];
+    if (
+      !model.isCustom ||
+      !ultracodeIds.has(stripClaudeContextWindowSuffix(model.slug).toLowerCase()) ||
+      descriptors.some((descriptor) => descriptor.id === "ultracode")
+    ) {
+      return model;
+    }
+    return {
+      ...model,
+      capabilities: {
+        ...model.capabilities,
+        optionDescriptors: [...descriptors, CLAUDE_REPORTED_ULTRACODE_DESCRIPTOR],
+      },
+    };
+  });
 }
 
 export function claudeReportedModels(
@@ -244,7 +282,7 @@ export function claudeReportedModels(
               ]
             : []),
           ...(ids.some(claudeReportedModelOffersUltracode)
-            ? [{ id: "ultracode", label: "Ultracode", type: "boolean" as const }]
+            ? [CLAUDE_REPORTED_ULTRACODE_DESCRIPTOR]
             : []),
         ],
       },

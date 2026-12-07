@@ -3,6 +3,10 @@ import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
 
 import { compileClaudeModelSelection } from "./claudeModelOptions.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  scopeClaudeModelCatalog,
+} from "./provider/ClaudeModelCatalog.ts";
 
 const selection = (
   model: string,
@@ -56,6 +60,31 @@ describe("compileClaudeModelSelection", () => {
       compileClaudeModelSelection(selection("claude-opus-5-5", [{ id: "effort", value: "high" }]))
         .settings,
     ).not.toHaveProperty("ultracode");
+  });
+
+  it("forwards Ultracode for a custom model that lists its own efforts", () => {
+    const catalog = scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      {
+        slug: "claude-mythos-5-2",
+        name: "Mythos",
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Reasoning",
+              type: "select",
+              options: [{ id: "high", label: "High" }],
+            },
+          ],
+        },
+      },
+    ]);
+    expect(
+      compileClaudeModelSelection(
+        selection("claude-mythos-5-2", [{ id: "ultracode", value: true }]),
+        catalog,
+      ).settings,
+    ).toEqual({ ultracode: true });
   });
 
   it("uses the model default SDK effort alongside prompt-injected effort", () => {
