@@ -15,3 +15,8 @@ export {
   sendAgentMessage,
 } from "./server/board/engineBoard.ts";
 export { postContextAgentSessionClosed } from "./server/status.ts";
+export { runContextAgentAccountCommand } from "./server/settings/engineAccounts.ts";
+export {
+  makeContextAgentAccountsFeeds,
+  type ContextAgentAccountsFeeds,
+} from "./server/settings/accountsFeed.ts";

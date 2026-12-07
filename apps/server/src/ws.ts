@@ -69,6 +69,7 @@ import {
   OrchestrationV2SearchThreadError,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
+  CONTEXT_AGENT_SETTINGS_WS_METHODS,
   CONTEXT_AGENT_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
@@ -137,6 +138,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import * as ContextAgentAccounts from "./contextAgent/ContextAgentAccounts.ts";
 import * as ContextAgentBoard from "./contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "./contextAgent/ContextAgentGoalWatch.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -1518,6 +1520,7 @@ export const layerWsRpc = (
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const contextAgentBoard = yield* ContextAgentBoard.ContextAgentBoard;
+      const contextAgentAccounts = yield* ContextAgentAccounts.ContextAgentAccounts;
       const contextAgentGoalWatch = yield* ContextAgentGoalWatch.ContextAgentGoalWatch;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
@@ -2467,6 +2470,10 @@ export const layerWsRpc = (
         [CONTEXT_AGENT_WS_METHODS.command]: (input) => contextAgentBoard.command(input),
         [CONTEXT_AGENT_WS_METHODS.readCard]: (input) => contextAgentBoard.readCard(input),
         [CONTEXT_AGENT_WS_METHODS.subscribeAttention]: (_input) => contextAgentGoalWatch.attention,
+        [CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAccounts]: (input) =>
+          contextAgentAccounts.subscribe(input.instanceId),
+        [CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand]: (input) =>
+          contextAgentAccounts.command(input),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,

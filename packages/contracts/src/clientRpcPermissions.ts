@@ -15,6 +15,7 @@ import {
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { CONTEXT_AGENT_WS_METHODS } from "./contextAgentBoard.ts";
+import { CONTEXT_AGENT_SETTINGS_WS_METHODS } from "./contextAgentSettings.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -112,6 +113,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   // A message to a Goal's agent steers it, wakes it or reopens its card: it runs the thread's work.
   [CONTEXT_AGENT_WS_METHODS.command]: AuthOrchestrationOperateScope,
+  // The context-agent app's accounts are its provider's sign-in, kept in the app.
+  [CONTEXT_AGENT_SETTINGS_WS_METHODS.accountCommand]: AuthProvidersManageScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

@@ -1,0 +1,486 @@
+{
+  "/api/accounts?provider=openai": {
+    "status": 200,
+    "body": {
+      "_tag": "subscription",
+      "profiles": [
+        {
+          "id": "openai-profile-1",
+          "provider": "openai",
+          "label": "ChatGPT 1",
+          "selected": true,
+          "createdAt": 1764000000001
+        }
+      ],
+      "login": {
+        "_tag": "idle"
+      }
+    }
+  },
+  "/api/accounts?provider=anthropic": {
+    "status": 200,
+    "body": {
+      "_tag": "subscription",
+      "profiles": [
+        {
+          "id": "anthropic-profile-1",
+          "provider": "anthropic",
+          "label": "Claude 1",
+          "selected": true,
+          "createdAt": 1764000000001
+        }
+      ],
+      "login": {
+        "_tag": "idle"
+      }
+    }
+  },
+  "/api/accounts?provider=openai-compatible": {
+    "status": 200,
+    "body": {
+      "_tag": "compatible-endpoint",
+      "accounts": [
+        {
+          "id": "endpoint-1",
+          "label": "Endpoint 1",
+          "baseUrl": "http://localhost:8080/v1",
+          "models": [
+            {
+              "id": "vllm/GLM-5.3-Flash-NVFP4",
+              "contextWindow": 1048576,
+              "outputBudget": null,
+              "toolCalling": true,
+              "imageInput": true,
+              "imageInputSource": "user"
+            },
+            {
+              "id": "vllm/Inkling-2-Mini-262k",
+              "contextWindow": 268288,
+              "outputBudget": null,
+              "toolCalling": true,
+              "imageInput": true,
+              "imageInputSource": "user"
+            },
+            {
+              "id": "vllm/Inkling-2-Mini-1M",
+              "contextWindow": 1048576,
+              "outputBudget": null,
+              "toolCalling": true,
+              "imageInput": false,
+              "imageInputSource": "user"
+            }
+          ],
+          "hasApiKey": false,
+          "selected": true
+        },
+        {
+          "id": "endpoint-2",
+          "label": "Endpoint 2",
+          "baseUrl": "http://localhost:8081/v1",
+          "models": [
+            {
+              "id": "DR-Tulu2-4B",
+              "contextWindow": 262144,
+              "outputBudget": null,
+              "toolCalling": true,
+              "imageInput": false,
+              "imageInputSource": "user"
+            },
+            {
+              "id": "claude-opus-5.5",
+              "contextWindow": 1048576,
+              "outputBudget": null,
+              "toolCalling": true,
+              "imageInput": false,
+              "imageInputSource": "user"
+            }
+          ],
+          "hasApiKey": true,
+          "selected": false
+        }
+      ]
+    }
+  },
+  "/api/models?provider=openai": {
+    "status": 200,
+    "body": {
+      "models": [
+        {
+          "provider": "openai",
+          "id": "gpt-reserve",
+          "displayName": "GPT-Reserve",
+          "isDefault": true,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "contextWindow": 272000,
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "openai",
+          "id": "gpt-6-luna",
+          "displayName": "GPT-6-Luna",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "contextWindow": 272000,
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "openai",
+          "id": "gpt-5.6-terra",
+          "displayName": "GPT-5.6-Terra",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "contextWindow": 272000,
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "openai",
+          "id": "gpt-5.6-luna",
+          "displayName": "GPT-5.6-Luna",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "contextWindow": 272000,
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "openai",
+          "id": "codex-auto-review",
+          "displayName": "Codex Auto Review",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "contextWindow": 272000,
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        }
+      ],
+      "selected": null
+    }
+  },
+  "/api/models?provider=anthropic": {
+    "status": 200,
+    "body": {
+      "models": [
+        {
+          "provider": "anthropic",
+          "id": "claude-fable-5-2",
+          "displayName": "Claude Fable 5.2",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-fable-5-1",
+          "displayName": "Claude Fable 5.1",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-fable-5",
+          "displayName": "Claude Fable 5",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-opus-5-5",
+          "displayName": "Claude Opus 5.5",
+          "isDefault": true,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-opus-5",
+          "displayName": "Claude Opus 5",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-opus-4-8",
+          "displayName": "Claude Opus 4.8",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-opus-4-7",
+          "displayName": "Claude Opus 4.7",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-opus-4-6",
+          "displayName": "Claude Opus 4.6",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-opus-4-5",
+          "displayName": "Claude Opus 4.5",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-sonnet-5-5",
+          "displayName": "Claude Sonnet 5.5",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-sonnet-5",
+          "displayName": "Claude Sonnet 5",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-sonnet-4-6",
+          "displayName": "Claude Sonnet 4.6",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-sonnet-4-5",
+          "displayName": "Claude Sonnet 4.5",
+          "isDefault": false,
+          "defaultReasoningEffort": "none",
+          "supportedReasoningEfforts": ["none"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": false
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-haiku-5-5",
+          "displayName": "Claude Haiku 5.5",
+          "isDefault": false,
+          "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": true
+          }
+        },
+        {
+          "provider": "anthropic",
+          "id": "claude-haiku-4-5",
+          "displayName": "Claude Haiku 4.5",
+          "isDefault": false,
+          "defaultReasoningEffort": "none",
+          "supportedReasoningEfforts": ["none"],
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": false
+          }
+        }
+      ],
+      "selected": null
+    }
+  },
+  "/api/models?provider=openai-compatible&account=endpoint-1": {
+    "status": 200,
+    "body": {
+      "models": [
+        {
+          "provider": "openai-compatible",
+          "id": "vllm/GLM-5.3-Flash-NVFP4",
+          "displayName": "vllm/GLM-5.3-Flash-NVFP4",
+          "isDefault": true,
+          "defaultReasoningEffort": "default",
+          "supportedReasoningEfforts": ["default", "none", "low", "medium", "high"],
+          "reasoningEffortsSource": "standard",
+          "contextWindow": 1048576,
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": false
+          }
+        },
+        {
+          "provider": "openai-compatible",
+          "id": "vllm/Inkling-2-Mini-262k",
+          "displayName": "vllm/Inkling-2-Mini-262k",
+          "isDefault": false,
+          "defaultReasoningEffort": "default",
+          "supportedReasoningEfforts": ["default", "none", "low", "medium", "high"],
+          "reasoningEffortsSource": "standard",
+          "contextWindow": 268288,
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "toolCalling": true,
+            "reasoning": false
+          }
+        },
+        {
+          "provider": "openai-compatible",
+          "id": "vllm/Inkling-2-Mini-1M",
+          "displayName": "vllm/Inkling-2-Mini-1M",
+          "isDefault": false,
+          "defaultReasoningEffort": "default",
+          "supportedReasoningEfforts": ["default", "none", "low", "medium", "high"],
+          "reasoningEffortsSource": "standard",
+          "contextWindow": 1048576,
+          "capabilities": {
+            "inputModalities": ["text"],
+            "toolCalling": true,
+            "reasoning": false
+          }
+        }
+      ],
+      "selected": {
+        "provider": "openai-compatible",
+        "account": "endpoint-1",
+        "model": "vllm/GLM-5.3-Flash-NVFP4",
+        "reasoningEffort": "default"
+      }
+    }
+  },
+  "/api/models?provider=openai-compatible&account=endpoint-2": {
+    "status": 200,
+    "body": {
+      "models": [
+        {
+          "provider": "openai-compatible",
+          "id": "DR-Tulu2-4B",
+          "displayName": "DR-Tulu2-4B",
+          "isDefault": true,
+          "defaultReasoningEffort": "default",
+          "supportedReasoningEfforts": ["default", "none", "low", "medium", "high"],
+          "reasoningEffortsSource": "standard",
+          "contextWindow": 262144,
+          "capabilities": {
+            "inputModalities": ["text"],
+            "toolCalling": true,
+            "reasoning": false
+          }
+        },
+        {
+          "provider": "openai-compatible",
+          "id": "claude-opus-5.5",
+          "displayName": "claude-opus-5.5",
+          "isDefault": false,
+          "defaultReasoningEffort": "default",
+          "supportedReasoningEfforts": ["default", "none", "low", "medium", "high"],
+          "reasoningEffortsSource": "standard",
+          "contextWindow": 1048576,
+          "capabilities": {
+            "inputModalities": ["text"],
+            "toolCalling": true,
+            "reasoning": false
+          }
+        }
+      ],
+      "selected": {
+        "provider": "openai-compatible",
+        "account": "endpoint-1",
+        "model": "vllm/GLM-5.3-Flash-NVFP4",
+        "reasoningEffort": "default"
+      }
+    }
+  }
+}

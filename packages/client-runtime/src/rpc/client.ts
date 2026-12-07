@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   type EnvironmentId,
   type ClientGuardedRpcTag,
+  CONTEXT_AGENT_SETTINGS_WS_METHODS,
   CONTEXT_AGENT_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -70,6 +71,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof CONTEXT_AGENT_WS_METHODS.subscribeBoard
   | typeof CONTEXT_AGENT_WS_METHODS.subscribeCardAgent
   | typeof CONTEXT_AGENT_WS_METHODS.subscribeAttention
+  | typeof CONTEXT_AGENT_SETTINGS_WS_METHODS.subscribeAccounts
   | typeof ORCHESTRATION_V2_WS_METHODS.searchThreadStream
   | typeof WS_METHODS.subscribeAuthAccess
   | typeof WS_METHODS.subscribeServerConfig
