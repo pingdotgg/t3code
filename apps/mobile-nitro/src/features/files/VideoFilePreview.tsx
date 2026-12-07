@@ -31,7 +31,7 @@ const posterLoaders = new Map<string, ImageLoader>();
 function posterLoader(url: string): ImageLoader {
   const cached = posterLoaders.get(url);
   if (cached !== undefined) return cached;
-  if (posterLoaders.size >= 100) posterLoaders.delete(posterLoaders.keys().next().value!);
+  if (posterLoaders.size >= 20) posterLoaders.delete(posterLoaders.keys().next().value!);
   const loader = new ImageLoader(() => videoPoster(url, POSTER_EDGE), { allowCaching: true });
   posterLoaders.set(url, loader);
   return loader;

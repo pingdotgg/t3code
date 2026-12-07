@@ -69,6 +69,19 @@ export interface ImageViewerItem {
   readonly source?: View;
 }
 
+/** The viewer's copy, translated in JS. `counter` holds `{position}` and `{total}`. */
+export interface ImageViewerLabels {
+  readonly loadFailed: string;
+  readonly tryAgain: string;
+  readonly save: string;
+  readonly saved: string;
+  readonly saveFailed: string;
+  readonly saveFailedDetail: string;
+  readonly photosDenied: string;
+  readonly ok: string;
+  readonly counter: string;
+}
+
 /** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
@@ -235,7 +248,12 @@ export declare class T3UIKit extends HybridObject {
    * pages, pinch- and double-tap-zooms, hides its bars on tap, closes on a vertical swipe and
    * saves or shares the original. `onDismiss` fires once it is gone.
    */
-  presentImageViewer(items: ImageViewerItem[], selectedIndex: number, onDismiss: () => void): void;
+  presentImageViewer(
+    items: ImageViewerItem[],
+    selectedIndex: number,
+    labels: ImageViewerLabels,
+    onDismiss: () => void,
+  ): void;
 
   /** Delivers the open viewer a URL that was still resolving; an empty one marks the page failed. */
   updateImageViewer(index: number, url: string): void;

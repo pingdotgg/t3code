@@ -259,7 +259,7 @@ export function UserMessageMedia(props: {
             <MediaBorder radius={MEDIA_RADIUS} />
           </View>
         ) : (
-          // The player rounds its own frame; its Save and Share bar sits below, outside it.
+          // The player rounds its own frame.
           <AttachmentVideo
             key={attachment.id}
             environmentId={props.threadRef.environmentId}

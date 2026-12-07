@@ -1,14 +1,13 @@
-import { T3UIKit } from "app-t3uikit";
 import { Platform } from "nitro-ui-core";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl } from "../../state/assets.ts";
+import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
 
-let native: T3UIKit | undefined;
 let presentation = 0;
 
 /**
@@ -33,9 +32,7 @@ export function openImagePreview(
   if (items.length === 0) return;
   const selectedIndex = "items" in params ? (params.initialIndex ?? 0) : 0;
   const token = ++presentation;
-  native ??= new T3UIKit();
-  const uikit = native;
-  uikit.presentImageViewer(
+  presentImageViewer(
     items.map((item, index) => {
       const source = sources[index] ?? undefined;
       return {
@@ -54,10 +51,10 @@ export function openImagePreview(
     if (!("resource" in item)) return;
     void refreshAssetUrl(params.environmentId, item.resource, { refresh: false }).then(
       (url) => {
-        if (presentation === token) uikit.updateImageViewer(index, url ?? "");
+        if (presentation === token) updateImageViewer(index, url ?? "");
       },
       () => {
-        if (presentation === token) uikit.updateImageViewer(index, "");
+        if (presentation === token) updateImageViewer(index, "");
       },
     );
   });

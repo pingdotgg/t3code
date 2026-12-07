@@ -500,7 +500,8 @@ const UserMessage = memo(function UserMessage(props: {
             download
           />
         ))}
-        {text.length > 0 || bubbleAttachments.length > 0 || citations.length > 0 ? (
+        {fileCards === null &&
+        (text.length > 0 || bubbleAttachments.length > 0 || citations.length > 0) ? (
           <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
             {citations.length > 0 ? (
@@ -1586,7 +1587,8 @@ export function PendingGuestMessageRow(props: {
   readonly message: ThreadGuestMessage;
 }) {
   const { threadRef } = useActions();
-  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
+  // Inside the pending bubble's 14 pt padding and 1 pt border.
+  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40 - 30);
   return (
     <ThreadGuestPendingMessage
       threadRef={threadRef}
