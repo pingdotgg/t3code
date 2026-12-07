@@ -3,7 +3,6 @@
 # when you fix one, delete its line. Reasons are optional, after a #.
 apps/marketing/src/pages/95.astro
 apps/marketing/src/pages/[...locale]/index.astro
-apps/mobile-nitro/src/features/thread/mentionLinks.logic.ts
 apps/mobile-nitro/src/ui/icons/chipIcons.ts
 apps/mobile/src/lib/contextChipIcons.generated.ts
 apps/server/src/mcp/AgentMcpServers.ts
