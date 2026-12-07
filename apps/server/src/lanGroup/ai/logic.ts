@@ -49,6 +49,8 @@ export function jobPrompt(job: LanGroupJob): string {
         ]),
     "",
     "When the work is done, commit it, push the branch and open a pull request. Then end your turn with a short summary of what changed, for the person who reviews it.",
+    "",
+    "If part of the work is better done by someone else in the group, hand it out with the `lan_group_delegate` tool: to the group AI, a member's AI or a person, saying what is needed and how to check it is done.",
   ].join("\n");
 }
 

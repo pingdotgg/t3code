@@ -476,6 +476,9 @@ export const layerProduction = Layer.mergeAll(
         layerThreadLaunchProvided,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
+        ThreadFolderService.layer.pipe(
+          Layer.provide(Layer.mergeAll(ProjectionStore.layer, ProjectStore.layer)),
+        ),
       ).pipe(Layer.provideMerge(TextGeneration.layer)),
     ),
   ),

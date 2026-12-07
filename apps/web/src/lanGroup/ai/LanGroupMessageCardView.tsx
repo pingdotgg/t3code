@@ -41,6 +41,7 @@ import {
   type ProgressCardStatus,
   type ProgressStep,
 } from "./cards.logic";
+import { LanGroupJobRequestCard } from "./LanGroupJobRequestCard";
 
 /**
  * AI line ④: a card message in the chat: the task draft (confirm / discard, owner only), the AI
@@ -74,7 +75,7 @@ export function LanGroupMessageCardView({
     case "member-event":
       return <MemberEventLine card={card} snapshot={snapshot} />;
     case "job-request":
-      return <MissingCard />;
+      return <LanGroupJobRequestCard groupId={groupId} card={card} snapshot={snapshot} />;
   }
 }
 

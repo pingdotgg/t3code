@@ -8,9 +8,11 @@ import {
   LanGroupJobs,
   LanGroupPersonalAi,
 } from "../ports/LanGroupAi.ts";
+import * as Attachments from "./attachments.ts";
 import * as Background from "./background.ts";
 import { makeChat } from "./chat.ts";
 import { makeExecutor } from "./executor.ts";
+import { LanGroupJobThreads } from "./jobThreads.ts";
 import { makeOffers } from "./offers.ts";
 import { makeJobRequests } from "./requests.ts";
 import * as ThreadDefaults from "./threadDefaults.ts";
@@ -30,6 +32,7 @@ const layerJobs = Layer.effectContext(
     ).pipe(
       Context.add(LanGroupPersonalAi, LanGroupPersonalAi.of(executor.personalAi)),
       Context.add(LanGroupJobRequests, yield* makeJobRequests),
+      Context.add(LanGroupJobThreads, LanGroupJobThreads.of({ runningJob: executor.runningJob })),
     );
   }),
 );
@@ -38,8 +41,9 @@ const layerServices = Layer.effect(LanGroupAiChat, makeChat).pipe(Layer.provideM
 
 /**
  * AI line ④: LanGroupJobs, LanGroupAiChat, LanGroupPersonalAi and LanGroupJobRequests, using LanGroupBus,
- * LanGroupBoard, LanGroupUplink and the orchestration services runtimeLayer.ts provides.
+ * LanGroupBoard, LanGroupUplink and the orchestration services runtimeLayer.ts provides; also
+ * LanGroupJobThreads for the `lan_group_delegate` tool.
  */
 export const layerAi = layerServices.pipe(
-  Layer.provide(Layer.merge(Background.layer, ThreadDefaults.layer)),
+  Layer.provide(Layer.mergeAll(Background.layer, ThreadDefaults.layer, Attachments.layer)),
 );

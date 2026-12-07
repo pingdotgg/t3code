@@ -4,7 +4,9 @@ import {
   LanGroupError,
   lanGroupJobId,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
+  type LanGroupAttachment,
   type LanGroupCommand,
   type LanGroupDraft,
   type LanGroupDraftId,
@@ -18,7 +20,9 @@ import {
   type LanGroupMessage,
   type LanGroupMessageId,
   type LanGroupTask,
+  type LanGroupJobRequest,
   type LanGroupTaskId,
+  type ModelSelection,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -26,26 +30,37 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { createDeterministicAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import type * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
+import * as ThreadFolders from "../../threadFolders/ThreadFolderService.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { LanGroupJobs } from "../ports/LanGroupAi.ts";
 import { LanGroupBoard } from "../ports/LanGroupBoard.ts";
 import { LanGroupBus } from "../ports/LanGroupBus.ts";
 import { LanGroupUplink } from "../ports/LanGroupUplink.ts";
+import * as Attachments from "./attachments.ts";
 import * as Background from "./background.ts";
 import { makeChat } from "./chat.ts";
 import { makeExecutor } from "./executor.ts";
+import { jobThreadId } from "./jobThreads.ts";
+import type { ChosenModel } from "./modelChoice.ts";
 import { makeOffers } from "./offers.ts";
+import { makeJobRequests } from "./requests.ts";
+import * as ThreadDefaults from "./threadDefaults.ts";
 import { LanGroupAiThreadDefaults } from "./threadDefaults.ts";
 
 const GROUP = "group-export" as LanGroupId;
@@ -180,7 +195,26 @@ function makeWorld() {
     /** Launches hang after creating their thread, as if the server stopped right there. */
     launchHangs: null as Deferred.Deferred<void> | null,
     threadsByCommand: new Map<string, string>(),
+    /** The model each launch was asked to use, as the executor chose it. */
+    chosen: [] as Array<ChosenModel | null>,
+    folders: [] as Array<{ id: string; name: string; threadIds: Array<string> }>,
+    runtimeRequests: new Map<string, Array<Record<string, unknown>>>(),
+    turnItems: new Map<string, Array<Record<string, unknown>>>(),
+    dispatched: [] as Array<Record<string, unknown>>,
+    messages: new Map<string, LanGroupMessage>(),
   };
+  const uplink = Layer.mock(LanGroupUplink)({
+    send: (_groupId, command) =>
+      world.hostDown
+        ? Effect.fail(new LanGroupError({ message: "offline", code: "unreachable" }))
+        : Effect.sync(() => (world.sent.push(command), {})),
+    fetchAttachment: (_groupId, attachmentId) => {
+      const data = world.files.get(attachmentId);
+      return data === undefined
+        ? Effect.fail(new LanGroupError({ message: "no file", code: "not-found" }))
+        : Effect.succeed({ attachment: {} as never, data });
+    },
+  });
   const reports = () =>
     world.sent.flatMap((command) => (command.type === "job.report" ? [command.report] : []));
 
@@ -189,7 +223,6 @@ function makeWorld() {
       isHosted: () => Effect.succeed(world.hosted),
       getGroup: () => Effect.sync(() => world.group),
       getGroupAiProjectId: () => Effect.sync(() => world.groupAiProject),
-      listMembers: () => Effect.sync(() => world.members),
       ownerMemberId: () => Effect.succeed(OWNER),
       publish: (_groupId, event, options) =>
         Effect.sync(() => world.published.push({ event, to: options?.to })),
@@ -225,6 +258,14 @@ function makeWorld() {
               data,
             });
       },
+      getMessage: (_groupId, messageId) =>
+        Effect.sync(
+          () =>
+            world.messages.get(messageId) ??
+            world.posted.find((entry) => entry.id === messageId) ??
+            null,
+        ),
+      listMembers: () => Effect.sync(() => world.members),
       findMessageByCard: (_groupId, card) =>
         Effect.sync(
           () =>
@@ -283,12 +324,7 @@ function makeWorld() {
           return updated;
         }),
     }),
-    Layer.mock(LanGroupUplink)({
-      send: (_groupId, command) =>
-        world.hostDown
-          ? Effect.fail(new LanGroupError({ message: "offline", code: "unreachable" }))
-          : Effect.sync(() => (world.sent.push(command), {})),
-    }),
+    uplink,
     Layer.mock(ThreadLaunchService.ThreadLaunchService)({
       launch: (input) =>
         Effect.gen(function* () {
@@ -354,7 +390,23 @@ function makeWorld() {
                   },
                 ];
           });
-          return { thread: world.shells.get(threadId), runs, messages } as never;
+          return {
+            thread: world.shells.get(threadId),
+            runs,
+            messages,
+            runtimeRequests: world.runtimeRequests.get(threadId) ?? [],
+            turnItems: world.turnItems.get(threadId) ?? [],
+          } as never;
+        }),
+      dispatch: (command) =>
+        Effect.sync(() => {
+          world.dispatched.push(command as never);
+          if (command.type === "runtime-request.respond") {
+            for (const request of world.runtimeRequests.get(command.threadId) ?? []) {
+              if (request.id === command.requestId) request.status = "resolved";
+            }
+          }
+          return {} as never;
         }),
       sendToThread: (input) =>
         Effect.sync(() => {
@@ -384,22 +436,44 @@ function makeWorld() {
     Layer.mock(ServerSettings.ServerSettingsService)({
       getSettings: Effect.succeed({ textGenerationModelSelection: {} } as never),
     }),
-    Layer.mock(LanGroupAiThreadDefaults)({
-      forProject: (_projectId, baseBranch) =>
-        Effect.succeed({
-          modelSelection: { instanceId: "codex", model: "gpt" } as never,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          workspaceStrategy: {
-            type: "worktree",
-            baseRef: baseBranch ?? "main",
-            startFromOrigin: true,
-          },
+    Layer.mock(ThreadFolders.ThreadFolderService)({
+      list: () => Effect.sync(() => ({ folders: world.folders as never })),
+      mutate: (mutation) =>
+        Effect.sync(() => {
+          if (mutation.type === "folder.create") {
+            world.folders.push({
+              id: mutation.folderId,
+              name: mutation.name,
+              threadIds: [...(mutation.threadIds ?? [])],
+            });
+          } else if (mutation.type === "folder.move") {
+            world.folders
+              .find((folder) => folder.id === mutation.folderId)
+              ?.threadIds.push(...mutation.threadIds);
+          }
+          return { folders: world.folders as never };
         }),
     }),
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-lan-ai-" }).pipe(
+    Attachments.layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-lan-ai-" })),
+      Layer.provide(uplink),
       Layer.provide(NodeServices.layer),
     ),
+    Layer.mock(LanGroupAiThreadDefaults)({
+      forProject: (_projectId, baseBranch, chosen) =>
+        Effect.sync(() => world.chosen.push(chosen)).pipe(
+          Effect.as({
+            modelSelection: { instanceId: "codex", model: "gpt" } as never,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: baseBranch ?? "main",
+              startFromOrigin: true,
+            },
+          } as const),
+        ),
+    }),
     NodeServices.layer,
   );
   return { world, reports, layer };
@@ -424,6 +498,8 @@ const buildAi = Effect.gen(function* () {
     return {
       jobs,
       chat,
+      requests: yield* makeJobRequests,
+      runningJob: executor.runningJob,
       personal: executor.personalAi,
       onDomainEvent: executor.onDomainEvent,
       drain: background.drain,
@@ -434,7 +510,11 @@ const buildAi = Effect.gen(function* () {
 const run = <A, E>(
   body: (
     setup: ReturnType<typeof makeWorld>,
-  ) => Effect.Effect<A, E, Scope.Scope | Effect.Services<typeof buildAi>>,
+  ) => Effect.Effect<
+    A,
+    E,
+    Scope.Scope | Effect.Services<typeof buildAi> | ServerConfig.ServerConfig
+  >,
 ) => {
   const setup = makeWorld();
   return Effect.scoped(body(setup)).pipe(
@@ -1284,6 +1364,731 @@ it.effect("offers a member's undecided jobs again when their machine reconnects"
       );
       yield* ai.jobs.resendPending(GROUP, LISI);
       assert.strictEqual(world.published.length, 2);
+    }),
+  ),
+);
+
+// Round 2: models, rules for AI hand-offs, folders, files, requests and replies.
+
+const model = (name: string, options?: ModelSelection["options"]): ModelSelection => ({
+  instanceId: ProviderInstanceId.make("codex"),
+  model: name,
+  ...(options === undefined ? {} : { options }),
+});
+
+const otherTask = (taskId: string, fields: Partial<LanGroupJob> = {}) =>
+  jobFor({
+    id: lanGroupJobId(taskId as LanGroupTaskId, 0),
+    taskId: taskId as LanGroupTaskId,
+    ...fields,
+  });
+
+const groupEntry = (
+  fields: Partial<{
+    projectId: ProjectId | null;
+    modelSelection: ModelSelection | null;
+    requesterMayApprove: boolean;
+    trustedDispatchers: Array<LanGroupMemberId>;
+  }>,
+) => ({
+  groupId: GROUP,
+  projectId: null,
+  modelSelection: null,
+  requesterMayApprove: true,
+  trustedDispatchers: [],
+  ...fields,
+});
+
+it.effect("picks the task's model, then this group's, then my default, else the project's", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      const elsewhere = ProjectId.make("project-group");
+      const settings = {
+        enabled: true,
+        projectId: PROJECT,
+        autoAcceptFrom: [ZHANGSAN_ENTRY],
+        modelSelection: model("personal"),
+      };
+      yield* ai.personal.update({
+        ...settings,
+        groups: [groupEntry({ projectId: elsewhere, modelSelection: model("group") })],
+      });
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: jobFor({ aiModel: model("task") }),
+      });
+      yield* ai.drain;
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: otherTask("task-b") });
+      yield* ai.drain;
+      yield* ai.personal.update({ ...settings, groups: [groupEntry({})] });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: otherTask("task-c") });
+      yield* ai.drain;
+      yield* ai.personal.update({ ...settings, modelSelection: null, groups: [] });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: otherTask("task-d") });
+      yield* ai.drain;
+      assert.deepStrictEqual(
+        world.chosen.map((chosen) =>
+          chosen === null ? null : [chosen.source, chosen.selection.model],
+        ),
+        [["task", "task"], ["group", "group"], ["personal", "personal"], null],
+      );
+      // This group's project wins over my default one.
+      assert.deepStrictEqual(
+        world.launches.map((launch) => launch.projectId),
+        [elsewhere, elsewhere, PROJECT, PROJECT],
+      );
+      // A launched thread is named after its job, so its tools know it.
+      assert.strictEqual(world.launches[0]?.threadId, jobThreadId(jobFor().id));
+      assert.deepStrictEqual((yield* stateOf(ai))?.settings.groups, []);
+
+      // The group AI runs with the model its owner picked for it.
+      world.hosted = true;
+      world.groupAiProject = PROJECT;
+      world.group = {
+        ...world.group,
+        groupAi: { ...world.group.groupAi, modelSelection: model("group-ai") },
+      };
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: otherTask("task-e", { ai: { type: "group-ai" } }),
+      });
+      yield* ai.drain;
+      assert.deepStrictEqual(world.chosen.at(-1), {
+        source: "group-ai",
+        selection: model("group-ai"),
+      });
+    }),
+  ),
+);
+
+const provider = (instanceId: string, models: ReadonlyArray<Record<string, unknown>>) =>
+  ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    availability: "available",
+    status: "ready",
+    auth: { status: "authenticated" },
+    models: models.map((entry) => ({
+      name: "Model",
+      isCustom: false,
+      capabilities: null,
+      ...entry,
+    })),
+  }) as never;
+
+const CODEX = provider("codex", [
+  {
+    slug: "gpt-5",
+    isDefault: true,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning",
+          type: "select",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+        },
+      ],
+    },
+  },
+]);
+
+const launchDefaults = (providers: ReadonlyArray<never>, chosen: ChosenModel | null) =>
+  Effect.gen(function* () {
+    const defaults = yield* LanGroupAiThreadDefaults;
+    return yield* defaults.forProject(PROJECT, null, chosen);
+  }).pipe(
+    Effect.provide(
+      ThreadDefaults.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () =>
+                Effect.succeedSome({ id: PROJECT, workspaceRoot: "C:/work/export" } as never),
+            }),
+            ServerSettings.ServerSettingsService.layerTest({}),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(providers),
+            }),
+            Layer.mock(GitVcsDriver.GitVcsDriver)({
+              resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+              resolveDefaultBranchName: () => Effect.succeed("main"),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+it.effect(
+  "starts with the composer's own pick when nothing names a model, and names a broken setting",
+  () =>
+    Effect.gen(function* () {
+      // No default for new threads: the first ready provider's default model.
+      const automatic = yield* launchDefaults([CODEX], null);
+      assert.deepStrictEqual(automatic.modelSelection, model("gpt-5"));
+      // Options the model does not offer, or values it does not take, are dropped.
+      const trimmed = yield* launchDefaults([CODEX], {
+        source: "personal",
+        selection: model("gpt-5", [
+          { id: "reasoningEffort", value: "high" },
+          { id: "fastMode", value: true },
+        ]),
+      });
+      assert.deepStrictEqual(
+        trimmed.modelSelection,
+        model("gpt-5", [{ id: "reasoningEffort", value: "high" }]),
+      );
+      const gone = yield* launchDefaults([CODEX], {
+        source: "group",
+        selection: model("gpt-old"),
+      }).pipe(Effect.flip);
+      assert.include(gone.message, "The model in your AI's settings for this group (gpt-old)");
+      assert.include(gone.message, "no longer offered");
+      const off = yield* launchDefaults([CODEX], {
+        source: "task",
+        selection: { instanceId: ProviderInstanceId.make("claude"), model: "opus" },
+      }).pipe(Effect.flip);
+      assert.include(off.message, "picked when the task was handed to this AI (opus)");
+      const none = yield* launchDefaults([], null).pipe(Effect.flip);
+      assert.include(none.message, "No AI provider");
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const ORIGIN = {
+  dispatchedBy: { type: "member-ai" as const, memberId: XIAOWANG },
+  parentTaskId: "task-parent" as LanGroupTaskId,
+  rootTaskId: "task-parent" as LanGroupTaskId,
+  depth: 1,
+};
+
+it.effect("asks before taking work another AI handed out, unless its owner is trusted here", () =>
+  run(({ world, reports }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      // 张三 asked for the root task and is on my list; that list is for people's own asks.
+      const settings = { enabled: true, projectId: PROJECT, autoAcceptFrom: [ZHANGSAN_ENTRY] };
+      yield* ai.personal.update(settings);
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: jobFor({ origin: ORIGIN }) });
+      yield* ai.drain;
+      assert.strictEqual(world.launches.length, 0);
+      assert.strictEqual(reports().at(-1)?.stage, "waiting-approval");
+
+      yield* ai.personal.update({
+        ...settings,
+        groups: [groupEntry({ trustedDispatchers: [XIAOWANG] })],
+      });
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: otherTask("task-trusted", { origin: ORIGIN }),
+      });
+      yield* ai.drain;
+      assert.strictEqual(world.launches.length, 1);
+
+      // A retry is a person's ask again: the retrier is the requester, under the person rules.
+      yield* ai.personal.update({ ...settings, groups: [] });
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: otherTask("task-retried", { origin: ORIGIN, roundKind: "retry" }),
+      });
+      yield* ai.drain;
+      assert.strictEqual(world.launches.length, 2);
+
+      // The group AI trusts whom its owner listed for it.
+      world.hosted = true;
+      world.groupAiProject = PROJECT;
+      const lisiOrigin = {
+        ...ORIGIN,
+        dispatchedBy: { type: "member-ai" as const, memberId: LISI },
+      };
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: otherTask("task-group-1", { ai: { type: "group-ai" }, origin: lisiOrigin }),
+      });
+      yield* ai.drain;
+      assert.strictEqual(world.launches.length, 2);
+      world.group = {
+        ...world.group,
+        groupAi: { ...world.group.groupAi, trustedDispatchers: [LISI] },
+      };
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: otherTask("task-group-2", { ai: { type: "group-ai" }, origin: lisiOrigin }),
+      });
+      yield* ai.drain;
+      assert.strictEqual(world.launches.length, 3);
+    }),
+  ),
+);
+
+it.effect("files each new job thread under one folder named after the group", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      yield* ai.personal.update({
+        enabled: true,
+        projectId: PROJECT,
+        autoAcceptFrom: [ZHANGSAN_ENTRY],
+      });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: jobFor() });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: otherTask("task-b") });
+      yield* ai.drain;
+      assert.deepStrictEqual(world.folders, [
+        {
+          id: `folder:lan-group:${GROUP}`,
+          name: "导出改造小组",
+          threadIds: ["thread-1", "thread-2"],
+        },
+      ]);
+    }),
+  ),
+);
+
+const PNG: LanGroupAttachment = {
+  id: "file-png" as LanGroupAttachment["id"],
+  name: "界面.png",
+  mimeType: "image/png",
+  bytes: 4,
+};
+const PDF: LanGroupAttachment = {
+  id: "file-pdf" as LanGroupAttachment["id"],
+  name: "需求.pdf",
+  mimeType: "application/pdf",
+  bytes: 2048,
+};
+
+it.effect("passes the task's images to the thread and names its other files, in every round", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      world.files.set(PNG.id, new Uint8Array([137, 80, 78, 71]));
+      const settings = { enabled: true, projectId: PROJECT, autoAcceptFrom: [ZHANGSAN_ENTRY] };
+      yield* ai.personal.update(settings);
+      const job = jobFor({ attachments: [PNG, PDF] });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job });
+      yield* ai.drain;
+      const first = world.launches[0]!.initialMessage!;
+      const image = first.attachments[0]!;
+      assert.strictEqual(first.attachments.length, 1);
+      assert.strictEqual(
+        image.id,
+        createDeterministicAttachmentId(jobThreadId(job.id), `${job.id}:${PNG.id}`),
+      );
+      const stored = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
+      assert.deepStrictEqual([...(yield* fileSystem.readFile(stored))], [137, 80, 78, 71]);
+      assert.include(first.text, "需求.pdf");
+
+      // A retry continues in the same thread, with the images again.
+      world.runs.get("thread-1")![0]!.status = "failed";
+      const retry = jobFor({ round: 1, roundKind: "retry", attachments: [PNG] });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: retry });
+      yield* ai.drain;
+      const followUp = world.followUps[0]!;
+      assert.strictEqual(followUp.threadId, "thread-1");
+      assert.include(followUp.text, "张三 asked to retry");
+      assert.strictEqual(
+        followUp.attachments[0]?.id,
+        createDeterministicAttachmentId("thread-1", `${retry.id}:${PNG.id}`),
+      );
+
+      // Bound to another project since: the next round starts a new thread there.
+      const moved = ProjectId.make("project-moved");
+      yield* ai.personal.update({ ...settings, projectId: moved });
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.offered",
+        job: jobFor({ round: 2, roundKind: "retry" }),
+      });
+      yield* ai.drain;
+      assert.strictEqual(world.followUps.length, 1);
+      assert.strictEqual(world.launches.at(-1)?.projectId, moved);
+    }),
+  ),
+);
+
+const pendingRequest = (id: string, kind: string): Record<string, unknown> => ({
+  id,
+  kind,
+  status: "pending",
+  responseCapability: { type: "live", providerSessionId: "session", supportsFeedback: true },
+  createdAt: DateTime.makeUnsafe(AT),
+  resolvedAt: null,
+});
+
+const upserted = (world: ReturnType<typeof makeWorld>["world"]) =>
+  world.sent.flatMap((command) => (command.type === "job-request.upsert" ? [command.request] : []));
+
+it.effect("mirrors the thread's approvals and questions to the group and answers them there", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      yield* ai.personal.update({
+        enabled: true,
+        projectId: PROJECT,
+        autoAcceptFrom: [ZHANGSAN_ENTRY],
+      });
+      const job = jobFor();
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job });
+      yield* ai.drain;
+      world.runtimeRequests.set("thread-1", [pendingRequest("r-cmd", "command")]);
+      world.turnItems.set("thread-1", [
+        {
+          type: "approval_request",
+          requestId: "r-cmd",
+          requestKind: "command",
+          prompt: "pnpm test",
+          reason: "Run the export tests",
+        },
+      ]);
+      yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
+      yield* ai.drain;
+      assert.deepStrictEqual(upserted(world).at(-1), {
+        jobId: job.id,
+        taskId: job.taskId,
+        requestId: "r-cmd",
+        kind: "approval",
+        title: "pnpm test",
+        detail: "Run the export tests",
+        questions: [],
+        deciders: [LISI, OWNER],
+        status: "pending",
+        resolvedBy: null,
+        reason: null,
+        answers: {},
+        createdAt: AT,
+        updatedAt: upserted(world).at(-1)!.updatedAt,
+      } satisfies LanGroupJobRequest);
+
+      const approvedBy = (memberId: LanGroupMemberId, name: string) =>
+        ai.jobs.receive(GROUP, {
+          type: "job.answered",
+          answer: {
+            jobId: job.id,
+            requestId: "r-cmd",
+            decision: "approve",
+            reason: null,
+            answers: {},
+            by: { memberId, name },
+          },
+        });
+      // 小王 is not one who may settle it here.
+      yield* approvedBy(XIAOWANG, "小王");
+      yield* ai.drain;
+      assert.deepStrictEqual(world.dispatched, []);
+      yield* approvedBy(OWNER, "张三");
+      yield* ai.drain;
+      assert.deepStrictEqual(world.dispatched, [
+        {
+          type: "runtime-request.respond",
+          commandId: `command:lan-group-request:${job.id}:r-cmd`,
+          threadId: "thread-1",
+          requestId: "r-cmd",
+          decision: "accept",
+        },
+      ]);
+      assert.deepStrictEqual(
+        [upserted(world).at(-1)?.status, upserted(world).at(-1)?.resolvedBy],
+        ["approved", OWNER],
+      );
+
+      // A question takes the answer in the thread's own form: an option by its value.
+      world.runtimeRequests.get("thread-1")!.push(pendingRequest("r-ask", "user_input"));
+      world.turnItems.get("thread-1")!.push({
+        type: "user_input_request",
+        requestId: "r-ask",
+        questions: [
+          {
+            id: "format",
+            header: "Format",
+            question: "Which file format?",
+            options: [
+              { label: "xlsx", description: "Excel", value: "excel" },
+              { label: "csv", description: "Plain" },
+            ],
+          },
+        ],
+      });
+      yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
+      yield* ai.drain;
+      assert.deepStrictEqual(upserted(world).at(-1)?.questions, [
+        {
+          id: "format",
+          question: "Format: Which file format?",
+          options: ["xlsx", "csv"],
+          multiSelect: false,
+          allowCustom: false,
+        },
+      ]);
+      yield* ai.jobs.receive(GROUP, {
+        type: "job.answered",
+        answer: {
+          jobId: job.id,
+          requestId: "r-ask",
+          decision: "answer",
+          reason: null,
+          answers: { format: ["xlsx"] },
+          by: { memberId: LISI, name: "李四" },
+        },
+      });
+      yield* ai.drain;
+      assert.deepStrictEqual(world.dispatched.at(-1)?.answers, { format: "excel" });
+      assert.strictEqual(upserted(world).at(-1)?.status, "answered");
+
+      // Settled in the thread itself: the group's copy closes.
+      world.runtimeRequests.get("thread-1")!.push(pendingRequest("r-edit", "file-change"));
+      yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
+      yield* ai.drain;
+      assert.strictEqual(upserted(world).at(-1)?.title, "Change files");
+      world.runtimeRequests.get("thread-1")!.at(-1)!.status = "resolved";
+      yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
+      yield* ai.drain;
+      assert.deepStrictEqual(
+        [upserted(world).at(-1)?.requestId, upserted(world).at(-1)?.status],
+        ["r-edit", "closed"],
+      );
+      assert.strictEqual(world.dispatched.length, 2);
+    }),
+  ),
+);
+
+it.effect("leaves the requester out of who settles requests when this group says so", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      yield* ai.personal.update({
+        enabled: true,
+        projectId: PROJECT,
+        autoAcceptFrom: [ZHANGSAN_ENTRY],
+        groups: [groupEntry({ requesterMayApprove: false })],
+      });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: jobFor() });
+      yield* ai.drain;
+      world.runtimeRequests.set("thread-1", [pendingRequest("r-cmd", "command")]);
+      yield* ai.onDomainEvent(event("runtime-request.updated", "thread-1"));
+      yield* ai.drain;
+      assert.deepStrictEqual(upserted(world).at(-1)?.deciders, [LISI]);
+    }),
+  ),
+);
+
+it.effect("passes a reply to the task's card into its thread as a user message", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      yield* ai.personal.update({
+        enabled: true,
+        projectId: PROJECT,
+        autoAcceptFrom: [ZHANGSAN_ENTRY],
+      });
+      const job = jobFor();
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job });
+      yield* ai.drain;
+      const reply = (messageId: string) =>
+        ai.jobs.receive(GROUP, {
+          type: "job.message",
+          message: {
+            jobId: job.id,
+            messageId: messageId as LanGroupMessageId,
+            from: { memberId: XIAOWANG, name: "小王" },
+            text: "表头用中文",
+            attachments: [],
+          },
+        });
+      yield* reply("msg-reply");
+      yield* ai.drain;
+      assert.deepStrictEqual(
+        world.followUps.map((followUp) => [followUp.threadId, followUp.text]),
+        [["thread-1", "小王在群里说：表头用中文"]],
+      );
+      // Once the thread is gone, a reply has nowhere to go.
+      world.shells.get("thread-1")!.deletedAt = AT;
+      yield* reply("msg-late");
+      yield* ai.drain;
+      assert.strictEqual(world.followUps.length, 1);
+    }),
+  ),
+);
+
+const hostRequest = (
+  taskId: string,
+  fields: Partial<LanGroupJobRequest> = {},
+): LanGroupJobRequest => ({
+  jobId: lanGroupJobId(taskId as LanGroupTaskId, 0),
+  taskId: taskId as LanGroupTaskId,
+  requestId: "r-cmd",
+  kind: "approval",
+  title: "pnpm test",
+  detail: "",
+  questions: [],
+  deciders: [LISI, OWNER],
+  status: "pending",
+  resolvedBy: null,
+  reason: null,
+  answers: {},
+  createdAt: AT,
+  updatedAt: AT,
+  ...fields,
+});
+
+it.effect(
+  "keeps requests on the host, lets only deciders settle them, tells only the AI's machine",
+  () =>
+    run(({ world }) =>
+      Effect.gen(function* () {
+        world.hosted = true;
+        const ai = yield* buildAi;
+        world.tasks.set(
+          "task-tests",
+          task("task-tests", { assignee: { type: "member-ai", memberId: LISI } }),
+        );
+        world.tasks.set("task-code", task("task-code", { assignee: { type: "group-ai" } }));
+        const fromLisi = { groupId: GROUP, memberId: LISI };
+        yield* ai.requests.handleCommand(fromLisi, {
+          type: "job-request.upsert",
+          request: hostRequest("task-tests"),
+        });
+        yield* ai.requests.handleCommand(fromLisi, {
+          type: "job-request.upsert",
+          request: hostRequest("task-tests", { detail: "Run the export tests" }),
+        });
+        const cards = world.posted.filter((entry) => entry.card?.type === "job-request");
+        assert.strictEqual(cards.length, 1);
+        assert.deepStrictEqual(cards[0]?.author, { type: "member-ai", memberId: LISI });
+        assert.strictEqual(
+          world.published.filter((entry) => entry.event.type === "job-request.upserted").length,
+          2,
+        );
+
+        const answer = (memberId: LanGroupMemberId, decision: "approve" | "answer") =>
+          ai.requests.handleCommand(
+            { groupId: GROUP, memberId },
+            {
+              type: "job-request.answer",
+              jobId: hostRequest("task-tests").jobId,
+              requestId: "r-cmd",
+              decision,
+              reason: null,
+              answers: {},
+            },
+          );
+        assert.strictEqual(
+          (yield* answer(XIAOWANG, "approve").pipe(Effect.flip)).code,
+          "forbidden",
+        );
+        assert.strictEqual((yield* answer(OWNER, "answer").pipe(Effect.flip)).code, "invalid");
+        yield* answer(OWNER, "approve");
+        const sentAnswer = world.published.at(-1)!;
+        assert.strictEqual(sentAnswer.to, LISI);
+        assert.deepStrictEqual(sentAnswer.event, {
+          type: "job.answered",
+          answer: {
+            jobId: hostRequest("task-tests").jobId,
+            requestId: "r-cmd",
+            decision: "approve",
+            reason: null,
+            answers: {},
+            by: { memberId: OWNER, name: "张三" },
+          },
+        });
+
+        // The machine confirms; after that nobody can settle it again.
+        yield* ai.requests.handleCommand(fromLisi, {
+          type: "job-request.upsert",
+          request: hostRequest("task-tests", { status: "approved", resolvedBy: OWNER }),
+        });
+        assert.strictEqual((yield* answer(LISI, "approve").pipe(Effect.flip)).code, "conflict");
+        assert.deepStrictEqual(
+          (yield* ai.requests.list(GROUP)).map((entry) => entry.status),
+          ["approved"],
+        );
+
+        // The group AI's requests go to the owner's own machine.
+        const fromOwner = { groupId: GROUP, memberId: OWNER };
+        yield* ai.requests.handleCommand(fromOwner, {
+          type: "job-request.upsert",
+          request: hostRequest("task-code", { deciders: [OWNER] }),
+        });
+        yield* ai.requests.handleCommand(fromOwner, {
+          type: "job-request.answer",
+          jobId: hostRequest("task-code").jobId,
+          requestId: "r-cmd",
+          decision: "approve",
+          reason: null,
+          answers: {},
+        });
+        assert.strictEqual(world.published.at(-1)?.to, OWNER);
+      }),
+    ),
+);
+
+it.effect("passes a person's reply to a task's progress card to the machine running its AI", () =>
+  run(({ world }) =>
+    Effect.gen(function* () {
+      world.hosted = true;
+      const ai = yield* buildAi;
+      world.tasks.set(
+        "task-tests",
+        task("task-tests", { assignee: { type: "member-ai", memberId: LISI } }),
+      );
+      yield* ai.jobs.offerReady(GROUP);
+      yield* ai.drain;
+      const card = world.posted.find((entry) => entry.card?.type === "task-progress")!;
+      const replying = (author: LanGroupMessage["author"], replyTo: LanGroupMessageId) => ({
+        ...message(author, "表头用中文", []),
+        id: `reply-${world.published.length}` as LanGroupMessageId,
+        replyTo,
+      });
+      const before = world.published.length;
+      yield* ai.requests.onHumanMessage(
+        GROUP,
+        replying({ type: "member-ai", memberId: LISI }, card.id),
+      );
+      yield* ai.requests.onHumanMessage(
+        GROUP,
+        replying({ type: "member", memberId: XIAOWANG }, "msg-elsewhere" as LanGroupMessageId),
+      );
+      assert.strictEqual(world.published.length, before);
+      const reply = replying({ type: "member", memberId: XIAOWANG }, card.id);
+      yield* ai.requests.onHumanMessage(GROUP, reply);
+      assert.deepStrictEqual(world.published.at(-1), {
+        to: LISI,
+        event: {
+          type: "job.message",
+          message: {
+            jobId: lanGroupJobId("task-tests" as LanGroupTaskId, 0),
+            messageId: reply.id,
+            from: { memberId: XIAOWANG, name: "小王" },
+            text: "表头用中文",
+            attachments: [],
+          },
+        },
+      });
+    }),
+  ),
+);
+
+it.effect("knows which job a thread works on, only while it runs", () =>
+  run(() =>
+    Effect.gen(function* () {
+      const ai = yield* buildAi;
+      yield* ai.personal.update({
+        enabled: true,
+        projectId: PROJECT,
+        autoAcceptFrom: [ZHANGSAN_ENTRY],
+      });
+      yield* ai.jobs.receive(GROUP, { type: "job.offered", job: jobFor() });
+      yield* ai.drain;
+      assert.strictEqual((yield* ai.runningJob(ThreadId.make("thread-1")))?.id, jobFor().id);
+      assert.isNull(yield* ai.runningJob(ThreadId.make("thread-elsewhere")));
+      yield* ai.jobs.receive(GROUP, { type: "job.withdrawn", jobId: jobFor().id });
+      assert.isNull(yield* ai.runningJob(ThreadId.make("thread-1")));
     }),
   ),
 );
