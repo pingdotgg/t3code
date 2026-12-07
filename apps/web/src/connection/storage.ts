@@ -704,11 +704,10 @@ export function makeBrowserPullRequestRoutingPermissions(
       catch: (cause) => catalogError("save pull request routing permissions in", cause),
     });
   return PullRequestRoutingPermissions.of({
-    get: Effect.fn("PullRequestRoutingPermissions.get")(function (entry) {
-      return Effect.sync(() => {
-        const value = read(`${PULL_REQUEST_ROUTING_KEY_PREFIX}${entry.target.environmentId}`);
-        return pullRequestRoutingPermissionFor(entry, value === null ? [] : [value]);
-      });
+    // Untraced: routing checks call it for every registered environment on each request.
+    get: Effect.fnUntraced(function* (entry) {
+      const value = read(`${PULL_REQUEST_ROUTING_KEY_PREFIX}${entry.target.environmentId}`);
+      return pullRequestRoutingPermissionFor(entry, value === null ? [] : [value]);
     }),
     changes: Stream.callback<ReadonlyArray<StoredPullRequestRoutingPermission>>((queue) =>
       Effect.acquireRelease(
