@@ -31,6 +31,9 @@ const quietRelaunchObserver = vi.hoisted(() => ({ onListen: (): void => {} }));
 vi.mock("../updates/QuietRelaunchObserver.ts", () => ({
   listen: Effect.sync(() => quietRelaunchObserver.onListen()),
 }));
+vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
+  make: () => ({ recover: async () => undefined }),
+}));
 vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 
 import * as DesktopApp from "./DesktopApp.ts";
@@ -93,6 +96,7 @@ interface StubbedDesktop {
   readonly record: (event: string) => Effect.Effect<void>;
   readonly windowStarted: Deferred.Deferred<void>;
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
+  readonly initializeSnapShot?: Effect.Effect<void>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly primaryBackend?: {
     readonly id?: string;
@@ -225,7 +229,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           load: () => Effect.void,
         } as unknown as DesktopLegacyLocalStorage.DesktopLegacyLocalStorage["Service"]),
         Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
-          initialize: Effect.void,
+          initialize: stub.initializeSnapShot ?? Effect.void,
         } as DesktopSnapShot.DesktopSnapShot["Service"]),
         Effect.provideService(DesktopState.DesktopState, desktopState),
         Effect.provideService(DesktopWindow.DesktopWindow, {
@@ -304,6 +308,7 @@ it.effect.each([false])(
     Effect.gen(function* () {
       const registrationStarted = yield* Deferred.make<void>();
       const releaseRegistration = yield* Deferred.make<void>();
+      const releaseSnapShot = yield* Deferred.make<void>();
       const registrationStopped = yield* Deferred.make<void>();
       const windowStarted = yield* Deferred.make<void>();
       const firstStopStarted = yield* Deferred.make<void>();
@@ -323,6 +328,7 @@ it.effect.each([false])(
           }),
         windowStarted,
         tokenRequested,
+        initializeSnapShot: Deferred.await(releaseSnapShot),
         registerLinuxUrlHandler: Deferred.succeed(registrationStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseRegistration)),
           Effect.ensuring(Deferred.succeed(registrationStopped, undefined)),
@@ -348,7 +354,9 @@ it.effect.each([false])(
         ),
       });
       yield* Deferred.await(registrationStarted);
+      // Window creation must not wait on capture shortcut registration.
       yield* Deferred.await(windowStarted);
+      yield* Deferred.succeed(releaseSnapShot, undefined);
       yield* Deferred.await(tokenRequested);
       // The backend spawns before menus, and its token is minted without waiting for the renderer.
       assert.deepEqual(

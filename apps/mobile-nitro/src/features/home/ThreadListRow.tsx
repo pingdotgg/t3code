@@ -5,6 +5,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
+  workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type {
@@ -26,6 +27,7 @@ import {
   type ThreadListMenuGroup,
   type ThreadListV2Status,
   type ThreadListV2ThreadListItem,
+  type ThreadListV2Variant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
@@ -122,6 +124,18 @@ const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
   paddingLeft: 10.5,
   paddingRight: 10.5,
 };
+const FOLDER_ROW_LAYOUT = {
+  ...SLIM_CONTAINER_LAYOUT,
+  minHeight: 38,
+  paddingTop: 6,
+  paddingBottom: 6,
+  paddingLeft: 48,
+} as const;
+const SIDEBAR_FOLDER_ROW_LAYOUT = {
+  ...FOLDER_ROW_LAYOUT,
+  paddingLeft: 38.5,
+  paddingRight: 10.5,
+} as const;
 const TOP_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 };
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
@@ -453,11 +467,14 @@ function Duration(props: {
 }) {
   const m = useMessages();
   const startedAtMs = Date.parse(props.startedAt ?? "");
-  const nowMs = useSecondClock(Number.isFinite(startedAtMs));
-  if (!Number.isFinite(startedAtMs)) return null;
+  const active = Number.isFinite(startedAtMs);
+  const shownMs = useSecondClock(active, (nowMs) =>
+    active ? workingDurationShownMs(toServerClock(props.environmentId, nowMs) - startedAtMs) : 0,
+  );
+  if (!active) return null;
   return (
     <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
-      {formatWorkingDurationLabel(toServerClock(props.environmentId, nowMs) - startedAtMs, m)}
+      {formatWorkingDurationLabel(shownMs, m)}
     </Text>
   );
 }
@@ -772,6 +789,63 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   );
 }
 
+function renderStatusControl(input: {
+  readonly card: ReturnType<typeof threadCardStatus>;
+  readonly environmentId: EnvironmentId;
+  readonly timeLabel: string;
+  readonly tone: ThreadRowTone;
+  readonly theme: Theme;
+  readonly m: MessageResolver;
+  readonly onAcknowledgeWoke: () => void;
+}) {
+  const { card, theme, tone, m } = input;
+  const hasStatus = card.showsWoke || card.entry !== undefined;
+  const color =
+    tone.status ??
+    (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
+  const fadeOpacity = card.fade ? FADE_OPACITY : 1;
+  const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
+  return (
+    <Pressable
+      isUserInteractionEnabled={card.showsWoke}
+      onPress={() => {
+        if (card.showsWoke) input.onAcknowledgeWoke();
+      }}
+      layout={ROW_CENTER_LAYOUT}
+    >
+      <Icon
+        name={card.showsWoke ? "alarm" : (card.entry?.icon ?? "")}
+        size={hasStatus ? 13 : 0}
+        color={color}
+        opacity={fadeOpacity}
+      />
+      <Text
+        fontSize={13}
+        fontWeight={hasStatus ? "bold" : "regular"}
+        color={color}
+        layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
+        style={fadeStyle}
+      >
+        {card.showsWoke
+          ? m(msg({ context: "thread came back from snooze" })`Woke`)
+          : card.entry === undefined
+            ? input.timeLabel
+            : m(card.entry.label)}
+      </Text>
+      {card.showsTimer ? (
+        <View layout={MARGIN_LEFT_4_LAYOUT}>
+          <Duration
+            environmentId={input.environmentId}
+            startedAt={card.timerStartedAt}
+            color={color}
+            style={fadeStyle}
+          />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
 /**
  * The card in the default layout, the one nearly every row draws: the same lines as
  * threadCardLines gives that layout, with views that stay mounted as the status changes.
@@ -788,11 +862,7 @@ function defaultThreadCard(
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const project = context.project;
-  const hasStatus = card.showsWoke || card.entry !== undefined;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
-  const statusColor =
-    tone.status ??
-    (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
   const error = threadCardError(thread, card.status, theme, tone);
   return (
     <>
@@ -840,43 +910,15 @@ function defaultThreadCard(
               {...(tone.status === null ? {} : { color: tone.status })}
             />
           )}
-          <Pressable
-            isUserInteractionEnabled={card.showsWoke}
-            onPress={() => {
-              if (card.showsWoke) live.onAcknowledgeWoke();
-            }}
-            layout={ROW_CENTER_LAYOUT}
-          >
-            <Icon
-              name={card.showsWoke ? "alarm" : (card.entry?.icon ?? "")}
-              size={hasStatus ? 13 : 0}
-              color={statusColor}
-              opacity={fadeOpacity}
-            />
-            <Text
-              fontSize={13}
-              fontWeight={hasStatus ? "bold" : "regular"}
-              color={statusColor}
-              layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
-              style={fadeStyle}
-            >
-              {card.showsWoke
-                ? m(msg({ context: "thread came back from snooze" })`Woke`)
-                : card.entry === undefined
-                  ? props.timeLabel
-                  : m(card.entry.label)}
-            </Text>
-            {card.showsTimer ? (
-              <View layout={MARGIN_LEFT_4_LAYOUT}>
-                <Duration
-                  environmentId={thread.environmentId}
-                  startedAt={card.timerStartedAt}
-                  color={statusColor}
-                  style={fadeStyle}
-                />
-              </View>
-            ) : null}
-          </Pressable>
+          {renderStatusControl({
+            card,
+            environmentId: thread.environmentId,
+            timeLabel: props.timeLabel,
+            tone,
+            theme,
+            m,
+            onAcknowledgeWoke: live.onAcknowledgeWoke,
+          })}
         </View>
       </View>
       {context.searchMatch === undefined ? null : (
@@ -1286,11 +1328,13 @@ function ThreadListRowView(props: ThreadRowData) {
     : context.selected
       ? rowStyles.sidebarSelectedTone
       : rowStyles.sidebarTone;
+  const inFolder = variant === "folder";
+  const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context.selected) : null;
   const usesCustomLayout =
     variant === "card" &&
     !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
   const showsSlimIssues =
-    variant === "slim" &&
+    variant !== "card" &&
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
   const body =
@@ -1312,8 +1356,18 @@ function ThreadListRowView(props: ThreadRowData) {
         )}
       </View>
     ) : (
-      <View layout={sidebarPane ? SIDEBAR_SLIM_CONTAINER_LAYOUT : SLIM_CONTAINER_LAYOUT}>
-        {project === null ? null : (
+      <View
+        layout={
+          inFolder
+            ? sidebarPane
+              ? SIDEBAR_FOLDER_ROW_LAYOUT
+              : FOLDER_ROW_LAYOUT
+            : sidebarPane
+              ? SIDEBAR_SLIM_CONTAINER_LAYOUT
+              : SLIM_CONTAINER_LAYOUT
+        }
+      >
+        {inFolder || project === null ? null : (
           <ProjectFavicon
             environmentId={thread.environmentId}
             projectTitle={projectTitle}
@@ -1331,9 +1385,10 @@ function ThreadListRowView(props: ThreadRowData) {
           <Text
             fontSize={16}
             lineHeight={TITLE_LINE_HEIGHT}
-            color={tone.status ?? tone.muted}
+            fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
+            color={tone.status ?? (inFolder ? tone.foreground : tone.muted)}
             numberOfLines={1}
-            style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+            style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
           >
             {thread.title}
           </Text>
@@ -1363,7 +1418,17 @@ function ThreadListRowView(props: ThreadRowData) {
         {item.hasQueuedMessages ? (
           <Icon name="tray.and.arrow.up" size={12} color={tone.muted} />
         ) : null}
-        {snoozedRow && item.snoozeWakeLabelText !== undefined ? (
+        {folderCard !== null ? (
+          renderStatusControl({
+            card: folderCard,
+            environmentId: thread.environmentId,
+            timeLabel: item.timeLabel,
+            tone,
+            theme,
+            m,
+            onAcknowledgeWoke: live.onAcknowledgeWoke,
+          })
+        ) : snoozedRow && item.snoozeWakeLabelText !== undefined ? (
           <View layout={SLIM_WAKE_LAYOUT}>
             <Icon
               name="alarm"
@@ -1416,7 +1481,7 @@ function ThreadListRowView(props: ThreadRowData) {
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
-      compact={variant === "slim"}
+      compact={variant !== "card"}
       resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
@@ -1462,7 +1527,7 @@ function prColor(theme: Theme, pr: NonNullable<ReturnType<typeof threadPrBadge>>
 /** apps/mobile's row menu, nested the way it nests it on iOS. */
 function threadRowMenu(input: {
   readonly thread: EnvironmentThreadShell;
-  readonly variant: "card" | "slim";
+  readonly variant: ThreadListV2Variant;
   readonly snoozed: boolean;
   readonly context: ThreadRowContext;
   readonly regenerating: boolean;

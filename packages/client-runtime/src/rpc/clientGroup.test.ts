@@ -1,5 +1,6 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
@@ -8,7 +9,7 @@ import { RpcSchema } from "effect/rpc";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
+import { v2ShellSnapshot, v2ThreadShell } from "../state/orchestrationV2TestFixtures.ts";
 import { WsRpcClientGroup } from "./clientGroup.ts";
 
 const shellSuccess = WsRpcClientGroup.requests.get(
@@ -50,5 +51,92 @@ describe("WsRpcClientGroup shell stream", () => {
     expect(
       decodeChunk([{ kind: "synchronized" }, { kind: "synchronized", throughSequence: 10_900 }]),
     ).toEqual([{ kind: "synchronized" }, { kind: "synchronized", throughSequence: 10_900 }]);
+  });
+
+  it("decodes compact shell snapshots, compact thread.updated with reuse, thread.patched, and cursor", () => {
+    const streamItemCodec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
+    const encodeStreamItem = Schema.encodeSync(streamItemCodec);
+    const decodeStreamItem = Schema.decodeUnknownSync(streamItemCodec);
+    const id = ThreadId.make("thread-compact-client-group");
+    const active: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id,
+      lineage: { ...v2ThreadShell.lineage, rootThreadId: id },
+      runningSubagentCount: 2,
+    };
+    const owedZero: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-compact-zero"),
+      lineage: { ...v2ThreadShell.lineage, rootThreadId: ThreadId.make("thread-compact-zero") },
+      runningSubagentCount: 0,
+    };
+
+    const makeSnapshotWire = () =>
+      JSON.parse(
+        JSON.stringify(
+          encodeStreamItem({
+            kind: "snapshot",
+            snapshot: {
+              ...v2ShellSnapshot,
+              snapshotSequence: 7,
+              threads: [active, owedZero],
+            },
+            compactShell: true,
+            idTable: true,
+          }),
+        ),
+      );
+    const snapshotWire = makeSnapshotWire();
+    expect(snapshotWire.compactShell).toBe(true);
+    expect(Array.isArray(snapshotWire.ids)).toBe(true);
+    const [decodedSnapshot] = decodeChunk([snapshotWire]);
+    const expectedSnapshot = decodeStreamItem(makeSnapshotWire());
+    expect(decodedSnapshot).toEqual(expectedSnapshot);
+    if (expectedSnapshot.kind !== "snapshot") throw new Error("expected snapshot");
+    expect(expectedSnapshot.snapshot.threads[0]?.runningSubagentCount).toBe(2);
+    expect(expectedSnapshot.snapshot.threads[1]?.runningSubagentCount).toBe(0);
+
+    const compactUpdateWire = () =>
+      JSON.parse(
+        JSON.stringify(
+          encodeStreamItem({
+            kind: "thread.updated",
+            sequence: 8,
+            location: "active",
+            thread: active,
+            compactShell: true,
+          }),
+        ),
+      );
+    const firstWire = compactUpdateWire();
+    expect(firstWire.compactShell).toBe(true);
+    const [firstUpdate] = decodeChunk([firstWire]);
+    const [secondUpdate] = decodeChunk([compactUpdateWire()]);
+    expect(firstUpdate).toEqual(decodeStreamItem(compactUpdateWire()));
+    expect(Predicate.hasProperty(firstUpdate, "thread") ? firstUpdate.thread : undefined).toBe(
+      Predicate.hasProperty(secondUpdate, "thread") ? secondUpdate.thread : undefined,
+    );
+
+    expect(
+      decodeChunk([
+        {
+          kind: "thread.patched",
+          sequence: 9,
+          location: "active",
+          threadId: id,
+          patch: { runningSubagentCount: 0 },
+        },
+        { kind: "cursor", sequence: 10 },
+      ]),
+    ).toEqual([
+      {
+        kind: "thread.patched",
+        sequence: 9,
+        location: "active",
+        threadId: id,
+        patch: { runningSubagentCount: 0 },
+      },
+      { kind: "cursor", sequence: 10 },
+    ]);
   });
 });
