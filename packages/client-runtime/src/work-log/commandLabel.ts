@@ -1058,6 +1058,9 @@ function withoutShellLineContinuations(command: string, joinCrlf = true): string
   return normalizedCommand;
 }
 
+const SHELL_REDIRECTION_OPERATOR =
+  /^((?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:<<<|<<-|<<|<>|>>|>\||<&|>&|<|>))|&>>|&>)(.*)$/su;
+
 function indexAfterShellRedirection(
   tokens: ReadonlyArray<string>,
   index: number,
@@ -1067,16 +1070,36 @@ function indexAfterShellRedirection(
   if (hasQuotedOperand === undefined) return null;
   const token = tokens[index];
   if (!token || /^[<>]\(/u.test(token)) return null;
-  const match = token.match(
-    /^(?:(?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:<<<|<<-|<<|<>|>>|>\||<&|>&|<|>))|&>>|&>)(.*)$/su,
-  );
+  const match = token.match(SHELL_REDIRECTION_OPERATOR);
   if (!match) return null;
-  if (match[1] || hasQuotedOperand) return index + 1;
+  if (match[2] || hasQuotedOperand) return index + 1;
   return tokens[index + 1] === undefined ? tokens.length + 1 : index + 2;
 }
 
-function serializeShellTokens(tokens: ReadonlyArray<string>): string {
-  return tokens.map((token) => `'${token.replaceAll("'", "'\\''")}'`).join(" ");
+function quoteShellWord(word: string): string {
+  return `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+// Redirection operators stay unquoted so re-tokenizing the result keeps them
+// distinct from literal words such as a quoted '>out'.
+function serializeShellTokens(
+  tokens: ReadonlyArray<string>,
+  start: number,
+  redirections: ReadonlyMap<number, boolean>,
+): string {
+  return tokens
+    .slice(start)
+    .map((token, offset) => {
+      const hasQuotedOperand = redirections.get(start + offset);
+      const match =
+        hasQuotedOperand === undefined || /^[<>]\(/u.test(token)
+          ? null
+          : token.match(SHELL_REDIRECTION_OPERATOR);
+      if (!match) return quoteShellWord(token);
+      const operand = match[2]!;
+      return `${match[1]}${operand || hasQuotedOperand ? quoteShellWord(operand) : ""}`;
+    })
+    .join(" ");
 }
 
 function transparentWrapperCommandIndex(
@@ -1240,6 +1263,7 @@ type WindowsShellPayload = {
 function windowsShellPayloadProgramName(
   shell: string,
   tokens: ReadonlyArray<string>,
+  redirections: ReadonlyMap<number, boolean>,
   start: number,
   depth: number,
   remainingCommand: string | null,
@@ -1251,7 +1275,7 @@ function windowsShellPayloadProgramName(
     if (!firstToken) return null;
     const payload =
       startIndex + 1 < tokens.length && !hasWordSeparator(firstToken)
-        ? `${firstToken} ${serializeShellTokens(tokens.slice(startIndex + 1))}`
+        ? `${firstToken} ${serializeShellTokens(tokens, startIndex + 1, redirections)}`
         : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
@@ -1483,13 +1507,12 @@ function wrappedShellCommandProgramName(
     if (next > tokens.length) return null;
     targetIndex = next;
   }
-  const wrappedTokens = tokens.slice(targetIndex);
-  if (wrappedTokens.length === 0) return null;
-  const target = wrappedTokens[0];
-  if (target && /^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(target)) return null;
+  const target = tokens[targetIndex];
+  if (target === undefined) return null;
+  if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(target)) return null;
 
   const wrappedProgram = commandProgramNameInternal(
-    serializeShellTokens(wrappedTokens),
+    serializeShellTokens(tokens, targetIndex, redirections),
     depth + 1,
     wrapper === "exec" ? "exec" : "shell",
     segmentsRemaining,
@@ -1735,6 +1758,7 @@ function parseCommandProgramName(
       const payload = windowsShellPayloadProgramName(
         lowerTokenProgram,
         tokens,
+        redirections,
         index + 1,
         depth,
         commandSplit.remainingCommand,
@@ -1759,16 +1783,10 @@ function parseCommandProgramName(
       continue;
     }
     if (isUnqualifiedToken && tokenProgram) {
-      let targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index);
+      const targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index);
       if (targetIndex !== null) {
-        while (targetIndex < tokens.length) {
-          const next = indexAfterShellRedirection(tokens, targetIndex, redirections);
-          if (next === null) break;
-          if (next > tokens.length) return null;
-          targetIndex = next;
-        }
         const wrappedProgram = commandProgramNameInternal(
-          serializeShellTokens(tokens.slice(targetIndex)),
+          serializeShellTokens(tokens, targetIndex, redirections),
           depth + 1,
           "exec",
           segmentsRemaining,
