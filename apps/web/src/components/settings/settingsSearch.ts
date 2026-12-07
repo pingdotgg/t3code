@@ -197,9 +197,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     ],
   },
   {
-    heading: msg("Context Agent", {
-      $context: "settings navigation group for the context-agent app's own settings",
-    }),
+    heading: msg("context-agent", { $context: "the context-agent app's name" }),
     paths: CONTEXT_AGENT_SETTINGS_PATHS,
   },
   {
