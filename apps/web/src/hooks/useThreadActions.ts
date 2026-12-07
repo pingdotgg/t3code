@@ -548,19 +548,32 @@ export function useThreadActions() {
             }),
           )
         : undefined;
-    // Deleting a thread also deletes its side chats, which share its worktree.
+    const environmentConfig = appAtomRegistry
+      .get(environmentServerConfigsAtom)
+      .get(threadRef.environmentId);
+    const family =
+      environmentConfig?.shellThreadFamilies === true && thread.worktreePath !== null
+        ? await loadThreadFamily({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId },
+          })
+        : null;
+    const entries = family?._tag === "Success" ? [...threads, ...family.value.threads] : threads;
     const removedIds = new Set<ThreadId>(deletedIds);
-    for (const entry of threads) {
-      if (entry.lineage.sideChat === true && entry.lineage.parentThreadId === threadRef.threadId) {
-        removedIds.add(entry.id);
+    const visited = new Set<ThreadId>([threadRef.threadId, ...removedIds]);
+    // Mirror Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
+    for (const parentId of visited) {
+      for (const { id, lineage } of entries) {
+        if (lineage.parentThreadId !== parentId) continue;
+        if (lineage.sideChat === true || lineage.relationshipToParent === "subagent") {
+          visited.add(id);
+          removedIds.add(id);
+        }
       }
     }
     const survivingThreads = threads.filter(
       (entry) => entry.id === threadRef.threadId || !removedIds.has(entry.id),
     );
-    const environmentConfig = appAtomRegistry
-      .get(environmentServerConfigsAtom)
-      .get(threadRef.environmentId);
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
     ) => {
