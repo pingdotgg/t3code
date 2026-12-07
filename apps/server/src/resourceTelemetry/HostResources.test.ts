@@ -476,6 +476,7 @@ const quiet: HostResources.PressureSample = {
   darwinMemoryLevel: null,
   cpuSome: 0,
   ioFull: 0,
+  agentsIoFull: 0,
   loadPerCpu: null,
   cpuIdle: null,
   diskFreeBytes: 500 * GiB,
@@ -489,6 +490,7 @@ const unread: HostResources.PressureSample = {
   darwinMemoryLevel: null,
   cpuSome: null,
   ioFull: null,
+  agentsIoFull: null,
   loadPerCpu: null,
   cpuIdle: null,
   diskFreeBytes: null,
@@ -541,7 +543,19 @@ describe("pressure levels", () => {
     {
       name: "storage stalling every task",
       previous: {},
-      sample: { ...quiet, ioFull: 12 },
+      sample: { ...quiet, ioFull: 12, agentsIoFull: 12 },
+      expected: { io: "elevated" },
+    },
+    {
+      name: "another service stalling the disk while the agents run freely",
+      previous: {},
+      sample: { ...quiet, ioFull: 11.9, agentsIoFull: 0.01 },
+      expected: {},
+    },
+    {
+      name: "storage stalling every task, without an agents slice",
+      previous: {},
+      sample: { ...quiet, ioFull: 12, agentsIoFull: null },
       expected: { io: "elevated" },
     },
     {
