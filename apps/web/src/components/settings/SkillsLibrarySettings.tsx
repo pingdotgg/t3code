@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { SkillsLibraryIssuesDialog } from "./SkillsLibraryIssuesDialog";
@@ -84,39 +85,63 @@ function SkillsLibraryRow({
   const mismatches = status.data?.nameMismatches.length ?? 0;
   const issueSummary = [
     conflicts > 0
-      ? gt("{count, plural, one {{count} conflict} other {{count} conflicts}}", {
-          count: conflicts,
-        })
+      ? gt`${plural(
+          {
+            count: conflicts,
+          },
+          {
+            one: part`${{
+              count: conflicts,
+            }} conflict`,
+            other: part`${{
+              count: conflicts,
+            }} conflicts`,
+          },
+        )}`
       : null,
     mismatches > 0
-      ? gt("{count, plural, one {{count} name mismatch} other {{count} name mismatches}}", {
-          count: mismatches,
-        })
+      ? gt`${plural(
+          {
+            count: mismatches,
+          },
+          {
+            one: part`${{
+              count: mismatches,
+            }} name mismatch`,
+            other: part`${{
+              count: mismatches,
+            }} name mismatches`,
+          },
+        )}`
       : null,
   ]
     .filter((part) => part !== null)
     .join(" · ");
-  const title = label ? gt("Skills library on {label}", { label }) : searchable.title;
+  const title = label
+    ? gt`Skills library on ${{
+        label,
+      }}`
+    : searchable.title;
   return (
     <SettingsRow
       serverScoped
       settingKeys={["skillsLibraryEnabled"]}
       {...(isSearchTarget ? { id: searchable.id } : {})}
       title={title}
-      description={gt(
-        "Share skills across providers and accounts on this environment. Turning it off restores separate skill folders.",
-      )}
+      description={gt`Share skills across providers and accounts on this environment. Turning it off restores separate skill folders.`}
       status={
         <>
           {issueSummary ? (
             <Button size="xs" variant="outline" onClick={() => setShowIssues(true)}>
-              {gt("Review {issueSummary}", { issueSummary })}
+              {gt`Review ${{
+                issueSummary,
+              }}`}
             </Button>
           ) : null}
           {showIssues && status.data ? (
             <SkillsLibraryIssuesDialog
               status={status.data}
-              environmentLabel={label ?? gt("This environment")}
+              environmentLabel={label ?? gt`This environment`}
               onClose={() => setShowIssues(false)}
             />
           ) : null}
@@ -125,7 +150,7 @@ function SkillsLibraryRow({
       resetAction={
         enabled !== DEFAULT_UNIFIED_SETTINGS.skillsLibraryEnabled ? (
           <SettingResetButton
-            ariaLabel={gt("Reset skills library to default")}
+            ariaLabel={gt`Reset skills library to default`}
             onClick={() =>
               updateSettings({
                 skillsLibraryEnabled: DEFAULT_UNIFIED_SETTINGS.skillsLibraryEnabled,

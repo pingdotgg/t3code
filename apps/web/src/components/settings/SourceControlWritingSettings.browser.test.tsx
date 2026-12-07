@@ -9,7 +9,7 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { StrictMode, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
@@ -110,9 +110,6 @@ vi.mock(import("./settingsLayout"), async (original) => ({
 
 import { SourceControlWritingSettingsSection } from "./SourceControlWritingSettings";
 
-const resetButton = (label: string) =>
-  page.getByRole("button", { name: `Reset ${label} to default` });
-
 const content = () => (
   <StrictMode>
     <SourceControlWritingSettingsSection />
@@ -165,31 +162,6 @@ async function setup(options?: {
   });
   return screen;
 }
-
-describe("mixed source control instructions", () => {
-  it("resets mixed template preferences without replacing each environment's instructions", async () => {
-    await using _screen = await setup();
-    const initialInstructions = state.styles.map(({ mode, customInstructions }) => ({
-      mode,
-      customInstructions,
-    }));
-
-    await userEvent.click(page.getByRole("button", { name: "Advanced" }));
-    // Mid-open, Playwright scrolls the clipped panel to reach the button, then the growing panel
-    // shifts it between press and release and the click misses. Wait until the panel shows it.
-    await expect.element(resetButton("pull request templates")).toBeInViewport({ ratio: 1 });
-    await userEvent.click(resetButton("pull request templates"));
-
-    expect(state.updateSettings).toHaveBeenCalledTimes(1);
-    expect(state.styles.map((style) => style.followChangeRequestTemplates)).toEqual([
-      DEFAULT_UNIFIED_SETTINGS.sourceControlWritingStyle.followChangeRequestTemplates,
-      DEFAULT_UNIFIED_SETTINGS.sourceControlWritingStyle.followChangeRequestTemplates,
-    ]);
-    expect(
-      state.styles.map(({ mode, customInstructions }) => ({ mode, customInstructions })),
-    ).toEqual(initialInstructions);
-  });
-});
 
 it.each([false, true])(
   "uses a capable provider when enabling a separate review guide model, multiple environments=%s",

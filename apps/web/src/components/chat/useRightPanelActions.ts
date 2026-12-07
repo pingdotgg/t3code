@@ -23,6 +23,7 @@ import {
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
+  withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { setActivePreviewTab } from "../../previewStateStore";
@@ -30,9 +31,12 @@ import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
 import { subscribePreviewAction } from "../preview/previewActionBus";
-import { floatPanelSurfaceOnClose } from "../preview/agentOpenedPreviews";
+import {
+  dockFloatingPreviewInPanel,
+  floatPanelSurfaceOnClose,
+  panelSurfaceMiniPlayerSource,
+} from "../preview/agentOpenedPreviews";
 import { getClientSettings } from "../../hooks/useSettings";
-import { browserMiniPlayerSource } from "../../previewMiniPlayerStore";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 import type { useDeviceState } from "../../state/device";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -174,12 +178,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const openFileSurfaceStable = useStableCallback(openFileSurface);
   const closePreviewPanel = () => {
     if (activeThreadRef) {
-      const source =
-        activeRightPanelSurface?.kind === "preview" && activeRightPanelSurface.resourceId
-          ? browserMiniPlayerSource(activeRightPanelSurface.resourceId)
-          : activeRightPanelSurface?.kind === "device" && activeRightPanelSurface.target
-            ? ({ kind: "device", ...activeRightPanelSurface.target } as const)
-            : null;
+      const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
       if (source) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
@@ -202,6 +201,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     const activeTabId = activePreviewState.activeTabId;
     if (activeTabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, activeTabId);
+      dockFloatingPreviewInPanel(activeThreadRef);
     } else {
       createBrowserSurface();
     }
@@ -210,6 +210,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
     if (!activeThreadRef) return;
     useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
+    dockFloatingPreviewInPanel(activeThreadRef);
     if (surface.kind === "preview" && surface.resourceId) {
       setActivePreviewTab(activeThreadRef, surface.resourceId);
     }
@@ -242,6 +243,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       return;
     }
     useRightPanelStore.getState().toggleVisibility(activeThreadRef);
+    dockFloatingPreviewInPanel(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
@@ -310,7 +312,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestSurface = () => {
     if (!supportsPullRequests || activeThreadRef === null || pullRequestPanelTarget === null)
       return;
-    useRightPanelStore.getState().openPullRequest(activeThreadRef, pullRequestPanelTarget);
+    useRightPanelStore
+      .getState()
+      .openPullRequest(activeThreadRef, withPullRequestUrlHost(pullRequestPanelTarget));
   };
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {

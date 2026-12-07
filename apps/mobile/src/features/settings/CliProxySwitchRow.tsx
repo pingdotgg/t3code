@@ -83,15 +83,15 @@ function CliProxySwitch({
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : gt("Could not update the CLI proxy switch."),
+          : gt`Could not update the CLI proxy switch.`,
       );
     }
   }
   return (
     <>
       <SettingsSwitchRow
-        label={gt("Use CLI proxy")}
-        subtitle={gt("Send this instance's model requests through the CLI proxy.")}
+        label={gt`Use CLI proxy`}
+        subtitle={gt`Send this instance's model requests through the CLI proxy.`}
         value={enabled}
         disabled={pending}
         onValueChange={(next) => void save(next)}

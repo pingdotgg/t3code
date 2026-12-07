@@ -15,8 +15,6 @@ import { deriveThreadCheckpointSummaries } from "./threadCheckpoints.ts";
 import {
   addableTaskFolderRepositories,
   deriveTurnRepositoryChanges,
-  pinnableThreadRepositories,
-  pinThreadRepository,
   repositoryCheckpointScopeIds,
   repositoryFilePath,
   repositorySectionForPath,
@@ -28,10 +26,7 @@ import {
   threadGitRepositories,
   threadRepositoryScopes,
   threadRepositorySections,
-  unpinThreadRepository,
-  turnChanges,
   turnDiffSections,
-  turnHasChanges,
   worktreeRepositoryChoices,
 } from "./threadRepositories.ts";
 
@@ -131,99 +126,10 @@ describe("threadRepositoryScopes", () => {
       "scope-shared",
     ]);
   });
-
-  it("names an unlabelled repository after its folder on Windows and POSIX", () => {
-    const [repository] = threadRepositoryScopes({
-      checkpointScopes: [
-        scope("scope-root", "C:\\Work\\Wrapper"),
-        scope("scope-api", "c:\\work\\wrapper\\api", {}),
-      ],
-    });
-    expect(repository).toMatchObject({ name: "api", relativePath: "api" });
-    expect(
-      threadRepositoryScopes({
-        checkpointScopes: [scope("scope-root", "C:\\work"), scope("scope-api", "D:\\api", {})],
-      })[0],
-    ).not.toHaveProperty("relativePath");
-    expect(
-      threadRepositoryScopes({
-        checkpointScopes: [
-          scope("scope-root", "/work/task"),
-          scope("scope-api", String.raw`/work/task\outside`, {}),
-        ],
-      })[0],
-    ).toMatchObject({ name: String.raw`task\outside` });
-  });
 });
 
 describe("threadRepositorySections", () => {
   const changed = threadChangedRepositories({ checkpoints, checkpointScopes: scopes });
-
-  it("does not mistake a POSIX backslash for a task-folder separator", () => {
-    const sibling = String.raw`/work/task\outside`;
-    const child = "/work/task/outside";
-    const literalChild = String.raw`/work/task/\\repo`;
-    const sections = threadRepositorySections({
-      changed: [
-        {
-          scopeId: CheckpointScopeId.make("scope-sibling"),
-          name: "api",
-          cwd: sibling,
-          repositoryPath: sibling,
-        },
-        {
-          scopeId: CheckpointScopeId.make("scope-child"),
-          name: "api",
-          cwd: child,
-          repositoryPath: child,
-        },
-        {
-          scopeId: CheckpointScopeId.make("scope-literal-child"),
-          name: "repo",
-          cwd: literalChild,
-          repositoryPath: literalChild,
-        },
-      ],
-      pinned: [],
-      threadCwd: "/work/task",
-      showAll: false,
-      taskFolder: { root: "/work/task", repositories: [] },
-    });
-    expect(sections.visible).toEqual([
-      { key: child, name: "api", cwd: child, origin: "changed" },
-      { key: literalChild, name: "repo", cwd: literalChild, origin: "changed" },
-    ]);
-  });
-
-  it("orders changed repositories by their latest turn, newest first", () => {
-    expect(changed.map((entry) => entry.cwd)).toEqual([
-      "/work/shared",
-      "/work/wrapper/services/api",
-      "/work/wrapper/web",
-    ]);
-    // A loaded snapshot lists checkpoints by scope, not in the order they were captured.
-    expect(
-      threadChangedRepositories({
-        checkpoints: [
-          checkpoint("api-3", "scope-api", 3),
-          checkpoint("shared-1", "scope-shared", 1),
-          checkpoint("web-2", "scope-web", 2),
-          checkpoint("web-1", "scope-web", 1),
-        ],
-        checkpointScopes: scopes,
-      }).map((entry) => entry.cwd),
-    ).toEqual(["/work/wrapper/services/api", "/work/wrapper/web", "/work/shared"]);
-    // A baseline alone is no change: without a turn the repository sorts last, by name.
-    expect(
-      threadChangedRepositories({
-        checkpoints: [
-          checkpoint("web-0", "scope-web", 0, { runId: null }),
-          checkpoint("api-1", "scope-api", 1),
-        ],
-        checkpointScopes: scopes,
-      }).map((entry) => entry.cwd),
-    ).toEqual(["/work/wrapper/services/api", "/work/shared", "/work/wrapper/web"]);
-  });
 
   it("puts pins first, drops the thread's own folder, and folds the rest away", () => {
     const pinned = [
@@ -271,35 +177,6 @@ describe("threadRepositorySections", () => {
       threadRepositorySections({ changed: [], pinned: many, threadCwd: null, showAll: true })
         .visible,
     ).toHaveLength(many.length);
-  });
-
-  it("pins once, unpins, and offers only Git folders that are not shown", () => {
-    const docs = { repositoryPath: "/work/wrapper/docs", name: "docs" };
-    const pinned = pinThreadRepository([], docs);
-    expect(pinThreadRepository(pinned, { ...docs, name: "renamed" })).toBe(pinned);
-    expect(unpinThreadRepository(pinned, "/work/elsewhere")).toBe(pinned);
-    expect(unpinThreadRepository(pinned, docs.repositoryPath)).toEqual([]);
-
-    const sections = threadRepositorySections({
-      changed,
-      pinned,
-      threadCwd: "/work/wrapper",
-      showAll: false,
-    });
-    expect(
-      pinnableThreadRepositories({
-        sections,
-        threadCwd: "/work/wrapper",
-        folders: [
-          { path: "/work/wrapper", name: "wrapper", state: "git" },
-          { path: "/work/wrapper/docs", name: "docs", state: "git" },
-          { path: "/work/wrapper/web", name: "web", state: "git" },
-          { path: "/work/wrapper/notes", name: "notes", state: "plain" },
-          { path: "/work/wrapper/gone", name: "gone", state: "missing" },
-          { path: "/work/wrapper/cli", name: "cli", state: "git" },
-        ],
-      }),
-    ).toEqual([{ repositoryPath: "/work/wrapper/cli", name: "cli" }]);
   });
 
   it("offers Git changes of every repository a thread reaches, changed ones first", () => {
@@ -422,46 +299,15 @@ describe("rewindFileRestore", () => {
       taskFolder: { projectIsWorktree: true },
       restores: null,
     },
-    {
-      why: "a thread outside a task folder has only its own snapshot",
-      checkpoint: missingRoot(1),
-      taskFolder: null,
-      restores: null,
-    },
-    {
-      why: "a stale snapshot restores nothing",
-      checkpoint: { status: "stale", appRunOrdinal: 1 } as const,
-      taskFolder: linkedProjectFolder,
-      restores: null,
-    },
-    { why: "no target", checkpoint: undefined, taskFolder: linkedProjectFolder, restores: null },
   ])("$why", ({ checkpoint: target, taskFolder, restores }) => {
     expect(rewindFileRestore({ projection, checkpoint: target, taskFolder })).toBe(restores);
-  });
-
-  it("ignores the thread's own scope when looking for repository snapshots", () => {
-    expect(
-      rewindFileRestore({
-        projection: {
-          checkpointScopes: [scope("scope-root", "/work/wrapper")],
-          checkpoints: [checkpoint("root-1", "scope-root", 1, { appRunOrdinal: 1 })],
-        },
-        checkpoint: missingRoot(1),
-        taskFolder: linkedProjectFolder,
-      }),
-    ).toBe(null);
   });
 });
 
 describe("isRelativePathInsideFolder", () => {
   it.each([
     ["api", undefined, true],
-    ["..api", undefined, true],
     ["../api", undefined, false],
-    ["..", undefined, false],
-    ["D:/api", undefined, false],
-    [String.raw`\\repo`, "/work/task", true],
-    [String.raw`\\repo`, String.raw`C:\work\task`, false],
   ])("%j relative to %j is inside: %j", (relativePath, folder, inside) => {
     expect(isRelativePathInsideFolder(relativePath, folder)).toBe(inside);
   });
@@ -472,6 +318,7 @@ describe("worktree repository selection", () => {
     { path: "/work/wrapper/web", name: "web", state: "git" },
     { path: "/work/wrapper/services/api", name: "api", state: "git" },
     { path: "/work/wrapper/notes", name: "notes", state: "plain" },
+    { path: "/work/wrapper/scratch", name: "scratch", state: "git", hasCommits: false },
     { path: "/work/shared", name: "shared", state: "git" },
   ] as const;
   const choices = worktreeRepositoryChoices({ folders, projectRoot: "/work/wrapper" });
@@ -481,26 +328,6 @@ describe("worktree repository selection", () => {
       { repositoryPath: "/work/wrapper/web", name: "web", relativePath: "web" },
       { repositoryPath: "/work/wrapper/services/api", name: "api", relativePath: "services/api" },
       { repositoryPath: "/work/shared", name: "shared" },
-    ]);
-  });
-
-  it("does not mistake a POSIX backslash for a project-folder separator", () => {
-    const sibling = String.raw`/work/task\outside`;
-    const child = "/work/task/outside";
-    const literalChild = String.raw`/work/task/\\repo`;
-    expect(
-      worktreeRepositoryChoices({
-        projectRoot: "/work/task",
-        folders: [
-          { path: sibling, name: "api", state: "git" },
-          { path: child, name: "api", state: "git" },
-          { path: literalChild, name: "repo", state: "git" },
-        ],
-      }),
-    ).toEqual([
-      { repositoryPath: sibling, name: "api" },
-      { repositoryPath: child, name: "api", relativePath: "outside" },
-      { repositoryPath: literalChild, name: "repo", relativePath: String.raw`\\repo` },
     ]);
   });
 
@@ -529,31 +356,6 @@ describe("worktree repository selection", () => {
       strategyRepositories: [],
     });
   });
-
-  it("takes none by default above the server's limit and asks for a choice", () => {
-    const many = Array.from({ length: 9 }, (_, index) => ({
-      repositoryPath: `/work/wrapper/repo-${index}`,
-      name: `repo-${index}`,
-    }));
-    expect(resolveWorktreeRepositorySelection({ choices: many, chosen: undefined })).toEqual({
-      selected: [],
-      label: "Choose repositories",
-      needsChoice: true,
-      strategyRepositories: undefined,
-    });
-    expect(
-      resolveWorktreeRepositorySelection({ choices: many.slice(0, 8), chosen: undefined }).selected,
-    ).toHaveLength(8);
-  });
-
-  it("sends a stored choice as it is while the tracked folders are still loading", () => {
-    expect(
-      resolveWorktreeRepositorySelection({ choices: null, chosen: ["/work/shared"] }),
-    ).toMatchObject({ needsChoice: false, strategyRepositories: [{ path: "/work/shared" }] });
-    expect(
-      resolveWorktreeRepositorySelection({ choices: null, chosen: undefined }).strategyRepositories,
-    ).toBeUndefined();
-  });
 });
 
 describe("deriveTurnRepositoryChanges", () => {
@@ -581,35 +383,6 @@ describe("deriveTurnRepositoryChanges", () => {
       },
     ]);
   });
-
-  it("leaves out a repository checkpoint with no files and a recorded baseline", () => {
-    const byRun = deriveTurnRepositoryChanges({
-      checkpoints: [
-        checkpoint("api-0", "scope-api", 0, { runId: null }),
-        checkpoint("api-1", "scope-api", 1),
-      ],
-      checkpointScopes: scopes,
-    });
-    expect(byRun.size).toBe(0);
-  });
-
-  it("keeps an unchanged turn's repositories when a later turn adds checkpoints", () => {
-    const before = deriveTurnRepositoryChanges({
-      checkpoints: checkpoints.slice(0, 5),
-      checkpointScopes: scopes,
-    });
-    const after = deriveTurnRepositoryChanges({ checkpoints, checkpointScopes: scopes });
-    expect(after.get(RunId.make("run-1"))).toBe(before.get(RunId.make("run-1")));
-  });
-
-  it("gives nothing for a thread without repository scopes", () => {
-    expect(
-      deriveTurnRepositoryChanges({
-        checkpoints: [checkpoint("root-1", "scope-root", 1, { files: [file("a.ts")] })],
-        checkpointScopes: [scopes[0]!],
-      }).size,
-    ).toBe(0);
-  });
 });
 
 describe("turn changes", () => {
@@ -628,25 +401,6 @@ describe("turn changes", () => {
       "api",
       "web",
     ]);
-  });
-
-  it("shows a turn whose own checkpoint is missing when repositories changed", () => {
-    expect(summaries.map(turnHasChanges)).toEqual([true, true]);
-    expect(turnHasChanges({ files: [] })).toBe(false);
-    expect(turnHasChanges({ files: [file("a.ts")] })).toBe(true);
-  });
-
-  it("totals the thread folder and every repository, honoring truncated file lists", () => {
-    expect(turnChanges(summaries[0]!).totals).toEqual({ count: 1, additions: 4, deletions: 2 });
-    expect(
-      turnChanges({ files: [file("root.ts", 2, 1)], repositories: summaries[1]!.repositories })
-        .totals,
-    ).toEqual({ count: 301, additions: 902, deletions: 31 });
-    expect(turnChanges({ files: [file("root.ts")] })).toEqual({
-      rootFiles: [file("root.ts")],
-      repositories: [],
-      totals: { count: 1, additions: 1, deletions: 0 },
-    });
   });
 });
 

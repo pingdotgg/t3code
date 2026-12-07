@@ -107,6 +107,14 @@ interface ScanBudget {
   remainingEntries: number;
 }
 
+// A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
+const isSymlinkLoop = ({ reason }: PlatformError.PlatformError) =>
+  reason._tag === "BadResource" &&
+  typeof reason.cause === "object" &&
+  reason.cause !== null &&
+  "code" in reason.cause &&
+  reason.cause.code === "ELOOP";
+
 const readIfPresent = <A, R>(
   effect: Effect.Effect<A, PlatformError.PlatformError, R>,
   path: string,
@@ -114,7 +122,7 @@ const readIfPresent = <A, R>(
   effect.pipe(
     Effect.catchTags({
       PlatformError: (cause) =>
-        cause.reason._tag === "NotFound"
+        cause.reason._tag === "NotFound" || isSymlinkLoop(cause)
           ? Effect.undefined
           : Effect.fail(
               new AntigravitySkillsProbeError({ reason: "filesystem-error", path, cause }),
@@ -419,6 +427,12 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       configPath: path.resolve(input.cwd, ".agent", "skills.json"),
       baseDir: input.cwd,
       scope: "project",
+    },
+    // agy loads this one (GEMINI_HOME); ~/.gemini's is linked or copied in only at launch.
+    {
+      configPath: path.join(input.profileDirectory, "config", "skills.json"),
+      baseDir: path.join(input.profileDirectory, "config"),
+      scope: "user",
     },
     {
       configPath: path.join(input.userHome, ".gemini", "config", "skills.json"),

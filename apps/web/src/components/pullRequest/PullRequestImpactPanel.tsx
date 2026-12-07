@@ -84,7 +84,13 @@ function AffectedSymbols(props: { readonly result: ProjectCodeQueryResult }) {
             <span className="px-2 font-mono text-xs text-foreground">
               {symbol.name}
               <span className="ms-2 font-sans text-2xs text-muted-foreground">
-                {m(msg("{kind} · line {line}"), { kind: symbol.kind, line: symbol.startLine })}
+                {m(
+                  msg`${{
+                    kind: symbol.kind,
+                  }} · line ${{
+                    line: symbol.startLine,
+                  }}`,
+                )}
               </span>
             </span>
             {group.callers.length === 0 && group.tests.length === 0 ? (
@@ -252,10 +258,9 @@ function ImpactBody(props: {
     return (
       <EmptyNote>
         {m(
-          msg(
-            "No thread here has {branch} checked out, so there is no checkout to analyze. Check out this pull request in a thread to see callers and likely tests.",
-          ),
-          { branch: props.detail.headBranch },
+          msg`No thread here has ${{
+            branch: props.detail.headBranch,
+          }} checked out, so there is no checkout to analyze. Check out this pull request in a thread to see callers and likely tests.`,
         )}
       </EmptyNote>
     );
@@ -265,10 +270,11 @@ function ImpactBody(props: {
       <div className="flex items-center gap-2 px-2 text-2xs text-muted-foreground">
         <span className="min-w-0 flex-1">
           {m(
-            msg(
-              "Static candidates from the {branch} checkout in “{title}”. Callers and tests are graph reachability, not proof of impact or coverage.",
-            ),
-            { branch: props.detail.headBranch, title: checkout.title },
+            msg`Static candidates from the ${{
+              branch: props.detail.headBranch,
+            }} checkout in “${{
+              title: checkout.title,
+            }}”. Callers and tests are graph reachability, not proof of impact or coverage.`,
           )}
         </span>
         <CodeIndexBadge
@@ -280,10 +286,11 @@ function ImpactBody(props: {
       {behind ? (
         <p className="px-2 text-2xs text-warning-foreground">
           {m(
-            msg(
-              "This checkout is at {checkout}, but the pull request head is {head}. Results describe the checkout, not the latest push.",
-            ),
-            { checkout: checkoutHead.slice(0, 7), head: headSha.slice(0, 7) },
+            msg`This checkout is at ${{
+              checkout: checkoutHead.slice(0, 7),
+            }}, but the pull request head is ${{
+              head: headSha.slice(0, 7),
+            }}. Results describe the checkout, not the latest push.`,
           )}
         </p>
       ) : null}
@@ -297,7 +304,11 @@ function ImpactBody(props: {
       ))}
       {props.fileDiffs.length > MAX_FILES ? (
         <EmptyNote>
-          {m(msg("Showing the first {count} changed files."), { count: MAX_FILES })}
+          {m(
+            msg`Showing the first ${{
+              count: MAX_FILES,
+            }} changed files.`,
+          )}
         </EmptyNote>
       ) : null}
     </div>

@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -219,10 +220,23 @@ function SummaryCard(props: Scope & { readonly read: ConversationSummaryRead }) 
   return (
     <article className="flex flex-col gap-2 rounded-md border p-3">
       <p className="text-muted-foreground text-xs">
-        {m(msg("{count, plural, one {# source} other {# sources}} · written {date}"), {
-          count: sourceCount,
-          date: new Date(createdAt).toLocaleString(),
-        })}
+        {m(
+          msg`${plural(
+            {
+              count: sourceCount,
+            },
+            {
+              one: part`${{
+                count: sourceCount,
+              }} source`,
+              other: part`${{
+                count: sourceCount,
+              }} sources`,
+            },
+          )} · written ${{
+            date: new Date(createdAt).toLocaleString(),
+          }}`,
+        )}
       </p>
       {read === null ? (
         <p className="text-muted-foreground text-sm">
@@ -235,8 +249,9 @@ function SummaryCard(props: Scope & { readonly read: ConversationSummaryRead }) 
       ) : (
         <p className="text-sm">
           {m(
-            msg("Outdated: {reason}. The summary text is hidden and agents no longer receive it."),
-            { reason: m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[read.reason]) },
+            msg`Outdated: ${{
+              reason: m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[read.reason]),
+            }}. The summary text is hidden and agents no longer receive it.`,
           )}
         </p>
       )}

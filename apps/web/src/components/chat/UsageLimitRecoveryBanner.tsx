@@ -95,7 +95,7 @@ export function useUsageLimitRecoveryBannerItem(
   return usageLimitRecoveryBannerItem({ ...props, resetPassed, displayPassed }, resolve);
 }
 
-export function usageLimitRecoveryBannerItem(
+function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
@@ -132,10 +132,10 @@ export function usageLimitRecoveryBannerItem(
   const resetDescription =
     formattedTime !== null
       ? resumesUpcoming
-        ? resolve(msg("Resumes {time}", { time: formattedTime }))
+        ? resolve(msg`Resumes ${{ time: formattedTime }}`)
         : resetPassed
-          ? resolve(msg("Reset {time}", { time: formattedTime }))
-          : resolve(msg("Resets {time}", { time: formattedTime }))
+          ? resolve(msg`Reset ${{ time: formattedTime }}`)
+          : resolve(msg`Resets ${{ time: formattedTime }}`)
       : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
@@ -205,7 +205,7 @@ function ResetCreditAction({
           if (readEnvironmentScope(environmentId, AuthProvidersManageScope)) setConfirming(true);
         }}
       >
-        {busy ? gt("Resetting...") : gt("Reset usage")}
+        {busy ? gt`Resetting...` : gt`Reset usage`}
       </InlineButton>
       <ResetCreditDialog
         open={confirming}
@@ -264,19 +264,19 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     <>
       <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
         {pending
-          ? gt("Saving...")
+          ? gt`Saving...`
           : scheduled
-            ? gt("Cancel auto-resume")
+            ? gt`Cancel auto-resume`
             : resetPassed
-              ? gt("Resume now")
-              : gt("Resume at reset")}
+              ? gt`Resume now`
+              : gt`Resume at reset`}
       </InlineButton>
       <InlineButton
         touchTarget="padded"
         disabled={pending || (!snoozed && resetPassed)}
         onClick={() => void toggle("snooze")}
       >
-        {pending ? gt("Saving...") : snoozed ? gt("Wake now") : gt("Snooze until reset")}
+        {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
       </InlineButton>
     </>
   );

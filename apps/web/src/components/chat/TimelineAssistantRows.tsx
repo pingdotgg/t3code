@@ -50,7 +50,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = speaker === null ? rawText : withoutCloseLine(rawText);
   const messageText =
     trimThreadAutolinkPadding(text) ||
-    (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+    (row.message.streaming || row.suppressEmptyResponse ? "" : gt`(empty response)`);
   if (speaker !== null && !row.message.streaming && isQuietPass(rawText)) {
     return (
       <div className="min-w-0 px-1 py-0.5 text-xs text-muted-foreground">
@@ -193,7 +193,7 @@ function AssistantForkButton({
               () => setBusy(false),
             );
           }}
-          aria-label={gt("Fork from this response")}
+          aria-label={gt`Fork from this response`}
         />
       }
       label={
@@ -202,7 +202,7 @@ function AssistantForkButton({
         </>
       }
     >
-      <GitForkIcon className={cn("size-3", busy && "animate-pulse")} />
+      <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
     </SharedTooltipTrigger>
   );
 }
@@ -322,7 +322,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
           size="xs"
           variant="ghost-muted"
           onClick={reply}
-          aria-label={gt("Reply to this response")}
+          aria-label={gt`Reply to this response`}
         />
       }
       label={
@@ -382,6 +382,13 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        citationSource={{
+          messageId: MessageId.make(row.id),
+          ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),
+          itemKey: row.id,
+          request: ctx.citationRequest,
+          listRef: ctx.listRef,
+        }}
       />
     </div>
   );

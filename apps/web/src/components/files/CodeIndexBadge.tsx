@@ -51,10 +51,13 @@ export function CodeIndexBadge(props: {
       variant={VARIANT[badge.tone]}
       size="sm"
       title={badge.detail}
-      aria-label={m(msg("Code index: {label}. {detail}"), {
-        label: badge.label,
-        detail: badge.detail,
-      })}
+      aria-label={m(
+        msg`Code index: ${{
+          label: badge.label,
+        }}. ${{
+          detail: badge.detail,
+        }}`,
+      )}
     >
       {badge.label}
     </Badge>

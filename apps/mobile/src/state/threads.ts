@@ -39,6 +39,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
+  environmentShell.commandHistoryAtom,
 );
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
@@ -72,6 +73,8 @@ export const steadyNavigationThreadShellsAtom = steadyThreadShells.navigationThr
 // These keep delegated tasks listed, for lists that group them under the parents they show.
 export const steadyVisibleThreadShellsAtom = steadyThreadShells.visibleThreadShellsAtom;
 export const steadyQuietThreadShellsAtom = steadyThreadShells.quietThreadShellsAtom;
+export const steadyLiveNavigationThreadShellsAtom =
+  steadyThreadShells.liveNavigationThreadShellsAtom;
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

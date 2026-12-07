@@ -1,0 +1,36 @@
+import { T3Platform } from "app-t3platform";
+
+let instance: T3Platform | undefined;
+
+/** The app's native platform module, created on first use. */
+export function t3Platform(): T3Platform {
+  instance ??= new T3Platform();
+  return instance;
+}
+
+export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength &&
+    bytes.buffer instanceof ArrayBuffer
+    ? bytes.buffer
+    : bytes.slice().buffer;
+}
+
+/** A v4 UUID from the platform CSPRNG. */
+export function randomUUID(): `${string}-${string}-${string}-${string}-${string}` {
+  const bytes = new Uint8Array(t3Platform().randomBytes(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Copies `text` with a success haptic, like apps/mobile's copyTextWithHaptic. */
+export function copyText(text: string): void {
+  t3Platform().copyText(text);
+}
+
+/** Opens a web link in Safari (or the app that claims it). */
+export function openUrl(url: string): void {
+  void t3Platform().openURL(url);
+}

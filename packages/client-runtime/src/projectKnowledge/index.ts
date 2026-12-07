@@ -1,3 +1,4 @@
+import { part, plural, select } from "gt-i18n";
 import {
   WS_METHODS,
   type AssistedLearningRun,
@@ -13,7 +14,7 @@ import {
 export { projectKnowledgeContextRecord } from "@t3tools/shared/composerContextReferences";
 import type { Atom } from "effect/reactivity";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M, Msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
@@ -104,7 +105,7 @@ export function deliveredKnowledgeSnapshot(result: ProjectKnowledgeDeliveries, c
 
 export function deliveredKnowledgeNotes(
   snapshot: NonNullable<ReturnType<typeof deliveredKnowledgeSnapshot>>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<string> {
   const notes: string[] = [];
   if (snapshot.recallFailed)
@@ -116,10 +117,19 @@ export function deliveredKnowledgeNotes(
   if (snapshot.attempts > 1)
     notes.push(
       resolve(
-        msg(
-          "Prepared for {attempts, plural, one {{attempts} provider attempt} other {{attempts} provider attempts}}.",
-        ),
-        { attempts: snapshot.attempts },
+        msg`Prepared for ${plural(
+          {
+            attempts: snapshot.attempts,
+          },
+          {
+            one: part`${{
+              attempts: snapshot.attempts,
+            }} provider attempt`,
+            other: part`${{
+              attempts: snapshot.attempts,
+            }} provider attempts`,
+          },
+        )}.`,
       ),
     );
   if (snapshot.item === null) return notes;
@@ -160,29 +170,46 @@ export const KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL: Record<KnowledgeSourceUnavailab
     changed: msg("Source changed"),
   };
 
-export const KNOWLEDGE_FACT_KIND_LABEL: Record<ProjectFact["kind"], string> = {
-  decision: msg("decision", { $context: "project fact kind" }),
-  constraint: msg("constraint", { $context: "project fact kind" }),
-  convention: msg("convention", { $context: "project fact kind" }),
-  note: msg("note", { $context: "project fact kind" }),
+export const KNOWLEDGE_FACT_KIND_LABEL: Record<ProjectFact["kind"], string | Msg> = {
+  decision: msg({
+    context: "project fact kind",
+  })`decision`,
+  constraint: msg({
+    context: "project fact kind",
+  })`constraint`,
+  convention: msg({
+    context: "project fact kind",
+  })`convention`,
+  note: msg({
+    context: "project fact kind",
+  })`note`,
 };
 
-export const KNOWLEDGE_FACT_STATUS_LABEL: Record<ProjectFact["status"], string> = {
-  saved: msg("saved", { $context: "project fact status" }),
-  forgotten: msg("forgotten", { $context: "project fact status" }),
+export const KNOWLEDGE_FACT_STATUS_LABEL: Record<ProjectFact["status"], string | Msg> = {
+  saved: msg({
+    context: "project fact status",
+  })`saved`,
+  forgotten: msg({
+    context: "project fact status",
+  })`forgotten`,
 };
 
-export function knowledgeOriginLabel(
-  origin: KnowledgeOrigin,
-  resolve: MFunctionType = mFallback,
-): string {
+export function knowledgeOriginLabel(origin: KnowledgeOrigin, resolve: M = mFallback): string {
   switch (origin.kind) {
     case "user":
       return resolve(msg("User assertion"));
     case "agent-thread":
-      return resolve(msg("Agent observation in thread {threadId}"), { threadId: origin.threadId });
+      return resolve(
+        msg`Agent observation in thread ${{
+          threadId: origin.threadId,
+        }}`,
+      );
     case "agent-client":
-      return resolve(msg("Agent observation from {label}"), { label: origin.label });
+      return resolve(
+        msg`Agent observation from ${{
+          label: origin.label,
+        }}`,
+      );
     case "assisted":
       return origin.runOutcome === "completed"
         ? resolve(msg("Learned from a finished run"))
@@ -196,53 +223,81 @@ export function knowledgeOriginLabel(
   }
 }
 
-export function assistedLearningRunLabel(
-  run: AssistedLearningRun,
-  resolve: MFunctionType = mFallback,
-): string {
+export function assistedLearningRunLabel(run: AssistedLearningRun, resolve: M = mFallback): string {
   switch (run.result) {
     case "ran":
       return run.saved === 0
-        ? resolve(msg("Last run: nothing saved.{reason}"), {
-            reason: run.reason ? ` ${run.reason}` : "",
-          })
-        : resolve(msg("Last run: saved {saved}.{reason}"), {
-            saved: run.saved,
-            reason: run.reason ? ` ${run.reason}` : "",
-          });
+        ? resolve(
+            msg`Last run: nothing saved.${{
+              reason: run.reason ? ` ${run.reason}` : "",
+            }}`,
+          )
+        : resolve(
+            msg`Last run: saved ${{
+              saved: run.saved,
+            }}.${{
+              reason: run.reason ? ` ${run.reason}` : "",
+            }}`,
+          );
     case "skipped":
-      return resolve(msg("Last run skipped. {reason}"), { reason: run.reason ?? "" }).trim();
+      return resolve(
+        msg`Last run skipped. ${{
+          reason: run.reason ?? "",
+        }}`,
+      ).trim();
     case "failed":
-      return resolve(msg("Last run failed. {reason}"), { reason: run.reason ?? "" }).trim();
+      return resolve(
+        msg`Last run failed. ${{
+          reason: run.reason ?? "",
+        }}`,
+      ).trim();
   }
 }
 
 /** The fact's recall eligibility as one line; the caller appends the formatted date. */
 export function projectFactVerdictLabel(
   verdict: ProjectFactVerdictRecord,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   switch (verdict.value) {
     case "standing":
       return resolve(
-        msg(
-          "Standing, recalled into related work · {by, select, check {checked} person {marked by you} other {marked by an agent}}",
-        ),
-        { by: verdict.by },
+        msg`Standing, recalled into related work · ${select(
+          {
+            by: verdict.by,
+          },
+          {
+            check: "checked",
+            person: "marked by you",
+            other: "marked by an agent",
+          },
+        )}`,
       );
     case "task":
       return resolve(
-        msg(
-          "Set aside as a task note, never recalled automatically · {by, select, check {checked} person {marked by you} other {marked by an agent}}",
-        ),
-        { by: verdict.by },
+        msg`Set aside as a task note, never recalled automatically · ${select(
+          {
+            by: verdict.by,
+          },
+          {
+            check: "checked",
+            person: "marked by you",
+            other: "marked by an agent",
+          },
+        )}`,
       );
     case "code":
       return resolve(
-        msg(
-          "Set aside as a code description, never recalled automatically · {by, select, check {checked} person {marked by you} other {marked by an agent}}",
-        ),
-        { by: verdict.by },
+        msg`Set aside as a code description, never recalled automatically · ${select(
+          {
+            by: verdict.by,
+          },
+          {
+            check: "checked",
+            person: "marked by you",
+            other: "marked by an agent",
+          },
+        )}`,
       );
   }
 }
@@ -260,7 +315,7 @@ export function canRestoreFactToRecall(fact: ProjectFact): boolean {
 
 export function memoryCurationRunLabel(
   run: NonNullable<ProjectKnowledgeStatus["curation"]>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const explanation =
     run.reason === "disabled"
@@ -280,44 +335,79 @@ export function memoryCurationRunLabel(
     case "running":
       return resolve(msg("Reviewing project memory…"));
     case "ran":
-      return resolve(msg("Last review: {reviewed} reviewed, {changed} changed."), {
-        reviewed: run.reviewed,
-        changed: run.changed,
-      });
+      return resolve(
+        msg`Last review: ${{
+          reviewed: run.reviewed,
+        }} reviewed, ${{
+          changed: run.changed,
+        }} changed.`,
+      );
     case "skipped":
-      return resolve(msg("Last review skipped. {explanation}"), { explanation }).trim();
+      return resolve(
+        msg`Last review skipped. ${{
+          explanation,
+        }}`,
+      ).trim();
     case "failed":
-      return resolve(msg("Last review could not finish. {explanation}"), { explanation }).trim();
+      return resolve(
+        msg`Last review could not finish. ${{
+          explanation,
+        }}`,
+      ).trim();
   }
 }
 
 export function projectFactHistoryLabel(
   entry: ProjectFactHistoryEntry,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   if (entry.memoryAction === "curated") return resolve(msg("Removed automatically"));
   if (entry.memoryAction === "restored") return resolve(msg("Restored to recall"));
   switch (entry.event) {
     case "baseline":
-      return resolve(msg("History begins at revision {revision}"), { revision: entry.revision });
+      return resolve(
+        msg`History begins at revision ${{
+          revision: entry.revision,
+        }}`,
+      );
     case "created":
       return entry.relatedFactId === null
-        ? resolve(msg("Created", { $context: "project fact history" }))
+        ? resolve(
+            msg({
+              context: "project fact history",
+            })`Created`,
+          )
         : resolve(msg("Created as a replacement"));
     case "edited":
-      return resolve(msg("Edited to revision {revision}"), { revision: entry.revision });
+      return resolve(
+        msg`Edited to revision ${{
+          revision: entry.revision,
+        }}`,
+      );
     case "confirmed":
-      return resolve(msg("Confirmed", { $context: "project fact history" }));
+      return resolve(
+        msg({
+          context: "project fact history",
+        })`Confirmed`,
+      );
     case "forgotten":
       return entry.actor.kind === "curator"
         ? resolve(msg("Removed automatically"))
-        : resolve(msg("Forgotten", { $context: "project fact history" }));
+        : resolve(
+            msg({
+              context: "project fact history",
+            })`Forgotten`,
+          );
     case "feedback":
       return entry.helpful === false
         ? resolve(msg("Marked unhelpful"))
         : resolve(msg("Marked helpful"));
     case "superseded":
-      return resolve(msg("Superseded", { $context: "project fact history" }));
+      return resolve(
+        msg({
+          context: "project fact history",
+        })`Superseded`,
+      );
   }
 }
 
@@ -335,7 +425,7 @@ export function projectFactTrustPoints(
 
 export function knowledgeConflictHintLabel(
   hint: KnowledgeConflictHint,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   switch (hint.kind) {
     case "duplicate":

@@ -16,7 +16,7 @@ import {
 
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
@@ -60,14 +60,17 @@ export function resolvePendingHandoff(
 /** The timeline receipt for a conversation T3 restarted from summaries. */
 export function contextRestartReceipt(
   restart: OrchestrationV2ContextRestart,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   return {
     label: resolve(msg("Restarted from summaries")),
-    detail: resolve(msg("{used} tokens passed the {limit} limit"), {
-      used: formatTokens(restart.usedTokens),
-      limit: formatTokens(restart.aboveTokens),
-    }),
+    detail: resolve(
+      msg`${{
+        used: formatTokens(restart.usedTokens),
+      }} tokens passed the ${{
+        limit: formatTokens(restart.aboveTokens),
+      }} limit`,
+    ),
   };
 }
 

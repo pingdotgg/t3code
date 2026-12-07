@@ -85,7 +85,7 @@ function visitLookupKey(normalized: string, environmentHostname?: string | null)
   const host = normalizeHostname(parsed.hostname);
   const environmentHost = environmentHostname && normalizeHostname(environmentHostname);
   if (isLocalLoopbackHost(host) || host === "0.0.0.0" || host === environmentHost)
-    parsed.hostname = "local";
+    parsed.hostname = "localhost";
   return parsed.href;
 }
 

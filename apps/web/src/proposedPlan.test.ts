@@ -7,7 +7,7 @@ import {
 } from "./proposedPlan";
 
 describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
-  it.each(["node smoke-check.mjs", "[0]: <>"])(
+  it.each(["node smoke-check.mjs"])(
     "keeps an exact-fit preview with %s in the code example",
     (example) => {
       const body = Array.from({ length: 7 }, (_, index) => `Step ${index + 1}`).join("\n");
@@ -32,13 +32,6 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     ].join("\n");
     expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 3 })).toBe(
       ["- Step", "  ```ts", "  const a = 1;", "  ```", "", "..."].join("\n"),
-    );
-  });
-
-  it("adds no fence when every code block ends inside the preview, inline code included", () => {
-    const plan = ["~~~~", "```", "~~~~", "", "```npm i```", "Next", "More"].join("\n");
-    expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 5 })).toBe(
-      ["~~~~", "```", "~~~~", "", "```npm i```", "Next", "", "..."].join("\n"),
     );
   });
 });

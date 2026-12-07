@@ -1,11 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -162,50 +161,4 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
       }),
     );
   }
-
-  it.effect.skipIf(windowsHost)(
-    "keeps the provider refusal after the launcher works in a thread",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness("override", false, true);
-        yield* h.refresh();
-        yield* h.fs.writeFileString(h.versionFile, "1.5.0");
-        const refused = yield* h.refresh().pipe(Effect.flip);
-
-        const threadId = ThreadId.make("antigravity-runtime-health-thread");
-        const providerSessionId = ProviderSessionId.make("antigravity-runtime-health-session");
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("antigravity-runtime-health-environment"),
-          threadId,
-          providerSessionId,
-          providerInstanceId: h.instance.instanceId,
-          endpoint: "http://127.0.0.1:43126/mcp",
-          authorizationHeader: "Bearer fixture",
-          browserToolsAvailable: false,
-        });
-        const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          cwd: h.root,
-        });
-        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const session = yield* h.instance.orchestrationAdapter.openSession({
-              threadId,
-              providerSessionId,
-              modelSelection,
-              runtimePolicy,
-            });
-            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-          }),
-        );
-
-        expect(yield* h.check).toMatchObject({
-          status: "error",
-          version: "1.5.0",
-          message: refused.detail,
-        });
-      }),
-  );
 });

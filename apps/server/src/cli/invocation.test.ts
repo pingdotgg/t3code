@@ -8,7 +8,6 @@ import * as Path from "effect/Path";
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import {
-  hostShellWord,
   resolveHostCliCommand,
   resolveRootCliCommand,
   resolveServerInstallation,
@@ -57,23 +56,6 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
           path: yield* pathWithT3,
         }),
       ).toBe('sudo env "PATH=$PATH" t3 browser setup');
-    }),
-  );
-
-  it.effect("keeps the arguments, so root runs setup on the same T3 home", () =>
-    Effect.gen(function* () {
-      const args = ["--base-dir", "/srv/t3 home"];
-      expect(
-        yield* rootCommand({
-          node: "/home/theo/.local/node/bin/node",
-          entry: "/home/theo/.local/lib/node_modules/t3/dist/bin.mjs",
-          path: yield* pathWithT3,
-          args,
-        }),
-      ).toBe(`sudo env "PATH=$PATH" t3 browser setup --base-dir '/srv/t3 home'`);
-      expect(
-        yield* rootCommand({ node: "/opt/t3/t3", entry: "/opt/t3/t3", executable: true, args }),
-      ).toBe("sudo /opt/t3/t3 browser setup --base-dir '/srv/t3 home'");
     }),
   );
 
@@ -201,40 +183,6 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
         / doctor --base-dir 'C:\\Users\\Jane Doe\\\.t3'$/,
       );
     }),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "names the absolute path of a t3 found through a relative PATH entry",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const bin = yield* fs.makeTempDirectoryScoped();
-        yield* fs.writeFileString(path.join(bin, "t3"), "#!/bin/sh\n", { mode: 0o755 });
-        const hostCommand = (searchPath: string) =>
-          resolveHostCliCommand("doctor").pipe(
-            Effect.provideService(HostProcess.ExecutablePath, "/usr/bin/node"),
-            Effect.provideService(HostProcess.Arguments, [
-              "/usr/bin/node",
-              "/opt/t3/lib/node_modules/t3/dist/bin.mjs",
-            ]),
-            Effect.provideService(HostProcess.IsExecutable, false),
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(HostProcess.Environment, { PATH: searchPath }),
-          );
-
-        // A relative entry was searched from this process's directory, unlike the user's shell.
-        expect(yield* hostCommand(path.relative(process.cwd(), bin))).toEqual({
-          command: `${hostShellWord("linux", path.join(bin, "t3"))} doctor`,
-          launcher: false,
-        });
-        // An empty entry makes the shell search its own directory first, wherever that is.
-        expect(yield* hostCommand(`:${bin}`)).toEqual({
-          command: `${hostShellWord("linux", path.join(bin, "t3"))} doctor`,
-          launcher: false,
-        });
-        expect(yield* hostCommand(bin)).toEqual({ command: "t3 doctor", launcher: false });
-      }),
   );
 });
 
@@ -396,32 +344,6 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         launcher,
         baseDir,
       });
-    }),
-  );
-
-  it.effect("leaves local, standalone, missing and unreadable installs unknown", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped();
-      for (const relative of [
-        "project/node_modules/t3/dist/bin.mjs",
-        "project/apps/server/dist/bin.mjs",
-        ".t3/runtime/0.0.45/t3",
-        "missing/dist/bin.mjs",
-      ]) {
-        const entry = path.join(root, relative);
-        if (!relative.startsWith("missing")) {
-          yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
-          yield* fs.writeFileString(entry, "");
-        }
-        expect(
-          yield* resolveServerInstallation.pipe(
-            Effect.provideService(HostProcess.Arguments, ["node", entry]),
-            Effect.provideService(HostProcess.IsExecutable, false),
-          ),
-        ).toBeNull();
-      }
     }),
   );
 });

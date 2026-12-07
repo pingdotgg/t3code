@@ -12,8 +12,18 @@ export const selectionKey = (selection: KnowledgeSelection) =>
   selection.kind === "fact" ? factRowKey(selection.factId) : messageRowKey(selection);
 
 const STATUS_BADGE = {
-  saved: { label: msg("Saved", { $context: "project fact status" }), variant: "success" },
-  forgotten: { label: msg("Forgotten", { $context: "project fact status" }), variant: "secondary" },
+  saved: {
+    label: msg({
+      context: "project fact status",
+    })`Saved`,
+    variant: "success",
+  },
+  forgotten: {
+    label: msg({
+      context: "project fact status",
+    })`Forgotten`,
+    variant: "secondary",
+  },
 } as const;
 
 export const factStatusBadge = (fact: ProjectFact, resolve: MessageResolver = m) => {

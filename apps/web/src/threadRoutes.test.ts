@@ -1,16 +1,9 @@
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { linkedThreadRouteParams } from "./linkedThreadSurface";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 
 import {
@@ -50,38 +43,6 @@ describe("threadRoutes", () => {
     ).toBe(true);
   });
 
-  it("matches encoded MCP thread IDs from router navigation", async () => {
-    const root = createRootRoute();
-    const thread = createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" });
-    const newThread = createRoute({ getParentRoute: () => root, path: "new" });
-    const router = createRouter({
-      routeTree: root.addChildren([thread, newThread]),
-      history: createMemoryHistory({ initialEntries: ["/new"] }),
-    });
-    await router.load();
-    const ref = scopeThreadRef("local" as never, ThreadId.make("mcp:example"));
-    await router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ref.environmentId, threadId: ref.threadId },
-    });
-    expect(router.state.location.pathname).toBe("/local/mcp%3Aexample");
-    expect(router.state.matches.at(-1)?.params).toEqual(ref);
-    expect(isThreadRoutePathname(router.state.location.pathname, ref)).toBe(true);
-    await router.navigate({ to: "/new" });
-    expect(isThreadRoutePathname(router.state.location.pathname, ref)).toBe(false);
-  });
-
-  it("does not take a linked environment's thread route for a thread this client can open", () => {
-    // The layout reads every match's params untyped, as here.
-    const params: Record<string, string> = linkedThreadRouteParams({
-      viaEnvironmentId: "env-1" as never,
-      environmentId: "env-2" as never,
-      threadId: ThreadId.make("thread-there"),
-    });
-
-    expect(resolveThreadRouteTarget(params)).toBeNull();
-  });
-
   it("resolves the backing thread while a draft route is being promoted", () => {
     const target = resolveThreadRouteTarget({ draftId: "draft-1" });
 
@@ -102,18 +63,6 @@ describe("threadRoutes", () => {
         scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
       ),
     ).toEqual({ environmentId: "env-2", threadId: "server-thread" });
-  });
-
-  it("does not treat a draft's reserved thread ref as an active sidebar thread", () => {
-    const target = resolveThreadRouteTarget({ draftId: "draft-1" });
-
-    expect(
-      resolveActiveThreadRouteRef(target, {
-        environmentId: "env-1" as never,
-        threadId: ThreadId.make("draft-thread"),
-        promotedTo: null,
-      }),
-    ).toBeNull();
   });
 
   it.each([

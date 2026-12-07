@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { T, useGT, useMessages } from "gt-react";
 import type { SkillsLibraryStatus } from "@t3tools/contracts";
 import {
@@ -46,30 +47,50 @@ export function SkillsLibraryIssuesDialog({
             <T>Skill issues</T>
           </DialogTitle>
           <DialogDescription>
-            {environmentLabel} · {skillsLibraryIssueSummary(status, messages) ?? gt("No issues")}
+            {environmentLabel} · {skillsLibraryIssueSummary(status, messages) ?? gt`No issues`}
           </DialogDescription>
           <Input
-            aria-label={gt("Search skill issues")}
-            placeholder={gt("Search skills or paths")}
+            aria-label={gt`Search skill issues`}
+            placeholder={gt`Search skills or paths`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
           <p className="text-xs text-muted-foreground" role="status">
             {query.trim()
-              ? gt("{count, plural, one {{count} issue found} other {{count} issues found}}", {
-                  count: issues.length,
-                })
-              : gt("{count, plural, one {{count} issue} other {{count} issues}}", {
-                  count: issues.length,
-                })}
+              ? gt`${plural(
+                  {
+                    count: issues.length,
+                  },
+                  {
+                    one: part`${{
+                      count: issues.length,
+                    }} issue found`,
+                    other: part`${{
+                      count: issues.length,
+                    }} issues found`,
+                  },
+                )}`
+              : gt`${plural(
+                  {
+                    count: issues.length,
+                  },
+                  {
+                    one: part`${{
+                      count: issues.length,
+                    }} issue`,
+                    other: part`${{
+                      count: issues.length,
+                    }} issues`,
+                  },
+                )}`}
           </p>
         </DialogHeader>
         <DialogPanel>
           {issues.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               {query.trim()
-                ? gt("No issues match. Try another skill name or path.")
-                : gt("No conflicts or name mismatches.")}
+                ? gt`No issues match. Try another skill name or path.`
+                : gt`No conflicts or name mismatches.`}
             </p>
           ) : (
             <div className="divide-y rounded-lg border">

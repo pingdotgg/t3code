@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react-native";
 import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -83,9 +84,11 @@ function SummaryText({ read }: { readonly read: ConversationSummaryRead }) {
   if (read.state === "stale")
     return (
       <Text className="text-sm text-foreground-muted">
-        {m(msg("Outdated: {reason}. The summary text is hidden and agents no longer receive it."), {
-          reason: m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[read.reason]),
-        })}
+        {m(
+          msg`Outdated: ${{
+            reason: m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[read.reason]),
+          }}. The summary text is hidden and agents no longer receive it.`,
+        )}
       </Text>
     );
   const position = new Map(
@@ -258,10 +261,23 @@ function SummaryList(
         return (
           <View key={id} className="gap-3 rounded-xl border border-border p-4">
             <Text className="text-xs text-foreground-muted">
-              {m(msg("{count, plural, one {# source} other {# sources}} · written {date}"), {
-                count: sourceCount,
-                date: new Date(createdAt).toLocaleString(),
-              })}
+              {m(
+                msg`${plural(
+                  {
+                    count: sourceCount,
+                  },
+                  {
+                    one: part`${{
+                      count: sourceCount,
+                    }} source`,
+                    other: part`${{
+                      count: sourceCount,
+                    }} sources`,
+                  },
+                )} · written ${{
+                  date: new Date(createdAt).toLocaleString(),
+                }}`,
+              )}
             </Text>
             <SummaryText read={read} />
             <Button label={m(msg("Show sources"))} tone="text" onPress={() => props.onSelect(id)} />

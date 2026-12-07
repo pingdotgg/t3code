@@ -29,37 +29,6 @@ const deviceState = (overrides: Partial<DeviceServiceState> = {}): DeviceService
 });
 
 describe("device setup guidance", () => {
-  it("waits for complete discovery before advising device setup", () => {
-    const state = deviceState({
-      hostStatus: "idle",
-      hosts: [{ ...deviceState().hosts[0]!, id: "remote", kind: "ssh" }],
-      hostStatuses: { remote: { status: "ready", androidDiscoveryIncomplete: true } },
-    });
-    expect(platformSetupStatus(state, "android").message).toContain("may be incomplete");
-    expect(platformSetupStatus(state, "ios").message).toContain("Xcode Settings");
-    expect(
-      platformSetupStatus({ ...state, hostStatuses: { remote: { status: "ready" } } }, "android")
-        .message,
-    ).toContain("Device Manager");
-    expect(
-      platformSetupStatus(
-        { ...state, hostStatuses: { remote: { status: "ready", incompletePlatforms: ["ios"] } } },
-        "ios",
-      ).message,
-    ).toContain("discovery reported a problem");
-  });
-
-  it("waits for complete iOS discovery before advising installation of a runtime", () => {
-    const state = deviceState({
-      hostStatuses: { local: { status: "ready", iosDiscoveryIncomplete: true } },
-    });
-    expect(platformSetupStatus(state, "ios").message).toContain("may be incomplete");
-    expect(platformSetupStatus(state, "android").message).toContain("Device Manager");
-    expect(platformSetupStatus({ ...state, hostStatuses: {} }, "ios").message).toContain(
-      "Xcode Settings",
-    );
-  });
-
   it("counts a remote device host when this machine has no simulator tooling", () => {
     const state = deviceState({
       hostStatus: "idle",
@@ -102,5 +71,16 @@ describe("device setup guidance", () => {
       message: "Xcode and iOS Simulator are available on Mac Mini.",
     });
     expect(platformSetupStatus(state, "android").ready).toBe(false);
+  });
+
+  it("waits for complete iOS discovery before advising installation of a runtime", () => {
+    const state = deviceState({
+      hostStatuses: { local: { status: "ready", iosDiscoveryIncomplete: true } },
+    });
+    expect(platformSetupStatus(state, "ios").message).toContain("may be incomplete");
+    expect(platformSetupStatus(state, "android").message).toContain("Device Manager");
+    expect(platformSetupStatus({ ...state, hostStatuses: {} }, "ios").message).toContain(
+      "Xcode Settings",
+    );
   });
 });

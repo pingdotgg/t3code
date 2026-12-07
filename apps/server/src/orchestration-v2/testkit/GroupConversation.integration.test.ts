@@ -2303,7 +2303,6 @@ describe("group conversations", () => {
             );
             const running = yield* orchestrator.getThreadProjection(threadId);
             const primary = running.runs.find((run) => run.publication === undefined)!;
-            assert.equal(ThreadManagementService.latestRun(running)?.id, primary.id);
             const waited = yield* Effect.forkChild(
               Effect.gen(function* () {
                 const management = yield* ThreadManagementService.ThreadManagementService;

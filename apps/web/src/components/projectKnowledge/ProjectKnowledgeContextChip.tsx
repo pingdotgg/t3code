@@ -56,7 +56,7 @@ export function ProjectKnowledgeContextChip({
       <ContextChip
         render={<button type="button" />}
         onClick={() => void inspect()}
-        aria-label={gt("Inspect selected project knowledge")}
+        aria-label={gt`Inspect selected project knowledge`}
       >
         <BookOpenIcon />
         {record.label}
@@ -155,9 +155,9 @@ function DeliveredKnowledge({
             ))}
             {snapshot.omission ? (
               <p className="text-sm">
-                {gt("Not sent: {reason}", {
+                {gt`Not sent: ${{
                   reason: m(KNOWLEDGE_DELIVERY_OMISSION_LABEL[snapshot.omission.reason]),
-                })}
+                }}`}
               </p>
             ) : snapshot.item.contentRemoved ? null : (
               <pre className="whitespace-pre-wrap text-sm">{snapshot.item.text}</pre>

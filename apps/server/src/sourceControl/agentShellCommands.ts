@@ -28,13 +28,14 @@ export function shellScript(input: string): string {
       ).join("");
 }
 
-/** Where a heredoc opened at `at` ends: after its terminator line, or at the end of the script. */
-function heredocEnd(script: string, at: number): number | undefined {
+function heredocOpener(script: string, at: number) {
   HEREDOC_OPENER.lastIndex = at;
-  const [opener, , tag] = HEREDOC_OPENER.exec(script) ?? [];
-  if (opener === undefined || tag === undefined) return undefined;
-  let lineStart = script.indexOf("\n", at + opener.length);
-  if (lineStart === -1) return undefined;
+  const [, , tag] = HEREDOC_OPENER.exec(script) ?? [];
+  return tag === undefined ? undefined : { end: HEREDOC_OPENER.lastIndex, tag };
+}
+
+/** Where a heredoc body starting after the newline at `lineStart` ends, or at EOF. */
+function heredocBodyEnd(script: string, lineStart: number, tag: string): number {
   while (lineStart !== -1) {
     const lineEnd = script.indexOf("\n", lineStart + 1);
     const end = lineEnd === -1 ? script.length : lineEnd;
@@ -42,6 +43,14 @@ function heredocEnd(script: string, at: number): number | undefined {
     lineStart = lineEnd;
   }
   return script.length;
+}
+
+/** Where a heredoc opened at `at` ends: after its terminator line, or at the end of the script. */
+function heredocEnd(script: string, at: number): number | undefined {
+  const heredoc = heredocOpener(script, at);
+  if (heredoc === undefined) return undefined;
+  const lineStart = script.indexOf("\n", heredoc.end);
+  return lineStart === -1 ? undefined : heredocBodyEnd(script, lineStart, heredoc.tag);
 }
 
 /** Where a double-quoted string opened at `at` ends. A heredoc that `$(` opens inside it is read first. */
@@ -73,6 +82,7 @@ type CarriedText = {
   readonly start: number;
   readonly end: number;
   readonly kind: "escape" | "text" | "heredoc";
+  readonly opener?: number;
 };
 
 /**
@@ -82,6 +92,7 @@ type CarriedText = {
  */
 function carriedText(script: string): ReadonlyArray<CarriedText> {
   const pieces: Array<CarriedText> = [];
+  const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
   let wordStart = true;
   let index = 0;
   const carry = (end: number, kind: CarriedText["kind"]) => {
@@ -91,7 +102,15 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
   };
   while (index < script.length) {
     const char = script[index] ?? "";
-    if (char === "\\") carry(index + 2, "escape");
+    if (char === "\n" && pending.length > 0) {
+      for (const { opener, tag } of pending) {
+        if (index >= script.length) break;
+        const end = heredocBodyEnd(script, index, tag);
+        pieces.push({ start: index, end, kind: "heredoc", opener });
+        index = end;
+      }
+      pending.length = 0;
+    } else if (char === "\\") carry(index + 2, "escape");
     else if (script.startsWith("$'", index)) {
       let end = index + 2;
       while (end < script.length && script[end] !== "'") end += script[end] === "\\" ? 2 : 1;
@@ -103,10 +122,17 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
     else if (char === "#" && wordStart) {
       const lineEnd = script.indexOf("\n", index);
       carry(lineEnd === -1 ? script.length : lineEnd, "text");
+    } else if (script.startsWith("<<<", index)) {
+      // A here-string, not a heredoc whose tag starts after its second `<`.
+      index += 3;
+      wordStart = false;
     } else {
-      const end = char === "<" ? heredocEnd(script, index) : undefined;
-      if (end !== undefined) carry(end, "heredoc");
-      else {
+      const heredoc = char === "<" ? heredocOpener(script, index) : undefined;
+      if (heredoc !== undefined) {
+        pending.push({ opener: index, tag: heredoc.tag });
+        index = heredoc.end;
+        wordStart = false;
+      } else {
         wordStart = /[\s;&|(]/u.test(char);
         index++;
       }
@@ -116,38 +142,61 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
 }
 
 /** The script with each piece of text it carries replaced. */
-function replaceCarriedText(script: string, replace: (piece: CarriedText) => string): string {
+function replaceCarriedText(
+  script: string,
+  replace: (piece: CarriedText) => string,
+  pieces = carriedText(script),
+): string {
   let result = "";
   let index = 0;
-  for (const piece of carriedText(script)) {
+  for (const piece of pieces) {
     result += script.slice(index, piece.start) + replace(piece);
     index = piece.end;
   }
   return result + script.slice(index);
 }
 
-/** A script split at the separators in its code, leaving carried text intact. */
-function splitShell(script: string, separators: RegExp): ReadonlyArray<string> {
-  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start));
-  const segments: Array<string> = [];
-  let start = 0;
-  for (const separator of masked.matchAll(separators)) {
-    segments.push(script.slice(start, separator.index));
-    start = separator.index + separator[0].length;
-  }
-  segments.push(script.slice(start));
-  return segments;
-}
-
-/** A script split at the command separators in its code, leaving carried text intact. */
-export const shellSegments = (script: string): ReadonlyArray<string> =>
-  splitShell(script, COMMAND_SEPARATORS);
-
 /** The commands a script runs, without the text it carries. */
 export const shellCode = (script: string) =>
   replaceCarriedText(script, ({ start, end, kind }) =>
-    kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "<<" : "''",
+    kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
   );
+
+/**
+ * A script split at the command separators in its code, leaving carried text intact and keeping
+ * each heredoc body with the segment that opened it.
+ */
+function splitShell(script: string, separators: RegExp): ReadonlyArray<string> {
+  const pieces = carriedText(script);
+  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start), pieces);
+  const heredocs = pieces.filter((piece) => piece.kind === "heredoc");
+  let body = 0;
+  let owner = 0;
+  const slice = (from: number, to: number) => {
+    let text = "";
+    let pos = from;
+    for (let h = heredocs[body]; h !== undefined && h.start < to; h = heredocs[++body]) {
+      text += script.slice(pos, h.start);
+      pos = h.end;
+    }
+    text += script.slice(pos, to);
+    for (let h = heredocs[owner]; h?.opener !== undefined && h.opener < to; h = heredocs[++owner]) {
+      text += script.slice(h.start, h.end);
+    }
+    return text;
+  };
+  const segments: Array<string> = [];
+  let start = 0;
+  for (const separator of masked.matchAll(separators)) {
+    segments.push(slice(start, separator.index));
+    start = separator.index + separator[0].length;
+  }
+  segments.push(slice(start, script.length));
+  return segments;
+}
+
+export const shellSegments = (script: string): ReadonlyArray<string> =>
+  splitShell(script, COMMAND_SEPARATORS);
 
 /** One segment's words with quotes resolved, stopping at a comment. */
 function shellWords(segment: string): Array<string> {
@@ -213,7 +262,7 @@ function stripRedirections(words: ReadonlyArray<string>): Array<string> {
 export function agentShellCommands(input: string): ReadonlyArray<AgentShellCommand> {
   const unwrapped = shellScript(input);
   const script = replaceCarriedText(unwrapped, ({ start, end, kind }) =>
-    kind === "heredoc" ? "<<" : unwrapped.slice(start, end),
+    kind === "heredoc" ? "" : unwrapped.slice(start, end),
   );
   const segments = splitShell(script, SUBSHELL_SEPARATORS);
   const commands: Array<AgentShellCommand> = [];

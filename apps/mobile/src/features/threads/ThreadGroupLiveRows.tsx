@@ -61,14 +61,22 @@ function SeatLiveRow(props: {
       </View>
       <Button
         label={m(msg("Work"))}
-        accessibilityLabel={m(msg("Open {name}’s work"), { name: seat.label })}
+        accessibilityLabel={m(
+          msg`Open ${{
+            name: seat.label,
+          }}’s work`,
+        )}
         tone="text"
         size="compact"
         onPress={() => openWork(ref)}
       />
       <Button
         label={m(msg("Stop"))}
-        accessibilityLabel={m(msg("Stop {name}"), { name: seat.label })}
+        accessibilityLabel={m(
+          msg`Stop ${{
+            name: seat.label,
+          }}`,
+        )}
         tone="text"
         size="compact"
         disabled={!canStop}

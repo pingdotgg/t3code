@@ -28,17 +28,15 @@ export function materializeReplayTranscriptRuntimeInstructions(
   const harness =
     runtime.driver === "cursor"
       ? "Cursor"
-      : runtime.driver === "grok"
-        ? "Grok"
-        : runtime.driver === "kiro"
-          ? "Kiro"
-          : runtime.driver === "acpRegistry"
-            ? "acpRegistry"
-            : runtime.driver === "muse"
-              ? "Muse Code"
-              : runtime.driver === "fx"
-                ? "fx"
-                : undefined;
+      : runtime.driver === "kiro"
+        ? "Kiro"
+        : runtime.driver === "acpRegistry"
+          ? "acpRegistry"
+          : runtime.driver === "muse"
+            ? "Muse Code"
+            : runtime.driver === "fx"
+              ? "fx"
+              : undefined;
   if (harness === undefined) return transcript;
   const instructions = buildRuntimeInstructions({ harness, model: runtime.model });
   const sharedRuntimeInstructions = instructions.split("</runtime_info>\n\n")[1];
@@ -48,8 +46,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
     const model = sessionModels.get(sessionId) ?? runtime.model;
     return model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
   };
-  // Grok's flavor sets `supportsCompaction`; Kiro compacts through its own request instead.
-  const compactsThroughPrompt = runtime.driver === "grok";
   // Like the adapter: notes go out until a prompt carrying that text succeeds, and a new runtime
   // or compaction resets that. Not mirrored, as no recording has them: Copilot compaction events,
   // child-session compactions, and ACP v2 prompts that settle through an idle `state_update`.
@@ -73,7 +69,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
         readonly sessionId: unknown;
         /** The runtime notes the prompt carried, if any. */
         readonly notes: string | undefined;
-        readonly compact: boolean;
         readonly compactionsAtSend: number;
       }
     | undefined;
@@ -155,9 +150,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
             openCompactions.delete(pendingPrompt.sessionId);
             markCompacted(pendingPrompt.sessionId);
           }
-          if (delivered && pendingPrompt.compact) {
-            markCompacted(pendingPrompt.sessionId);
-          } else if (
+          if (
             delivered &&
             pendingPrompt.notes !== undefined &&
             (compactionCounts.get(pendingPrompt.sessionId) ?? 0) === pendingPrompt.compactionsAtSend
@@ -348,14 +341,11 @@ export function materializeReplayTranscriptRuntimeInstructions(
         const promptSessionId = "sessionId" in frame.params ? frame.params.sessionId : undefined;
         const prompt: ReadonlyArray<unknown> = frame.params.prompt;
         const firstText = promptPartText(prompt[0])?.trim();
-        // Like the adapter, native slash commands go out without instructions. Where the agent
-        // compacts through the prompt, a successful `/compact` makes the next prompt resend them.
+        // Like the adapter, native slash commands go out without instructions.
         if (firstText?.startsWith("/") === true) {
           pendingPrompt = {
             sessionId: promptSessionId,
             notes: undefined,
-            compact:
-              compactsThroughPrompt && prompt.length === 1 && /^\/compact(?:\s|$)/.test(firstText),
             compactionsAtSend: compactionCounts.get(promptSessionId) ?? 0,
           };
           return entry;
@@ -375,7 +365,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
           sessionId: promptSessionId,
           // Recorders normalize the notes they keep, so a recorded block stands for this model's.
           notes: recordedNotes !== undefined || resend ? expected : undefined,
-          compact: false,
           compactionsAtSend: compactionCounts.get(promptSessionId) ?? 0,
         };
         let updatedPrompt;

@@ -60,7 +60,6 @@ function Banner({ child }: { child: EnvironmentThreadShell }) {
         onOpenThread,
       })}
       work={null}
-      syncPhase={null}
       goal={null}
     />
   );

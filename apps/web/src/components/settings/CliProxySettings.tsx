@@ -51,26 +51,24 @@ export function CliProxySettings({
     <>
       <SettingsSection {...setting("cli-proxy")}>
         <SettingsRow
-          title={configured ? gt("Proxy addresses") : gt("No CLI proxy configured")}
+          title={configured ? gt`Proxy addresses` : gt`No CLI proxy configured`}
           description={
             configured ? (
               <span className="[overflow-wrap:anywhere]">{addresses.join(", ")}</span>
             ) : (
-              gt(
-                "Connect an existing CLI proxy for Claude and manually configured Codex instances.",
-              )
+              gt`Connect an existing CLI proxy for Claude and manually configured Codex instances.`
             )
           }
           status={
             configured ? (
-              <span>{connection?.apiKey ? gt("Client key saved") : gt("No client key saved")}</span>
+              <span>{connection?.apiKey ? gt`Client key saved` : gt`No client key saved`}</span>
             ) : undefined
           }
           control={
             !readOnly ? (
               <div className="flex gap-2">
                 <Button size="xs" variant="outline" onClick={() => setDialog("edit")}>
-                  {configured ? gt("Edit CLI proxy") : gt("Add CLI proxy")}
+                  {configured ? gt`Edit CLI proxy` : gt`Add CLI proxy`}
                 </Button>
                 {configured ? (
                   <Button size="xs" variant="ghost" onClick={() => setDialog("remove")}>
@@ -163,9 +161,9 @@ function CliProxyConnectionDialog({
   );
   const addressError =
     parsed.kind === "too-many"
-      ? gt("Enter up to four proxy addresses.")
+      ? gt`Enter up to four proxy addresses.`
       : parsed.kind === "invalid-address"
-        ? gt("Enter HTTP or HTTPS addresses with no path other than /v1.")
+        ? gt`Enter HTTP or HTTPS addresses with no path other than /v1.`
         : null;
   const canSave =
     parsed.kind === "valid" &&
@@ -182,7 +180,7 @@ function CliProxyConnectionDialog({
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
-            {connection?.addresses.length ? gt("Edit CLI proxy") : gt("Add CLI proxy")}
+            {connection?.addresses.length ? gt`Edit CLI proxy` : gt`Add CLI proxy`}
           </DialogTitle>
           <DialogDescription>
             <T>
@@ -230,7 +228,7 @@ function CliProxyConnectionDialog({
                   aria-live="polite"
                 >
                   {addressError ??
-                    gt("Separate addresses with commas, in the order you want to try them.")}
+                    gt`Separate addresses with commas, in the order you want to try them.`}
                 </p>
               </div>
               <div className="grid gap-1.5">
@@ -254,14 +252,10 @@ function CliProxyConnectionDialog({
                   aria-live="polite"
                 >
                   {clearKey
-                    ? gt("The saved key will be cleared when you save.")
+                    ? gt`The saved key will be cleared when you save.`
                     : needsNewKey
-                      ? gt(
-                          "You added an address. Enter the client key again to allow the proxy to use it there, or clear the saved key.",
-                        )
-                      : gt(
-                          "Use the proxy's client key, not the management key used by Usage providers.",
-                        )}
+                      ? gt`You added an address. Enter the client key again to allow the proxy to use it there, or clear the saved key.`
+                      : gt`Use the proxy's client key, not the management key used by Usage providers.`}
                 </p>
                 {connection?.apiKey && !clearKey ? (
                   <div>

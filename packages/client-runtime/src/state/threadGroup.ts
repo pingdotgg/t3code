@@ -7,7 +7,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { threadRuntimeIsActive, type ThreadStructureTurnItem } from "./models.ts";
 
@@ -195,7 +195,7 @@ const short = (text: string) =>
 export function seatActivityLabel(
   items: ReadonlyArray<ThreadStructureTurnItem>,
   runId: RunId | null | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const current = items
     .filter((item) => item.runId === runId && ACTIVE_ITEM_STATUSES.has(item.status))
@@ -205,14 +205,24 @@ export function seatActivityLabel(
     );
   switch (current?.type) {
     case "command_execution":
-      return resolve(msg("running {command}"), {
-        command: short(current.input.trim().split("\n")[0] ?? resolve(msg("a command"))),
-      });
+      return resolve(
+        msg`running ${{
+          command: short(current.input.trim().split("\n")[0] ?? resolve(msg("a command"))),
+        }}`,
+      );
     case "file_change":
-      return resolve(msg("editing {file}"), { file: short(current.fileName) });
+      return resolve(
+        msg`editing ${{
+          file: short(current.fileName),
+        }}`,
+      );
     case "file_search":
       return current.pattern
-        ? resolve(msg("searching {pattern}"), { pattern: short(current.pattern) })
+        ? resolve(
+            msg`searching ${{
+              pattern: short(current.pattern),
+            }}`,
+          )
         : resolve(msg("searching files"));
     case "web_search":
       return resolve(msg("searching the web"));

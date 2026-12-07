@@ -1,3 +1,4 @@
+import { part, plural, select } from "gt-react";
 import type { KnowledgeSelection, ProjectKnowledgePreparedContext } from "@t3tools/contracts";
 import { XIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
@@ -30,22 +31,39 @@ export function ProjectMemoryDraftFooter(props: {
             <T>Draft selection</T>
           </h3>
           <p role="status" className="text-muted-foreground text-xs">
-            {gt(
-              "{count, plural, =0 {Nothing selected} other {{count} selected}}{atLimit, select, yes { (maximum {maximum})} other {}}{attached, select, yes { · attached to draft} other {}}",
+            {gt`${plural(
               {
                 count,
+              },
+              {
+                "=0": "Nothing selected",
+                other: part`${{
+                  count,
+                }} selected`,
+              },
+            )}${select(
+              {
                 atLimit: count >= MAX_DRAFT_SELECTIONS ? "yes" : "no",
-                maximum: MAX_DRAFT_SELECTIONS,
+              },
+              {
+                yes: part` (maximum ${{
+                  maximum: MAX_DRAFT_SELECTIONS,
+                }})`,
+                other: "",
+              },
+            )}${select(
+              {
                 attached: props.attached ? "yes" : "no",
               },
-            )}
+              {
+                yes: " · attached to draft",
+                other: "",
+              },
+            )}`}
           </p>
         </div>
         {count > 0 ? (
-          <ul
-            aria-label={gt("Selected for draft")}
-            className="flex min-w-0 flex-1 flex-wrap gap-1.5"
-          >
+          <ul aria-label={gt`Selected for draft`} className="flex min-w-0 flex-1 flex-wrap gap-1.5">
             {props.selections.map((selection) => {
               const label = props.labelFor(selection);
               return (
@@ -55,7 +73,9 @@ export function ProjectMemoryDraftFooter(props: {
                 >
                   <span className="truncate">{label}</span>
                   <Button
-                    aria-label={gt("Remove {label} from draft selection", { label })}
+                    aria-label={gt`Remove ${{
+                      label,
+                    }} from draft selection`}
                     size="icon-micro"
                     variant="ghost"
                     onClick={() => props.onRemove(selection)}
@@ -88,7 +108,7 @@ export function ProjectMemoryDraftFooter(props: {
       {props.preview ? (
         <div className="flex flex-col gap-2">
           <section
-            aria-label={gt("Attached preview")}
+            aria-label={gt`Attached preview`}
             className="max-h-48 overflow-auto rounded-md border bg-background p-2 text-sm"
           >
             {props.preview.items ? (
@@ -118,7 +138,7 @@ export function ProjectMemoryDraftFooter(props: {
             </summary>
             <pre
               role="region"
-              aria-label={gt("Exact payload")}
+              aria-label={gt`Exact payload`}
               className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded-md border bg-background p-2 text-xs"
             >
               {props.preview.text}

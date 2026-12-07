@@ -1,29 +1,32 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 const KIND_LABELS = {
-  code: msg("Code", { $context: "kind of changed file" }),
-  tests: msg("Tests", { $context: "kind of changed file" }),
-  mocks: msg("Mocks", { $context: "kind of changed file" }),
-  generated: msg("Generated", { $context: "kind of changed file" }),
-  docs: msg("Docs", { $context: "kind of changed file" }),
-} satisfies Record<keyof NonNullable<PullRequestChangeBreakdown>, string>;
+  code: msg({ context: "kind of changed file" })`Code`,
+  tests: msg({ context: "kind of changed file" })`Tests`,
+  mocks: msg({ context: "kind of changed file" })`Mocks`,
+  generated: msg({ context: "kind of changed file" })`Generated`,
+  docs: msg({ context: "kind of changed file" })`Docs`,
+} satisfies Record<keyof NonNullable<PullRequestChangeBreakdown>, string | Msg>;
 
 type DiffTotals = { additions: number; deletions: number };
 
 export function ChangeBreakdownGrid({
   breakdown,
   total,
+  excludeTestFiles = false,
 }: {
   breakdown: NonNullable<PullRequestChangeBreakdown>;
   total?: DiffTotals;
+  excludeTestFiles?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   return (
     <div className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
       {(Object.keys(KIND_LABELS) as Array<keyof typeof KIND_LABELS>).map((kind) => {
+        if (excludeTestFiles && (kind === "tests" || kind === "mocks")) return null;
         const { additions, deletions } = breakdown[kind];
         return additions === 0 && deletions === 0 ? null : (
           <BreakdownRow
@@ -38,7 +41,11 @@ export function ChangeBreakdownGrid({
         <>
           <div className="col-span-3 border-t border-border" />
           <BreakdownRow
-            label={gt("Total", { $context: "sum of changed lines" })}
+            label={
+              excludeTestFiles
+                ? gt`Total without test files`
+                : gt({ context: "sum of changed lines" })`Total`
+            }
             additions={total.additions}
             deletions={total.deletions}
           />

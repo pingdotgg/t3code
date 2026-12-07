@@ -1,6 +1,7 @@
+import { part, select, plural } from "gt-react";
 import { cn, randomUUID } from "../../lib/utils";
 import { useContext, useEffect, useRef, useState } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { flushSync } from "react-dom";
 import { RegistryContext, useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -185,10 +186,16 @@ export function ProjectMemoryDialogHost(props: Scope) {
 }
 
 type ListFilter = "saved" | "automatic" | "forgotten" | "lost";
-const FILTER_LABEL: Record<Exclude<ListFilter, "lost">, string> = {
-  saved: msg("Saved", { $context: "project fact filter" }),
-  automatic: msg("Automatic", { $context: "project fact filter" }),
-  forgotten: msg("Forgotten", { $context: "project fact filter" }),
+const FILTER_LABEL: Record<Exclude<ListFilter, "lost">, string | Msg> = {
+  saved: msg({
+    context: "project fact filter",
+  })`Saved`,
+  automatic: msg({
+    context: "project fact filter",
+  })`Automatic`,
+  forgotten: msg({
+    context: "project fact filter",
+  })`Forgotten`,
 };
 
 // What the inspector shows. Selecting for the draft is separate state: inspecting never selects.
@@ -433,9 +440,10 @@ function MemoryContents(
     helpful = true,
   ) => {
     if (action === "forget") {
-      const message = gt("Forget this fact permanently?\n{detail}", {
-        detail: m(FORGET_CONFIRM_DETAIL),
-      });
+      const message = gt`Forget this fact permanently?
+${{
+  detail: m(FORGET_CONFIRM_DETAIL),
+}}`;
       const confirmed =
         (await requestConfirmDialog(message, { variant: "destructive" })) ??
         window.confirm(message);
@@ -508,29 +516,72 @@ function MemoryContents(
   ];
   const filterLabel = (value: ListFilter) =>
     value === "lost"
-      ? gt(
-          "{coverage, select, partial {Lost source (at least {count})} other {Lost source ({count})}}",
+      ? gt`${select(
           {
             coverage: health.data?.unavailableSourcesCoverage ?? "complete",
-            count: lostCount,
           },
-        )
+          {
+            partial: part`Lost source (at least ${{
+              count: lostCount,
+            }})`,
+            other: part`Lost source (${{
+              count: lostCount,
+            }})`,
+          },
+        )}`
       : m(FILTER_LABEL[value]);
   const resultSummary = pending
-    ? gt("Reading project knowledge…")
+    ? gt`Reading project knowledge…`
     : searchInput
-      ? gt(
-          "{facts, plural, one {{facts} fact} other {{facts} facts}} · {conversations, plural, one {{conversations} conversation} other {{conversations} conversations}}",
-          { facts: facts.length, conversations: messages.length },
-        )
-      : gt("{facts, plural, one {{facts} fact} other {{facts} facts}}", { facts: facts.length });
+      ? gt`${plural(
+          {
+            facts: facts.length,
+          },
+          {
+            one: part`${{
+              facts: facts.length,
+            }} fact`,
+            other: part`${{
+              facts: facts.length,
+            }} facts`,
+          },
+        )} · ${plural(
+          {
+            conversations: messages.length,
+          },
+          {
+            one: part`${{
+              conversations: messages.length,
+            }} conversation`,
+            other: part`${{
+              conversations: messages.length,
+            }} conversations`,
+          },
+        )}`
+      : gt`${plural(
+          {
+            facts: facts.length,
+          },
+          {
+            one: part`${{
+              facts: facts.length,
+            }} fact`,
+            other: part`${{
+              facts: facts.length,
+            }} facts`,
+          },
+        )}`;
   const labelFor = (selection: KnowledgeSelection) => {
     if (selection.kind === "message")
-      return gt("Message {messageId}", { messageId: selection.messageId });
+      return gt`Message ${{
+        messageId: selection.messageId,
+      }}`;
     const content = facts.find((fact) => fact.id === selection.factId)?.content;
     return content
       ? content.slice(0, 60)
-      : gt("Fact {factId}", { factId: shortFactId(selection.factId) });
+      : gt`Fact ${{
+          factId: shortFactId(selection.factId),
+        }}`;
   };
   const inspectedFactId = inspection.kind === "fact" ? inspection.factId : null;
   const inspectedFact = facts.find((fact) => fact.id === inspectedFactId);
@@ -551,9 +602,9 @@ function MemoryContents(
             }}
           >
             <Input
-              aria-label={gt("Search project knowledge")}
+              aria-label={gt`Search project knowledge`}
               data-memory-search
-              placeholder={gt("Search facts and conversations")}
+              placeholder={gt`Search facts and conversations`}
               size="sm"
               type="search"
               value={query}
@@ -565,7 +616,7 @@ function MemoryContents(
             </Button>
           </form>
           <ToggleGroup
-            aria-label={gt("Filter facts")}
+            aria-label={gt`Filter facts`}
             value={searchInput ? [] : [filter]}
             onValueChange={(next) => {
               const value = next[0] as ListFilter | undefined;
@@ -652,7 +703,7 @@ function MemoryContents(
         >
           <div className="flex shrink-0 items-baseline justify-between gap-2 px-5 pt-3 pb-2">
             <h3 id="project-memory-results" className="font-medium text-xs">
-              {searchInput ? gt("Search results") : gt("Project facts")}
+              {searchInput ? gt`Search results` : gt`Project facts`}
             </h3>
             <p role="status" className="text-muted-foreground text-xs">
               {resultSummary}
@@ -701,13 +752,21 @@ function MemoryContents(
               {!pending && !listError && facts.length === 0 && messages.length === 0 ? (
                 <p className="px-3 py-6 text-center text-muted-foreground text-sm">
                   {searchInput
-                    ? gt("No matches for “{query}”.", { query: searchInput.query })
+                    ? gt`No matches for “${{
+                        query: searchInput.query,
+                      }}”.`
                     : filter === "lost"
-                      ? gt("No facts have lost their source.")
-                      : gt(
-                          "{filter, select, saved {No saved facts.} automatic {No automatic facts.} other {No forgotten facts.}}",
-                          { filter },
-                        )}
+                      ? gt`No facts have lost their source.`
+                      : gt`${select(
+                          {
+                            filter,
+                          },
+                          {
+                            saved: "No saved facts.",
+                            automatic: "No automatic facts.",
+                            other: "No forgotten facts.",
+                          },
+                        )}`}
                 </p>
               ) : null}
               <div className="flex flex-wrap gap-2 px-1 empty:hidden">
@@ -762,7 +821,9 @@ function MemoryContents(
           </ScrollArea>
         </section>
         <section
-          aria-label={gt("Inspector", { $context: "project memory inspector" })}
+          aria-label={gt({
+            context: "project memory inspector",
+          })`Inspector`}
           className={cn("flex min-h-0 flex-col", !showDetail && "max-md:hidden")}
         >
           <div className="flex shrink-0 px-3 pt-2 md:hidden">
@@ -779,7 +840,7 @@ function MemoryContents(
               ) : null}
               {hintNotice ? (
                 <section
-                  aria-label={gt("Possible conflicts")}
+                  aria-label={gt`Possible conflicts`}
                   className="flex flex-col gap-2 rounded-md border p-3"
                 >
                   {hintNotice.hints.map((hint) => (

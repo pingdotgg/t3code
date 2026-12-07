@@ -144,9 +144,9 @@ export function FactInspector(props: {
         </InspectorHeading>
         {detailQuery.error ? <p role="alert">{detailQuery.error}</p> : null}
         <p className="text-muted-foreground text-sm">
-          {gt("Fact {factId} is not part of the current list or search.", {
+          {gt`Fact ${{
             factId: shortFactId(props.factId),
-          })}
+          }} is not part of the current list or search.`}
         </p>
         <Button size="sm" variant="outline" onClick={props.onBackToResults}>
           <T>Back to results</T>
@@ -174,18 +174,22 @@ export function FactInspector(props: {
           ) : null}
           {fact.supersededBy ? (
             <Badge variant="secondary">
-              {gt("Superseded by {factId}", { factId: shortFactId(fact.supersededBy) })}
+              {gt`Superseded by ${{
+                factId: shortFactId(fact.supersededBy),
+              }}`}
             </Badge>
           ) : null}
           {fact.supersedes ? (
             <Badge variant="outline">
-              {gt("Supersedes {factId}", { factId: shortFactId(fact.supersedes) })}
+              {gt`Supersedes ${{
+                factId: shortFactId(fact.supersedes),
+              }}`}
             </Badge>
           ) : null}
         </div>
       </div>
       <p className="whitespace-pre-wrap text-base leading-relaxed">
-        {fact.content ?? gt("Forgotten fact")}
+        {fact.content ?? gt`Forgotten fact`}
       </p>
       {fact.verdict ? (
         <p className="text-muted-foreground text-sm">
@@ -194,7 +198,7 @@ export function FactInspector(props: {
         </p>
       ) : null}
       {fact.entities.length + fact.tags.length > 0 ? (
-        <ul aria-label={gt("Entities and tags")} className="flex flex-wrap gap-1.5">
+        <ul aria-label={gt`Entities and tags`} className="flex flex-wrap gap-1.5">
           {[...new Set([...fact.entities, ...fact.tags])].map((label) => (
             <li key={label}>
               <Badge variant="outline">{label}</Badge>
@@ -283,7 +287,9 @@ export function FactInspector(props: {
                 size="sm"
                 onClick={() => props.onOpenSource(ref)}
               >
-                {gt("Message {messageId}", { messageId: ref.messageId })}
+                {gt`Message ${{
+                  messageId: ref.messageId,
+                }}`}
               </Button>
             ))}
           </div>
@@ -293,20 +299,23 @@ export function FactInspector(props: {
       {detailQuery.error ? <p role="alert">{detailQuery.error}</p> : null}
       {detail ? <ProjectFactHistory detail={detail} onOpenSource={props.onOpenSource} /> : null}
       {props.score ? (
-        <Disclosure label={gt("Why this matched")}>
+        <Disclosure label={gt`Why this matched`}>
           <p className="text-sm">
-            {gt(
-              "Holographic {holographic} · Text {text} · Overlap {overlap} · Age {age} · Use {use} · Trust signal {trust} · Match score {score}",
-              {
-                holographic: props.score.holographic.toFixed(3),
-                text: props.score.lexical.toFixed(3),
-                overlap: props.score.tokenOverlap.toFixed(3),
-                age: props.score.temporalDecay.toFixed(3),
-                use: props.score.reinforcement.toFixed(3),
-                trust: props.score.trust.toFixed(2),
-                score: props.score.combined.toFixed(6),
-              },
-            )}
+            {gt`Holographic ${{
+              holographic: props.score.holographic.toFixed(3),
+            }} · Text ${{
+              text: props.score.lexical.toFixed(3),
+            }} · Overlap ${{
+              overlap: props.score.tokenOverlap.toFixed(3),
+            }} · Age ${{
+              age: props.score.temporalDecay.toFixed(3),
+            }} · Use ${{
+              use: props.score.reinforcement.toFixed(3),
+            }} · Trust signal ${{
+              trust: props.score.trust.toFixed(2),
+            }} · Match score ${{
+              score: props.score.combined.toFixed(6),
+            }}`}
           </p>
           <p className="text-muted-foreground text-xs">
             <T>
@@ -316,7 +325,7 @@ export function FactInspector(props: {
           </p>
         </Disclosure>
       ) : null}
-      <Disclosure label={gt("Technical details")}>
+      <Disclosure label={gt`Technical details`}>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
           <dt className="text-muted-foreground">
             <T context="project fact revision">Revision</T>
@@ -376,20 +385,26 @@ export function SourceInspector(props: {
       {props.error ? (
         <p role="alert">{props.error}</p>
       ) : data?.state === "unavailable" ? (
-        <p>{gt("Source unavailable. {reason}", { reason: data.reason })}</p>
+        <p>{gt`Source unavailable. ${{
+          reason: data.reason,
+        }}`}</p>
       ) : data?.state === "available" ? (
         <>
           <p className="text-muted-foreground text-xs">
             {data.title} · {messageAuthorLabel(data.role, data.speaker, data.provenance, m)} ·{" "}
             {dateFormatter.format(new Date(data.createdAt))}
-            {data.archived ? gt(" · archived", { $context: "source thread status suffix" }) : ""}
+            {data.archived
+              ? gt({
+                  context: "source thread status suffix",
+                })` · archived`
+              : ""}
           </p>
           <pre className="whitespace-pre-wrap border-s-2 ps-3 font-sans text-sm leading-relaxed">
             {data.text}
           </pre>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => props.onToggleSelect(data.source)}>
-              {props.selected ? gt("Remove message from draft") : gt("Select message for draft")}
+              {props.selected ? gt`Remove message from draft` : gt`Select message for draft`}
             </Button>
             <Button
               disabled={!props.canMutate}

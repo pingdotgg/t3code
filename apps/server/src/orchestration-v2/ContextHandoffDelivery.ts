@@ -27,6 +27,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 // A first word with a second slash is a path, not a command.
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
+// agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
+const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
+const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {
@@ -382,12 +385,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const text = conversationEvidenceText(message.text);
       return {
         ...message,
-        text: attached === undefined ? text : `${text}\n\n${conversationEvidenceText(attached)}`,
+        text: quoteSlashCommands(
+          attached === undefined ? text : `${text}\n\n${conversationEvidenceText(attached)}`,
+        ),
       };
     });
     const oldContext = pending
       .filter((handoff) => handoff.history === undefined)
-      .map((handoff) => formatHistoricalSummary(handoff.summaryText))
+      .map((handoff) => quoteSlashCommands(formatHistoricalSummary(handoff.summaryText)))
       .join("\n\n");
     const fullCoverage =
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget

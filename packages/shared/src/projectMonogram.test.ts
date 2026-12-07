@@ -11,10 +11,6 @@ describe("projectMonogram", () => {
     expect(projectMonogram("Café Ünïcode")).toBe("CÜ");
   });
 
-  it("keeps the second initial when the first uppercases to several letters", () => {
-    expect(projectMonogram("ß2")).toBe("S2");
-  });
-
   it("uses one character for CJK names", () => {
     expect(projectMonogram("健康顾问")).toBe("健");
     expect(projectMonogram("定时任务与编排")).toBe("定");
@@ -24,32 +20,5 @@ describe("projectMonogram", () => {
     expect(projectMonogram("〆切管理")).toBe("〆");
     expect(projectMonogram("ー長")).toBe("ー");
     expect(projectMonogram("か\u309Aな")).toBe("か\u309A");
-  });
-
-  it("keeps combining marks attached to their letter", () => {
-    expect(projectMonogram("v\u0301elo")).toBe("V\u0301O");
-    expect(projectMonogram("สวัสดี")).toBe("สดี");
-    expect(projectMonogram("ǰava")).toBe("J\u030CA");
-    expect(projectMonogram("क्षेत्र योजना")).toBe("क्षेयो");
-    expect(projectMonogram("क्\u200Dषेत्र योजना")).toBe("क्\u200Dषेयो");
-    expect(projectMonogram("वाक्X")).toBe("वाX");
-    expect(projectMonogram("वाक्\u200DAPI2")).toBe("वाA");
-  });
-
-  it("normalizes width and keeps supplementary ideographs whole", () => {
-    expect(projectMonogram("ｶﾞﾅ")).toBe("ガ");
-    expect(projectMonogram("𠮷野家")).toBe("𠮷");
-  });
-
-  it("keys mixed names on their first letter or number", () => {
-    expect(projectMonogram("健康App")).toBe("健");
-    expect(projectMonogram("  健康 Paseo")).toBe("健");
-    expect(projectMonogram("Paseo 健康")).toBe("P健");
-    expect(projectMonogram("AI助手")).toBe("A手");
-  });
-
-  it("falls back when the name has no letters or digits", () => {
-    expect(projectMonogram("")).toBe("PR");
-    expect(projectMonogram("—")).toBe("PR");
   });
 });

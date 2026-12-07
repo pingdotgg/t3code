@@ -9,7 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
@@ -86,17 +86,23 @@ export function modelEvaluationSelectionLabel(selection: ModelSelection): string
 }
 
 const SCORE_LABELS = {
-  taskCompletion: msg("Task completion", { $context: "model evaluation score dimension" }),
-  correctness: msg("Correctness", { $context: "model evaluation score dimension" }),
-  instructionFollowing: msg("Instruction following", {
-    $context: "model evaluation score dimension",
-  }),
-  verification: msg("Verification", { $context: "model evaluation score dimension" }),
+  taskCompletion: msg({
+    context: "model evaluation score dimension",
+  })`Task completion`,
+  correctness: msg({
+    context: "model evaluation score dimension",
+  })`Correctness`,
+  instructionFollowing: msg({
+    context: "model evaluation score dimension",
+  })`Instruction following`,
+  verification: msg({
+    context: "model evaluation score dimension",
+  })`Verification`,
 } as const;
 
 export function modelEvaluationScoreRows(
   guidance: ModelEvaluationGuidance,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   return Object.entries(SCORE_LABELS).map(([key, label]) => {
     const dimension = key as keyof typeof SCORE_LABELS;
@@ -106,7 +112,11 @@ export function modelEvaluationScoreRows(
       label: resolve(label),
       value:
         score === null
-          ? resolve(msg("Not established", { $context: "model evaluation score without evidence" }))
+          ? resolve(
+              msg({
+                context: "model evaluation score without evidence",
+              })`Not established`,
+            )
           : `${score.toFixed(1)} / 4`,
       count: guidance.scoreCounts[dimension],
     };

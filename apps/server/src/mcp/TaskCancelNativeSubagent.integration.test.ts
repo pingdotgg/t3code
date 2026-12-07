@@ -712,20 +712,8 @@ it.effect("task_cancel ends background work while the child's run captures its c
   cancelBackgroundOnlyTask("command", { cancelAt: "checkpoint" }),
 );
 
-it.effect("task_cancel ends background work left by a turn that finishes after Stop", () =>
-  cancelBackgroundOnlyTask("command", { cancelAt: "turn" }),
-);
-
-it.effect("task_cancel ends the shell's question though a monitor ran after the turn", () =>
-  cancelBackgroundOnlyTask("command", { cancelAt: "monitor" }),
-);
-
 it.effect("cancellation and Stop commit together and recover before the outbox ran", () =>
   cancelBackgroundOnlyTask("subagent", { cancelAt: "recorded" }),
-);
-
-it.effect("a refused descendant stop does not settle or dispose its parent task", () =>
-  cancelBackgroundOnlyTask("command", { cancelAt: "refused" }),
 );
 
 it.effect("task_cancel stops a remote descendant without reacquiring its parent lock", () =>

@@ -160,6 +160,17 @@ import Migration0140 from "./Migrations/140_WorkflowMailSender.ts";
 import Migration0141 from "./Migrations/141_WorkflowPools.ts";
 import Migration0142 from "./Migrations/142_WorkflowRunSubject.ts";
 import Migration0143 from "./Migrations/143_PeerLinkReachabilityErrors.ts";
+import Migration0144 from "./Migrations/144_AgentFeedbackErrorCode.ts";
+import Migration0145 from "./Migrations/145_WorkflowOpenedRunReceipts.ts";
+import Migration0146 from "./Migrations/146_WorkflowRunTagIndex.ts";
+import Migration0147 from "./Migrations/147_PullRequestThreadIndex.ts";
+import Migration0148 from "./Migrations/148_WorkflowRunReferenceLookup.ts";
+import Migration0149 from "./Migrations/149_ScheduledTaskPendingOutcome.ts";
+import Migration0150 from "./Migrations/150_ScheduledRunPromptIndex.ts";
+import Migration0151 from "./Migrations/151_RunRestartContinuationIndex.ts";
+import Migration0152 from "./Migrations/152_PendingSettleScripts.ts";
+import Migration0153 from "./Migrations/153_CleanMessageSearchIndex.ts";
+import Migration0154 from "./Migrations/154_WorkflowRunResultPreviews.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -306,6 +317,17 @@ const migrationEntries = [
   [141, "WorkflowPools", Migration0141],
   [142, "WorkflowRunSubject", Migration0142],
   [143, "PeerLinkReachabilityErrors", Migration0143],
+  [144, "AgentFeedbackErrorCode", Migration0144],
+  [145, "WorkflowOpenedRunReceipts", Migration0145],
+  [146, "WorkflowRunTagIndex", Migration0146],
+  [147, "PullRequestThreadIndex", Migration0147],
+  [148, "WorkflowRunReferenceLookup", Migration0148],
+  [149, "ScheduledTaskPendingOutcome", Migration0149],
+  [150, "ScheduledRunPromptIndex", Migration0150],
+  [151, "RunRestartContinuationIndex", Migration0151],
+  [152, "PendingSettleScripts", Migration0152],
+  [153, "CleanMessageSearchIndex", Migration0153],
+  [154, "WorkflowRunResultPreviews", Migration0154],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -377,6 +399,17 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   141,
   142,
   143,
+  144,
+  145,
+  146,
+  147,
+  148,
+  149,
+  150,
+  151,
+  152,
+  153,
+  154,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

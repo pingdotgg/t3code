@@ -1,3 +1,4 @@
+import { select } from "gt-react-native";
 import { uuidv4 } from "../lib/uuid";
 import { useState } from "react";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -221,28 +222,30 @@ export function ProjectKnowledgeFactList(props: {
     <View className="gap-4">
       <View className="gap-2">
         <AppTextInput
-          accessibilityLabel={gt("Search project knowledge")}
+          accessibilityLabel={gt`Search project knowledge`}
           value={browse.searchText}
           onChangeText={browse.setSearchText}
-          placeholder={gt("Search facts and conversations")}
+          placeholder={gt`Search facts and conversations`}
           maxLength={200}
           returnKeyType="search"
           onSubmitEditing={browse.startSearch}
         />
         <View className="flex-row flex-wrap gap-2">
           <Button
-            label={gt("Search", { $context: "search project memory" })}
+            label={gt({
+              context: "search project memory",
+            })`Search`}
             tone="secondary"
             onPress={browse.startSearch}
           />
-          <Button label={gt("Refresh")} tone="text" onPress={browse.refresh} />
+          <Button label={gt`Refresh`} tone="text" onPress={browse.refresh} />
         </View>
         <View className="flex-row items-center gap-3">
           <AppText className="flex-1 text-sm">
             <T>Include archived conversations</T>
           </AppText>
           <Switch
-            accessibilityLabel={gt("Include archived conversations")}
+            accessibilityLabel={gt`Include archived conversations`}
             value={browse.includeArchived}
             onValueChange={browse.setIncludeArchived}
           />
@@ -254,9 +257,16 @@ export function ProjectKnowledgeFactList(props: {
           (value) => (
             <Button
               key={value}
-              label={gt("{status, select, saved {saved} automatic {automatic} other {forgotten}}", {
-                status: value,
-              })}
+              label={gt`${select(
+                {
+                  status: value,
+                },
+                {
+                  saved: "saved",
+                  automatic: "automatic",
+                  other: "forgotten",
+                },
+              )}`}
               tone={
                 browse.status === value && !searchInput && !browse.lostSourcesOnly
                   ? "primary"
@@ -273,7 +283,7 @@ export function ProjectKnowledgeFactList(props: {
             <T>Show superseded facts</T>
           </AppText>
           <Switch
-            accessibilityLabel={gt("Show superseded facts")}
+            accessibilityLabel={gt`Show superseded facts`}
             value={browse.showSuperseded}
             onValueChange={browse.setShowSuperseded}
           />
@@ -287,7 +297,7 @@ export function ProjectKnowledgeFactList(props: {
           <AppText className="text-sm">
             <T>Showing facts that lost their source</T>
           </AppText>
-          <Button label={gt("Show all facts")} tone="text" onPress={browse.showAllFacts} />
+          <Button label={gt`Show all facts`} tone="text" onPress={browse.showAllFacts} />
         </View>
       ) : null}
       {props.assisted ? (
@@ -320,7 +330,7 @@ export function ProjectKnowledgeFactList(props: {
       ) : null}
 
       <Button
-        label={gt("Save project fact")}
+        label={gt`Save project fact`}
         icon="plus"
         tone="secondary"
         disabled={!props.canMutate || props.busy}
@@ -344,21 +354,17 @@ export function ProjectKnowledgeFactList(props: {
       ))}
       {!searchInput && list.data?.nextCursor ? (
         <Button
-          label={gt("Next facts")}
+          label={gt`Next facts`}
           tone="secondary"
           onPress={() => browse.setAfterId(list.data?.nextCursor ?? undefined)}
         />
       ) : null}
       {browse.afterId ? (
-        <Button
-          label={gt("First facts")}
-          tone="text"
-          onPress={() => browse.setAfterId(undefined)}
-        />
+        <Button label={gt`First facts`} tone="text" onPress={() => browse.setAfterId(undefined)} />
       ) : null}
       {searchInput && search.data?.facts.state === "available" && search.data.facts.nextCursor ? (
         <Button
-          label={gt("Next fact matches")}
+          label={gt`Next fact matches`}
           tone="secondary"
           disabled={search.isPending}
           onPress={browse.pageFactMatches}
@@ -374,7 +380,9 @@ export function ProjectKnowledgeFactList(props: {
         <View key={`${ref.threadId}:${ref.messageId}`} className="gap-2 rounded-2xl bg-subtle p-3">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Read message: {snippet}", { snippet })}
+            accessibilityLabel={gt`Read message: ${{
+              snippet,
+            }}`}
             onPress={() => props.onReadMessage(ref)}
           >
             <AppText numberOfLines={4}>{snippet}</AppText>
@@ -389,7 +397,7 @@ export function ProjectKnowledgeFactList(props: {
       ))}
       {searchInput && search.data?.messages.nextCursor ? (
         <Button
-          label={gt("Next conversations")}
+          label={gt`Next conversations`}
           tone="secondary"
           disabled={search.isPending}
           onPress={browse.pageConversations}
@@ -421,9 +429,9 @@ function FactRow(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Inspect fact: {content}", {
-          content: fact.content ?? gt("Forgotten fact"),
-        })}
+        accessibilityLabel={gt`Inspect fact: ${{
+          content: fact.content ?? gt`Forgotten fact`,
+        }}`}
         className="gap-1"
         onPress={props.onInspect}
       >
@@ -438,7 +446,7 @@ function FactRow(props: {
           </AppText>
         ) : null}
         <AppText className="text-base" numberOfLines={3}>
-          {fact.content ?? gt("Forgotten fact")}
+          {fact.content ?? gt`Forgotten fact`}
         </AppText>
         <AppText className="text-xs text-foreground-muted">
           {m(KNOWLEDGE_FACT_KIND_LABEL[fact.kind])} · {m(KNOWLEDGE_FACT_STATUS_LABEL[fact.status])}{" "}
@@ -498,7 +506,7 @@ function AssistedLearningRow(props: {
           <T>Save facts from finished runs</T>
         </AppText>
         <Switch
-          accessibilityLabel={gt("Save facts from finished runs")}
+          accessibilityLabel={gt`Save facts from finished runs`}
           value={enabled}
           disabled={!canWrite || busy}
           onValueChange={(value) => void toggle(value)}

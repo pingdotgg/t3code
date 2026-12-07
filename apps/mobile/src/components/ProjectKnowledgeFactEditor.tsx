@@ -91,10 +91,10 @@ export function ProjectKnowledgeFactEditor(props: {
         </AppText>
       ) : null}
       <AppTextInput
-        accessibilityLabel={gt("Fact content")}
+        accessibilityLabel={gt`Fact content`}
         value={content}
         onChangeText={setContent}
-        placeholder={gt("A durable project fact")}
+        placeholder={gt`A durable project fact`}
         multiline
         autoFocus
         maxLength={12_000}
@@ -102,17 +102,21 @@ export function ProjectKnowledgeFactEditor(props: {
         style={{ minHeight: 120 }}
       />
       <AppTextInput
-        accessibilityLabel={gt("Entities", { $context: "project fact entities" })}
+        accessibilityLabel={gt({
+          context: "project fact entities",
+        })`Entities`}
         value={entities}
         onChangeText={setEntities}
-        placeholder={gt("Entities, comma separated")}
+        placeholder={gt`Entities, comma separated`}
         maxLength={2_048}
       />
       <AppTextInput
-        accessibilityLabel={gt("Tags", { $context: "project fact tags" })}
+        accessibilityLabel={gt({
+          context: "project fact tags",
+        })`Tags`}
         value={tags}
         onChangeText={setTags}
-        placeholder={gt("Tags, comma separated")}
+        placeholder={gt`Tags, comma separated`}
         maxLength={2_048}
       />
       <View className="flex-row flex-wrap gap-2">
@@ -126,7 +130,9 @@ export function ProjectKnowledgeFactEditor(props: {
         ))}
       </View>
       <Button
-        label={gt("Save", { $context: "save a project fact" })}
+        label={gt({
+          context: "save a project fact",
+        })`Save`}
         tone="primary"
         disabled={!props.canMutate || props.busy || !content.trim()}
         loading={props.busy}
@@ -139,7 +145,7 @@ export function ProjectKnowledgeFactEditor(props: {
           })
         }
       />
-      <Button label={gt("Cancel")} tone="text" disabled={props.busy} onPress={props.onCancel} />
+      <Button label={gt`Cancel`} tone="text" disabled={props.busy} onPress={props.onCancel} />
     </View>
   );
 }

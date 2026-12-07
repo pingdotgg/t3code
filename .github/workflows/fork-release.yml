@@ -287,7 +287,7 @@ jobs:
 
           Desktop updates come from this fork's GitHub Releases. Keep the app's update channel set to Nightly.
 
-          - **macOS:** install the signed, notarized app from the \`.dmg\`.
+          - **macOS:** install the signed, notarized app from the \`.dmg\` (Apple Silicon or Intel).
           - **Windows:** run the \`.exe\` installer.
           - **Linux:** make the \`.AppImage\` executable, then run it.
           - **CLI / headless server:** extract the \`t3\` archive for your platform.
