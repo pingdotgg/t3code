@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { storedJson } from "../../lib/storage.ts";
+import { restorePullRequestListAnswers } from "../../services/pullRequestListCache.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { PullRequestRefArgs, pullRequestRefKey, toPullRequestRef } from "./pullRequestRef.ts";
 import { ChecksFilter, DraftFilter, ReviewFilter } from "./pullRequestsRoute.ts";
@@ -68,36 +68,6 @@ const RestoredList = Schema.Struct({
 });
 export type RestoredList = typeof RestoredList.Type;
 
-/** apps/web keeps the scopes visited most recently, one first page each. */
-const RESTORED_SCOPES_KEPT = 8;
-const restoredLists = storedJson(
-  "t3.webEffect.pullRequests.lists",
-  Schema.Array(Schema.Struct({ scope: Schema.String, list: RestoredList })),
-);
-
-/** Searches and continuation pages are never kept, so only an unsearched scope has a key. */
-const restoreScope = (args: ListArgs) =>
-  args.query.length === 0 ? JSON.stringify({ ...args, serverProjects: undefined }) : null;
-
-const rememberList = Effect.fn("rememberPullRequestList")(function* (
-  args: ListArgs,
-  patch: Partial<RestoredList>,
-) {
-  const scope = restoreScope(args);
-  if (scope === null) return;
-  const kept = Option.getOrElse(yield* restoredLists.get, () => []);
-  const current = kept.find((entry) => entry.scope === scope)?.list ?? {
-    page: null,
-    partitions: null,
-  };
-  yield* restoredLists.set(
-    [
-      { scope, list: { ...current, ...patch } },
-      ...kept.filter((entry) => entry.scope !== scope),
-    ].slice(0, RESTORED_SCOPES_KEPT),
-  );
-});
-
 /** The kept first page and partitions for these filters, or null. */
 export class RestoredPullRequestList extends Query.Service<RestoredPullRequestList>()(
   "pullRequests/RestoredPullRequestList",
@@ -109,16 +79,7 @@ export class RestoredPullRequestList extends Query.Service<RestoredPullRequestLi
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ filters }) =>
-      restoredLists.get.pipe(
-        Effect.map((kept) => {
-          const scope = restoreScope(filters);
-          return (
-            Option.getOrElse(kept, () => []).find((entry) => entry.scope === scope)?.list ?? null
-          );
-        }),
-      ),
-    ),
+    Effect.succeed(({ filters }) => Effect.sync(() => restoredList(filters))),
   );
 }
 
@@ -127,12 +88,13 @@ export function listFilters(args: ListArgs): PullRequestListFilters {
   // apps/web: a typed qualifier wins over the menu's value; labels from both apply.
   return boundPullRequestFilters(
     combinePullRequestFilters(
+      // apps/web's menuFilters order.
       {
-        ...(args.author.length === 0 ? {} : { author: args.author }),
-        ...(args.labels.length === 0 ? {} : { labels: args.labels.map((label) => [label]) }),
         ...(args.draft === "all" ? {} : { draft: args.draft }),
         ...(args.review === "all" ? {} : { review: args.review }),
         ...(args.checks === "all" ? {} : { checks: args.checks }),
+        ...(args.author.length === 0 ? {} : { author: args.author }),
+        ...(args.labels.length === 0 ? {} : { labels: args.labels.map((label) => [label]) }),
       },
       parsed.filters,
     ),
@@ -149,21 +111,77 @@ function listInput(
 ): Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0] {
   const text = parsePullRequestQuery(args.query).text;
   const filters = boundPullRequestFilters(listFilters(args));
+  // apps/web's field order, which names its cold-start snapshots (`listScopeKey`).
   return {
     state: args.state,
     involvement,
     limit: PAGE_SIZE,
-    ...(Object.keys(filters).length === 0 ? {} : { filters }),
     ...(args.projectId === null ? {} : { projectId: args.projectId }),
     // A chosen server narrows the list to its projects; one with none lists nothing.
     ...(args.projectId === null && args.server !== null
       ? { environmentId: args.server, projectIds: args.serverProjects.slice(0, 100) }
       : {}),
     ...(args.host === "" ? {} : { host: args.host }),
+    ...(Object.keys(filters).length === 0 ? {} : { filters }),
     ...(text.length === 0 ? {} : { query: text }),
     ...(cursors === null ? {} : { cursors }),
   };
 }
+
+/**
+ * apps/web's restoredPullRequestList for an unsearched list: each environment's kept first page,
+ * merged as live answers are, with its authored and review-requested partitions.
+ */
+export const restoredList = (args: ListArgs): RestoredList | null => {
+  if (args.query.length > 0) return null;
+  const { environmentId: _environmentId, cursors: _cursors, ...input } = listInput(args, null);
+  const answers = restorePullRequestListAnswers(input);
+  if (answers.length === 0) return null;
+  const seen = new Set<string>();
+  const hosts = new Set<string>();
+  const entries = answers.flatMap(([environmentId, answer]) =>
+    answer.entries.flatMap((entry) => {
+      const key = `${entry.host}:${entry.repository}#${entry.number}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ ...entry, environmentId }];
+    }),
+  );
+  const partition = (involvement: PullRequestInvolvement) => {
+    const kept = restorePullRequestListAnswers({ ...input, involvement });
+    return kept.length === 0
+      ? null
+      : kept.flatMap(([environmentId, answer]) =>
+          answer.entries.map((entry) => ({ ...entry, environmentId })),
+        );
+  };
+  const authored = partition("authored");
+  const reviewing = partition("reviewing");
+  return {
+    page: {
+      query: "",
+      entries,
+      viewers: Object.assign({}, ...answers.toReversed().map(([, answer]) => answer.viewers)),
+      providers: answers
+        .flatMap(([, answer]) => answer.providers)
+        .filter((provider) => !hosts.has(provider.host) && hosts.add(provider.host)),
+      refinedProjects: answers.flatMap(([environmentId, answer]) =>
+        answer.providers.flatMap((provider) =>
+          (provider.projectIds ?? []).map((id) =>
+            SourceControlApi.projectRefKey(environmentId, id),
+          ),
+        ),
+      ),
+      errors: [],
+      nextCursors: {},
+      truncated: answers.some(([, answer]) => answer.truncated),
+    },
+    partitions:
+      args.involvement === "all" && authored !== null && reviewing !== null
+        ? { authored, reviewing }
+        : null,
+  };
+};
 
 export const PullRequestListTag = Query.Tag("pullRequests/list");
 
@@ -198,11 +216,6 @@ export class ListPullRequests extends Query.InfiniteService<ListPullRequests>()(
             nextCursors: result.nextCursors,
             truncated: result.truncated,
           })),
-          Effect.tap((page) =>
-            cursors === null
-              ? rememberList(filters, { page: { ...page, errors: [], nextCursors: {} } })
-              : Effect.void,
-          ),
         );
       };
     }),
@@ -240,7 +253,6 @@ export class ListPullRequestPartitions extends Query.Service<ListPullRequestPart
             authored: authored.entries,
             reviewing: reviewing.entries,
           })),
-          Effect.tap((partitions) => rememberList(filters, { partitions })),
         );
     }),
   );

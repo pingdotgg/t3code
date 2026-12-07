@@ -76,6 +76,7 @@ import { HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { failureReason } from "../lib/failureReason.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { rememberPullRequestListAnswer } from "./pullRequestListCache.ts";
 
 const OPERATION_LABELS = {
   listPullRequests: "Pull requests failed",
@@ -406,10 +407,13 @@ const make = Effect.gen(function* () {
     }: ListInput<PullRequestListInput>) {
       const list = yield* own;
       const ownCursors = list.cursors(cursors);
+      const sent = { ...input, ...(ownCursors === undefined ? {} : { cursors: ownCursors }) };
       const result = yield* run("listPullRequests", (c, i: PullRequestListInput) =>
         c[WS_METHODS.pullRequestsList](i),
-      )({ ...input, ...(ownCursors === undefined ? {} : { cursors: ownCursors }) });
+      )(sent);
       const environmentId = yield* rpc.environmentId;
+      // apps/web's cold-start snapshot, which both apps show before the hosts answer again.
+      yield* Effect.sync(() => rememberPullRequestListAnswer(environmentId, sent, result));
       return {
         ...result,
         entries: list.tag(result.entries),
