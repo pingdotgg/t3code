@@ -252,9 +252,10 @@ class RefreshProviders extends Command.Service<RefreshProviders>()(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
       // The server answers an unchanged check without a new stamp, so the refresh keeps its own.
+      // apps/web's manual Refresh also reads secrets again, so a key stored since is picked up.
       return ({ instanceId }) =>
         Effect.gen(function* () {
-          yield* api.refreshProviders(instanceId);
+          yield* api.refreshProviders(instanceId, { reloadSecrets: true });
           const serverCheckedAt = yield* api.environment.pipe(
             Effect.map(lastCheckedAt),
             Effect.orElseSucceed(() => null),

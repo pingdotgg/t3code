@@ -198,8 +198,10 @@ export class SettingsAgentsApi extends Context.Service<
       readonly mutateProviderInstance: (
         mutation: ProviderInstanceMutation,
       ) => Effect.Effect<void, RequestError | AgentsProviderSettingUnsupportedError>;
+      /** `reloadSecrets` also reads the providers' secrets again, as a manual Refresh does. */
       readonly refreshProviders: (
         instanceId: ProviderInstanceId | null,
+        options?: { readonly reloadSecrets?: boolean },
       ) => Effect.Effect<void, RequestError>;
       readonly updateProvider: (input: {
         readonly driver: string;
@@ -582,11 +584,13 @@ const make = Effect.gen(function* () {
 
   const refreshProviders = Effect.fn("SettingsAgentsApi.refreshProviders")(function* (
     instanceId: ProviderInstanceId | null,
+    options?: { readonly reloadSecrets?: boolean },
   ) {
     const client = yield* getClient;
     yield* client[WS_METHODS.serverRefreshProviders]({
       ...(instanceId === null ? {} : { instanceId }),
       refreshModels: true,
+      ...(options?.reloadSecrets === true ? { reloadSecrets: true } : {}),
       omitProviders: true,
     }).pipe(
       Effect.mapError(

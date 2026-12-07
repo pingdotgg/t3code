@@ -109,6 +109,26 @@ it.effect("browser access switch saves the server setting", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("providers: Refresh also reloads the providers' secrets, as apps/web", () => {
+  const refreshes: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const play = yield* mount("providers");
+    yield* play.expect(HtmlLocator.role("button", { name: "Select Codex" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: /^Refresh provider status/ }));
+    yield* play.expect(HtmlLocator.role("button", { name: /^Refresh provider status/ })).toExist();
+    assert.deepStrictEqual(refreshes, [{ instanceId: null, reloadSecrets: true }]);
+  }).pipe(
+    Effect.provide(
+      makeTestLayer(
+        SettingsAgentsApiFixtures.makeMemory({
+          onRefreshProviders: (instanceId, options) =>
+            refreshes.push({ instanceId, reloadSecrets: options?.reloadSecrets === true }),
+        }),
+      ),
+    ),
+  );
+});
+
 it.effect("providers: toggle, update, add and remove an instance", () =>
   Effect.gen(function* () {
     const play = yield* mount("providers");
