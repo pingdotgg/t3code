@@ -257,9 +257,9 @@ export function UsagePage() {
     setPreferences(nextPreferences);
     saveUsagePagePreferences(nextPreferences);
   };
-  const selectWindow = (days: number) => {
+  const selectWindow = (days: number, patch?: Pick<UsagePagePreferences, "metric">) => {
     if (!isUsageWindowDays(days)) return;
-    updatePreferences({ windowDays: days });
+    updatePreferences({ ...patch, windowDays: days });
     setWindowSelection({
       days,
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
@@ -316,7 +316,10 @@ export function UsagePage() {
     event.preventDefault();
     event.stopPropagation();
     if (metricOption) selectMetric(metricOption.value);
-    if (periodOption) selectWindow(periodOption.days);
+    // Limits has no period, so show the chosen period's usage instead of changing it silently.
+    if (periodOption) {
+      selectWindow(periodOption.days, showingLimits ? { metric: "cost" } : undefined);
+    }
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
