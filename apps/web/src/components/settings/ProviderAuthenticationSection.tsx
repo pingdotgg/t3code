@@ -610,17 +610,24 @@ export function ProviderAuthenticationSection({
                 htmlFor={`provider-callback-${instanceId}`}
                 className="text-meta text-muted-foreground"
               >
-                <T>If the final localhost page does not load, paste its full URL here.</T>
+                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+                {provider.driver === "claudeAgent" ? (
+                  gt`Paste the code`
+                ) : (
+                  <T>If the final localhost page does not load, paste its full URL here.</T>
+                )}
               </label>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
                   className="min-w-0 flex-1"
-                  type="url"
+                  type={provider.driver === "claudeAgent" ? "password" : "url"}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="http://127.0.0.1:..."
+                  placeholder={
+                    provider.driver === "claudeAgent" ? undefined : "http://127.0.0.1:..."
+                  }
                   value={values.callback ?? ""}
                   disabled={disabled}
                   maxLength={16_384}
