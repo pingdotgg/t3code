@@ -1,5 +1,5 @@
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,6 +17,7 @@ const DraftSessionHead = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: Schema.NullOr(ProjectId),
   selectedBranch: Schema.optional(Schema.NullOr(Schema.String)),
+  threadId: Schema.optional(ThreadId),
 });
 
 export interface DraftSessionRow {
@@ -25,6 +26,9 @@ export interface DraftSessionRow {
   readonly composerKey: string;
   readonly projectKey: string | undefined;
   readonly branch: string | undefined;
+  readonly environmentId: EnvironmentId;
+  /** The thread the draft starts as, under which apps/web kept its panel and closed tabs. */
+  readonly threadId: ThreadId | undefined;
 }
 
 const storageKeys = (): ReadonlyArray<string> => {
@@ -51,6 +55,8 @@ export const listDraftSessions: Effect.Effect<ReadonlyArray<DraftSessionRow>> = 
               ? undefined
               : projectKey({ environmentId: session.environmentId, projectId: session.projectId }),
           branch: session.selectedBranch ?? undefined,
+          environmentId: session.environmentId,
+          threadId: session.threadId,
         },
       ],
     });

@@ -61,6 +61,38 @@ const savedTabIds = (threadId: string): ReadonlyArray<string> =>
     onSome: (saved) => saved.surfaces.map((surface) => surface.id),
   });
 
+/**
+ * apps/web keeps a draft's panel under the thread the draft starts as, so a closed tab names
+ * that thread: while the draft is unsent, the tab belongs to the draft and reopens on its page.
+ */
+export const withDraftOwner =
+  (
+    sessions: ReadonlyArray<{
+      readonly draftId: string;
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId | undefined;
+    }>,
+  ) =>
+  (view: ClosedView): ClosedView => {
+    if (view._tag !== "PanelTab" && view._tag !== "Browser") return view;
+    const owner = view.owner;
+    if (owner._tag !== "Thread") return view;
+    const session = sessions.find(
+      (row) => row.threadId === owner.threadId && row.environmentId === owner.environmentId,
+    );
+    return session === undefined
+      ? view
+      : {
+          ...view,
+          owner: {
+            _tag: "Draft",
+            draftId: session.draftId,
+            environmentId: owner.environmentId,
+            threadId: owner.threadId,
+          },
+        };
+  };
+
 /** A thread's family as its computer reads it, or null when it did not arrive. */
 type Families = ReadonlyMap<string, ReadonlyArray<ThreadId> | null>;
 
@@ -144,11 +176,12 @@ export class ReopenClosedView extends Command.Service<ReopenClosedView>()("t3/Re
         );
       return ({ context, locale }) =>
         Effect.gen(function* () {
-          const drafts = new Set((yield* listDraftSessions).map((row) => row.draftId));
+          const sessions = yield* listDraftSessions;
+          const drafts = new Set(sessions.map((row) => row.draftId));
           const families = new Map<string, ReadonlyArray<ThreadId> | null>();
           const plan = () =>
             planNextReopen(
-              registry.get(closedViewsAtom),
+              registry.get(closedViewsAtom).map(withDraftOwner(sessions)),
               reopenOwnerStateOf(context, drafts, families),
             );
           let next = plan();

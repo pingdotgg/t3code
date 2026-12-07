@@ -4,7 +4,12 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import { closedViewKey, type ClosedView, ownerKey } from "../panel/closedViews.ts";
-import { previewForwardedShortcuts, reopenOwnerStateOf } from "./reopenClosedView.ts";
+import {
+  previewForwardedShortcuts,
+  reopenDestination,
+  reopenOwnerStateOf,
+  withDraftOwner,
+} from "./reopenClosedView.ts";
 
 describe("preview forwarded shortcuts", () => {
   it("forward Reopen Closed Tab only while there is something to reopen, as apps/web", () => {
@@ -60,5 +65,36 @@ describe("reopen owner state", () => {
       state(new Map([[key, [ThreadId.make("old"), ThreadId.make("side")]]]))(sideChat)
         .sideChatExists,
     );
+  });
+});
+
+describe("a draft's closed tabs", () => {
+  it("reopen under the draft whose thread apps/web kept them by, on the draft's page", () => {
+    const owner = {
+      _tag: "Thread" as const,
+      environmentId: EnvironmentId.make("local"),
+      threadId: ThreadId.make("draft-thread"),
+    };
+    const tab = {
+      _tag: "PanelTab" as const,
+      owner,
+      surface: { id: "diff", kind: "diff" as const, path: "", revealLine: 0 },
+    };
+    const view: ClosedView = { ...tab, id: closedViewKey(tab) };
+    const sessions = [
+      { draftId: "draft-1", environmentId: owner.environmentId, threadId: owner.threadId },
+    ];
+    const upgraded = withDraftOwner(sessions)(view);
+    assert.deepStrictEqual(upgraded._tag === "PanelTab" ? upgraded.owner : null, {
+      _tag: "Draft",
+      draftId: "draft-1",
+      environmentId: owner.environmentId,
+      threadId: owner.threadId,
+    });
+    // Same entry: the draft's panel takes it back under the same key.
+    assert.strictEqual(upgraded.id, view.id);
+    assert.strictEqual(reopenDestination(upgraded)._tag, "Draft");
+    // Once sent, the draft is gone and the tab belongs to its thread.
+    assert.strictEqual(withDraftOwner([])(view), view);
   });
 });
