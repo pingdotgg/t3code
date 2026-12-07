@@ -2,6 +2,7 @@
 import { WebSocket as NodeWebSocket } from "@effect/platform-node/NodeWS";
 import {
   LAN_GROUP_HOST_PREFIX,
+  type LanGroupAttachmentId,
   type LanGroupCommand,
   LanGroupCommandEnvelope,
   LanGroupCommandResult,
@@ -31,9 +32,12 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
+import type * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 
 import { isLanGroupJobEvent, LanGroupJobs, LanGroupPersonalAi } from "../ports/LanGroupAi.ts";
+import type { LanGroupAttachmentData } from "../ports/LanGroupBus.ts";
+import { attachmentResponseName } from "./attachmentFiles.ts";
 import { ensureLanGroupHostSchema } from "./schema.ts";
 import { PeerNotOnLan, PinnedCertificateMismatch, pinnedConnection } from "./tls.ts";
 
@@ -103,9 +107,20 @@ const notJoined = new LanGroupError({
   code: "not-found",
 });
 
+interface HostResponse {
+  readonly status: number;
+  readonly headers: NodeHttp.IncomingHttpHeaders;
+  readonly data: Buffer;
+}
+
 /** One request to a host over a connection whose certificate was checked before writing. */
-const hostRequest = (target: HostTarget, method: "GET" | "POST", path: string, payload?: string) =>
-  Effect.callback<{ readonly status: number; readonly body: string }, LanGroupError>((resume) => {
+const hostRequestBytes = (
+  target: HostTarget,
+  method: "GET" | "POST",
+  path: string,
+  payload?: string,
+) =>
+  Effect.callback<HostResponse, LanGroupError>((resume) => {
     const pinned = pinnedConnection(target.fingerprint);
     const request = NodeHttps.request(
       new URL(`${LAN_GROUP_HOST_PREFIX}${path}`, target.hostUrl),
@@ -135,7 +150,8 @@ const hostRequest = (target: HostTarget, method: "GET" | "POST", path: string, p
           resume(
             Effect.succeed({
               status: response.statusCode ?? 0,
-              body: Buffer.concat(chunks).toString("utf8"),
+              headers: response.headers,
+              data: Buffer.concat(chunks),
             }),
           ),
         );
@@ -152,6 +168,31 @@ const hostRequest = (target: HostTarget, method: "GET" | "POST", path: string, p
     });
   });
 
+const hostRequest = (target: HostTarget, method: "GET" | "POST", path: string, payload?: string) =>
+  hostRequestBytes(target, method, path, payload).pipe(
+    Effect.map((response) => ({
+      status: response.status,
+      body: response.data.toString("utf8"),
+    })),
+  );
+
+/** The host's refusal as a LanGroupError. */
+const hostError = (response: { readonly status: number; readonly body: string }) =>
+  decodeHostError(response.body).pipe(
+    Effect.orElseSucceed(() => ({
+      code: undefined,
+      message: `The group answered ${response.status}.`,
+    })),
+    Effect.flatMap((error) =>
+      Effect.fail(
+        new LanGroupError({
+          message: error.message,
+          code: error.code ?? (response.status === 401 ? "unauthorized" : "invalid"),
+        }),
+      ),
+    ),
+  );
+
 /** The host's answer, or its error as a LanGroupError. */
 const decodeReply = <A>(
   response: { readonly status: number; readonly body: string },
@@ -164,20 +205,7 @@ const decodeReply = <A>(
             new LanGroupError({ message: "The group's computer answered oddly.", code: "invalid" }),
         ),
       )
-    : decodeHostError(response.body).pipe(
-        Effect.orElseSucceed(() => ({
-          code: undefined,
-          message: `The group answered ${response.status}.`,
-        })),
-        Effect.flatMap((error) =>
-          Effect.fail(
-            new LanGroupError({
-              message: error.message,
-              code: error.code ?? (response.status === 401 ? "unauthorized" : "invalid"),
-            }),
-          ),
-        ),
-      );
+    : hostError(response);
 
 /** `ws` with the same pinned connection, so the bearer credential only goes to the pinned host. */
 const pinnedWebSocket =
@@ -264,6 +292,11 @@ export class LanGroupMemberLinks extends Context.Service<
       requestId: string,
       command: LanGroupCommand,
     ) => Effect.Effect<LanGroupCommandResult, LanGroupError>;
+    /** A group file as the host lets this member read it; the host checks the member each time. */
+    readonly attachment: (
+      groupId: LanGroupId,
+      attachmentId: LanGroupAttachmentId,
+    ) => Effect.Effect<LanGroupAttachmentData, LanGroupError>;
     /** Pinged whenever a summary may have changed. */
     readonly changes: PubSub.PubSub<void>;
   }
@@ -498,6 +531,33 @@ const make = Effect.gen(function* () {
     return yield* decodeReply(response, decodeCommandResult);
   });
 
+  const attachment = Effect.fn("LanGroupMemberLinks.attachment")(function* (
+    groupId: LanGroupId,
+    attachmentId: LanGroupAttachmentId,
+  ) {
+    const link = links.get(groupId);
+    if (link === undefined) return yield* notJoined;
+    const response = yield* hostRequestBytes(
+      target(link),
+      "GET",
+      `/attachments/${encodeURIComponent(attachmentId)}`,
+    );
+    if (response.status !== 200) {
+      return yield* hostError({ status: response.status, body: response.data.toString("utf8") });
+    }
+    const data = new Uint8Array(response.data);
+    const mimeType = response.headers["content-type"]?.split(";")[0]?.trim() ?? "";
+    return {
+      attachment: {
+        id: attachmentId,
+        name: attachmentResponseName(response.headers["content-disposition"]),
+        mimeType: mimeType === "" ? "application/octet-stream" : mimeType,
+        bytes: data.byteLength,
+      },
+      data,
+    } satisfies LanGroupAttachmentData;
+  });
+
   return LanGroupMemberLinks.of({
     has: (groupId) => links.has(groupId),
     join,
@@ -531,6 +591,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     command,
+    attachment,
     changes,
   });
 });

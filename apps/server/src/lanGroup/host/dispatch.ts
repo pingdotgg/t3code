@@ -23,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import { LanGroupAiChat, LanGroupJobRequests, LanGroupJobs } from "../ports/LanGroupAi.ts";
 import { LanGroupBoard } from "../ports/LanGroupBoard.ts";
+import { safeFileName, storedMimeType } from "./attachmentFiles.ts";
 import { LanGroupHostStore, type MemberState } from "./HostStore.ts";
 
 const forbidden = (message: string) => new LanGroupError({ message, code: "forbidden" });
@@ -276,13 +277,31 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
         if (command.replyTo !== null && !(yield* store.messageExists(groupId, command.replyTo))) {
           return yield* invalid("The message this replies to is not in the group.");
         }
+        const attachmentIds = command.attachmentIds ?? [];
+        if (command.text === "" && attachmentIds.length === 0) {
+          return yield* invalid("A message needs some text or a file.");
+        }
+        if (new Set(attachmentIds).size !== attachmentIds.length) {
+          return yield* invalid("The same file is attached twice.");
+        }
+        // Checked and bound in this command's transaction, so a file goes out with one message.
+        const attachments = yield* store.stagedAttachments(groupId, memberId, attachmentIds);
+        const mentioned = new Set(mentions.map(mentionKey));
+        const mentionSpans = (command.mentionSpans ?? []).filter(
+          (span) =>
+            span.start < span.end &&
+            span.end <= command.text.length &&
+            mentioned.has(mentionKey(span.mention)),
+        );
         const message = yield* store.bus.postMessage(groupId, {
           author: { type: "member", memberId },
           text: command.text,
           mentions,
           replyTo: command.replyTo,
-          ...(command.mentionSpans === undefined ? {} : { mentionSpans: command.mentionSpans }),
+          attachments,
+          mentionSpans,
         });
+        yield* store.bindAttachments(groupId, message.id, attachmentIds);
         // Only people's messages reach the AI, so AI messages never wake an AI.
         return {
           result: { messageId: message.id },
@@ -385,12 +404,16 @@ export const makeDispatcher = Effect.fn("LanGroupHost.makeDispatcher")(function*
         const data = Base64.decode(command.base64);
         if (Result.isFailure(data)) return yield* invalid("The attachment is not valid base64.");
         if (data.success.byteLength > LAN_GROUP_ATTACHMENT_MAX_BYTES) {
-          return yield* invalid("The attachment is too large.");
+          return yield* invalid(
+            `The file is larger than ${LAN_GROUP_ATTACHMENT_MAX_BYTES / (1024 * 1024)} MiB.`,
+          );
         }
+        // The type comes from the bytes, so a file named .png that is not one never shows inline.
         const attachmentId = yield* store.putAttachment(groupId, memberId, {
-          name: command.name,
-          mimeType: command.mimeType,
+          name: safeFileName(command.name),
+          mimeType: storedMimeType(command.mimeType, data.success),
           data: data.success,
+          purpose: command.purpose ?? "screenshot",
         });
         return { result: { attachmentId } };
       }

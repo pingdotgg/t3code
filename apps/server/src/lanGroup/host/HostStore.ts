@@ -1,7 +1,9 @@
 import {
+  LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES,
   LAN_GROUP_MESSAGE_MAX_LENGTH,
   LAN_GROUP_SNAPSHOT_MESSAGE_LIMIT,
   LanGroupActor,
+  LanGroupAttachment,
   LanGroupAttachmentId,
   LanGroupError,
   LanGroupEvent,
@@ -13,6 +15,7 @@ import {
   LanGroupMemberId,
   type LanGroupMemberRole,
   LanGroupMention,
+  LanGroupMentionSpan,
   type LanGroupMessage,
   LanGroupMessageCard,
   LanGroupMessageId,
@@ -34,7 +37,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import { LanGroupBus, type LanGroupPostMessageInput } from "../ports/LanGroupBus.ts";
+import {
+  type LanGroupAttachmentData,
+  LanGroupBus,
+  type LanGroupPostMessageInput,
+} from "../ports/LanGroupBus.ts";
 import { ensureLanGroupHostSchema } from "./schema.ts";
 
 /** One event of a hosted group as it is delivered: to everyone, or only to `to`. */
@@ -74,6 +81,11 @@ export const EVENT_LOG_KEEP = 2_000;
 const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
 const REQUEST_KEEP_MS = 24 * 60 * 60 * 1000;
 const INVITE_CODE_BYTES = 18;
+/** A chat file no message took within this long is deleted. */
+const STAGED_ATTACHMENT_KEEP_MS = 24 * 60 * 60 * 1000;
+const MIB = 1024 * 1024;
+
+type AttachmentPurpose = "message" | "screenshot";
 
 interface GroupRow {
   readonly group_id: string;
@@ -109,8 +121,22 @@ interface MessageRow {
   readonly mentions_json: string;
   readonly reply_to: string | null;
   readonly card_json: string | null;
+  readonly attachments_json: string;
+  readonly mention_spans_json: string;
   readonly created_at: string;
   readonly updated_at: string;
+}
+
+interface AttachmentRow {
+  readonly attachment_id: string;
+  readonly name: string;
+  readonly mime_type: string;
+  readonly bytes: number;
+  readonly data: Uint8Array;
+  readonly uploaded_by: string;
+  readonly purpose: string;
+  readonly message_id: string | null;
+  readonly created_at: string;
 }
 
 const GroupAiSettings = Schema.Struct({
@@ -126,6 +152,8 @@ const MemberIds = Schema.fromJsonString(Schema.Array(LanGroupMemberId));
 const ActorJson = Schema.fromJsonString(LanGroupActor);
 const MentionsJson = Schema.fromJsonString(Schema.Array(LanGroupMention));
 const CardJson = Schema.fromJsonString(LanGroupMessageCard);
+const AttachmentsJson = Schema.fromJsonString(Schema.Array(LanGroupAttachment));
+const MentionSpansJson = Schema.fromJsonString(Schema.Array(LanGroupMentionSpan));
 const EventJson = Schema.fromJsonString(LanGroupEvent);
 const ResultJson = Schema.fromJsonString(LanGroupCommandResultSchema);
 const decodeMemberIds = Schema.decodeUnknownEffect(MemberIds);
@@ -136,12 +164,17 @@ const decodeMentions = Schema.decodeUnknownEffect(MentionsJson);
 const encodeMentions = Schema.encodeEffect(MentionsJson);
 const decodeCard = Schema.decodeUnknownEffect(CardJson);
 const encodeCard = Schema.encodeEffect(CardJson);
+const decodeAttachments = Schema.decodeUnknownEffect(AttachmentsJson);
+const encodeAttachments = Schema.encodeEffect(AttachmentsJson);
+const decodeMentionSpans = Schema.decodeUnknownEffect(MentionSpansJson);
+const encodeMentionSpans = Schema.encodeEffect(MentionSpansJson);
 const decodeEvent = Schema.decodeUnknownEffect(EventJson);
 const encodeEvent = Schema.encodeEffect(EventJson);
 const decodeResult = Schema.decodeUnknownEffect(ResultJson);
 const encodeResult = Schema.encodeEffect(ResultJson);
 
 const notFound = (message: string) => new LanGroupError({ message, code: "not-found" });
+const invalid = (message: string) => new LanGroupError({ message, code: "invalid" });
 
 /** Store failures reach callers as `unavailable`; the cause goes to the log. */
 const storeFailure =
@@ -273,18 +306,38 @@ export class LanGroupHostStore extends Context.Service<
       groupId: LanGroupId,
       memberId: LanGroupMemberId,
     ) => Effect.Effect<{ readonly unread: number; readonly mentions: number }, LanGroupError>;
+    /**
+     * Stores an upload. A chat file counts against the group's room for chat files and stays the
+     * uploader's alone until `bindAttachments`; one left unsent for a day is deleted.
+     */
     readonly putAttachment: (
       groupId: LanGroupId,
       memberId: LanGroupMemberId,
-      input: { readonly name: string; readonly mimeType: string; readonly data: Uint8Array },
+      input: {
+        readonly name: string;
+        readonly mimeType: string;
+        readonly data: Uint8Array;
+        readonly purpose: AttachmentPurpose;
+      },
     ) => Effect.Effect<LanGroupAttachmentId, LanGroupError>;
-    readonly getAttachment: (
+    /** A file as `reader` may see it: never someone else's chat file no message carries yet. */
+    readonly readAttachment: (
       groupId: LanGroupId,
       attachmentId: string,
-    ) => Effect.Effect<
-      { readonly name: string; readonly mimeType: string; readonly data: Uint8Array } | null,
-      LanGroupError
-    >;
+      reader: LanGroupMemberId,
+    ) => Effect.Effect<LanGroupAttachmentData, LanGroupError>;
+    /** The sender's own chat files not yet sent, in the order given; fails on any other id. */
+    readonly stagedAttachments: (
+      groupId: LanGroupId,
+      memberId: LanGroupMemberId,
+      attachmentIds: ReadonlyArray<LanGroupAttachmentId>,
+    ) => Effect.Effect<ReadonlyArray<LanGroupAttachment>, LanGroupError>;
+    /** Ties staged chat files to the message that carries them. */
+    readonly bindAttachments: (
+      groupId: LanGroupId,
+      messageId: LanGroupMessageId,
+      attachmentIds: ReadonlyArray<LanGroupAttachmentId>,
+    ) => Effect.Effect<void, LanGroupError>;
     readonly findRequest: (
       groupId: LanGroupId,
       memberId: LanGroupMemberId,
@@ -353,6 +406,8 @@ const make = Effect.gen(function* () {
   });
 
   const toMessage = Effect.fnUntraced(function* (row: MessageRow) {
+    const attachments = yield* decodeAttachments(row.attachments_json);
+    const mentionSpans = yield* decodeMentionSpans(row.mention_spans_json);
     return {
       id: LanGroupMessageId.make(row.message_id),
       seq: row.seq,
@@ -361,6 +416,8 @@ const make = Effect.gen(function* () {
       mentions: yield* decodeMentions(row.mentions_json),
       replyTo: row.reply_to === null ? null : LanGroupMessageId.make(row.reply_to),
       card: row.card_json === null ? null : yield* decodeCard(row.card_json),
+      ...(attachments.length === 0 ? {} : { attachments }),
+      ...(mentionSpans.length === 0 ? {} : { mentionSpans }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     } satisfies LanGroupMessage;
@@ -514,6 +571,8 @@ const make = Effect.gen(function* () {
       const messageId = LanGroupMessageId.make(yield* newId);
       const { result } = yield* append(groupId, null, (seq, now) =>
         Effect.gen(function* () {
+          const attachments = input.attachments ?? [];
+          const mentionSpans = input.mentionSpans ?? [];
           const message: LanGroupMessage = {
             id: messageId,
             seq,
@@ -522,6 +581,8 @@ const make = Effect.gen(function* () {
             mentions: input.mentions ?? [],
             replyTo: input.replyTo ?? null,
             card: input.card ?? null,
+            ...(attachments.length === 0 ? {} : { attachments }),
+            ...(mentionSpans.length === 0 ? {} : { mentionSpans }),
             createdAt: now,
             updatedAt: now,
           };
@@ -537,6 +598,8 @@ const make = Effect.gen(function* () {
               reply_to: message.replyTo,
               card_json: message.card === null ? null : yield* encodeCard(message.card),
               card_key: message.card === null ? null : cardKey(message.card),
+              attachments_json: yield* encodeAttachments(attachments),
+              mention_spans_json: yield* encodeMentionSpans(mentionSpans),
               created_at: now,
               updated_at: now,
             })}
@@ -547,6 +610,51 @@ const make = Effect.gen(function* () {
       return result;
     },
   );
+
+  const stagedCutoff = DateTime.now.pipe(
+    Effect.map((now) =>
+      DateTime.formatIso(DateTime.subtract(now, { milliseconds: STAGED_ATTACHMENT_KEEP_MS })),
+    ),
+  );
+  const dropExpiredStaged = Effect.gen(function* () {
+    yield* sql`
+      DELETE FROM lan_group_attachments
+      WHERE purpose = 'message' AND message_id IS NULL AND created_at < ${yield* stagedCutoff}
+    `;
+  });
+  yield* dropExpiredStaged.pipe(Effect.ignore);
+
+  const toAttachment = (row: AttachmentRow): LanGroupAttachment => ({
+    id: LanGroupAttachmentId.make(row.attachment_id),
+    name: row.name,
+    mimeType: row.mime_type,
+    bytes: row.bytes,
+  });
+  const attachmentRow = (groupId: LanGroupId, attachmentId: string) =>
+    sql<AttachmentRow>`
+      SELECT * FROM lan_group_attachments
+      WHERE group_id = ${groupId} AND attachment_id = ${attachmentId}
+    `.pipe(
+      Effect.map((rows) => rows[0] ?? null),
+      storeFailure("read the attachment"),
+    );
+
+  /** A file; with a `reader`, only as that member may see it. */
+  const readFile = Effect.fn("LanGroupHostStore.readFile")(function* (
+    groupId: LanGroupId,
+    attachmentId: string,
+    reader: LanGroupMemberId | null,
+  ) {
+    const row = yield* attachmentRow(groupId, attachmentId);
+    const othersStaged =
+      row !== null &&
+      reader !== null &&
+      row.purpose === "message" &&
+      row.message_id === null &&
+      row.uploaded_by !== reader;
+    if (row === null || othersStaged) return yield* notFound("No such attachment.");
+    return { attachment: toAttachment(row), data: new Uint8Array(row.data) };
+  });
 
   const bus = LanGroupBus.of({
     isHosted: Effect.fn("LanGroupBus.isHosted")(function* (groupId) {
@@ -596,16 +704,7 @@ const make = Effect.gen(function* () {
       );
     }),
     readAttachment: Effect.fn("LanGroupBus.readAttachment")(function* (groupId, attachmentId) {
-      const rows = yield* sql<{ name: string; mime_type: string; bytes: number; data: Uint8Array }>`
-        SELECT name, mime_type, bytes, data FROM lan_group_attachments
-        WHERE group_id = ${groupId} AND attachment_id = ${attachmentId}
-      `.pipe(storeFailure("read the attachment"));
-      const row = rows[0];
-      if (row === undefined) return yield* notFound("No such attachment.");
-      return {
-        attachment: { id: attachmentId, name: row.name, mimeType: row.mime_type, bytes: row.bytes },
-        data: new Uint8Array(row.data),
-      };
+      return yield* readFile(groupId, attachmentId, null);
     }),
   });
 
@@ -932,6 +1031,21 @@ const make = Effect.gen(function* () {
     putAttachment: Effect.fn("LanGroupHostStore.putAttachment")(
       function* (groupId, memberId, input) {
         const attachmentId = LanGroupAttachmentId.make(yield* newId);
+        if (input.purpose === "message") {
+          yield* dropExpiredStaged.pipe(storeFailure("clear old files"));
+          const used = yield* sql<{ total: number | null }>`
+            SELECT SUM(bytes) AS total FROM lan_group_attachments
+            WHERE group_id = ${groupId} AND purpose = 'message'
+          `.pipe(storeFailure("read the group's files"));
+          if (
+            (used[0]?.total ?? 0) + input.data.byteLength >
+            LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES
+          ) {
+            return yield* invalid(
+              `This group has no room for more files: all its files together may take up ${LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES / MIB} MiB.`,
+            );
+          }
+        }
         yield* sql`
           INSERT INTO lan_group_attachments ${sql.insert({
             group_id: groupId,
@@ -941,22 +1055,47 @@ const make = Effect.gen(function* () {
             bytes: input.data.byteLength,
             data: input.data,
             uploaded_by: memberId,
+            purpose: input.purpose,
             created_at: yield* nowIso,
           })}
         `.pipe(storeFailure("save the attachment"));
         return attachmentId;
       },
     ),
-    getAttachment: Effect.fn("LanGroupHostStore.getAttachment")(function* (groupId, attachmentId) {
-      const rows = yield* sql<{ name: string; mime_type: string; data: Uint8Array }>`
-        SELECT name, mime_type, data FROM lan_group_attachments
-        WHERE group_id = ${groupId} AND attachment_id = ${attachmentId}
-      `.pipe(storeFailure("read the attachment"));
-      const row = rows[0];
-      return row === undefined
-        ? null
-        : { name: row.name, mimeType: row.mime_type, data: new Uint8Array(row.data) };
-    }),
+    readAttachment: readFile,
+    stagedAttachments: Effect.fn("LanGroupHostStore.stagedAttachments")(
+      function* (groupId, memberId, attachmentIds) {
+        const cutoff = yield* stagedCutoff;
+        return yield* Effect.forEach(attachmentIds, (attachmentId) =>
+          Effect.gen(function* () {
+            const row = yield* attachmentRow(groupId, attachmentId);
+            if (
+              row === null ||
+              row.purpose !== "message" ||
+              row.uploaded_by !== memberId ||
+              row.message_id !== null ||
+              row.created_at < cutoff
+            ) {
+              return yield* invalid(
+                "A file in this message is no longer waiting to be sent. Attach it again.",
+              );
+            }
+            return toAttachment(row);
+          }),
+        );
+      },
+    ),
+    bindAttachments: Effect.fn("LanGroupHostStore.bindAttachments")(
+      function* (groupId, messageId, attachmentIds) {
+        for (const attachmentId of attachmentIds) {
+          yield* sql`
+            UPDATE lan_group_attachments SET message_id = ${messageId}
+            WHERE group_id = ${groupId} AND attachment_id = ${attachmentId}
+              AND message_id IS NULL
+          `.pipe(storeFailure("save the message's files"));
+        }
+      },
+    ),
     findRequest: Effect.fn("LanGroupHostStore.findRequest")(function* (
       groupId,
       memberId,

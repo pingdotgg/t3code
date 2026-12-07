@@ -14,7 +14,11 @@ import {
   type LanGroupStreamItem,
   type LanGroupTask,
   LanGroupTaskId,
+  LAN_GROUP_ATTACHMENT_MAX_BYTES,
+  LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES,
   LAN_GROUP_HOST_PREFIX,
+  LAN_GROUP_LOCAL_ATTACHMENT_PATH,
+  LanGroupAttachmentId,
   formatLanGroupInviteUrl,
   lanGroupJobId,
   lanGroupSessionCookieName,
@@ -33,7 +37,7 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { HttpServerRequest } from "effect/http";
+import { HttpRouter, HttpServerRequest } from "effect/http";
 import * as NodeCrypto from "node:crypto";
 import type * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
@@ -43,6 +47,7 @@ import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as ServerHttp from "../../http.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
@@ -360,6 +365,18 @@ const raw = (
     request.on("error", (error) => resume(Effect.die(error)));
     request.end(init.body);
   });
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** A file whose bytes start as a PNG's do, `size` bytes after the signature. */
+const pngBase64 = (size = 64) =>
+  Buffer.concat([Buffer.from(PNG_SIGNATURE), NodeCrypto.randomBytes(size)]).toString("base64");
+const chatFile = (name: string, mimeType: string, base64: string) => ({
+  type: "attachment.upload" as const,
+  name,
+  mimeType,
+  base64,
+  purpose: "message" as const,
+});
 
 const toJson = (value: unknown) => JSON.stringify(value);
 const fromJson = (text: string): unknown => JSON.parse(text);
@@ -939,7 +956,7 @@ it.live(
               type: "attachment.upload" as const,
               name: "screen.png",
               mimeType: "image/png",
-              base64: NodeCrypto.randomBytes(64).toString("base64"),
+              base64: pngBase64(),
             };
             const idle = yield* member.uplink.send(groupId, upload).pipe(Effect.flip);
             expect(idle.code).toBe("forbidden");
@@ -1148,4 +1165,218 @@ it.effect("re-signing for a new address keeps the pinned fingerprint", () =>
     expect(parsed.checkIP("192.168.1.20")).toBe("192.168.1.20");
     expect(parsed.checkHost("office-pc")).toBe("office-pc");
   }),
+);
+
+it.live("chat files stay with their uploader until one message carries them", () =>
+  withNodes(({ host, member, groupId, invite, origin }) =>
+    Effect.gen(function* () {
+      yield* joinMember(member, invite);
+      const items = yield* collect(member.client.subscribe({ groupId }));
+      yield* waitFor(
+        items,
+        "connected",
+        (item) => item.type === "connection" && item.state === "connected",
+      );
+      const { credential, member_id } = yield* memberCredential(member, groupId);
+      const asMember = { authorization: `Bearer ${credential}` };
+      const owner = yield* host.bus.ownerMemberId(groupId);
+      const fileUrl = (id: string) => `${origin}${LAN_GROUP_HOST_PREFIX}/attachments/${id}`;
+      // Any member may attach files, with no AI at work; the bytes, not the label, give the type.
+      const shot = yield* send(member, groupId, chatFile("../shot.png", "text/plain", pngBase64()));
+      const page = Buffer.from("<script>alert(1)</script>");
+      const notes = yield* send(
+        member,
+        groupId,
+        chatFile('notes"x.html', "image/png", page.toString("base64")),
+      );
+      const shotId = LanGroupAttachmentId.make(shot.attachmentId!);
+      const notesId = LanGroupAttachmentId.make(notes.attachmentId!);
+
+      // Until it is sent, only the uploader can read it, not even the owner's machine.
+      expect((yield* raw(fileUrl(shotId), { headers: asMember })).status).toBe(200);
+      const ownerEarly = yield* host.uplink.fetchAttachment(groupId, shotId).pipe(Effect.flip);
+      expect(ownerEarly.code).toBe("not-found");
+      // Nobody else can send it, and a message needs text or a file.
+      const theirs = yield* send(host, groupId, {
+        type: "message.send",
+        text: "",
+        mentions: [],
+        replyTo: null,
+        attachmentIds: [shotId],
+      }).pipe(Effect.flip);
+      expect(theirs.code).toBe("invalid");
+      const empty = yield* send(member, groupId, {
+        type: "message.send",
+        text: "",
+        mentions: [],
+        replyTo: null,
+      }).pipe(Effect.flip);
+      expect(empty.code).toBe("invalid");
+
+      const ownerMention = { type: "member" as const, memberId: owner };
+      const sent = yield* send(member, groupId, {
+        type: "message.send",
+        text: "@Zhang San see the screenshot",
+        mentions: [ownerMention],
+        replyTo: null,
+        attachmentIds: [shotId, notesId],
+        mentionSpans: [
+          { mention: ownerMention, start: 0, end: 10 },
+          // Not one of the message's mentions, so it is not kept.
+          { mention: { type: "group-ai" }, start: 11, end: 14 },
+        ],
+      });
+      const stored = yield* host.bus.getMessage(groupId, sent.messageId!);
+      expect(stored?.attachments).toEqual([
+        { id: shotId, name: "shot.png", mimeType: "image/png", bytes: 72 },
+        {
+          id: notesId,
+          name: "notes_x.html",
+          mimeType: "application/octet-stream",
+          bytes: page.length,
+        },
+      ]);
+      expect(stored?.mentionSpans).toEqual([{ mention: ownerMention, start: 0, end: 10 }]);
+      const seen = yield* waitFor(
+        items,
+        "the message with files",
+        messageWith("@Zhang San see the screenshot"),
+      );
+      assert(seen.type === "event" && seen.envelope.event.type === "message.upserted");
+      expect(seen.envelope.event.message.attachments?.map((file) => file.id)).toEqual([
+        shotId,
+        notesId,
+      ]);
+      // A file goes out with one message only.
+      const again = yield* send(member, groupId, {
+        type: "message.send",
+        text: "once more",
+        mentions: [],
+        replyTo: null,
+        attachmentIds: [shotId],
+      }).pipe(Effect.flip);
+      expect(again.code).toBe("invalid");
+
+      // Sent, everyone reads it: an image inline, anything else only as a download.
+      const ownerLater = yield* host.uplink.fetchAttachment(groupId, shotId);
+      expect(ownerLater.attachment).toMatchObject({ name: "shot.png", mimeType: "image/png" });
+      const download = yield* raw(fileUrl(notesId), { headers: asMember });
+      expect(download.headers["content-type"]).toBe("application/octet-stream");
+      expect(download.headers["content-disposition"]).toMatch(
+        /^attachment; filename="notes_x.html"/,
+      );
+      expect(download.headers["x-content-type-options"]).toBe("nosniff");
+      const inline = yield* raw(fileUrl(shotId), { headers: asMember });
+      expect(inline.headers["content-type"]).toBe("image/png");
+      expect(inline.headers["content-disposition"]).toMatch(/^inline;/);
+      // The member's own server reads it over the pinned link, for its screens and its AI.
+      const viaLink = yield* member.uplink.fetchAttachment(groupId, shotId);
+      expect(viaLink.attachment).toEqual({
+        id: shotId,
+        name: "shot.png",
+        mimeType: "image/png",
+        bytes: 72,
+      });
+      expect(viaLink.data.byteLength).toBe(72);
+      // The member's own app reads it from its own server, signed in there, which asks the host.
+      const memberAuth = yield* mainServerAuth(member);
+      const session = yield* memberAuth.issueSession();
+      // Route handlers read the services the server runs with, as in server.ts.
+      const local = HttpRouter.toWebHandler(
+        ServerHttp.layerLanGroupAttachmentRoute.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(EnvironmentAuth.EnvironmentAuth, memberAuth),
+              Layer.succeed(LanGroupUplink.LanGroupUplink, member.uplink),
+            ),
+          ),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(() => local.dispose()));
+      const fromApp = (id: string, headers: Record<string, string> = {}) =>
+        Effect.promise(() =>
+          local.handler(
+            new Request(`http://127.0.0.1${LAN_GROUP_LOCAL_ATTACHMENT_PATH}/${groupId}/${id}`, {
+              headers,
+            }),
+          ),
+        );
+      const signedIn = { authorization: `Bearer ${session.token}` };
+      const shown = yield* fromApp(shotId, signedIn);
+      expect([shown.status, shown.headers.get("content-type")]).toEqual([200, "image/png"]);
+      expect((yield* Effect.promise(() => shown.arrayBuffer())).byteLength).toBe(72);
+      expect((yield* fromApp(shotId)).status).toBe(401);
+      expect((yield* fromApp("no-such-file", signedIn)).status).toBe(404);
+      // Once removed, the host no longer gives the member its files.
+      yield* send(host, groupId, {
+        type: "member.remove",
+        memberId: LanGroupMemberId.make(member_id),
+      });
+      const refused = yield* raw(fileUrl(shotId), { headers: asMember });
+      expect(refused.status).toBe(401);
+    }),
+  ),
+);
+
+it.live("chat uploads keep to the size limits, and files left unsent go after a day", () =>
+  withNodes(({ host, groupId }) =>
+    Effect.gen(function* () {
+      const owner = yield* host.bus.ownerMemberId(groupId);
+      const tooBig = yield* send(
+        host,
+        groupId,
+        chatFile(
+          "big.bin",
+          "application/octet-stream",
+          Buffer.alloc(LAN_GROUP_ATTACHMENT_MAX_BYTES + 1).toString("base64"),
+        ),
+      ).pipe(Effect.flip);
+      expect(tooBig.message).toBe("The file is larger than 4 MiB.");
+
+      const now = yield* DateTime.now;
+      const file = (
+        attachmentId: string,
+        bytes: number,
+        messageId: string | null,
+        hoursAgo: number,
+      ) =>
+        host.sql`
+          INSERT INTO lan_group_attachments ${host.sql.insert({
+            group_id: groupId,
+            attachment_id: attachmentId,
+            name: `${attachmentId}.bin`,
+            mime_type: "application/octet-stream",
+            bytes,
+            data: new Uint8Array(1),
+            uploaded_by: owner,
+            purpose: "message",
+            message_id: messageId,
+            created_at: DateTime.formatIso(DateTime.subtract(now, { hours: hoursAgo })),
+          })}
+        `;
+      yield* file("left-unsent", 1_000, null, 25);
+      yield* file("sent-earlier", LAN_GROUP_ATTACHMENTS_TOTAL_MAX_BYTES - 100, "message-1", 30);
+      const full = yield* send(host, groupId, chatFile("a.png", "image/png", pngBase64(200))).pipe(
+        Effect.flip,
+      );
+      expect(full.message).toContain("256 MiB");
+      // A day-old unsent file can no longer be sent.
+      const late = yield* send(host, groupId, {
+        type: "message.send",
+        text: "",
+        mentions: [],
+        replyTo: null,
+        attachmentIds: [LanGroupAttachmentId.make("left-unsent")],
+      }).pipe(Effect.flip);
+      expect(late.code).toBe("invalid");
+      // What still fits is taken, and the day-old file is cleared on the way.
+      const fits = yield* send(host, groupId, chatFile("b.png", "image/png", pngBase64(20)));
+      expect(fits.attachmentId).toBeDefined();
+      const left = yield* host.sql<{ attachment_id: string }>`
+        SELECT attachment_id FROM lan_group_attachments WHERE attachment_id = 'left-unsent'
+      `;
+      expect(left).toEqual([]);
+    }),
+  ),
 );
