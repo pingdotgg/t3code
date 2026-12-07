@@ -28,4 +28,16 @@ describe("isAgentMcpServerInT3", () => {
     assert.isTrue(isAgentMcpServerInT3(found(stdio("${TEAM_A}")), configs));
     assert.isFalse(isAgentMcpServerInT3(found(stdio("${TEAM_B}")), configs));
   });
+
+  it("offers another project's server with different arguments", () => {
+    const stdio = (args: ReadonlyArray<string>): McpServerTransport => ({
+      type: "stdio",
+      command: "tracker-mcp",
+      args,
+      env: [],
+    });
+    const configs = saved(stdio(["a b"]));
+    assert.isTrue(isAgentMcpServerInT3(found(stdio(["a b"])), configs));
+    assert.isFalse(isAgentMcpServerInT3(found(stdio(["a", "b"])), configs));
+  });
 });
