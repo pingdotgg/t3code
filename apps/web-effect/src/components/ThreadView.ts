@@ -193,7 +193,6 @@ import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThr
 import { LiveThreadSubagents } from "../queries/LiveThreadSubagents.ts";
 import { resolveWorkflowOpening } from "../domain/thread/workflowOpening.ts";
 import { LiveThreadSnapshot, liveThreadSnapshotArgs } from "../queries/LiveThreadSnapshot.ts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
 import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import { accessOf, GetGitAccess } from "./thread/gitAccess.ts";
@@ -1409,7 +1408,7 @@ export class RetryThreadStream extends Command.Service<RetryThreadStream>()(
     args: {
       environmentId: EnvironmentId,
       threadId: ThreadId,
-      toolCallVisibility: Schema.optional(ToolCallVisibility),
+      finding: Schema.optional(Schema.Boolean),
       revealedMessageId: Schema.optional(Schema.String),
     },
     success: Component.Noop,
@@ -1420,14 +1419,20 @@ export class RetryThreadStream extends Command.Service<RetryThreadStream>()(
   );
 }
 
-/** What the view's rows are projected for besides the setting: an open find and a cited message. */
-const snapshotView = (model: {
-  readonly findOpen: boolean;
-  readonly citationReveal: { readonly messageId: string } | null;
-}) => ({
-  finding: model.findOpen,
-  revealedMessageId: model.citationReveal?.messageId,
-});
+/**
+ * What zen's rows follow besides the setting: an open find and a cited message. Other settings
+ * project the same rows for both, so their stream stays put.
+ */
+const snapshotView = (
+  model: {
+    readonly findOpen: boolean;
+    readonly citationReveal: { readonly messageId: string } | null;
+  },
+  settings: AsyncResult.AsyncResult<ClientSettings, unknown>,
+) =>
+  Option.getOrUndefined(AsyncResult.value(settings))?.toolCallVisibility === "zen"
+    ? { finding: model.findOpen, revealedMessageId: model.citationReveal?.messageId }
+    : {};
 
 /** The thread's snapshot: the latest, or the last one before its stream failed. */
 const snapshotOf = (
@@ -1680,7 +1685,7 @@ const ThreadViewBase = Html.component({
     thread: {
       query: LiveThreadSnapshot,
       args: ({ props, model, queries }) =>
-        liveThreadSnapshotArgs(props, queries.settings, snapshotView(model)),
+        liveThreadSnapshotArgs(props, snapshotView(model, queries.settings)),
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ThreadViewMessage.ReceivedSnapshot() : undefined,
@@ -1930,7 +1935,7 @@ const ThreadViewBase = Html.component({
       PressedRetryStream: ($) =>
         $.run(
           RetryThreadStream.make(
-            liveThreadSnapshotArgs($.props, $.queries.settings, snapshotView($.model)),
+            liveThreadSnapshotArgs($.props, snapshotView($.model, $.queries.settings)),
           ),
         ),
       ForwardedLaunchThread: ($, { project, prompt }) =>

@@ -453,7 +453,7 @@ const SideChatPaneBase = Html.component({
     client: { query: LiveClientSettings, args: () => ({}), restore: false },
     thread: {
       query: LiveThreadSnapshot,
-      args: ({ props, queries }) => liveThreadSnapshotArgs(props, queries.client),
+      args: ({ props }) => liveThreadSnapshotArgs(props),
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? SideChatPaneMessage.ReceivedSnapshot() : undefined,

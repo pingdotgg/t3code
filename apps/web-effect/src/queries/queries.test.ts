@@ -18,6 +18,7 @@ import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts
 import { inEnvironment } from "../services/EnvironmentServices.ts";
 import { FilesApi } from "../services/FilesApi.ts";
 import { SettingsCoreApi } from "../services/SettingsCoreApi.ts";
+import * as SettingsCoreApiFixtures from "../services/SettingsCoreApi.test-fixtures.ts";
 import * as T3ServerFixtures from "../services/T3Server.test-fixtures.ts";
 import { GetEntryDetail } from "./GetEntryDetail.ts";
 import { GetWorkflowRun } from "./GetWorkflowRun.ts";
@@ -101,6 +102,62 @@ it.effect("LiveThreadSnapshot projects the thread detail when there are no rich 
     assert.strictEqual(snapshot.detail.title, "Try Effect UI");
   }).pipe(Effect.provide(withQueries(LiveThreadSnapshot.layer))),
 );
+
+it.effect("LiveThreadSnapshot projects its first snapshot for the tool call setting", () => {
+  const thread = T3ServerFixtures.memoryThreads["thread-1"]!;
+  const withWork = {
+    ...thread,
+    items: [
+      thread.items[0]!,
+      {
+        _tag: "CommandExecution" as const,
+        id: TurnItemId.make("cmd-1"),
+        input: "ls",
+        output: "",
+        exitCode: 0,
+        status: "completed" as const,
+      },
+      {
+        _tag: "AssistantMessage" as const,
+        id: TurnItemId.make("m-interim"),
+        text: "Looking.",
+        streaming: false,
+        createdAt: "2026-11-25T22:00:00.500Z",
+      },
+      thread.items[1]!,
+    ],
+  };
+  const first = (toolCallVisibility: "showAll" | "hideAll" | "zen", finding?: true) =>
+    LiveThreadSnapshot.get({
+      environmentId: primary,
+      threadId: thread.threadId,
+      ...(finding ? { finding } : {}),
+    }).pipe(
+      Effect.map((snapshot) => snapshot.rows.map((row) => row._tag)),
+      Effect.provide(
+        withQueries(
+          LiveThreadSnapshot.layer,
+          Layer.mergeAll(
+            T3ServerFixtures.makeMemory({ threads: { "thread-1": withWork } }),
+            SettingsCoreApiFixtures.makeMemory({ client: { toolCallVisibility } }),
+          ),
+        ),
+      ),
+    );
+  return Effect.gen(function* () {
+    const replies = ["UserMessage", "AssistantMessage", "AssistantMessage"];
+    assert.deepStrictEqual(yield* first("showAll"), [
+      "UserMessage",
+      "WorkGroup",
+      "AssistantMessage",
+      "AssistantMessage",
+    ]);
+    assert.deepStrictEqual(yield* first("hideAll"), replies);
+    assert.deepStrictEqual(yield* first("zen"), ["UserMessage", "AssistantMessage"]);
+    // As apps/web, find reads a zen thread as "Hide all".
+    assert.deepStrictEqual(yield* first("zen", true), replies);
+  });
+});
 
 it.effect("LiveServerConfig serves the environment's config", () => {
   const config = ServerConfigFixtures.serverConfig({ cwd: "/workspace/codething-mvp" });
