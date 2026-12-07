@@ -53,4 +53,4 @@ t3 thread list
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
-- `t3 thread list` lists the threads of the project in the current directory. Pass `--project <id-or-path>` for another project, or `--all` for every project.
+- `t3 thread list` lists the threads of the project in the current directory. Pass `--project <id-or-path>` for another project, or `--all` for every project. Add `--environment <id>` (from `t3 environment list`) to list a linked environment's threads; there, `--project` takes a project id.

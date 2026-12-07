@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -312,13 +313,16 @@ const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argum
   return text;
 });
 
-const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
+const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (
+  tools: ThreadTools,
+  environment: { readonly environmentId?: EnvironmentId } = {},
+) {
   const projects: Array<(typeof ProjectListResult.Type)["projects"][number]> = [];
   let cursor: number | null = 0;
   while (cursor !== null) {
     const page: typeof ProjectListResult.Type = yield* tools.call(
       "t3_project_list",
-      { cursor, limit: 100 },
+      { ...environment, cursor, limit: 100 },
       ProjectListResult,
     );
     projects.push(...page.projects);
@@ -963,15 +967,40 @@ const decodeThreadId = (value: string) =>
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
   );
 
+/** A linked environment's project by id; paths name folders on this machine, not there. */
+const findLinkedProject = Effect.fn("cli.thread.findLinkedProject")(function* (
+  tools: ThreadTools,
+  environmentId: EnvironmentId,
+  identifier: string,
+) {
+  const projects = yield* listAllProjects(tools, { environmentId });
+  const project = projects.find((candidate) => candidate.id === identifier.trim());
+  if (project === undefined) {
+    return yield* new ThreadUsageError({
+      detail: `Environment ${environmentId} has no project with id '${identifier}'. With --environment, --project takes a project id, not a path.`,
+    });
+  }
+  return project.id;
+});
+
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
-    Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
+    Flag.withDescription(
+      "Project id or a path inside the project. Defaults to this directory. Only an id with --environment.",
+    ),
     Flag.optional,
   ),
   all: Flag.Boolean("all").pipe(
     Flag.withDescription("List every project's threads instead of one project's."),
     Flag.withDefault(false),
+  ),
+  environment: Flag.String("environment").pipe(
+    Flag.withDescription(
+      "Linked environment to list threads in, from `t3 environment list`, instead of this one.",
+    ),
+    Flag.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
+    Flag.optional,
   ),
   json: jsonFlag,
 }).pipe(
@@ -981,22 +1010,31 @@ const threadListCommand = Command.make("list", {
       if (flags.all && Option.isSome(flags.project)) {
         return yield* new ThreadUsageError({ detail: "Pass --all or --project, not both." });
       }
+      if (Option.isSome(flags.environment) && !flags.all && Option.isNone(flags.project)) {
+        return yield* new ThreadUsageError({
+          detail: "--environment needs --all or --project <project-id>.",
+        });
+      }
+      const environment = Option.match(flags.environment, {
+        onNone: () => ({}),
+        onSome: (environmentId) => ({ environmentId }),
+      });
       return yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.list")(function* (tools) {
-          const project = flags.all
+          const project = Option.getOrElse(flags.project, () => ".");
+          const projectId = flags.all
             ? undefined
-            : yield* resolveProject(
-                tools,
-                Option.getOrElse(flags.project, () => "."),
-              );
-          const scope = project === undefined ? { allProjects: true } : { projectId: project.id };
+            : Option.isSome(flags.environment)
+              ? yield* findLinkedProject(tools, flags.environment.value, project)
+              : (yield* resolveProject(tools, project)).id;
+          const scope = projectId === undefined ? { allProjects: true } : { projectId };
           const threads: Array<OrchestratorMcpThreadListItem> = [];
           let cursor: number | null = 0;
           while (cursor !== null) {
             const page: OrchestratorMcpThreadListResult = yield* tools.call(
               "t3_thread_list",
-              { ...scope, includeSubagents: true, limit: 100, cursor },
+              { ...environment, ...scope, includeSubagents: true, limit: 100, cursor },
               OrchestratorMcpThreadListResult,
             );
             threads.push(
@@ -1008,7 +1046,12 @@ const threadListCommand = Command.make("list", {
             return yield* printJson(threads);
           }
           const projectTitles = flags.all
-            ? new Map((yield* listAllProjects(tools)).map((project) => [project.id, project.title]))
+            ? new Map(
+                (yield* listAllProjects(tools, environment)).map((project) => [
+                  project.id,
+                  project.title,
+                ]),
+              )
             : undefined;
           for (const thread of threads) {
             const project =

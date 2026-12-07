@@ -151,7 +151,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
   ),
 );
 
-it.effect("list --all pages every project's threads and names each thread's project", () =>
+it.effect("list --all and --environment page threads here or in a linked environment", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -187,10 +187,20 @@ it.effect("list --all pages every project's threads and names each thread's proj
       updatedAt: "2026-01-01T00:00:00.000Z",
     });
     const all = [item("a", "project-a"), item("b", "project-b"), item("c", "project-a")];
-    const listArgs: Array<Record<string, unknown>> = [];
+    const calls: Array<{ readonly tool: string; readonly args: Record<string, unknown> }> = [];
+    const pages = (tool: string) =>
+      calls
+        .filter((call) => call.tool === tool)
+        .map(({ args }) => ({
+          environmentId: args.environmentId,
+          allProjects: args.allProjects,
+          projectId: args.projectId,
+          cursor: args.cursor,
+        }));
     using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
       Effect.succeed({
         call: (tool, args) => {
+          calls.push({ tool, args });
           if (tool === "t3_project_list")
             return Effect.succeed({
               structuredContent: {
@@ -202,7 +212,6 @@ it.effect("list --all pages every project's threads and names each thread's proj
               },
             });
           if (tool === "t3_thread_list") {
-            listArgs.push(args);
             const cursor = Number(args.cursor);
             return Effect.succeed({
               structuredContent: {
@@ -232,13 +241,10 @@ it.effect("list --all pages every project's threads and names each thread's proj
         ["c", "project-a"],
       ],
     );
-    assert.deepStrictEqual(
-      listArgs.map(({ allProjects, projectId, cursor }) => ({ allProjects, projectId, cursor })),
-      [
-        { allProjects: true, projectId: undefined, cursor: 0 },
-        { allProjects: true, projectId: undefined, cursor: 2 },
-      ],
-    );
+    assert.deepStrictEqual(pages("t3_thread_list"), [
+      { environmentId: undefined, allProjects: true, projectId: undefined, cursor: 0 },
+      { environmentId: undefined, allProjects: true, projectId: undefined, cursor: 2 },
+    ]);
 
     yield* run(["list", "--all", "--base-dir", baseDir]);
     assert.deepStrictEqual((yield* TestConsole.logLines).slice(-3), [
@@ -251,6 +257,42 @@ it.effect("list --all pages every project's threads and names each thread's proj
       Effect.flip,
     );
     assert.strictEqual(conflict._tag, "ThreadUsageError");
+
+    calls.length = 0;
+    yield* run(["list", "--all", "--environment", "env-2", "--json", "--base-dir", baseDir]);
+    assert.deepStrictEqual(pages("t3_thread_list"), [
+      { environmentId: "env-2", allProjects: true, projectId: undefined, cursor: 0 },
+      { environmentId: "env-2", allProjects: true, projectId: undefined, cursor: 2 },
+    ]);
+
+    // Another environment's project goes by its id there, never by a path here.
+    calls.length = 0;
+    yield* run(["list", "--environment", "env-2", "--project", "project-b", "--base-dir", baseDir]);
+    assert.deepStrictEqual(pages("t3_project_list"), [
+      { environmentId: "env-2", allProjects: undefined, projectId: undefined, cursor: 0 },
+    ]);
+    assert.deepStrictEqual(pages("t3_thread_list")[0], {
+      environmentId: "env-2",
+      allProjects: undefined,
+      projectId: "project-b",
+      cursor: 0,
+    });
+    calls.length = 0;
+    const remotePath = yield* run([
+      "list",
+      "--environment",
+      "env-2",
+      "--project",
+      path.join(baseDir, "a"),
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.flip);
+    assert.strictEqual(remotePath._tag, "ThreadUsageError");
+    assert.deepStrictEqual(pages("t3_thread_list"), []);
+    const noScope = yield* run(["list", "--environment", "env-2", "--base-dir", baseDir]).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(noScope._tag, "ThreadUsageError");
   }).pipe(
     Effect.scoped,
     Effect.provide(
