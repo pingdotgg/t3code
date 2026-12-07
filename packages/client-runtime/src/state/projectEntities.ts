@@ -58,34 +58,41 @@ export function createEnvironmentProjectAtoms(input: {
     }).pipe(Atom.withLabel(`environment-project-refs:${environmentId}`));
   });
 
+  // Point reads and aggregate lists share values without keeping an atom alive
+  // for every listed project. Replaced source objects can be collected.
+  const scopedProjects = new WeakMap<OrchestrationProjectShell, Map<string, EnvironmentProject>>();
+  const scopedProject = (
+    environmentId: EnvironmentId,
+    source: OrchestrationProjectShell,
+    scratchWorkspaceRoot: string | null | undefined,
+  ): EnvironmentProject => {
+    let byEnvironment = scopedProjects.get(source);
+    if (byEnvironment === undefined) {
+      byEnvironment = new Map();
+      scopedProjects.set(source, byEnvironment);
+    }
+    const scratch = isScratchProject(source, scratchWorkspaceRoot);
+    const key = `${environmentId}:${scratch ? "1" : "0"}`;
+    let value = byEnvironment.get(key);
+    if (value === undefined) {
+      value = {
+        ...scopeProject(environmentId, source),
+        ...(scratch ? { isScratch: true as const } : {}),
+      };
+      byEnvironment.set(key, value);
+    }
+    return value;
+  };
+
   const projectAtomFamily = Atom.family((key: string) => {
     const ref = parseProjectKey(key);
-    let previousSource: OrchestrationProjectShell | null = null;
-    let previousIsScratch = false;
-    let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
-      const scratch =
-        source !== null &&
-        isScratchProject(
-          source,
-          input.serverConfigValueAtom
-            ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
-            : null,
-        );
-      if (source === previousSource && scratch === previousIsScratch) {
-        return previousValue;
-      }
-      previousSource = source;
-      previousIsScratch = scratch;
-      previousValue =
-        source === null
-          ? null
-          : {
-              ...scopeProject(ref.environmentId, source),
-              ...(scratch ? { isScratch: true as const } : {}),
-            };
-      return previousValue;
+      if (source === null) return null;
+      const scratchWorkspaceRoot = input.serverConfigValueAtom
+        ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
+        : null;
+      return scopedProject(ref.environmentId, source, scratchWorkspaceRoot);
     }).pipe(Atom.withLabel(`environment-project:${key}`));
   });
 
@@ -104,10 +111,15 @@ export function createEnvironmentProjectAtoms(input: {
 
   let previousProjects: ReadonlyArray<EnvironmentProject> = [];
   const projectsAtom = Atom.make((get) => {
-    const next = get(projectRefsAtom).flatMap((ref) => {
-      const project = get(projectAtomFamily(projectKey(ref)));
-      return project === null ? [] : [project];
-    });
+    const next: EnvironmentProject[] = [];
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      const scratchWorkspaceRoot = input.serverConfigValueAtom
+        ? get(input.serverConfigValueAtom(environmentId))?.scratchWorkspaceRoot
+        : null;
+      for (const project of get(environmentProjectsAtom(environmentId))) {
+        next.push(scopedProject(environmentId, project, scratchWorkspaceRoot));
+      }
+    }
     if (arrayElementsEqual(previousProjects, next)) {
       return previousProjects;
     }

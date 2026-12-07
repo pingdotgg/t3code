@@ -868,4 +868,114 @@ describe("runningSubagentCount", () => {
     disposeLive();
     registry.dispose();
   });
+
+  it("recomputes quietThreadShellsAtom once per environment update and keeps quiet shells across index shifts", () => {
+    const { registry, snapshotAtom, connectionPhaseAtom, threads } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const localThreads: OrchestrationV2ThreadShell[] = Array.from({ length: 20 }, (_, index) => ({
+      ...v2ThreadShell,
+      id: ThreadId.make(`local-thread-${index}`),
+      title: `Local ${index}`,
+    }));
+    const runId = RunId.make("remote-streaming-run");
+    const remoteRunning: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-running"),
+      title: "Remote running",
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const remoteThreads: OrchestrationV2ThreadShell[] = [
+      remoteRunning,
+      ...Array.from({ length: 4 }, (_, index) => ({
+        ...v2ThreadShell,
+        id: ThreadId.make(`remote-thread-${index}`),
+        title: `Remote ${index}`,
+      })),
+    ];
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: localThreads });
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: remoteThreads });
+
+    let notifications = 0;
+    const unsubscribeQuiet = registry.subscribe(threads.quietThreadShellsAtom, () => {
+      notifications += 1;
+    });
+    const disposeNav = registry.mount(threads.navigationThreadShellsAtom);
+    try {
+      const initialQuiet = registry.get(threads.quietThreadShellsAtom);
+      const initialRemoteRunning = initialQuiet.find(
+        (thread) => thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+      );
+      expect(initialQuiet).toHaveLength(25);
+      expect(initialRemoteRunning).toBeDefined();
+
+      // A single environment phase flip must notify once, not once per thread in that environment.
+      notifications = 0;
+      registry.set(connectionPhaseAtom(environmentId), "connecting");
+      expect(notifications).toBe(1);
+      const afterDisconnect = registry.get(threads.quietThreadShellsAtom);
+      expect(
+        afterDisconnect
+          .filter((thread) => thread.environmentId === environmentId)
+          .every((thread) => thread.connectionPhase === "connecting"),
+      ).toBe(true);
+      expect(
+        afterDisconnect.find(
+          (thread) =>
+            thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+        ),
+      ).toBe(initialRemoteRunning);
+
+      // A streaming tick on a remote thread while an earlier environment prepends a thread shifts
+      // indices; quietThreadShellsAtom and navigationThreadShellsAtom must still hold the quiet shell.
+      const prepended: OrchestrationV2ThreadShell = {
+        ...v2ThreadShell,
+        id: ThreadId.make("local-thread-prepended"),
+        title: "Prepended",
+      };
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        threads: [
+          {
+            ...remoteRunning,
+            updatedAt: DateTime.add(v2Now, { seconds: 5 }),
+            itemCount: 4,
+            visibleItemCount: 3,
+          },
+          ...remoteThreads.slice(1),
+        ],
+      });
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        threads: [prepended, ...localThreads],
+      });
+
+      const shiftedQuiet = registry.get(threads.quietThreadShellsAtom);
+      const shiftedNav = registry.get(threads.navigationThreadShellsAtom);
+      expect(shiftedQuiet).toHaveLength(26);
+      expect(
+        shiftedQuiet.find(
+          (thread) =>
+            thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+        ),
+      ).toBe(initialRemoteRunning);
+      expect(
+        shiftedNav.find(
+          (thread) =>
+            thread.environmentId === remoteEnvironmentId && thread.id === remoteRunning.id,
+        ),
+      ).toBe(initialRemoteRunning);
+    } finally {
+      unsubscribeQuiet();
+      disposeNav();
+      registry.dispose();
+    }
+  });
 });
