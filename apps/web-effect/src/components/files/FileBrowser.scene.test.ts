@@ -4,11 +4,11 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import { vi } from "vite-plus/test";
 
-import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { FileBrowserMessage, FileBrowserNoDeps } from "./FileBrowser.ts";
+import { FileBrowserMessage, FileBrowserNoDeps, SaveExpanded } from "./FileBrowser.ts";
 
 const props = {
   environmentId: memoryEnvironmentId,
@@ -55,7 +55,7 @@ it.effect("a folder that can no longer be read closes instead of failing the tre
     const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
     s.loaded("dirs", at(""), root).click(HtmlLocator.role("treeitem", { name: "src" }));
     // Saving which folders are open is not what this covers.
-    s.resolve(PersistStoredValue, Component.noop)
+    s.resolve(SaveExpanded, Component.noop)
       .expect(HtmlLocator.role("treeitem", { name: "src" }))
       .toHaveAttribute("aria-expanded", "true")
       .loadFailed(
@@ -139,7 +139,7 @@ it.effect("expand all skips ignored folders and keeps opening folders as they li
       ],
       truncated: false,
     }).click(HtmlLocator.role("button", { name: "Expand all folders" }));
-    s.resolve(PersistStoredValue, Component.noop)
+    s.resolve(SaveExpanded, Component.noop)
       .expect(HtmlLocator.role("treeitem", { name: "node_modules" }))
       .toHaveAttribute("aria-expanded", "false")
       .loaded("dirs", at("src"), {
@@ -151,7 +151,7 @@ it.effect("expand all skips ignored folders and keeps opening folders as they li
       .toHaveAttributes({ "aria-expanded": "true" })
       .expect(HtmlLocator.role("treeitem", { name: "src/app" }))
       .toHaveText("src/app")
-      .resolve(PersistStoredValue, Component.noop)
+      .resolve(SaveExpanded, Component.noop)
       .keepPending("dirs");
   }),
 );
@@ -195,4 +195,42 @@ it.effect("a file tab's explorer gives panel focus to the open file's row, never
     const empty = yield* HtmlScene.make(FileBrowserNoDeps, props);
     empty.expect(search).toHaveAttribute("data-workspace-focus-default", "").keepPending("dirs");
   }),
+);
+
+it.effect(
+  "the folders apps/web left open for a workspace open here, kept in its key and shape",
+  () =>
+    Effect.gen(function* () {
+      // As apps/web's fileTreeExpansion saves it: folders named with a trailing slash.
+      const values = new Map([
+        [
+          "t3code.fileTreeExpandedDirectories",
+          JSON.stringify([
+            { root: `${memoryEnvironmentId}:${props.cwd}`, paths: ["src/"] },
+            { root: "other:/elsewhere", paths: ["lib/"] },
+          ]),
+        ],
+      ]);
+      vi.stubGlobal("window", {
+        localStorage: {
+          getItem: (key: string) => values.get(key) ?? null,
+          setItem: (key: string, value: string) => void values.set(key, value),
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+      s.loaded("dirs", at(""), root)
+        .expect(HtmlLocator.role("treeitem", { name: "src" }))
+        .toHaveAttribute("aria-expanded", "true")
+        .keepPending("dirs");
+
+      yield* SaveExpanded.make({
+        root: `${memoryEnvironmentId}:${props.cwd}`,
+        paths: ["src/", "src/app/"],
+      }).effect;
+      assert.deepStrictEqual(JSON.parse(values.get("t3code.fileTreeExpandedDirectories") ?? ""), [
+        { root: `${memoryEnvironmentId}:${props.cwd}`, paths: ["src/", "src/app/"] },
+        { root: "other:/elsewhere", paths: ["lib/"] },
+      ]);
+    }).pipe(Effect.scoped),
 );
