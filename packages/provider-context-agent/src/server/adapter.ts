@@ -236,6 +236,8 @@ export function makeContextAgentAcpAdapterFlavor(
       ),
     applyModelSelection: ({ startResult, modelSelection }) =>
       applyContextAgentModelSelection(options, startResult.sessionId, modelSelection),
+    // The effort goes to the app with the model, so the ACP option loop leaves it alone.
+    ownedModelOptionIds: [CONTEXT_AGENT_EFFORT_CONFIG_ID],
     // The app takes a conversation's model over HTTP, so a thread switches models in session
     // although the bridge advertises no ACP model option.
     switchesModelItself: true,
