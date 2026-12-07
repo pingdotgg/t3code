@@ -1061,8 +1061,10 @@ function withoutShellLineContinuations(command: string, joinCrlf = true): string
 function indexAfterShellRedirection(
   tokens: ReadonlyArray<string>,
   index: number,
-  hasQuotedOperand = false,
+  redirections: ReadonlyMap<number, boolean>,
 ): number | null {
+  const hasQuotedOperand = redirections.get(index);
+  if (hasQuotedOperand === undefined) return null;
   const token = tokens[index];
   if (!token || /^[<>]\(/u.test(token)) return null;
   const match = token.match(
@@ -1347,12 +1349,14 @@ function literalCommandAliasProgramName(command: string): string | null {
     const commandWithoutComments = commandWithoutLeadingShellComments(remainingCommand);
     if (commandWithoutComments === null) return null;
     const commandSplit = splitFirstShellCommand(commandWithoutComments);
-    const tokens = tokenizeShellCommand(withoutShellLineContinuations(commandSplit.firstCommand));
+    const redirections = new Map<number, boolean>();
+    const firstCommand = withoutShellLineContinuations(commandSplit.firstCommand);
+    const tokens = tokenizeShellCommand(firstCommand, redirections);
     if (tokens === null) return null;
 
     let commandIndex = tokens[0] === "do" || tokens[0] === "then" ? 1 : 0;
     while (commandIndex < tokens.length) {
-      const indexAfterRedirection = indexAfterShellRedirection(tokens, commandIndex);
+      const indexAfterRedirection = indexAfterShellRedirection(tokens, commandIndex, redirections);
       if (indexAfterRedirection !== null && indexAfterRedirection <= tokens.length) {
         commandIndex = indexAfterRedirection;
         continue;
@@ -1442,11 +1446,7 @@ function wrappedShellCommandProgramName(
   } else if (wrapper === "exec") {
     let needsName = false;
     while (index < tokens.length) {
-      const hasQuotedOperand = redirections.get(index);
-      const indexAfterRedirection =
-        hasQuotedOperand === undefined
-          ? null
-          : indexAfterShellRedirection(tokens, index, hasQuotedOperand);
+      const indexAfterRedirection = indexAfterShellRedirection(tokens, index, redirections);
       if (indexAfterRedirection !== null) {
         if (indexAfterRedirection > tokens.length) return null;
         index = indexAfterRedirection;
@@ -1476,15 +1476,16 @@ function wrappedShellCommandProgramName(
     }
   }
 
-  const wrappedTokens = tokens.slice(index);
-  if (wrappedTokens.length === 0) return null;
-  let targetIndex = 0;
-  while (targetIndex < wrappedTokens.length) {
-    const indexAfterRedirection = indexAfterShellRedirection(wrappedTokens, targetIndex);
-    if (indexAfterRedirection === null || indexAfterRedirection > wrappedTokens.length) break;
-    targetIndex = indexAfterRedirection;
+  let targetIndex = index;
+  while (targetIndex < tokens.length) {
+    const next = indexAfterShellRedirection(tokens, targetIndex, redirections);
+    if (next === null) break;
+    if (next > tokens.length) return null;
+    targetIndex = next;
   }
-  const target = wrappedTokens[targetIndex];
+  const wrappedTokens = tokens.slice(targetIndex);
+  if (wrappedTokens.length === 0) return null;
+  const target = wrappedTokens[0];
   if (target && /^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(target)) return null;
 
   const wrappedProgram = commandProgramNameInternal(
@@ -1588,7 +1589,7 @@ function parseCommandProgramName(
   while (index < tokens.length) {
     const token = tokens[index];
     if (!token) return null;
-    const indexAfterRedirection = indexAfterShellRedirection(tokens, index);
+    const indexAfterRedirection = indexAfterShellRedirection(tokens, index, redirections);
     if (indexAfterRedirection !== null) {
       if (indexAfterRedirection > tokens.length) return null;
       sawRedirection = true;
@@ -1758,8 +1759,14 @@ function parseCommandProgramName(
       continue;
     }
     if (isUnqualifiedToken && tokenProgram) {
-      const targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index);
+      let targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index);
       if (targetIndex !== null) {
+        while (targetIndex < tokens.length) {
+          const next = indexAfterShellRedirection(tokens, targetIndex, redirections);
+          if (next === null) break;
+          if (next > tokens.length) return null;
+          targetIndex = next;
+        }
         const wrappedProgram = commandProgramNameInternal(
           serializeShellTokens(tokens.slice(targetIndex)),
           depth + 1,
