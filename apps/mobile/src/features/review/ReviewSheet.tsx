@@ -40,6 +40,10 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import {
+  gitRepositoryTargetFromRoute,
+  type GitRepositoryRouteParams,
+} from "../../state/thread-git-target";
 import { useReviewCacheForThread } from "./reviewState";
 import {
   isNativeReviewDiffDrawEvent,
@@ -400,10 +404,12 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
   );
 }
 
-type ReviewSheetProps = StaticScreenProps<{
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}>;
+type ReviewSheetProps = StaticScreenProps<
+  {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  } & GitRepositoryRouteParams
+>;
 
 export function ReviewSheet(props: ReviewSheetProps) {
   const gt = useGT();
@@ -421,6 +427,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
+  // A tracked repository's Git sheet reviews that repository's branch and uncommitted changes.
+  const repository = gitRepositoryTargetFromRoute(props.route.params);
+  const reviewCwd = repository?.cwd ?? selectedThreadCwd;
   const topContentInset = useContentTopInset();
   const bottomContentInset = useSheetContentBottomInset();
 
@@ -435,6 +444,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     enabled: isEnvironmentReady,
     environmentId,
     threadId,
+    cwd: reviewCwd,
     reviewCache,
   });
   useReviewDiffPrewarming({
@@ -464,7 +474,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   } = useReviewDiffData({
     threadKey: reviewCache.threadKey,
     environmentId,
-    cwd: selectedThreadCwd,
+    cwd: reviewCwd,
     selectedSection,
     draftMessage,
     draftContext,
@@ -631,6 +641,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   };
   const androidHeaderSubtitle = [
     selectedSection?.title,
+    repository?.name,
     selectedRepository?.name,
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
@@ -698,6 +709,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     return <>{children}</>;
   })();
   const headerSubtitle = [
+    repository?.name,
     selectedRepository?.name,
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
