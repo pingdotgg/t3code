@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
   previewThreads,
+  resolvePreviewRemoteEnvironment,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
@@ -231,7 +232,12 @@ export function ThreadRowsScreen() {
       : listEnvironments.machineByEnvironmentId.get(primaryEnvironment.environmentId)) ?? "server";
   const localLabel =
     primaryEnvironment?.environmentLabel ?? m(msg({ context: "sample machine name" })`Workstation`);
-  const remoteLabel = m(msg({ context: "sample machine name" })`Studio Mac`);
+  const remoteEnvironments = environments
+    .filter((environment) => environment.environmentId !== primaryEnvironment?.environmentId)
+    .map((environment) => ({
+      label: environment.environmentLabel,
+      machine: listEnvironments.machineByEnvironmentId.get(environment.environmentId) ?? "server",
+    }));
   const showsEnvironments = several ?? environments.length > 1;
   const samples = previewThreads({
     environmentId: SAMPLE_ENVIRONMENT_ID,
@@ -381,6 +387,14 @@ export function ThreadRowsScreen() {
         <GroupedSection>
           {samples.map((sample) => {
             const selected = sample.thread.id === selectedId;
+            const remoteEnvironment =
+              showsEnvironments && sample.remote
+                ? resolvePreviewRemoteEnvironment({
+                    remoteEnvironments,
+                    index: sample.remoteIndex ?? 0,
+                    resolve: m,
+                  })
+                : null;
             return (
               <Pressable
                 key={sample.thread.id}
@@ -403,11 +417,9 @@ export function ThreadRowsScreen() {
                       project: sample.project,
                       projectIconFallbacks: undefined,
                       environmentLabel: showsEnvironments
-                        ? sample.remote
-                          ? remoteLabel
-                          : localLabel
+                        ? (remoteEnvironment?.label ?? localLabel)
                         : null,
-                      machine: showsEnvironments && sample.remote ? "laptop" : localMachine,
+                      machine: remoteEnvironment ? remoteEnvironment.machine : localMachine,
                       providers: previewProviders,
                       providerInstance: resolveThreadProviderInstance(
                         previewProviders,

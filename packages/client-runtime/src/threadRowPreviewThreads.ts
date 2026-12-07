@@ -2,6 +2,7 @@ import { presentThreadShell, type EnvironmentProject } from "./state/models.ts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
   type EnvironmentId,
+  type EnvironmentMachineKind,
   IssueTrackerKind,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -49,6 +50,42 @@ export interface PreviewThread {
   readonly project: EnvironmentProject;
   readonly wokeAt: string | null;
   readonly remote: boolean;
+  readonly remoteIndex: number | null;
+}
+
+export interface PreviewRemoteEnvironment {
+  readonly label: string;
+  readonly machine: EnvironmentMachineKind;
+}
+
+export const SAMPLE_REMOTE_ENVIRONMENT_LABEL = msg({
+  context: "sample machine name",
+})`Example Mac`;
+
+/**
+ * Picks the remote environment for a preview row marked `remote`, preferring the user's real
+ * linked remote environments before falling back to an unmistakably sample placeholder.
+ */
+export function resolvePreviewRemoteEnvironment(input: {
+  readonly remoteEnvironments: ReadonlyArray<{
+    readonly label: string | null | undefined;
+    readonly machine?: EnvironmentMachineKind;
+  }>;
+  readonly index: number;
+  readonly resolve?: M;
+}): PreviewRemoteEnvironment {
+  const real = input.remoteEnvironments.flatMap((environment) => {
+    const label = environment.label?.trim();
+    return label ? [{ label, machine: environment.machine ?? ("server" as const) }] : [];
+  });
+  if (real.length > 0) {
+    return real[input.index % real.length]!;
+  }
+  const resolve = input.resolve ?? mFallback;
+  return {
+    label: resolve(SAMPLE_REMOTE_ENVIRONMENT_LABEL),
+    machine: "laptop",
+  };
 }
 
 const TITLES = [
@@ -248,6 +285,7 @@ function previewProjects(
 function previewThread(
   spec: PreviewSpec,
   index: number,
+  remoteIndex: number | null,
   context: {
     readonly environmentId: EnvironmentId;
     readonly providerInstanceId: ProviderInstanceId;
@@ -358,6 +396,7 @@ function previewThread(
     wokeAt: spec.status === "woke" ? iso(now, 2) : null,
     pinned: spec.pinned === true,
     remote: spec.remote,
+    remoteIndex,
   };
 }
 
@@ -375,5 +414,8 @@ export function previewThreads(input: {
     projects: previewProjects(input.environmentId),
   };
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
-  return specs.map((spec, index) => previewThread(spec, index, context));
+  let remoteCount = 0;
+  return specs.map((spec, index) =>
+    previewThread(spec, index, spec.remote ? remoteCount++ : null, context),
+  );
 }

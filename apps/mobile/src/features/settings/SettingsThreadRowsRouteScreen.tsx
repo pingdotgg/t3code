@@ -18,7 +18,9 @@ import {
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  SAMPLE_REMOTE_ENVIRONMENT_LABEL,
   previewThreads,
+  resolvePreviewRemoteEnvironment,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
@@ -100,7 +102,7 @@ function useSampleChipContent(): ThreadRowItemContent {
       null,
       m,
     ),
-    environmentLabel: gt({ context: "sample machine name" })`Studio Mac`,
+    environmentLabel: m(SAMPLE_REMOTE_ENVIRONMENT_LABEL),
     environmentMachine: "laptop",
     agents: {
       instance: {
@@ -232,7 +234,12 @@ export function SettingsThreadRowsRouteScreen() {
   const localLabel =
     primaryConnection?.environmentLabel ?? gt({ context: "sample machine name" })`Workstation`;
   const showsEnvironments = several ?? connectionList.length > 1;
-  const remoteLabel = gt({ context: "sample machine name" })`Studio Mac`;
+  const remoteEnvironments = connectionList
+    .filter((connection) => connection.environmentId !== primaryEnvironmentId)
+    .map((connection) => ({
+      label: connection.environmentLabel,
+      machine: listEnvironments.machineByEnvironmentId.get(connection.environmentId) ?? "server",
+    }));
 
   const samples = previewThreads({
     environmentId: SAMPLE_ENVIRONMENT_ID,
@@ -341,64 +348,79 @@ export function SettingsThreadRowsRouteScreen() {
               style={{ maxHeight: 320 }}
               showsVerticalScrollIndicator
             >
-              {samples.map((sample, index) => (
-                <ThreadListV2Row
-                  key={sample.thread.id}
-                  preview
-                  thread={sample.thread}
-                  variant="card"
-                  pinned={sample.pinned}
-                  wokeAt={sample.wokeAt}
-                  timeLabel={relativeTime(
-                    resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                    previewNow,
-                    m,
-                  )}
-                  snoozePresetMinute={undefined}
-                  resolvedSnoozePresets={undefined}
-                  project={sample.project}
-                  projectIconFallbacks={undefined}
-                  providers={previewProviders}
-                  providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}
-                  environmentLabel={
-                    showsEnvironments ? (sample.remote ? remoteLabel : localLabel) : null
-                  }
-                  environmentMachine={showsEnvironments && sample.remote ? "laptop" : localMachine}
-                  rowLayout={rowLayout}
-                  selected={sample.thread.id === selectedId}
-                  showTrailingDivider={index < samples.length - 1}
-                  onSelectThread={(selectedThread) =>
-                    setSelectedId((current) =>
-                      current === selectedThread.id ? null : selectedThread.id,
-                    )
-                  }
-                  onOpenThreadPullRequests={noop}
-                  onDeleteThread={noop}
-                  onNewThreadOnBranch={noop}
-                  onRenameThread={noop}
-                  onRegenerateThreadTitle={noop}
-                  onSettleThread={noopAsync}
-                  onSnoozeThread={noop}
-                  onUnsnoozeThread={noop}
-                  onUnsettleThread={noop}
-                  onArchiveThread={noop}
-                  onPinThread={noop}
-                  onUnpinThread={noop}
-                  onSetThreadAutoSettle={noop}
-                  settlementSupported={false}
-                  snoozeSupported={false}
-                  snoozePresets={undefined}
-                  pinningSupported={false}
-                  autoSettleOptOutSupported={false}
-                  titleRegenerationSupported={false}
-                  canOperateThread={false}
-                  triageOnly={false}
-                  canShareWithGuest={false}
-                  canMoveThreads={false}
-                  onSwipeableWillOpen={noop}
-                  onSwipeableClose={noop}
-                />
-              ))}
+              {samples.map((sample, index) => {
+                const remoteEnvironment =
+                  showsEnvironments && sample.remote
+                    ? resolvePreviewRemoteEnvironment({
+                        remoteEnvironments,
+                        index: sample.remoteIndex ?? 0,
+                        resolve: m,
+                      })
+                    : null;
+                return (
+                  <ThreadListV2Row
+                    key={sample.thread.id}
+                    preview
+                    thread={sample.thread}
+                    variant="card"
+                    pinned={sample.pinned}
+                    wokeAt={sample.wokeAt}
+                    timeLabel={relativeTime(
+                      resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
+                      previewNow,
+                      m,
+                    )}
+                    snoozePresetMinute={undefined}
+                    resolvedSnoozePresets={undefined}
+                    project={sample.project}
+                    projectIconFallbacks={undefined}
+                    providers={previewProviders}
+                    providerInstance={resolveThreadProviderInstance(
+                      previewProviders,
+                      sample.thread,
+                    )}
+                    environmentLabel={
+                      showsEnvironments ? (remoteEnvironment?.label ?? localLabel) : null
+                    }
+                    environmentMachine={
+                      remoteEnvironment ? remoteEnvironment.machine : localMachine
+                    }
+                    rowLayout={rowLayout}
+                    selected={sample.thread.id === selectedId}
+                    showTrailingDivider={index < samples.length - 1}
+                    onSelectThread={(selectedThread) =>
+                      setSelectedId((current) =>
+                        current === selectedThread.id ? null : selectedThread.id,
+                      )
+                    }
+                    onOpenThreadPullRequests={noop}
+                    onDeleteThread={noop}
+                    onNewThreadOnBranch={noop}
+                    onRenameThread={noop}
+                    onRegenerateThreadTitle={noop}
+                    onSettleThread={noopAsync}
+                    onSnoozeThread={noop}
+                    onUnsnoozeThread={noop}
+                    onUnsettleThread={noop}
+                    onArchiveThread={noop}
+                    onPinThread={noop}
+                    onUnpinThread={noop}
+                    onSetThreadAutoSettle={noop}
+                    settlementSupported={false}
+                    snoozeSupported={false}
+                    snoozePresets={undefined}
+                    pinningSupported={false}
+                    autoSettleOptOutSupported={false}
+                    titleRegenerationSupported={false}
+                    canOperateThread={false}
+                    triageOnly={false}
+                    canShareWithGuest={false}
+                    canMoveThreads={false}
+                    onSwipeableWillOpen={noop}
+                    onSwipeableClose={noop}
+                  />
+                );
+              })}
             </ScrollView>
           </SettingsSection>
         </View>
