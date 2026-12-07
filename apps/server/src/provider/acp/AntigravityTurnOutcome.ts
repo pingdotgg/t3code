@@ -874,6 +874,7 @@ const alignPromptSequenceTarget = (
   targetIndex: number,
   minTargetRowIndex: number,
   allowTrailingExtraRows: boolean,
+  pinnedEntry?: { readonly index: number; readonly rowIdx: number },
 ):
   | {
       readonly matched: true;
@@ -894,6 +895,11 @@ const alignPromptSequenceTarget = (
     for (let j = 0; j < m; j += 1) {
       const row = rows[j]!;
       if (i >= targetIndex && row.idx <= minTargetRowIndex) continue;
+      if (pinnedEntry !== undefined) {
+        if (i === pinnedEntry.index && row.idx !== pinnedEntry.rowIdx) continue;
+        if (i > pinnedEntry.index && row.idx <= pinnedEntry.rowIdx) continue;
+        if (i < pinnedEntry.index && row.idx >= pinnedEntry.rowIdx) continue;
+      }
       if (canMatchPreparedSequenceEntry(prep, row)) {
         matchRow[j] = 1;
       }
@@ -1219,6 +1225,18 @@ const resolvePromptSequenceUserInputIndex = (
   while (seq.length < paddedLength) {
     seq.push(WILDCARD_SEQUENCE_ENTRY);
   }
+  const selfLocal =
+    sequence.targetEntry !== undefined
+      ? chain.entries.indexOf(sequence.targetEntry)
+      : sequence.targetIndex - chain.baseIndex;
+  const isStrictlyAfterSelf =
+    delta > 0 ||
+    (selfLocal >= 0 ? effectiveTarget > selfLocal : sequence.targetIndex < chain.baseIndex);
+  const pinnedSelfRowIdx = baseline.resolvedBeforeLaterPrompt;
+  const minTargetRowIndex =
+    isStrictlyAfterSelf && pinnedSelfRowIdx !== undefined
+      ? Math.max(baseline.startIndex, pinnedSelfRowIdx)
+      : baseline.startIndex;
   const { prepared, minByteLength } = prepareSequenceEntries(seq);
   const rowLimit = Math.max(paddedLength + effectiveExtraCompletion + 16, 64);
   const rows = loadAlignmentRows(database, anchorStartIndex, undefined, rowLimit, minByteLength);
@@ -1228,8 +1246,11 @@ const resolvePromptSequenceUserInputIndex = (
       prepared,
       rows,
       effectiveTarget,
-      baseline.startIndex,
+      minTargetRowIndex,
       chain.frozenAtReanchor === true,
+      pinnedSelfRowIdx !== undefined && selfLocal >= 0
+        ? { index: selfLocal, rowIdx: pinnedSelfRowIdx }
+        : undefined,
     );
     if (!baseAligned.matched) return undefined;
     if (
@@ -1250,7 +1271,9 @@ const resolvePromptSequenceUserInputIndex = (
     return {
       index: filterUpper(baseAligned.minIndex),
       completionIndex: filterUpper(baseAligned.maxIndex),
-      errorExclusionIndex: filterUpper(baseAligned.errorExclusionIndex),
+      errorExclusionIndex: filterUpper(
+        baseAligned.errorExclusionIndex ?? (isStrictlyAfterSelf ? pinnedSelfRowIdx : undefined),
+      ),
     };
   }
   const trailingActiveEntries = countTrailingActiveChainEntries(chain, effectiveTarget);
@@ -1277,8 +1300,11 @@ const resolvePromptSequenceUserInputIndex = (
       evalCandidate.prepared,
       rows,
       effectiveTarget + w,
-      baseline.startIndex,
+      minTargetRowIndex,
       allowTrailingExtraRows,
+      pinnedSelfRowIdx !== undefined && selfLocal >= 0
+        ? { index: selfLocal + w, rowIdx: pinnedSelfRowIdx }
+        : undefined,
     );
     if (aligned.matched) {
       viable.push({ w, evalSeq: evalCandidate.seq, aligned });
@@ -1333,6 +1359,13 @@ const resolvePromptSequenceUserInputIndex = (
         chosenErrorExclusionIndex = candidateIdx;
       }
     }
+  }
+  if (
+    chosenErrorExclusionIndex === undefined &&
+    isStrictlyAfterSelf &&
+    pinnedSelfRowIdx !== undefined
+  ) {
+    chosenErrorExclusionIndex = pinnedSelfRowIdx;
   }
   if (
     viable.length === 1 &&
@@ -1767,6 +1800,91 @@ const resolveSingleUpperBound = (
             : resolution._tag === "ambiguous"
               ? resolution.earliestCandidateIndex
               : undefined;
+      const resolveViableUpperBound = (): SingleUpperBoundResolution => {
+        const minViable = viable[0]!;
+        for (let i = viable.length - 1; i >= 1; i -= 1) {
+          const candidate = viable[i]!;
+          if (hasFoundProof(candidate)) {
+            const allLaterResolved = viable
+              .slice(i)
+              .every(
+                (later) =>
+                  later.evalResult.resolution._tag === "found" ||
+                  later.evalResult.resolution._tag === "absent",
+              );
+            return allLaterResolved
+              ? candidate.evalResult.resolution
+              : {
+                  _tag: "ambiguous",
+                  earliestCandidateIndex:
+                    candidate.evalResult.resolution._tag === "found"
+                      ? candidate.evalResult.resolution.index
+                      : undefined,
+                };
+          }
+          const allEarlierUnresolved = viable
+            .slice(0, i)
+            .every((earlier) => earlier.evalResult.resolution._tag === "unresolved");
+          if (allEarlierUnresolved && hasAbsentProof(candidate)) {
+            const allLaterAbsent = viable
+              .slice(i)
+              .every((later) => later.evalResult.resolution._tag === "absent");
+            return allLaterAbsent
+              ? candidate.evalResult.resolution
+              : {
+                  _tag: "ambiguous",
+                  earliestCandidateIndex:
+                    candidate.evalResult.resolution._tag === "absent"
+                      ? candidate.evalResult.resolution.nextInsertedIndex
+                      : undefined,
+                };
+          }
+        }
+        if (minViable.evalResult.resolution._tag === "unresolved") {
+          let earliestShiftedCandidate: number | undefined = undefined;
+          for (let i = 1; i < viable.length; i += 1) {
+            const candidateIdx = candidateIndexOf(viable[i]!.evalResult.resolution);
+            if (
+              candidateIdx !== undefined &&
+              (earliestShiftedCandidate === undefined || candidateIdx < earliestShiftedCandidate)
+            ) {
+              earliestShiftedCandidate = candidateIdx;
+            }
+          }
+          if (earliestShiftedCandidate !== undefined) {
+            return { _tag: "ambiguous", earliestCandidateIndex: earliestShiftedCandidate };
+          }
+          return minViable.evalResult.resolution;
+        }
+        const allViableResolvedForFound =
+          minViable.w === 0 ||
+          viable.every(
+            (candidate) =>
+              candidate.evalResult.resolution._tag === "found" ||
+              candidate.evalResult.resolution._tag === "absent",
+          );
+        if (
+          minViable.w === 0 ||
+          (hasFoundProof(minViable) && allViableResolvedForFound) ||
+          (hasAbsentProof(minViable) && viable.length === 1)
+        ) {
+          return minViable.evalResult.resolution;
+        }
+        if (minViable.evalResult.resolution._tag === "found") {
+          return {
+            _tag: "ambiguous",
+            earliestCandidateIndex: minViable.evalResult.resolution.index,
+          };
+        }
+        if (minViable.evalResult.resolution._tag === "absent") {
+          return {
+            _tag: "ambiguous",
+            earliestCandidateIndex: minViable.evalResult.resolution.nextInsertedIndex,
+          };
+        }
+        return minViable.evalResult.resolution;
+      };
+      const resolution = resolveViableUpperBound();
       if (
         viable.length === 1 &&
         !allowTrailingExtraRows &&
@@ -1792,75 +1910,7 @@ const resolveSingleUpperBound = (
           chain.extraCompletionResolved = true;
         }
       }
-      const minViable = viable[0]!;
-      const minViableCanAcceptProvenAbsent = minViable.evalResult.resolution._tag === "unresolved";
-      for (let i = viable.length - 1; i >= 1; i -= 1) {
-        const candidate = viable[i]!;
-        if (hasFoundProof(candidate)) {
-          const allLaterFound = viable
-            .slice(i)
-            .every((later) => later.evalResult.resolution._tag === "found");
-          return allLaterFound
-            ? candidate.evalResult.resolution
-            : {
-                _tag: "ambiguous",
-                earliestCandidateIndex:
-                  candidate.evalResult.resolution._tag === "found"
-                    ? candidate.evalResult.resolution.index
-                    : undefined,
-              };
-        }
-        if (minViableCanAcceptProvenAbsent && hasAbsentProof(candidate)) {
-          const allLaterAbsent = viable
-            .slice(i)
-            .every((later) => later.evalResult.resolution._tag === "absent");
-          return allLaterAbsent
-            ? candidate.evalResult.resolution
-            : {
-                _tag: "ambiguous",
-                earliestCandidateIndex:
-                  candidate.evalResult.resolution._tag === "absent"
-                    ? candidate.evalResult.resolution.nextInsertedIndex
-                    : undefined,
-              };
-        }
-      }
-      if (minViable.evalResult.resolution._tag === "unresolved") {
-        let earliestShiftedCandidate: number | undefined = undefined;
-        for (let i = 1; i < viable.length; i += 1) {
-          const candidateIdx = candidateIndexOf(viable[i]!.evalResult.resolution);
-          if (
-            candidateIdx !== undefined &&
-            (earliestShiftedCandidate === undefined || candidateIdx < earliestShiftedCandidate)
-          ) {
-            earliestShiftedCandidate = candidateIdx;
-          }
-        }
-        if (earliestShiftedCandidate !== undefined) {
-          return { _tag: "ambiguous", earliestCandidateIndex: earliestShiftedCandidate };
-        }
-        return minViable.evalResult.resolution;
-      }
-      const allViableAreFound =
-        minViable.w === 0 ||
-        viable.every((candidate) => candidate.evalResult.resolution._tag === "found");
-      if (
-        minViable.w === 0 ||
-        (hasFoundProof(minViable) && allViableAreFound) ||
-        (hasAbsentProof(minViable) && viable.length === 1)
-      ) {
-        return minViable.evalResult.resolution;
-      }
-      if (minViable.evalResult.resolution._tag === "found") {
-        return { _tag: "ambiguous", earliestCandidateIndex: minViable.evalResult.resolution.index };
-      }
-      if (minViable.evalResult.resolution._tag === "absent") {
-        return {
-          _tag: "ambiguous",
-          earliestCandidateIndex: minViable.evalResult.resolution.nextInsertedIndex,
-        };
-      }
-      return minViable.evalResult.resolution;
+      return resolution;
     };
     if (targetEntry?.confirmedAbsent === true) {
       if (targetEntry.resolvedAbsentSuccessor !== undefined) {

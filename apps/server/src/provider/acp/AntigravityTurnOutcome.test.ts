@@ -3750,6 +3750,234 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "130th identical clean steer under E=1 must still exclude the preceding 502",
       );
+
+      // P1: A shifted absence (w=2) must not override an intervening viable boundary (w=1) when
+      // w=0 is unresolved on a frozen E=2 chain.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const interveningBoundWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const interveningBoundChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        frozenAtReanchor: true,
+        entries: [
+          { needle: "e2-intervene-b", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "e2-intervene-c", settled: true, maybeRejected: true, confirmedAbsent: false },
+        ],
+      };
+      const interveningBoundBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        interveningBoundWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: interveningBoundWakeBase,
+          extraCompletionPromptCount: 2,
+          promptSequence: { chain: interveningBoundChain, targetIndex: 0 },
+        },
+      );
+      interveningBoundBCheck.noteSubsequentPrompt!();
+      interveningBoundBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-e2-intervene-a")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("e2-intervene-b")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+        [USER_INPUT, 3, Buffer.from("e2-intervene-c")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("e2-intervene-d")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.equal(
+        failureOf(
+          yield* interveningBoundWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => interveningBoundBCheck,
+              requireUserInputUpperBound: true,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "strict wake must stop at intervening w=1 boundary B and return A's 502 instead of B's 503",
+      );
+      assert.equal(
+        failureOf(
+          yield* interveningBoundWakeBase(
+            { stopReason: "end_turn" },
+            {
+              stopBeforeUserInputAfter: () => interveningBoundBCheck,
+            },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+        "non-strict wake must also stop at intervening w=1 boundary B and return A's 502",
+      );
+
+      // P1: A fallback steer reusing B's pinned baseline via offsetDelta=1 must respect B's
+      // pinned row as a strict lower bound and never claim B's row or inherit B's late 429.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const pinnedFallbackWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const pinnedFallbackChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "continue", settled: true, maybeRejected: false, confirmedAbsent: false },
+        ],
+      };
+      const pinnedFallbackBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        pinnedFallbackWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: pinnedFallbackWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: pinnedFallbackChain, targetIndex: 0 },
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [USER_INPUT, 3, Buffer.from("continue")],
+      ]);
+      const pinnedFallbackBIdx = yield* pinnedFallbackBCheck.ownUserInputIndex!();
+      assert.isDefined(pinnedFallbackBIdx, "B must pin its own row before fallback steer C joins");
+      const pinnedFallbackEntryC = {
+        needle: "continue",
+        settled: false,
+        maybeRejected: false,
+        confirmedAbsent: false,
+      };
+      pinnedFallbackChain.entries.push(pinnedFallbackEntryC);
+      pinnedFallbackBCheck.noteSubsequentPrompt!();
+      writeResumedEdgeSteps([[ERROR_MESSAGE, 3, RETIRED_QUOTA_ERROR]]);
+      assert.isUndefined(
+        yield* pinnedFallbackBCheck.ownUserInputIndex!(1, {
+          targetSequenceEntry: pinnedFallbackEntryC,
+        }),
+        "uninserted fallback steer C must not claim predecessor B's pinned row",
+      );
+      const pinnedFallbackRawRefusal = yield* pinnedFallbackBCheck(
+        { stopReason: "refusal" },
+        {
+          boundErrorToOwnUserInput: true,
+          userInputOffsetDelta: 1,
+          targetSequenceEntry: pinnedFallbackEntryC,
+        },
+      );
+      const pinnedFallbackRefusal = failureOf(pinnedFallbackRawRefusal);
+      assert.isDefined(pinnedFallbackRefusal, "fallback steer refusal must still fail generically");
+      assert.equal(
+        pinnedFallbackRefusal!.failure.code,
+        "QUOTA_EXHAUSTED",
+        "uninserted fallback steer refusal must not inherit B's RESOURCE_EXHAUSTED code",
+      );
+      assert.isUndefined(
+        pinnedFallbackRefusal!.failure.resetAt,
+        "uninserted fallback steer refusal must not inherit B's quota reset timestamp",
+      );
+      assert.isUndefined(
+        pinnedFallbackRawRefusal !== undefined &&
+          pinnedFallbackRawRefusal !== "completed" &&
+          pinnedFallbackRawRefusal !== "inconclusive"
+          ? pinnedFallbackRawRefusal.evidenceId
+          : undefined,
+        "uninserted fallback steer refusal must not attach B's late 429 evidenceId",
+      );
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from("continue")]]);
+      const pinnedFallbackCIdx = yield* pinnedFallbackBCheck.ownUserInputIndex!(1, {
+        targetSequenceEntry: pinnedFallbackEntryC,
+      });
+      assert.isDefined(
+        pinnedFallbackCIdx,
+        "fallback steer C must resolve once its own row commits",
+      );
+      assert.isAbove(
+        pinnedFallbackCIdx!,
+        pinnedFallbackBIdx!,
+        "fallback steer C's row must be strictly greater than B's pinned row",
+      );
+
+      // P2: Compaction on a 16-entry chain must not mutate chain.entries before hasAbsentProof
+      // computes skipped successors, so first and repeat strict wake reads return identical results.
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const compactProofWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const compactProofChain = {
+        anchorStartIndex: undefined as number | undefined,
+        baseIndex: 0,
+        entries: [
+          { needle: "cmp16-b", settled: true, maybeRejected: true, confirmedAbsent: false },
+          { needle: "cmp16-c", settled: true, maybeRejected: false, confirmedAbsent: false },
+          { needle: "cmp16-d", settled: true, maybeRejected: true, confirmedAbsent: false },
+          ...Array.from({ length: 13 }, (_, idx) => ({
+            needle: `cmp16-e-${idx}`,
+            settled: true,
+            maybeRejected: false,
+            confirmedAbsent: false,
+          })),
+        ],
+      };
+      const compactProofBCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        compactProofWakeBase,
+        {
+          priorPromptCount: 0,
+          promptCountBaseline: compactProofWakeBase,
+          extraCompletionPromptCount: 1,
+          promptSequence: { chain: compactProofChain, targetIndex: 0 },
+        },
+      );
+      for (let i = 0; i < 15; i += 1) {
+        compactProofBCheck.noteSubsequentPrompt!();
+      }
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("delayed-cmp16-a")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("cmp16-c")],
+        [ERROR_MESSAGE, 3, serviceUnavailableError],
+        ...Array.from(
+          { length: 13 },
+          (_, idx) => [USER_INPUT, 3, Buffer.from(`cmp16-e-${idx}`)] as [number, number, Buffer],
+        ),
+      ]);
+      const compactProofFirstRead = yield* compactProofWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => compactProofBCheck,
+          requireUserInputUpperBound: true,
+        },
+      );
+      assert.equal(
+        failureOf(compactProofFirstRead)?.failure.code,
+        "502 Bad Gateway",
+        "first strict wake read must prove D skipped before compacting and return A's 502 immediately",
+      );
+      assert.isAbove(
+        compactProofChain.baseIndex,
+        0,
+        "first strict wake read must still compact the 16-entry proven prefix",
+      );
+      const compactProofRepeatRead = yield* compactProofWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => compactProofBCheck,
+          requireUserInputUpperBound: true,
+        },
+      );
+      assert.equal(
+        failureOf(compactProofRepeatRead)?.failure.code,
+        "502 Bad Gateway",
+        "repeat strict wake read after compaction must return the same 502 Bad Gateway",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
