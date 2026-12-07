@@ -1,14 +1,14 @@
-import {
-  type ModelInfo as ClaudeModelInfo,
-  resolveSettings as resolveClaudeSettings,
-  type SettingSource,
-  type Settings as ClaudeSdkSettings,
+import type {
+  ModelInfo as ClaudeModelInfo,
+  SettingSource,
+  Settings as ClaudeSdkSettings,
 } from "@anthropic-ai/claude-agent-sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
+import { lazyImport } from "../compileCache.ts";
 import { claudeLocalSettingsDirectory } from "./Drivers/ClaudeHome.ts";
 import { type ClaudeModelCatalog, withClaudeCodeModelRoutes } from "./ClaudeModelCatalog.ts";
 
@@ -45,6 +45,9 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   settingSources: ReadonlyArray<SettingSource>,
   cwd: string | null,
 ) {
+  const { resolveSettings: resolveClaudeSettings } = yield* lazyImport(
+    () => import("@anthropic-ai/claude-agent-sdk"),
+  );
   // The SDK reads the local file from cwd, Claude Code from the main checkout's root. No key, so
   // no routes, when that root file touches model settings.
   const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
