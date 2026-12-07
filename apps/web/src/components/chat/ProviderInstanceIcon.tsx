@@ -3,6 +3,7 @@ import { type CSSProperties, memo } from "react";
 import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
+  providerInstanceGlyphs,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
@@ -145,9 +146,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           )}
           aria-hidden
         >
-          {Array.from(providerInstanceInitials(props.displayName))[0]}
+          {providerInstanceGlyphs(providerInstanceInitials(props.displayName))[0]}
           <span className="@max-[1.1rem]:hidden">
-            {Array.from(providerInstanceInitials(props.displayName)).slice(1).join("")}
+            {providerInstanceGlyphs(providerInstanceInitials(props.displayName)).slice(1).join("")}
           </span>
           <span
             className={cn(
