@@ -54,6 +54,13 @@ export interface SecretPromptField {
   readonly secure: boolean;
 }
 
+/** An SF Symbol as SymbolIconView draws it: its name, point size and CSS color. */
+export interface SymbolPreload {
+  name: string;
+  size: number;
+  color: string;
+}
+
 /** What a picker returns: the copied picks and the names of those it could not read. */
 export interface AttachmentPickResult {
   readonly attachments: PickedAttachment[];
@@ -269,6 +276,12 @@ export declare class T3UIKit extends HybridObject {
   hitchReport(): string;
   /** Forgets recorded hitches and restarts the clock. */
   clearHitches(): void;
+
+  /**
+   * Draws SF Symbols off the main thread into SymbolIconView's cache, so the first row to show
+   * one does not draw it during its bind. Does nothing on Android, which has no SF Symbols.
+   */
+  preloadSymbols(symbols: SymbolPreload[]): void;
 
   /**
    * Renders SVG source to PNG bytes, `pixelSize` on its longer edge, with CoreSVG, since UIImage
