@@ -2038,10 +2038,11 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("keeps element picking active during subframe navigation", () =>
+  effectIt.effect("lets the user attach an annotation after an in-page navigation", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         const listeners = new Map<string, (...args: unknown[]) => void>();
+        const ipc = new Map<string, (...args: unknown[]) => void>();
         fromId.mockReturnValue({
           id: 42,
           isDestroyed: () => false,
@@ -2064,7 +2065,17 @@ describe("PreviewManager", () => {
             });
           }),
           off: vi.fn(),
-          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+          ipc: {
+            on: (channel: string, listener: (...args: unknown[]) => void) =>
+              ipc.set(channel, listener),
+            off: vi.fn(),
+            removeListener: (channel: string) => ipc.delete(channel),
+          },
+          capturePage: async () => ({
+            isEmpty: () => true,
+            getSize: () => ({ width: 0, height: 0 }),
+            toBitmap: () => Buffer.alloc(0),
+          }),
           send: webviewSend,
           navigationHistory: { canGoBack: () => false, canGoForward: () => false },
           setIgnoreMenuShortcuts: vi.fn(),
@@ -2093,14 +2104,40 @@ describe("PreviewManager", () => {
         expect(pick.pollUnsafe()).toBeUndefined();
 
         listeners.get("did-start-navigation")?.({
+          url: "https://example.com/#details",
+          isSameDocument: true,
+          isMainFrame: true,
+          frame: null,
+        });
+        yield* Effect.yieldNow;
+        ipc.get("preview:element-picked")?.(
+          {},
+          {
+            id: "annotation_1",
+            pageUrl: "https://example.com/#details",
+            pageTitle: "Example",
+            comment: "Tighten this spacing",
+            elements: [],
+            regions: [{ id: "region_1", rect: { x: 10, y: 10, width: 20, height: 20 } }],
+            strokes: [],
+            styleChanges: [],
+            screenshot: null,
+            createdAt: "2026-06-11T00:00:00.000Z",
+          },
+        );
+        expect((yield* Fiber.join(pick))?.annotation.comment).toBe("Tighten this spacing");
+
+        const nextPick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        listeners.get("did-start-navigation")?.({
           url: "https://example.com/next",
           isSameDocument: false,
           isMainFrame: true,
           frame: null,
         });
         yield* Effect.yieldNow;
-        expect(pick.pollUnsafe()).toBeDefined();
-        expect(yield* Fiber.join(pick)).toBeNull();
+        expect(nextPick.pollUnsafe()).toBeDefined();
+        expect(yield* Fiber.join(nextPick)).toBeNull();
       }),
     ),
   );
