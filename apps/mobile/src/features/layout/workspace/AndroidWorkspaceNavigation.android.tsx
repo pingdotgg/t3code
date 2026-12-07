@@ -31,6 +31,7 @@ import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-w
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { workspaceUsesColumns } from "./workspace-tabs-state";
 import {
   FLOATING_TABS,
   floatingTabsBarWidth,
@@ -163,10 +164,12 @@ export function AndroidWorkspaceNavigation(props: {
           // that stack's current state.
           const rootState = rootNavigationRef.getRootState();
           // Like iOS, a re-tap over an open page only returns to the list; the next one scrolls it.
-          // Split view keeps the list in the sidebar, beside whatever page is open, while it shows.
-          const listShown = layout.usesSplitView
-            ? panes.primarySidebarVisible
-            : rootState?.routes[rootState.index]?.name === "Home";
+          // Split view keeps a column tab's list in the sidebar, beside whatever page is open, while
+          // it shows. A workspace page such as Usage has no sidebar and fills Home instead.
+          const listShown =
+            layout.usesSplitView && workspaceUsesColumns(workspace.state.selectedTab)
+              ? panes.primarySidebarVisible
+              : rootState?.routes[rootState.index]?.name === "Home";
           if (tab !== "settings" && tab === selectedTab && listShown)
             workspace.requestScrollToTop(tab);
           if (tab !== "settings") workspace.dispatch({ type: "select", tab });
