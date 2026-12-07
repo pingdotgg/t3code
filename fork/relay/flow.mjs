@@ -73,10 +73,13 @@ export function attach({
     clearTimeout(writeTimer);
     clearTimeout(ackTimer);
     aborter.abort();
-    pendingSocket?.destroy();
     stats.reason = reason;
     ready.reject(Error(reason));
-    socket?.destroy();
+    // A cut stream must reach the local app as a reset, not a clean FIN, or a
+    // protocol without its own length framing reads truncated data as complete.
+    const local = socket ?? pendingSocket;
+    if (reason === "both streams ended") local?.destroy();
+    else local?.resetAndDestroy();
     budget.release(2 * window);
     try {
       channel?.close(4000, "stream closed");
