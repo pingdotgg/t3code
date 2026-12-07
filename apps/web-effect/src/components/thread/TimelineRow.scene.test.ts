@@ -79,7 +79,34 @@ const approval = ThreadRow.ApprovalRequest({
   pushHooks: null,
 });
 
+// The chat markdown children whose props restrict the mentions they chip.
+const restrictedMarkdown = (kinds: "models" | "none") => {
+  const find = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
+    ...(node.props?.["mentionKinds"] === kinds ? [node] : []),
+    ...(node.children ?? []).flatMap(find),
+  ];
+  return Locator.make(`ChatMarkdown(mentionKinds: ${kinds})`, <N extends Locator.Node>(root: N) =>
+    find(root).filter((node): node is N => node.props?.["markdown"] !== undefined),
+  );
+};
+
 describe("TimelineRow", () => {
+  it.effect("a plan chips model mentions alone, as apps/web passes it no skills", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.ProposedPlan({
+          id: "plan-1",
+          foldId: null,
+          markdown: "# Plan\n\nAsk model:codex/gpt-6.1 to run $review.",
+          streaming: false,
+          status: "proposed",
+        }),
+      });
+      s.expect(restrictedMarkdown("models")).toHaveCount(1);
+    }),
+  );
+
   it.effect("shimmers a compaction in progress, paused while it is off screen", () =>
     Effect.gen(function* () {
       // apps/web's live-activity-focus: ObserveVisibleAnimation runs the CSS shimmer only on screen.
@@ -246,6 +273,9 @@ describe("TimelineRow", () => {
       });
       s.expect(HtmlLocator.role("region", { name: "Workflow started: Ship it" }))
         .toExist()
+        // apps/web draws the script with no thread: no mention chips.
+        .expect(restrictedMarkdown("none"))
+        .toHaveCount(1)
         .expect(Locator.text("Write and review the change"))
         .toExist()
         .expect(Locator.text("3 agents · 1 working"))

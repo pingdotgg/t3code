@@ -527,6 +527,8 @@ function markdown(
     readonly findText?: boolean;
     readonly userMessage?: boolean;
     readonly contextChips?: ReadonlyArray<MarkdownContextChip>;
+    /** apps/web passes a plan card no skills, and a workflow script no thread. */
+    readonly mentionKinds?: "models" | "none";
   } = {},
 ) {
   // Guests and read-only viewers get the copy items only; nothing reaches the host.
@@ -546,6 +548,7 @@ function markdown(
       ...(options.contextChips && options.contextChips.length > 0
         ? { contextChips: options.contextChips }
         : {}),
+      ...(options.mentionKinds ? { mentionKinds: options.mentionKinds } : {}),
     },
     onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
   });
@@ -2486,7 +2489,8 @@ function renderPlan(
     { value: "download", label: m(msg("Download as markdown")) },
     { value: "save", label: m(msg("Save to workspace")), disabled: !canSave || model.savingPlan },
   ];
-  const body = (source: string) => markdown(h, source, props, { findText: true });
+  const body = (source: string) =>
+    markdown(h, source, props, { findText: true, mentionKinds: "models" });
   return Card.Root(h, { radius: "large" })
     .attr("data-timeline-row", "plan")
     .attr("data-timeline-row-id", row.id)
@@ -3289,7 +3293,12 @@ function renderWorkflowOpening(
               )
               .children(
                 // apps/web renders the script with no cwd: it names no files of the thread's.
-                markdown(h, workflowScriptMarkdown(opening.script), { ...props, cwd: "" }),
+                markdown(
+                  h,
+                  workflowScriptMarkdown(opening.script),
+                  { ...props, cwd: "" },
+                  { mentionKinds: "none" },
+                ),
               ),
           ),
         canFold &&
