@@ -1,4 +1,5 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { sameThreadRef } from "../../model.ts";
@@ -92,6 +93,35 @@ export const olderSettledScopes = (props: SidebarProps, model: SidebarModel) =>
       model.projectScope.length === 0 ||
       model.projectScope.some((ref) => ref.environmentId === environmentId),
   );
+
+/** apps/web's sidebar caps title matches; message matches past the cap still list. */
+const SEARCH_TITLE_LIMIT = 50;
+
+/**
+ * What the sidebar's search matches a thread's project and machine by, as apps/web: the project
+ * unless it is the scratch "No project" home, and the machine only when there are two or more.
+ */
+export function searchLabelsOf(props: SidebarProps, model: SidebarModel) {
+  const projectByKey = new Map(props.projects.map((project) => [projectKey(project.ref), project]));
+  const home = props.homeEnvironmentId ?? props.primaryEnvironmentId;
+  const scratchRoot = model.environment.scratchWorkspaceRoot;
+  const environmentIds = new Set<string>(
+    [...props.projects, ...props.threads].map((entry) => entry.environmentId),
+  );
+  if (home !== null) environmentIds.add(home);
+  const several = environmentIds.size > 1;
+  return {
+    projectTitleOf: (thread: SidebarThread) => {
+      const project = projectByKey.get(projectKey(thread.groupProject));
+      return project === undefined ||
+        (project.environmentId === home && isScratchProject(project, scratchRoot))
+        ? null
+        : project.title;
+    },
+    environmentLabelOf: (thread: SidebarThread) =>
+      several ? (thread.environmentLabel ?? props.environmentLabel ?? null) : null,
+  };
+}
 
 /**
  * `messageSearch` is the server's answer for the search as typed now, or `null` while there is
@@ -225,10 +255,11 @@ export function deriveSidebar(
   const searchResults = searching
     ? searchThreads({
         threads: searchedThreads,
-        projects: props.projects,
         query: model.search,
         projectScope: model.projectScope,
         now: Date.parse(now),
+        ...searchLabelsOf(props, model),
+        limit: SEARCH_TITLE_LIMIT,
       })
     : [];
   const listed = new Set(searchResults.map((thread) => threadKey(thread.ref)));

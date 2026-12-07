@@ -1,4 +1,4 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -409,4 +409,78 @@ it.effect("General hides a navigation entry from the sidebar until it is shown a
       ),
     ),
   ),
+);
+
+const buildBox = EnvironmentId.make("build-box");
+
+it.effect(
+  "search matches a thread's machine and names it on a row without a project, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+
+      // With two machines, the sidebar's search matches the machine's name.
+      yield* play.type(HtmlLocator.label("Search threads"), "build box");
+      yield* play.expect(row("Tune the cache")).toExist();
+      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+      yield* play.keydown(HtmlLocator.label("Search threads"), "Escape");
+
+      // A thread whose project is gone still names its machine in the palette.
+      yield* play.press("k", mod);
+      yield* play.type(HtmlLocator.label("Command palette search"), "Scratchpad");
+      const option = HtmlLocator.role("option", { name: /Scratchpad investigation/ });
+      yield* play.expect(option).toExist();
+      yield* play.expect(Locator.inside(option, Locator.text("Build box"))).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          {
+            server: { shell },
+            url: "/threads/thread-1",
+            environments: [
+              LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+              {
+                environmentId: buildBox,
+                label: "Build box",
+                primary: false,
+                phase: "connected",
+                error: null,
+                address: "https://build-box.example",
+              },
+            ],
+            seeds: {
+              [buildBox]: {
+                shell: {
+                  projects: [
+                    {
+                      id: ProjectId.make("proj-box"),
+                      environmentId: buildBox,
+                      title: "infra",
+                      workspaceRoot: "/srv/infra",
+                      defaultProvider: ProviderInstanceId.make("devReplay"),
+                      defaultModel: "showcase",
+                    },
+                  ],
+                  threads: [
+                    {
+                      ...thread("box-1", "Tune the cache", "2026-11-26T00:30:00.000Z"),
+                      environmentId: buildBox,
+                      projectId: ProjectId.make("proj-box"),
+                    },
+                    {
+                      ...thread("box-2", "Scratchpad investigation", "2026-11-26T00:20:00.000Z"),
+                      environmentId: buildBox,
+                      projectId: ProjectId.make("missing-project"),
+                      branch: null,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );

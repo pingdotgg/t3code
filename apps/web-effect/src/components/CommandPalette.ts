@@ -1844,21 +1844,25 @@ function ThreadSubtitleLine(
         )?.driver;
   const harness = ProviderGlyph(h, driver, look.dark);
   const { projectTitle, branch } = subtitle;
+  // A thread without a project still names its machine.
+  const environment = subtitle.environment.trim() || null;
+  const located = projectTitle !== null || environment !== null;
   return h.span
     .class("inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground/70")
     .children(
-      projectTitle !== null &&
+      located &&
         h.span
           .class("inline-flex min-w-0 items-center gap-1")
           .children(
-            subtitle.project !== undefined &&
+            projectTitle !== null &&
+              subtitle.project !== undefined &&
               ProjectAvatar(h, withFavicon(subtitle.project, look.favicons), 12),
-            h.span.class("min-w-0 truncate").children(projectTitle),
-            metaDot(h),
-            h.span.class("shrink-0").children(subtitle.environment),
+            projectTitle !== null && h.span.class("min-w-0 truncate").children(projectTitle),
+            projectTitle !== null && environment !== null && metaDot(h),
+            environment !== null && h.span.class("shrink-0").children(environment),
           ),
       branch !== null && [
-        projectTitle !== null && metaDot(h),
+        located && metaDot(h),
         h.span.class("inline-flex min-w-0 items-center gap-1").children(
           LucideIcon(h, subtitle.worktree ? FolderGit2 : Folder, { size: 12 })
             .attr("class", "size-3 shrink-0 text-muted-foreground/70")
@@ -1867,11 +1871,11 @@ function ThreadSubtitleLine(
         ),
       ],
       harness !== null && [
-        (projectTitle !== null || branch !== null) && metaDot(h),
+        (located || branch !== null) && metaDot(h),
         harness.attr("class", "size-3 shrink-0 opacity-70"),
       ],
       subtitle.current && [
-        (projectTitle !== null || branch !== null || harness !== null) && metaDot(h),
+        (located || branch !== null || harness !== null) && metaDot(h),
         h.span.class("shrink-0").children(m(msg("Current thread"))),
       ],
     );
