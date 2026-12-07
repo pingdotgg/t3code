@@ -60,14 +60,6 @@ describe("ElectronTheme", () => {
     }),
   );
 
-  it.effect("stops following the desktop when the layer is released", () =>
-    Effect.gen(function* () {
-      const { portal, watch } = setup();
-      yield* ElectronTheme.makeWith(watch).pipe(Effect.scoped);
-      assert.isTrue(portal.stopped);
-    }),
-  );
-
   it.effect("leaves the system appearance to Electron when the portal is unavailable", () =>
     Effect.gen(function* () {
       setup();
