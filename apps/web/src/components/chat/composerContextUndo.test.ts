@@ -2,7 +2,11 @@ import { type PreviewAnnotationPayload } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ComposerImageAttachment } from "../../composerDraftStore";
-import { buildMessageContext, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import {
+  buildMessageContext,
+  imageContextReference,
+  previewAnnotationContextId,
+} from "../../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
   type RetainedAttachmentContextPayloads,
@@ -37,7 +41,7 @@ const annotation = {
 } satisfies PreviewAnnotationPayload;
 
 function retention(): RetainedAttachmentContextPayloads {
-  return { files: new Map(), previewAnnotations: new Map(), restoredQueuedImageIds: new Set() };
+  return { files: new Map(), images: new Map(), previewAnnotations: new Map() };
 }
 
 describe("reconcileAttachmentContextReferences", () => {
@@ -47,6 +51,7 @@ describe("reconcileAttachmentContextReferences", () => {
       referencedContextIds: new Set(),
       files: [],
       images: [image],
+      previousReferencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
       previewAnnotations: [annotation],
       retained,
     });
@@ -56,6 +61,7 @@ describe("reconcileAttachmentContextReferences", () => {
       referencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
       files: [],
       images: [],
+      previousReferencedContextIds: new Set(),
       previewAnnotations: [],
       retained,
     });
@@ -87,5 +93,43 @@ describe("reconcileAttachmentContextReferences", () => {
         attachmentId: "uploaded-screenshot",
       }),
     ]);
+  });
+
+  it("drops a pasted image with its deleted chip and brings it back on undo", () => {
+    const pasted = { ...image, id: "pasted-1", previewUrl: "blob:pasted" };
+    const chip = imageContextReference(pasted).contextId;
+    const retained = retention();
+    const removed = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set(),
+      previousReferencedContextIds: new Set([chip]),
+      files: [],
+      images: [pasted],
+      previewAnnotations: [],
+      retained,
+    });
+    expect(removed.imagesToRemove).toEqual(["pasted-1"]);
+
+    const restored = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set([chip]),
+      previousReferencedContextIds: new Set(),
+      files: [],
+      images: [],
+      previewAnnotations: [],
+      retained,
+    });
+    expect(restored.imagesToRestore).toEqual([pasted]);
+  });
+
+  it("keeps an image that never had a chip while the text changes", () => {
+    const pasted = { ...image, id: "pasted-2", previewUrl: "blob:pasted" };
+    const changes = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set(),
+      previousReferencedContextIds: new Set(),
+      files: [],
+      images: [pasted],
+      previewAnnotations: [],
+      retained: retention(),
+    });
+    expect(changes.imagesToRemove).toEqual([]);
   });
 });

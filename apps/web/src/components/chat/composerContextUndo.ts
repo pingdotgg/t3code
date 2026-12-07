@@ -8,10 +8,13 @@ import type {
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import {
+  fileContextReference,
+  imageContextReference,
+  previewAnnotationContextId,
+} from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 
 interface RetainedPreviewAnnotation {
   annotation: PreviewAnnotationPayload;
@@ -25,9 +28,8 @@ export interface QueuedAttachmentContextBinding {
 
 export interface RetainedAttachmentContextPayloads {
   files: Map<string, ComposerFileAttachment>;
+  images: Map<string, ComposerImageAttachment>;
   previewAnnotations: Map<string, RetainedPreviewAnnotation>;
-  /** Queued images brought back because their chip reappeared. */
-  restoredQueuedImageIds: Set<string>;
 }
 
 export interface RetainedContextPayloads extends RetainedAttachmentContextPayloads {
@@ -44,8 +46,8 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     threads: new Map(),
     environments: new Map(),
     files: new Map(),
+    images: new Map(),
     previewAnnotations: new Map(),
-    restoredQueuedImageIds: new Set(),
   };
 }
 
@@ -75,14 +77,16 @@ export function reconcileAttachmentContextReferences(input: {
   /** Attachments of a queued message being edited, and those removed during the edit. */
   queuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding>;
   removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding>;
-  /** The change came from undo or redo. */
-  fromHistory?: boolean;
   images: ReadonlyArray<ComposerImageAttachment>;
+  /** Chips in the prompt before this change; an image without a chip there is not chip-bound. */
+  previousReferencedContextIds: ReadonlySet<string>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   retained: RetainedAttachmentContextPayloads;
 }): {
   filesToRemove: string[];
   filesToRestore: ComposerFileAttachment[];
+  imagesToRemove: string[];
+  imagesToRestore: ComposerImageAttachment[];
   queuedAttachmentIdsToRemove: string[];
   queuedAttachmentsToRestore: ChatAttachment[];
   annotationIdsToRemove: string[];
@@ -104,22 +108,31 @@ export function reconcileAttachmentContextReferences(input: {
     return file ? [file] : [];
   });
 
+  const liveImageContextIds = new Set<string>(
+    input.images.map((image) => imageContextReference(image).contextId),
+  );
+  const imagesToRemove: string[] = [];
+  for (const image of input.images) {
+    const contextId = imageContextReference(image).contextId;
+    if (input.referencedContextIds.has(contextId)) continue;
+    if (!input.previousReferencedContextIds.has(contextId)) continue;
+    input.retained.images.set(contextId, image);
+    imagesToRemove.push(image.id);
+  }
+  const imagesToRestore = [...input.referencedContextIds].flatMap((contextId) => {
+    if (liveImageContextIds.has(contextId)) return [];
+    const image = input.retained.images.get(contextId);
+    return image ? [image] : [];
+  });
+
   const isReferenced = (entry: QueuedAttachmentContextBinding) =>
     entry.contextIds.some((contextId) => input.referencedContextIds.has(contextId));
-  const restoredImageIds = input.retained.restoredQueuedImageIds;
-  const queuedAttachmentIdsToRemove = (input.queuedAttachments ?? []).flatMap((entry) => {
-    if (entry.contextIds.length === 0 || isReferenced(entry)) return [];
-    if (isQueuedFileAttachment(entry.attachment)) return [entry.attachment.id];
-    // Like draft images, a queued image outlives its deleted chip, unless undo or redo
-    // takes away a chip whose return had brought the image back.
-    const wasRestored = restoredImageIds.delete(entry.attachment.id);
-    return wasRestored && input.fromHistory ? [entry.attachment.id] : [];
-  });
-  const queuedAttachmentsToRestore = (input.removedQueuedAttachments ?? []).flatMap((entry) => {
-    if (!isReferenced(entry)) return [];
-    if (isQueuedImageAttachment(entry.attachment)) restoredImageIds.add(entry.attachment.id);
-    return [entry.attachment];
-  });
+  const queuedAttachmentIdsToRemove = (input.queuedAttachments ?? []).flatMap((entry) =>
+    entry.contextIds.length === 0 || isReferenced(entry) ? [] : [entry.attachment.id],
+  );
+  const queuedAttachmentsToRestore = (input.removedQueuedAttachments ?? []).flatMap((entry) =>
+    isReferenced(entry) ? [entry.attachment] : [],
+  );
 
   const imagesById = new Map(input.images.map((image) => [image.id, image]));
   const liveAnnotationContextIds = new Set<string>(
@@ -144,6 +157,8 @@ export function reconcileAttachmentContextReferences(input: {
   return {
     filesToRemove,
     filesToRestore,
+    imagesToRemove,
+    imagesToRestore,
     queuedAttachmentIdsToRemove,
     queuedAttachmentsToRestore,
     annotationIdsToRemove,

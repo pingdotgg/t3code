@@ -1833,8 +1833,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     cursorAdjacentToMention: boolean,
     contextIds: string[],
     textChanged: boolean,
-    fromHistory = false,
   ) => {
+    // Read before promptRef takes the new text: an image whose chip was there leaves with it.
+    const previousReferencedContextIds =
+      composerImages.length > 0
+        ? new Set(collectInlineContextIds(promptRef.current))
+        : new Set<string>();
     refreshWorkspaceSnapshotOnTyping();
     const trigger = cursorAdjacentToMention
       ? null
@@ -1958,8 +1962,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }),
       ),
       removedQueuedAttachments: activeRemovedEditingQueuedAttachments ?? [],
-      fromHistory,
       images: composerImages,
+      previousReferencedContextIds,
       previewAnnotations: composerPreviewAnnotations,
       retained: retainedContextPayloads,
     });
@@ -1977,6 +1981,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (attachmentChanges.filesToRestore.length > 0) {
       addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
+    }
+    for (const imageId of attachmentChanges.imagesToRemove) {
+      removeComposerDraftImage(attachmentDraftTarget, imageId, { keepPreview: true });
+    }
+    if (attachmentChanges.imagesToRestore.length > 0) {
+      addComposerDraftImages(attachmentDraftTarget, attachmentChanges.imagesToRestore);
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);
