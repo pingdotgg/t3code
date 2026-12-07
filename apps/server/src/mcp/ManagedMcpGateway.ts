@@ -1,10 +1,12 @@
 import { ManagedMcpServer } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { McpClient, McpProtocol, type McpSchema } from "effect/ai";
+import { McpClient, type McpClientError, McpProtocol, type McpSchema } from "effect/ai";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -19,6 +21,9 @@ import { ServerSettingsService } from "../serverSettings.ts";
 
 const TOOL_NAME_MAX_LENGTH = 64;
 const SEPARATOR = "__";
+const PROBE_INTERVAL = "30 seconds";
+const PROBE_TIMEOUT = "5 seconds";
+const RECONNECT_DELAY = "1 second";
 
 /** The name T3 lists a managed server's tool under; two tools can still share one. */
 export const managedToolName = (serverId: string, toolName: string): string =>
@@ -53,7 +58,7 @@ class ManagedMcpUnsetVariablesError extends Schema.TaggedError<ManagedMcpUnsetVa
 ) {}
 
 // The cap keeps a server that stays down from being polled constantly.
-const CONNECT_RETRY = Schedule.exponential("1 second").pipe(
+const CONNECT_RETRY = Schedule.exponential(RECONNECT_DELAY).pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(5))),
   ),
@@ -191,19 +196,68 @@ export const layer = Layer.effectDiscard(
 
     const attach = Effect.fn("ManagedMcpGateway.attach")(function* (config: ManagedMcpServer) {
       const transport = yield* openTransport(config.transport, plainEnvironment(config));
+      const disconnected = yield* Deferred.make<never, McpClientError.McpClientError>();
+      let inFlight = 0;
+      let probeId = 0;
+      const request: McpClient.Transport["request"] = (message, tool) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            inFlight++;
+          }),
+          () =>
+            transport
+              .request(message, tool)
+              .pipe(
+                Effect.tapError((error) =>
+                  error.reason._tag === "ClosedError" || error.reason._tag === "TransportError"
+                    ? Deferred.fail(disconnected, error)
+                    : Effect.void,
+                ),
+              ),
+          () =>
+            Effect.sync(() => {
+              inFlight--;
+            }),
+        );
       const client = yield* McpClient.make({
         name: "T3 Code",
         version: packageJson.version,
-      }).pipe(Effect.provideService(McpClient.Transport, transport));
+      }).pipe(Effect.provideService(McpClient.Transport, { ...transport, request }));
       const tools = yield* client.listTools();
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const [name, route] of routes) if (route.client === client) routes.delete(name);
+      yield* Effect.addFinalizer((exit) =>
+        Effect.gen(function* () {
+          let removed = false;
+          for (const [name, route] of routes) {
+            if (route.client !== client) continue;
+            routes.delete(name);
+            removed = true;
+          }
+          if (removed && Exit.isSuccess(exit)) yield* registry.toolsChanged;
         }),
       );
       yield* Effect.forEach(tools, (tool) => register(config.id, client, tool), { discard: true });
       yield* registry.toolsChanged;
-      return yield* Effect.never;
+
+      // Serial MCP servers can queue a ping behind a long-running tool call.
+      const probe = Effect.suspend(() =>
+        inFlight > 0
+          ? Effect.void
+          : transport.request({ jsonrpc: "2.0", id: `t3-ping-${probeId++}`, method: "ping" }).pipe(
+              Effect.timeout(PROBE_TIMEOUT),
+              Effect.catchTags({
+                TimeoutError: (error) => (inFlight > 0 ? Effect.void : Effect.fail(error)),
+              }),
+              Effect.asVoid,
+            ),
+      ).pipe(Effect.delay(PROBE_INTERVAL), Effect.forever);
+      yield* Effect.raceFirst(Deferred.await(disconnected), probe).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("managed MCP connection lost, reconnecting", {
+            server: config.id,
+            reason: error._tag === "McpClientError" ? error.reason._tag : error._tag,
+          }),
+        ),
+      );
     }, Effect.scoped);
 
     // Removing the server from `connections` interrupts a pending retry as well.
@@ -222,6 +276,8 @@ export const layer = Layer.effectDiscard(
             while: (error) => error._tag !== "ManagedMcpUnsetVariablesError",
             schedule: CONNECT_RETRY,
           }),
+          Effect.andThen(Effect.sleep(RECONNECT_DELAY)),
+          Effect.forever,
           Effect.catchTags({
             ManagedMcpUnsetVariablesError: ({ variables }) =>
               Effect.logWarning("managed MCP server headers read unset variables", {
@@ -263,10 +319,11 @@ export const layer = Layer.effectDiscard(
       if (removed) yield* registry.toolsChanged;
     });
 
+    const changes = yield* settings.subscribeChanges;
     yield* apply((yield* settings.getSettings).managedMcpServers).pipe(
       Effect.catchCause((cause) => Effect.logWarning("could not read managed MCP servers", cause)),
     );
-    yield* settings.streamChanges.pipe(
+    yield* changes.pipe(
       Stream.map((next) => next.managedMcpServers),
       Stream.runForEach(apply),
       Effect.forkScoped,

@@ -11,6 +11,7 @@ import { McpProtocol, McpServer, McpTest } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -80,13 +81,23 @@ const httpServer = (headers: Record<string, string> = {}): ManagedMcpServer => (
 });
 
 // Answers MCP over HTTP with JSON while `up`, and 503 otherwise.
-const fakeHttpMcp = (state: { up: boolean; requests: number }) =>
+const fakeHttpMcp = (state: { up: boolean; requests: number; session?: string }) =>
   HttpClient.make((request) =>
     Effect.sync(() => {
       state.requests++;
       if (!state.up) return HttpClientResponse.fromWeb(request, new Response("", { status: 503 }));
+      if (request.method === "DELETE") {
+        return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
+      }
       const body = request.body as { readonly text?: string; readonly body: Uint8Array };
       const { id, method, params } = JSON.parse(body.text ?? new TextDecoder().decode(body.body));
+      if (
+        state.session !== undefined &&
+        method !== "initialize" &&
+        request.headers["mcp-session-id"] !== state.session
+      ) {
+        return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+      }
       if (id === undefined) {
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 202 }));
       }
@@ -105,7 +116,12 @@ const fakeHttpMcp = (state: { up: boolean; requests: number }) =>
       return HttpClientResponse.fromWeb(
         request,
         new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(method === "initialize" && state.session !== undefined
+              ? { "mcp-session-id": state.session }
+              : {}),
+          },
         }),
       );
     }),
@@ -156,6 +172,7 @@ const makeGateway = Effect.fn(function* (
   options: {
     readonly httpClient?: HttpClient.HttpClient;
     readonly logs?: Queue.Queue<string>;
+    readonly serversAfterSnapshot?: ReadonlyArray<ManagedMcpServer>;
   } = {},
 ) {
   const state = { caller: threadCaller };
@@ -170,11 +187,12 @@ const makeGateway = Effect.fn(function* (
   const settings = yield* ServerSettingsService.pipe(
     Effect.provide(ServerSettingsService.layerTest({ managedMcpServers })),
   );
-  const changes = yield* Queue.unbounded<ServerSettings>();
+  const changes = yield* PubSub.unbounded<ServerSettings>();
   const updateServers = (next: ReadonlyArray<ManagedMcpServer>) =>
     settings
       .updateSettings({ managedMcpServers: next })
-      .pipe(Effect.flatMap((saved) => Queue.offer(changes, saved)));
+      .pipe(Effect.flatMap((saved) => PubSub.publish(changes, saved)));
+  const { serversAfterSnapshot } = options;
   const logs = options.logs;
   const client = yield* McpTest.makeClient(
     Layer.merge(layerManagedMcp, layerToolSearch).pipe(Layer.provide(layerCaller)),
@@ -184,7 +202,14 @@ const makeGateway = Effect.fn(function* (
       Layer.mergeAll(
         Layer.succeed(ServerSettingsService, {
           ...settings,
-          streamChanges: Stream.fromQueue(changes),
+          getSettings:
+            serversAfterSnapshot === undefined
+              ? settings.getSettings
+              : settings.getSettings.pipe(Effect.tap(() => updateServers(serversAfterSnapshot))),
+          streamChanges: Stream.fromPubSub(changes),
+          subscribeChanges: PubSub.subscribe(changes).pipe(
+            Effect.map((subscription) => Stream.fromSubscription(subscription)),
+          ),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: (threadId) =>
@@ -403,6 +428,52 @@ describe("ManagedMcpGateway", () => {
       yield* TestClock.adjust("1 hour");
       assert.strictEqual(http.requests, requests);
       assert.deepStrictEqual((yield* client.listTools()).tools, []);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps settings changes published as the initial snapshot is read", () =>
+    Effect.gen(function* () {
+      const http = { up: true, requests: 0 };
+      const { client } = yield* makeGateway([], {
+        httpClient: fakeHttpMcp(http),
+        serversAfterSnapshot: [httpServer()],
+      });
+
+      yield* TestClock.adjust("0 millis");
+      assert.deepStrictEqual(
+        (yield* client.listTools()).tools.map((entry) => entry.name),
+        ["remote__lookup"],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("hides a disconnected server and restores it without a settings edit", () =>
+    Effect.gen(function* () {
+      const http = { up: true, requests: 0, session: "first" };
+      const { client } = yield* makeGateway([httpServer()], { httpClient: fakeHttpMcp(http) });
+      yield* TestClock.adjust("0 millis");
+      const call = client.callTool({ name: "remote__lookup", arguments: { text: "hi" } });
+      const search = client.callTool({
+        name: "tool_search",
+        arguments: { query: "remote__lookup" },
+      });
+      assert.strictEqual(textOf(yield* call), "http:hi");
+
+      http.session = "second";
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual((yield* client.listTools()).tools, []);
+      assert.deepStrictEqual((yield* search).structuredContent, { tools: [] });
+
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(textOf(yield* call), "http:hi");
+
+      // A call encountering an expired HTTP session also removes the tools promptly.
+      http.session = "third";
+      assert.isTrue((yield* call).isError);
+      yield* TestClock.adjust("0 millis");
+      assert.deepStrictEqual((yield* client.listTools()).tools, []);
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(textOf(yield* call), "http:hi");
     }).pipe(Effect.scoped),
   );
 
