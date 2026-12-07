@@ -48,8 +48,14 @@ const remote = (overrides: Partial<SshLinkPlanEnvironment> = {}): SshLinkPlanEnv
 const link = (
   environmentId: EnvironmentId,
   urls: ReadonlyArray<string>,
-  status: SshLinkPlanLink["status"] = "reachable",
-): SshLinkPlanLink => ({ environmentId, urls, status });
+  overrides: Partial<Pick<SshLinkPlanLink, "status" | "access">> = {},
+): SshLinkPlanLink => ({
+  environmentId,
+  urls,
+  status: "reachable",
+  access: "approval-required",
+  ...overrides,
+});
 
 const input = (overrides: Partial<SshLinkPlanInput> = {}): SshLinkPlanInput => ({
   enabled: true,
@@ -128,20 +134,46 @@ describe("planSshLinks: which links to make", () => {
     expect(both.machines[0]?.state).toBe("linked");
   });
 
-  it("replaces a link whose urls are all this route's previous ports for that direction", () => {
+  it("replaces links at previous ports with each direction's own access", () => {
     const plan = planSshLinks(
       input({
         routes: [route({ previousLocalPorts: [20000, 19999], previousRemotePorts: [30000] })],
         links: linksOf(
-          [link(REMOTE, ["http://127.0.0.1:20000", "http://127.0.0.1:19999"])],
-          [link(LOCAL, ["http://127.0.0.1:30000"])],
+          [
+            link(REMOTE, ["http://127.0.0.1:20000", "http://127.0.0.1:19999"], {
+              access: "full-access",
+              status: "unreachable",
+            }),
+          ],
+          [link(LOCAL, ["http://127.0.0.1:30000"], { access: "auto-accept-edits" })],
         ),
       }),
     );
     expect(plan.actions).toEqual([
-      { _tag: "Replace", pair: localPair },
-      { _tag: "Replace", pair: remotePair },
+      { _tag: "Replace", pair: localPair, access: "full-access" },
+      { _tag: "Replace", pair: remotePair, access: "auto-accept-edits" },
     ]);
+  });
+
+  it.each([
+    ["read-only", "full-access"],
+    ["full-access", "read-only"],
+    ["full-access", "full-access"],
+  ] as const)("preserves %s from the first live link when the next grants %s", (first, second) => {
+    const plan = planSshLinks(
+      input({
+        routes: [route({ previousLocalPorts: [20000, 19999] })],
+        links: linksOf(
+          [
+            link(REMOTE, ["http://127.0.0.1:20000"], { access: "auto", status: "expired" }),
+            link(REMOTE, ["http://127.0.0.1:20000"], { access: first }),
+            link(REMOTE, ["http://127.0.0.1:19999"], { access: second }),
+          ],
+          [link(LOCAL, ["http://127.0.0.1:30001"])],
+        ),
+      }),
+    );
+    expect(plan.actions).toEqual([{ _tag: "Replace", pair: localPair, access: first }]);
   });
 
   it("leaves a link alone when a previous port belongs to the other direction", () => {
@@ -155,30 +187,22 @@ describe("planSshLinks: which links to make", () => {
     expect(plan.machines[0]?.state).toBe("linking");
   });
 
-  it("leaves a loopback link at a port this route never used, even beside a previous one", () => {
-    const route1 = route({ previousLocalPorts: [20000] });
-    const never = planSshLinks(
+  it.each([
+    { urls: [] },
+    { urls: ["http://127.0.0.1:41234"] },
+    { urls: ["http://127.0.0.1:20000", "http://127.0.0.1:41234"] },
+  ])("leaves a live link alone when its URLs are $urls", ({ urls }) => {
+    const plan = planSshLinks(
       input({
-        routes: [route1],
+        routes: [route({ previousLocalPorts: [20000] })],
         links: linksOf(
-          [link(REMOTE, ["http://127.0.0.1:41234"])],
+          [link(REMOTE, urls, { access: "full-access" })],
           [link(LOCAL, ["http://127.0.0.1:30001"])],
         ),
       }),
     );
-    expect(never.actions).toEqual([]);
-    expect(never.machines[0]?.state).toBe("linked");
-
-    const mixed = planSshLinks(
-      input({
-        routes: [route1],
-        links: linksOf(
-          [link(REMOTE, ["http://127.0.0.1:20000", "http://127.0.0.1:41234"])],
-          [link(LOCAL, ["http://127.0.0.1:30001"])],
-        ),
-      }),
-    );
-    expect(mixed.actions).toEqual([]);
+    expect(plan.actions).toEqual([]);
+    expect(plan.machines[0]?.state).toBe("linked");
   });
 
   it("leaves Tailscale and https links alone", () => {
@@ -194,24 +218,39 @@ describe("planSshLinks: which links to make", () => {
     expect(plan.machines[0]?.state).toBe("linked");
   });
 
-  it("links again when the existing link has expired, even at the route url", () => {
-    const plan = planSshLinks(
-      input({
-        links: linksOf(
-          [link(REMOTE, ["http://127.0.0.1:20001"], "expired")],
-          [link(LOCAL, ["http://127.0.0.1:30001"])],
-        ),
-      }),
-    );
-    expect(plan.actions).toEqual([{ _tag: "Link", pair: localPair }]);
-  });
+  it.each([20000, 20001])(
+    "plans a fresh link when a full-access link at port %i has expired",
+    (port) => {
+      const plan = planSshLinks(
+        input({
+          routes: [route({ previousLocalPorts: [20000] })],
+          links: linksOf(
+            [
+              link(REMOTE, [`http://127.0.0.1:${port}`], {
+                access: "full-access",
+                status: "expired",
+              }),
+            ],
+            [link(LOCAL, ["http://127.0.0.1:30001"])],
+          ),
+        }),
+      );
+      expect(plan.actions).toEqual([{ _tag: "Link", pair: localPair }]);
+    },
+  );
 
   it("ignores links to other environments", () => {
     const other = EnvironmentId.make("environment-other");
     const plan = planSshLinks(
-      input({ links: linksOf([link(other, ["http://127.0.0.1:20001"])], []) }),
+      input({
+        routes: [route({ previousLocalPorts: [20000] })],
+        links: linksOf([link(other, ["http://127.0.0.1:20000"], { access: "full-access" })], []),
+      }),
     );
-    expect(plan.actions).toHaveLength(2);
+    expect(plan.actions).toEqual([
+      { _tag: "Link", pair: localPair },
+      { _tag: "Link", pair: remotePair },
+    ]);
   });
 
   it("plans nothing and reports linking while a link list is loading", () => {

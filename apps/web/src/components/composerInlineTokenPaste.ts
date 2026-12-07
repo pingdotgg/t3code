@@ -79,21 +79,24 @@ export function importPastedComposerText(
 ): string {
   const rewrittenIds =
     fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
-  if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
   const nextId = (contextId: string) => {
-    const id = rewrittenIds.get(contextId);
+    const id = rewrittenIds?.get(contextId);
     return id ? ComposerContextId.make(id) : undefined;
   };
   const text = replaceComposerContextReferences(pastedText, (occurrence) => {
     const contextId = nextId(occurrence.contextId);
-    return contextId
-      ? formatComposerContextReference({
-          ...occurrence,
-          contextId,
-          kind: occurrence.kind === "element" ? "preview-annotation" : occurrence.kind,
-        })
-      : occurrence.source;
+    if (contextId) {
+      return formatComposerContextReference({
+        ...occurrence,
+        contextId,
+        kind: occurrence.kind === "element" ? "preview-annotation" : occurrence.kind,
+      });
+    }
+    // A note is never imported from a paste, and a reference with no chip behind it reaches the
+    // agent as an empty `unavailable` context while the composer looks attached.
+    return occurrence.kind === "note" ? occurrence.label : occurrence.source;
   });
+  if (!rewrittenIds || rewrittenIds.size === 0) return text;
   // A thread the import refused, on a machine this agent cannot read, stays the link it was.
   return threadLinkContextReferences(text, fragment?.records ?? [], threadTitle, (record) =>
     nextId(record.contextId),

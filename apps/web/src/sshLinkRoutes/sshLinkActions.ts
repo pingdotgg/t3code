@@ -1,12 +1,12 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
 
 import type { SshLinkAction } from "./sshLinkRoutes.logic";
 
 export type SshLinkOps = {
-  readonly mintCode: (peer: EnvironmentId) => Promise<string>;
+  readonly mintCode: (peer: EnvironmentId, access: AuthMcpClientAccess) => Promise<string>;
   readonly link: (
     holder: EnvironmentId,
-    input: { url: string; pairingCode: string; access: "approval-required" },
+    input: { url: string; pairingCode: string; access: AuthMcpClientAccess },
   ) => Promise<{ readonly environmentId: EnvironmentId }>;
   readonly unlink: (holder: EnvironmentId, peer: EnvironmentId) => Promise<void>;
 };
@@ -22,13 +22,14 @@ export async function runSshLinkAction(
   holderLinkedBefore: ReadonlyArray<EnvironmentId>,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly failure: unknown }> {
   const { pair } = action;
+  const access = action._tag === "Replace" ? action.access : "approval-required";
   try {
     if (action._tag === "Replace") await ops.unlink(pair.holder, pair.peer);
-    const pairingCode = await ops.mintCode(pair.peer);
+    const pairingCode = await ops.mintCode(pair.peer, access);
     const linked = await ops.link(pair.holder, {
       url: pair.url,
       pairingCode,
-      access: "approval-required",
+      access,
     });
     if (linked.environmentId !== pair.peer) {
       if (!holderLinkedBefore.includes(linked.environmentId)) {

@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
@@ -86,6 +87,7 @@ interface StubbedDesktop {
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly flushRendererHistory?: Effect.Effect<void>;
+  readonly closeAllTunnels?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
 }
@@ -225,7 +227,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           }),
           Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
           Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
-          Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
+          Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
+            closeAllTunnels: stub.closeAllTunnels ?? Effect.void,
+          }),
           Layer.mock(SshLinkRoutes.SshLinkRoutes, {}),
           Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
           Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
@@ -330,6 +334,113 @@ it.effect.each([false, true])(
       assert.isTrue(yield* shutdown.isComplete);
       assert.isTrue(yield* Deferred.isDone(registrationStopped));
     }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+const quitWithTunnels = (options: {
+  readonly closeAllTunnels: Effect.Effect<void>;
+  readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
+  readonly flushRendererHistory?: Effect.Effect<void>;
+}) =>
+  Effect.gen(function* () {
+    const windowStarted = yield* Deferred.make<void>();
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: true,
+      environment: {},
+      fileSystem: FileSystem.layerNoop({}),
+      record: () => Effect.void,
+      windowStarted,
+      registerLinuxUrlHandler: Effect.void,
+      ...options,
+    });
+    yield* Deferred.await(windowStarted);
+    const shutdown = yield* DesktopShutdown.DesktopShutdown;
+    yield* shutdown.request;
+    return { app, shutdown };
+  });
+
+it.effect("quitting waits for SSH tunnels to close, concurrently with the backends stopping", () =>
+  Effect.gen(function* () {
+    const tunnelsStarted = yield* Deferred.make<void>();
+    const releaseTunnels = yield* Deferred.make<void>();
+    const backendStopStarted = yield* Deferred.make<void>();
+    const { app, shutdown } = yield* quitWithTunnels({
+      closeAllTunnels: Deferred.succeed(tunnelsStarted, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseTunnels)),
+        Effect.asVoid,
+      ),
+      backends: [
+        {
+          stop: () =>
+            Deferred.succeed(backendStopStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(tunnelsStarted)),
+            ),
+        },
+      ],
+    });
+    // The backend stop only ends once tunnels have started closing, so a sequential finalizer deadlocks here.
+    yield* Deferred.await(backendStopStarted);
+    yield* TestClock.adjust("1 second");
+    assert.isFalse(yield* shutdown.isComplete);
+    yield* Deferred.succeed(releaseTunnels, undefined);
+    yield* Fiber.join(app);
+    assert.isTrue(yield* shutdown.isComplete);
+  }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+it.effect("quitting completes when closing the SSH tunnels never finishes", () =>
+  Effect.gen(function* () {
+    const tunnelsStarted = yield* Deferred.make<void>();
+    const { app, shutdown } = yield* quitWithTunnels({
+      closeAllTunnels: Deferred.succeed(tunnelsStarted, undefined).pipe(
+        Effect.andThen(Effect.uninterruptible(Effect.never)),
+      ),
+    });
+    yield* Deferred.await(tunnelsStarted);
+    yield* TestClock.adjust("1 second");
+    assert.isFalse(yield* shutdown.isComplete);
+    yield* TestClock.adjust("10 seconds");
+    const result = yield* Fiber.await(app);
+    assert.isTrue(Exit.isSuccess(result));
+    assert.isTrue(yield* shutdown.isComplete);
+  }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+it.effect("quitting completes when closing the SSH tunnels defects", () =>
+  Effect.gen(function* () {
+    const { app, shutdown } = yield* quitWithTunnels({
+      closeAllTunnels: Effect.die("tunnel close defect"),
+    });
+    const result = yield* Fiber.await(app);
+    assert.isTrue(Exit.isSuccess(result));
+    assert.isTrue(yield* shutdown.isComplete);
+  }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+it.effect("a backend stop defect does not cut the SSH tunnel close short", () =>
+  Effect.gen(function* () {
+    const tunnelsStarted = yield* Deferred.make<void>();
+    const releaseTunnels = yield* Deferred.make<void>();
+    const tunnelsClosed = yield* Ref.make(false);
+    const { app, shutdown } = yield* quitWithTunnels({
+      closeAllTunnels: Deferred.succeed(tunnelsStarted, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseTunnels)),
+        Effect.andThen(Ref.set(tunnelsClosed, true)),
+      ),
+      backends: [
+        {
+          stop: () =>
+            Deferred.await(tunnelsStarted).pipe(Effect.andThen(Effect.die("stop defect"))),
+        },
+      ],
+    });
+    yield* Deferred.await(tunnelsStarted);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(releaseTunnels, undefined);
+    const result = yield* Fiber.await(app);
+    assert.isTrue(Exit.isFailure(result));
+    assert.isTrue(yield* Ref.get(tunnelsClosed));
+    assert.isTrue(yield* shutdown.isComplete);
+  }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
 it.effect(

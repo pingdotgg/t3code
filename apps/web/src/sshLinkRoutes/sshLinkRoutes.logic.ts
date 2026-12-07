@@ -1,5 +1,6 @@
 import { sshTargetKey } from "@t3tools/client-runtime/connection";
 import type {
+  AuthMcpClientAccess,
   DesktopSshEnvironmentTarget,
   EnvironmentId,
   PeerLinkSummary,
@@ -16,7 +17,7 @@ type SshLinkPlanEnvironment = {
   readonly canLink: boolean;
 };
 
-type SshLinkPlanLink = Pick<PeerLinkSummary, "environmentId" | "urls" | "status">;
+type SshLinkPlanLink = Pick<PeerLinkSummary, "environmentId" | "urls" | "status" | "access">;
 
 type SshLinkPlanInput = {
   readonly enabled: boolean;
@@ -37,7 +38,7 @@ export type SshLinkPair = {
 
 export type SshLinkAction =
   | { readonly _tag: "Link"; readonly pair: SshLinkPair }
-  | { readonly _tag: "Replace"; readonly pair: SshLinkPair };
+  | { readonly _tag: "Replace"; readonly pair: SshLinkPair; readonly access: AuthMcpClientAccess };
 
 export type SshMachineLinkStatus = {
   readonly routeKey: string;
@@ -64,7 +65,7 @@ export const pairKey = (pair: SshLinkPair): string =>
 
 const withoutTrailingSlashes = (url: string) => url.replace(/\/+$/, "");
 
-type PairState = "linked" | "loading" | "in-flight" | "failed" | "link" | "replace";
+type PairState = "linked" | "loading" | "in-flight" | "failed" | SshLinkAction;
 
 function evaluatePair(
   pair: SshLinkPair,
@@ -78,14 +79,17 @@ function evaluatePair(
   const live = links.filter(
     (link) => link.environmentId === pair.peer && link.status !== "expired",
   );
+  const firstLive = live[0];
   const wanted = withoutTrailingSlashes(pair.url);
   const urls = live.flatMap((link) => link.urls.map(withoutTrailingSlashes));
   if (urls.includes(wanted)) return "linked";
   const previous = new Set(previousPorts.map((port) => routeLinkUrl(port)));
-  const replaceable = live.length > 0 && urls.length > 0 && urls.every((url) => previous.has(url));
-  if (live.length > 0 && !replaceable) return "linked";
+  const replaceable = urls.length > 0 && urls.every((url) => previous.has(url));
+  if (firstLive !== undefined && !replaceable) return "linked";
   if (input.inFlight.has(key)) return "in-flight";
-  return replaceable ? "replace" : "link";
+  return firstLive === undefined
+    ? { _tag: "Link", pair }
+    : { _tag: "Replace", pair, access: firstLive.access };
 }
 
 const routeLabel = (target: DesktopSshEnvironmentTarget) =>
@@ -169,11 +173,9 @@ export function planSshLinks(input: SshLinkPlanInput): {
       ],
     ];
     const states = pairs.map(([pair, previousPorts]) => evaluatePair(pair, previousPorts, input));
-    pairs.forEach(([pair], index) => {
-      const state = states[index];
-      if (state === "link") actions.push({ _tag: "Link", pair });
-      if (state === "replace") actions.push({ _tag: "Replace", pair });
-    });
+    for (const state of states) {
+      if (typeof state !== "string") actions.push(state);
+    }
 
     const failedIndex = states.indexOf("failed");
     if (failedIndex !== -1) {

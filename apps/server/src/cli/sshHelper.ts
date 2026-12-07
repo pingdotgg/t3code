@@ -62,40 +62,93 @@ const pickPort = Command.make("pick-port", {
   ),
 );
 
-const probe = (port: number, probeTimeoutMs: number) =>
-  new Promise<"ready" | "refused" | "not-ready">((resolve) => {
+const probe = (port: number, probeTimeoutMs: number, path: string) =>
+  new Promise<
+    { readonly kind: "ok"; readonly body: string } | { readonly kind: "refused" | "not-ready" }
+  >((resolve) => {
     const request = NodeHttp.get(
-      { hostname: "127.0.0.1", port, path: "/", timeout: probeTimeoutMs },
+      { hostname: "127.0.0.1", port, path, timeout: probeTimeoutMs },
       (response) => {
-        response.resume();
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          body += chunk;
+        });
         response.once("end", () => {
           const status = response.statusCode ?? 0;
-          resolve(status >= 200 && status < 300 ? "ready" : "not-ready");
+          resolve(status >= 200 && status < 300 ? { kind: "ok", body } : { kind: "not-ready" });
         });
       },
     );
     request.once("timeout", () => {
       request.destroy();
-      resolve("not-ready");
+      resolve({ kind: "not-ready" });
     });
     request.once("error", (error: NodeJS.ErrnoException) =>
-      resolve(error.code === "ECONNREFUSED" ? "refused" : "not-ready"),
+      resolve({ kind: error.code === "ECONNREFUSED" ? "refused" : "not-ready" }),
     );
   });
 
+const readEnvironmentId = (file: string) => {
+  try {
+    return NodeFS.readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
+};
+
+const answeringEnvironmentId = (body: string) => {
+  try {
+    const id: unknown = JSON.parse(body)?.environmentId;
+    return typeof id === "string" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const processAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Exits 0 once the port answers (as the environment named in `environment-id-file`, when given),
+ * 1 on timeout, 2 when only refused, 3 when another environment answers, 4 when `pid` exited.
+ */
 const waitReady = Command.make("wait-ready", {
   port: Argument.Int("port"),
   timeoutMs: Argument.Int("timeout-ms"),
   probeTimeoutMs: Argument.Int("probe-timeout-ms"),
+  environmentIdFile: Argument.String("environment-id-file").pipe(Argument.optional),
+  pid: Argument.Int("pid").pipe(Argument.optional),
 }).pipe(
-  Command.withHandler(({ port, timeoutMs, probeTimeoutMs }) =>
+  Command.withHandler(({ port, timeoutMs, probeTimeoutMs, environmentIdFile, pid }) =>
     Effect.promise(async () => {
+      const idFile = Option.getOrUndefined(environmentIdFile);
+      const path = idFile === undefined ? "/" : "/.well-known/t3/environment";
       const deadline = Date.now() + timeoutMs;
       let refusedOnly = true;
       while (Date.now() < deadline) {
-        const result = await probe(port, probeTimeoutMs);
-        if (result === "ready") return;
-        refusedOnly &&= result === "refused";
+        const result = await probe(port, probeTimeoutMs, path);
+        if (result.kind === "ok") {
+          if (idFile === undefined) return;
+          // A missing or empty file cannot confirm the answer is ours, so keep polling.
+          const expected = readEnvironmentId(idFile);
+          if (expected !== "") {
+            if (answeringEnvironmentId(result.body) === expected) return;
+            process.exitCode = 3;
+            return;
+          }
+        }
+        refusedOnly &&= result.kind === "refused";
+        if (Option.isSome(pid) && !processAlive(pid.value)) {
+          process.exitCode = 4;
+          return;
+        }
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       // The launcher reads 2 as "nothing listens on this port".
