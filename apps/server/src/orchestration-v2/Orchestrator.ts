@@ -8042,9 +8042,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // Background wakes, delegated completions and scheduled-task runs continue work the user
-    // already snoozed, so only a message someone actually sent ends the snooze.
+    // Snooze holds until its time or until the user writes: messages from agents, other
+    // sessions, alerts and the server continue work the user already put away.
     const automaticWake =
+      command.createdBy !== "user" ||
       command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
       command.scheduledTaskId !== undefined;
