@@ -3084,6 +3084,7 @@ interface ActiveAcpTurn {
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
   promptSettled: boolean;
   promptSettledStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
+  unrequestedCancelGraceArmed: boolean;
   workAccepted: boolean;
   /** Settles with the turn's latest prompt; a prompt-steer replaces a settled one. */
   promptWireSettled: Deferred.Deferred<void, never>;
@@ -3553,6 +3554,7 @@ interface ActiveAcpSubagent {
 }
 
 interface AcpNativeChildSession {
+  readonly sessionId: string;
   parentSessionId: string | null;
   status: "running" | "completed" | "failed" | "cancelled";
   result: string | null;
@@ -3837,6 +3839,7 @@ type PendingUrlElicitation = {
   readonly ownerTurn: ActiveAcpTurn | null;
   readonly nativeSessionId: string | undefined;
   readonly cancelSignal: Deferred.Deferred<void>;
+  retainedByChildSessionId: string | null;
 };
 
 /** Writers update `order` and `messages` in place; readers copy them out. */
@@ -4154,7 +4157,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         > | null = null;
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
-        const agentRequests = new Set<object>();
+        const agentRequests = new Map<
+          object,
+          { ownerTurn: ActiveAcpTurn | null; detachedChild: boolean }
+        >();
+        const hasActiveAgentRequest = (context: ActiveAcpTurn | null): boolean => {
+          for (const entry of agentRequests.values()) {
+            if (entry.detachedChild) continue;
+            if (entry.ownerTurn === null) return true;
+            if (context !== null && entry.ownerTurn === context) return true;
+            if (context === null && !entry.ownerTurn.finalized) return true;
+          }
+          return false;
+        };
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
           flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
@@ -5840,6 +5855,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
         let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
           Effect.void;
+        let cancelChildSessionPendingRequests: (
+          childSessionId: string | null,
+        ) => Effect.Effect<void> = () => Effect.void;
         let finalizeSettledTurn: (
           context: ActiveAcpTurn,
           status: "completed" | "interrupted" | "failed" | "cancelled",
@@ -7952,6 +7970,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
+            yield* cancelChildSessionPendingRequests(subagent.childSessionId);
             yield* stopSubagentTranscriptFollowerWithBudget(subagent, emitOptions?.remainingBudget);
             yield* drainSubagentTranscript(subagent, true, undefined, emitOptions?.remainingBudget);
             if (taskStatus === "failed" || taskStatus === "interrupted") {
@@ -8110,6 +8129,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           let child = nativeChildren.get(sessionId);
           if (child === undefined) {
             child = {
+              sessionId,
               parentSessionId: null,
               status: "running",
               result: null,
@@ -8139,6 +8159,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           child.status = status;
           child.result = result;
+          if (status !== "running") {
+            yield* cancelChildSessionPendingRequests(child.sessionId);
+          }
         });
 
         const nativeChildOwner = (sessionId: string): AcpNativeChildSession | undefined => {
@@ -8459,7 +8482,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ): boolean => {
-          if (flavor.wakeOnDetachedRequest && agentRequests.size > 0) return true;
+          if (
+            flavor.wakeOnDetachedRequest &&
+            context.promptSettledStatus !== "cancelled" &&
+            hasActiveAgentRequest(context)
+          ) {
+            return true;
+          }
           if (flavor.toolOutlivesPrompt !== undefined) {
             // A tool that never started has nothing to report later.
             for (const tool of context.tools.values()) {
@@ -10341,8 +10370,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !followsAgentWorkState ||
             context.finalized ||
             (!context.workAccepted && !context.interrupted) ||
-            agentWork?.state !== "idle" ||
-            agentRequests.size > 0
+            agentWork?.state !== "idle"
           )
             return;
           const work = agentWork;
@@ -10353,26 +10381,115 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const failure = context.interrupted
             ? undefined
             : stopReasonFailure(work.stopReason, work.error);
-          if (failure !== undefined) yield* terminalizeOpenForegroundTools(context, "failed");
-          yield* finalizeTurn(
-            context,
+          const terminalStatus =
             failure !== undefined
               ? "failed"
               : work.stopReason === "cancelled"
                 ? "cancelled"
-                : "completed",
-            failure,
-          );
+                : "completed";
+          if (
+            !context.interrupted &&
+            terminalStatus === "completed" &&
+            hasActiveAgentRequest(context)
+          ) {
+            return;
+          }
+          if (failure !== undefined) yield* terminalizeOpenForegroundTools(context, "failed");
+          yield* finalizeTurn(context, terminalStatus, failure);
+        });
+
+        const isLiveChildSession = Effect.fnUntraced(function* (
+          sessionId: string | undefined,
+          context?: ActiveAcpTurn | null,
+          rootSessionIdOverride?: string | null,
+        ): Effect.fn.Return<boolean> {
+          if (sessionId === undefined) return false;
+          const rootSessionId =
+            rootSessionIdOverride !== undefined
+              ? rootSessionIdOverride
+              : yield* Ref.get(activeSessionId);
+          const active = context !== undefined ? context : yield* Ref.get(activeTurn);
+          if (
+            (active !== null && sessionId === active.nativeThreadId) ||
+            (rootSessionId !== null && sessionId === rootSessionId)
+          ) {
+            return false;
+          }
+          if (active !== null) {
+            const directSubagent = active.subagentsBySessionId.get(sessionId);
+            if (
+              directSubagent !== undefined &&
+              acpSubagentHasPendingBackgroundWork(directSubagent)
+            ) {
+              return true;
+            }
+          }
+          const carryover = yield* Ref.get(carryoverSubagents);
+          if (
+            carryover !== null &&
+            carryover.subagents.some(
+              (subagent) =>
+                subagent.childSessionId === sessionId &&
+                acpSubagentHasPendingBackgroundWork(subagent),
+            )
+          ) {
+            return true;
+          }
+          if (followsAgentWorkState && rootSessionId !== null) {
+            const child = nativeChildren.get(sessionId);
+            if (child !== undefined && child.status === "running") {
+              const visited = new Set<string>();
+              let parent = child.parentSessionId;
+              while (parent !== null && !visited.has(parent)) {
+                if (parent === rootSessionId) return true;
+                visited.add(parent);
+                parent = nativeChildren.get(parent)?.parentSessionId ?? null;
+              }
+            }
+          }
+          return false;
+        });
+
+        const shouldCancelForCapturedTurn = Effect.fnUntraced(function* (
+          capturedTurn: ActiveAcpTurn | null | undefined,
+          requestSessionId?: string,
+        ): Effect.fn.Return<boolean> {
+          if (capturedTurn == null) return false;
+          if (
+            capturedTurn.interrupted ||
+            capturedTurn.unrequestedCancelGraceArmed ||
+            capturedTurn.finalizedStatus === "interrupted" ||
+            capturedTurn.finalizedStatus === "cancelled"
+          ) {
+            return true;
+          }
+          if (
+            capturedTurn.finalizedStatus === "failed" ||
+            (capturedTurn.finalizedStatus === "completed" &&
+              !followsAgentWorkState &&
+              !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest))
+          ) {
+            if (
+              requestSessionId !== undefined &&
+              requestSessionId !== capturedTurn.nativeThreadId &&
+              (yield* isLiveChildSession(requestSessionId, capturedTurn))
+            ) {
+              return false;
+            }
+            return true;
+          }
+          return false;
         });
 
         const awaitRequestTurn = Effect.fnUntraced(function* (
           generation: number,
           entryUnfinalizedTurn: ActiveAcpTurn | null = null,
+          requestSessionId?: string,
         ): Effect.fn.Return<
           | { readonly _tag: "cancelled" }
           | { readonly _tag: "ready"; readonly turn: ActiveAcpTurn | null }
         > {
-          if (entryUnfinalizedTurn?.interrupted === true) {
+          if (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) {
             return { _tag: "cancelled" };
           }
           if (
@@ -10386,14 +10503,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               generation,
               Effect.gen(function* () {
                 if (
-                  entryUnfinalizedTurn?.interrupted === true ||
+                  (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) ||
                   (yield* Ref.get(stoppedRunQuarantine)) ||
                   (yield* Ref.get(runtimeRestartRequired))
                 ) {
                   return { _tag: "cancel" as const };
                 }
                 const current = yield* Ref.get(activeTurn);
-                if (current !== null && current.interrupted && !current.finalized) {
+                if (
+                  current !== null &&
+                  !current.finalized &&
+                  (yield* shouldCancelForCapturedTurn(current, requestSessionId))
+                ) {
                   return { _tag: "cancel" as const };
                 }
                 if (current !== null && !current.finalized) {
@@ -10434,11 +10555,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const holdingAgentRequest =
-          (generation: number) =>
+          (generation: number, requestSessionId?: string) =>
           <A, E, R>(
             effect: (controls: {
               readonly noteOwnerTurn: (turn: ActiveAcpTurn) => void;
+              readonly noteDetachedChild: () => void;
               readonly entryUnfinalizedTurn: ActiveAcpTurn | null;
+              readonly releaseRequestHold: (cancelled?: boolean) => Effect.Effect<void>;
             }) => Effect.Effect<A, E, R>,
           ) =>
             Effect.suspend(() =>
@@ -10452,42 +10575,39 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ? entryTurn
                     : null;
                 let ownerTurn: ActiveAcpTurn | null = null;
+                const holdEntry: { ownerTurn: ActiveAcpTurn | null; detachedChild: boolean } = {
+                  ownerTurn: null,
+                  detachedChild: false,
+                };
+                let heldToken: object | null = null;
+                let holdReleased = false;
                 const noteOwnerTurn = (turn: ActiveAcpTurn) => {
                   ownerTurn = turn;
+                  holdEntry.ownerTurn = turn;
                 };
-                if (
-                  entryUnfinalizedTurn?.interrupted === true ||
-                  (!followsAgentWorkState &&
-                    !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest))
-                ) {
-                  return yield* effect({ noteOwnerTurn, entryUnfinalizedTurn });
-                }
-                return yield* Effect.acquireUseRelease(
-                  (options.testHooks?.beforePermissionAdmissionPermit?.() ?? Effect.void).pipe(
-                    Effect.andThen(
-                      runRuntimeCallbackAtGeneration(
-                        generation,
-                        Effect.sync(() => {
-                          const token = {};
-                          agentRequests.add(token);
-                          return token;
-                        }),
-                      ),
-                    ),
-                  ),
-                  (token) =>
-                    Option.isNone(token)
-                      ? Effect.never
-                      : effect({ noteOwnerTurn, entryUnfinalizedTurn }),
-                  (token) =>
-                    runRuntimeCallbackAtGeneration(
+                const noteDetachedChild = () => {
+                  holdEntry.detachedChild = true;
+                };
+                const releaseRequestHold = (cancelled = false): Effect.Effect<void> =>
+                  Effect.suspend(() => {
+                    if (holdReleased) return Effect.void;
+                    holdReleased = true;
+                    const token = heldToken;
+                    heldToken = null;
+                    if (token === null) return Effect.void;
+                    return runRuntimeCallbackAtGeneration(
                       generation,
                       Effect.gen(function* () {
-                        if (Option.isSome(token)) agentRequests.delete(token.value);
+                        agentRequests.delete(token);
                         const context = yield* Ref.get(activeTurn);
                         if (context !== null) yield* settleIdleWork(context);
                         if (context !== null && flavor.wakeOnDetachedRequest) {
-                          if (ownerTurn === context && !context.interrupted && !context.finalized) {
+                          if (
+                            !cancelled &&
+                            ownerTurn === context &&
+                            !context.interrupted &&
+                            !context.finalized
+                          ) {
                             if (context.awaitingWakeReplay) {
                               context.queuedContinuationEvents.push({ _tag: "requestResumed" });
                             } else {
@@ -10502,7 +10622,44 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           }
                         }
                       }),
-                    ).pipe(Effect.asVoid),
+                    ).pipe(Effect.asVoid);
+                  });
+                if (
+                  (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) ||
+                  (!followsAgentWorkState &&
+                    !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest))
+                ) {
+                  return yield* effect({
+                    noteOwnerTurn,
+                    noteDetachedChild,
+                    entryUnfinalizedTurn,
+                    releaseRequestHold,
+                  });
+                }
+                return yield* Effect.acquireUseRelease(
+                  (options.testHooks?.beforePermissionAdmissionPermit?.() ?? Effect.void).pipe(
+                    Effect.andThen(
+                      runRuntimeCallbackAtGeneration(
+                        generation,
+                        Effect.sync(() => {
+                          const token = {};
+                          heldToken = token;
+                          agentRequests.set(token, holdEntry);
+                          return token;
+                        }),
+                      ),
+                    ),
+                  ),
+                  (token) =>
+                    Option.isNone(token)
+                      ? Effect.never
+                      : effect({
+                          noteOwnerTurn,
+                          noteDetachedChild,
+                          entryUnfinalizedTurn,
+                          releaseRequestHold,
+                        }),
+                  () => releaseRequestHold(false),
                 );
               }),
             );
@@ -12941,11 +13098,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         : null,
                     ),
                   );
-            if (capturedEntryTurn?.interrupted === true) {
+            if (yield* shouldCancelForCapturedTurn(capturedEntryTurn, requestSessionId)) {
               return { answers: null, acknowledgeNativeResponse: Effect.void };
             }
             while (true) {
-              const turnWait = yield* awaitRequestTurn(generation, capturedEntryTurn);
+              const turnWait = yield* awaitRequestTurn(
+                generation,
+                capturedEntryTurn,
+                requestSessionId,
+              );
               if (turnWait._tag === "cancelled") {
                 return { answers: null, acknowledgeNativeResponse: Effect.void };
               }
@@ -12955,9 +13116,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 Effect.gen(function* () {
                   const current = yield* Ref.get(activeTurn);
                   if (
-                    capturedEntryTurn?.interrupted === true ||
-                    turnWait.turn?.interrupted === true ||
-                    current?.interrupted === true
+                    (yield* shouldCancelForCapturedTurn(capturedEntryTurn, requestSessionId)) ||
+                    (yield* shouldCancelForCapturedTurn(turnWait.turn, requestSessionId)) ||
+                    (yield* shouldCancelForCapturedTurn(current, requestSessionId))
                   ) {
                     return { _tag: "Cancelled" as const };
                   }
@@ -13143,11 +13304,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
         });
 
+        cancelChildSessionPendingRequests = Effect.fnUntraced(function* (
+          childSessionId: string | null,
+        ) {
+          if (childSessionId === null) return;
+          const rootSessionId = yield* Ref.get(activeSessionId);
+          if (rootSessionId !== null && childSessionId === rootSessionId) return;
+          yield* cancelPendingRuntimeRequests({
+            stopMcpCalls: false,
+            cancelTurnWaiters: false,
+            keepRequest: (request) => request.nativeSessionId !== childSessionId,
+            keepUrlElicitation: (entry) => entry.nativeSessionId !== childSessionId,
+          });
+        });
+
         const mutateCarryoverSubagentStatus = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           status: OrchestrationV2Subagent["status"],
           resultOverride?: string | null,
         ) {
+          if (acpSubagentStatusIsTerminal(status)) {
+            yield* cancelChildSessionPendingRequests(subagent.childSessionId);
+          }
           const now = yield* DateTime.now;
           const result =
             resultOverride !== undefined && resultOverride !== null && resultOverride.length > 0
@@ -13790,9 +13968,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
           }
           yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
-            holdingAgentRequest(handlerGeneration)(({ noteOwnerTurn, entryUnfinalizedTurn }) =>
+            holdingAgentRequest(
+              handlerGeneration,
+              nativeParams.sessionId,
+            )(({ noteOwnerTurn, entryUnfinalizedTurn }) =>
               Effect.gen(function* () {
-                if (entryUnfinalizedTurn?.interrupted === true) {
+                if (
+                  yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, nativeParams.sessionId)
+                ) {
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
                 if (
@@ -13884,6 +14067,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const turnWait = yield* awaitRequestTurn(
                       handlerGeneration,
                       entryUnfinalizedTurn,
+                      params.sessionId,
                     );
                     if (turnWait._tag === "cancelled") {
                       return { outcome: { outcome: "cancelled" } } as const;
@@ -13896,9 +14080,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     Effect.gen(function* () {
                       const current = yield* Ref.get(activeTurn);
                       if (
-                        entryUnfinalizedTurn?.interrupted === true ||
-                        matchedTurn?.interrupted === true ||
-                        current?.interrupted === true
+                        (yield* shouldCancelForCapturedTurn(
+                          entryUnfinalizedTurn,
+                          params.sessionId,
+                        )) ||
+                        (yield* shouldCancelForCapturedTurn(matchedTurn, params.sessionId)) ||
+                        (yield* shouldCancelForCapturedTurn(current, params.sessionId))
                       ) {
                         return { _tag: "Cancelled" as const };
                       }
@@ -14083,17 +14270,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
             ),
           );
-          yield* targetRuntime.handleElicitation((params, requestContext) =>
-            holdingAgentRequest(handlerGeneration)(({ noteOwnerTurn, entryUnfinalizedTurn }) =>
+          yield* targetRuntime.handleElicitation((params, requestContext) => {
+            const requestSessionId =
+              "sessionId" in params && typeof params.sessionId === "string"
+                ? params.sessionId
+                : undefined;
+            return holdingAgentRequest(
+              handlerGeneration,
+              requestSessionId,
+            )(({ noteOwnerTurn, noteDetachedChild, entryUnfinalizedTurn, releaseRequestHold }) =>
               Effect.gen(function* () {
-                if (entryUnfinalizedTurn?.interrupted === true) {
+                if (yield* shouldCancelForCapturedTurn(entryUnfinalizedTurn, requestSessionId)) {
                   return { action: "cancel" } as const;
                 }
                 const transportRequestId = requestContext.requestId;
-                const requestSessionId =
-                  "sessionId" in params && typeof params.sessionId === "string"
-                    ? params.sessionId
-                    : undefined;
                 if (
                   params.mode === "form" &&
                   (unknownRecord(params._meta)?.codex_approval_kind === "mcp_tool_call" ||
@@ -14104,8 +14294,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     Effect.gen(function* () {
                       const current = yield* Ref.get(activeTurn);
                       if (
-                        entryUnfinalizedTurn?.interrupted === true ||
-                        current?.interrupted === true
+                        (yield* shouldCancelForCapturedTurn(
+                          entryUnfinalizedTurn,
+                          requestSessionId,
+                        )) ||
+                        (yield* shouldCancelForCapturedTurn(current, requestSessionId))
                       ) {
                         return "cancel" as const;
                       }
@@ -14151,9 +14344,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     handlerGeneration,
                     Effect.gen(function* () {
                       const currentContext = yield* Ref.get(activeTurn);
+                      const liveChildSession =
+                        requestSessionId !== undefined &&
+                        (yield* isLiveChildSession(requestSessionId, currentContext));
                       if (
-                        entryUnfinalizedTurn?.interrupted === true ||
-                        currentContext?.interrupted === true
+                        (yield* shouldCancelForCapturedTurn(
+                          entryUnfinalizedTurn,
+                          requestSessionId,
+                        )) ||
+                        (yield* shouldCancelForCapturedTurn(currentContext, requestSessionId)) ||
+                        (entryUnfinalizedTurn !== null &&
+                          (currentContext === null ||
+                            currentContext.finalized ||
+                            currentContext !== entryUnfinalizedTurn) &&
+                          !liveChildSession)
                       ) {
                         return { _tag: "Cancel" as const };
                       }
@@ -14187,9 +14391,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           : null;
                       if (ownerTurn !== null) {
                         noteOwnerTurn(ownerTurn);
+                      } else if (liveChildSession) {
+                        noteDetachedChild();
                       }
                       const cancelSignal = yield* Deferred.make<void>();
                       const urlRequestToken = Symbol("urlElicitation");
+                      const urlEntry: PendingUrlElicitation = {
+                        generation: handlerGeneration,
+                        ownerTurn,
+                        nativeSessionId: requestSessionId,
+                        cancelSignal,
+                        retainedByChildSessionId:
+                          ownerTurn === null && liveChildSession ? requestSessionId : null,
+                      };
                       const registered = yield* pendingRequestLifecyclePermit.withPermit(
                         Effect.gen(function* () {
                           if (
@@ -14201,12 +14415,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           }
                           yield* Ref.update(pendingUrlElicitations, (current) => {
                             const updated = new Map(current);
-                            updated.set(urlRequestToken, {
-                              generation: handlerGeneration,
-                              ownerTurn,
-                              nativeSessionId: requestSessionId,
-                              cancelSignal,
-                            });
+                            updated.set(urlRequestToken, urlEntry);
                             return updated;
                           });
                           return true;
@@ -14220,6 +14429,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ownerTurn,
                         cancelSignal,
                         urlRequestToken,
+                        urlEntry,
                       };
                     }),
                   );
@@ -14237,6 +14447,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }) ?? Effect.succeed(false)
                     ).pipe(Effect.map((accepted) => ({ _tag: "Result" as const, accepted }))),
                     Deferred.await(pendingUrl.cancelSignal).pipe(
+                      Effect.andThen(releaseRequestHold(true)),
                       Effect.as({ _tag: "Cancelled" as const }),
                     ),
                   ).pipe(
@@ -14265,25 +14476,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           nativeResponseAcknowledgement,
                         );
                       });
-                      if (urlOutcome._tag === "Cancelled") {
+                      if (
+                        urlOutcome._tag === "Cancelled" ||
+                        (yield* Deferred.isDone(pendingUrl.cancelSignal))
+                      ) {
                         yield* registerUrlResponseAck;
                         return { action: "cancel" } as const;
                       }
-                      const owner = pendingUrl.ownerTurn;
-                      if (owner !== null) {
-                        const current = yield* Ref.get(activeTurn);
-                        if (
-                          owner.interrupted ||
-                          owner.finalized ||
-                          current !== owner ||
-                          (yield* Deferred.isDone(pendingUrl.cancelSignal))
-                        ) {
+                      const retainedChildId = pendingUrl.urlEntry.retainedByChildSessionId;
+                      if (retainedChildId !== null) {
+                        if (!(yield* isLiveChildSession(retainedChildId))) {
                           yield* registerUrlResponseAck;
                           return { action: "cancel" } as const;
                         }
-                      } else if (yield* Deferred.isDone(pendingUrl.cancelSignal)) {
-                        yield* registerUrlResponseAck;
-                        return { action: "cancel" } as const;
+                      } else {
+                        const owner = pendingUrl.ownerTurn;
+                        if (owner !== null) {
+                          const current = yield* Ref.get(activeTurn);
+                          if (owner.interrupted || owner.finalized || current !== owner) {
+                            yield* registerUrlResponseAck;
+                            return { action: "cancel" } as const;
+                          }
+                        }
                       }
                       yield* registerUrlResponseAck;
                       return urlOutcome.accepted
@@ -14350,8 +14564,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* userInput.acknowledgeNativeResponse;
                 return response;
               }),
-            ),
-          );
+            );
+          });
           if (flavor.registerExtensions !== undefined) {
             yield* flavor.registerExtensions({
               runtime: targetRuntime,
@@ -16581,73 +16795,87 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     rootSessionId !== null &&
                     hasWorkingDescendant(rootSessionId)));
               const keepSurvivingChildRequests =
-                settledStatus === "failed" &&
-                childTurnsContinue &&
+                (settledStatus === "completed" ||
+                  (settledStatus === "failed" && childTurnsContinue)) &&
                 threadDisposition !== "broken" &&
                 !directStopQuarantine;
-              const carryoverForRequests = keepSurvivingChildRequests
-                ? yield* Ref.get(carryoverSubagents)
-                : null;
-              const isSurvivingChildSession = (sessionId: string | undefined): boolean => {
-                if (
-                  !keepSurvivingChildRequests ||
-                  sessionId === undefined ||
-                  sessionId === context.nativeThreadId ||
-                  (rootSessionId !== null && sessionId === rootSessionId)
-                ) {
-                  return false;
+              const survivingChildSessionIds = new Set<string>();
+              if (keepSurvivingChildRequests) {
+                for (const subagent of context.subagents.values()) {
+                  if (
+                    subagent.childSessionId !== null &&
+                    subagent.childSessionId !== context.nativeThreadId &&
+                    (rootSessionId === null || subagent.childSessionId !== rootSessionId) &&
+                    acpSubagentHasPendingBackgroundWork(subagent)
+                  ) {
+                    survivingChildSessionIds.add(subagent.childSessionId);
+                  }
                 }
-                const directSubagent = context.subagentsBySessionId.get(sessionId);
-                if (
-                  directSubagent !== undefined &&
-                  acpSubagentHasPendingBackgroundWork(directSubagent)
-                ) {
-                  return true;
-                }
-                if (
-                  carryoverForRequests !== null &&
-                  carryoverForRequests.subagents.some(
-                    (subagent) =>
-                      subagent.childSessionId === sessionId &&
-                      acpSubagentHasPendingBackgroundWork(subagent),
-                  )
-                ) {
-                  return true;
+                const carryoverForRequests = yield* Ref.get(carryoverSubagents);
+                if (carryoverForRequests !== null) {
+                  for (const subagent of carryoverForRequests.subagents) {
+                    if (
+                      subagent.childSessionId !== null &&
+                      subagent.childSessionId !== context.nativeThreadId &&
+                      (rootSessionId === null || subagent.childSessionId !== rootSessionId) &&
+                      acpSubagentHasPendingBackgroundWork(subagent)
+                    ) {
+                      survivingChildSessionIds.add(subagent.childSessionId);
+                    }
+                  }
                 }
                 if (followsAgentWorkState && rootSessionId !== null) {
-                  const child = nativeChildren.get(sessionId);
-                  if (
-                    child !== undefined &&
-                    (child.status === "running" || hasWorkingDescendant(sessionId))
-                  ) {
+                  for (const [sessionId, child] of nativeChildren) {
+                    if (
+                      sessionId === context.nativeThreadId ||
+                      sessionId === rootSessionId ||
+                      child.status !== "running"
+                    ) {
+                      continue;
+                    }
                     const visited = new Set<string>();
                     let parent = child.parentSessionId;
                     while (parent !== null && !visited.has(parent)) {
-                      if (parent === rootSessionId) return true;
+                      if (parent === rootSessionId) {
+                        survivingChildSessionIds.add(sessionId);
+                        break;
+                      }
                       visited.add(parent);
                       parent = nativeChildren.get(parent)?.parentSessionId ?? null;
                     }
                   }
                 }
-                return false;
-              };
-              if (settledStatus === "interrupted") {
+              }
+              const isSurvivingChildSession = (sessionId: string | undefined): boolean =>
+                sessionId !== undefined && survivingChildSessionIds.has(sessionId);
+              if (
+                settledStatus === "interrupted" ||
+                threadDisposition === "broken" ||
+                directStopQuarantine
+              ) {
                 yield* cancelPendingRuntimeRequests({ stopMcpCalls: false });
-              } else if (settledStatus === "failed" || settledStatus === "cancelled") {
+              } else {
                 yield* cancelPendingRuntimeRequests({
                   stopMcpCalls: false,
                   cancelTurnWaiters: false,
                   keepRequest: (request) =>
                     request.ownerTurn !== context ||
                     isSurvivingChildSession(request.nativeSessionId),
-                  keepUrlElicitation: (entry) =>
-                    entry.ownerTurn !== context || isSurvivingChildSession(entry.nativeSessionId),
+                  keepUrlElicitation: (entry) => {
+                    if (entry.ownerTurn !== context) return true;
+                    if (isSurvivingChildSession(entry.nativeSessionId)) {
+                      entry.retainedByChildSessionId = entry.nativeSessionId!;
+                      return true;
+                    }
+                    return false;
+                  },
                 });
               }
               const retainedRuntimeRequestIds = [
                 ...(yield* Ref.get(pendingRuntimeRequests)).values(),
               ].flatMap((request) =>
-                request.runtimeRequest.providerTurnId === context.providerTurnId
+                request.runtimeRequest.providerTurnId === context.providerTurnId &&
+                isSurvivingChildSession(request.nativeSessionId)
                   ? [request.requestId]
                   : [],
               );
@@ -17093,9 +17321,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           return;
                         }
                         yield* requireRuntimeRestart;
-                        if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) {
-                          yield* cancelPendingRuntimeRequests({ stopMcpCalls: false });
-                        }
                         yield* terminalizeOpenForegroundTools(context, "failed");
                         yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
                           childTurnsContinue:
@@ -17114,9 +17339,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return "resumed";
           }
           yield* requireRuntimeRestart;
-          if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) {
-            yield* cancelPendingRuntimeRequests({ stopMcpCalls: false });
-          }
           if (defersFinalizeForBackgroundWork && !context.interrupted && !context.promptSettled) {
             context.promptSettled = true;
             context.promptSettledStatus = "failed";
@@ -18748,6 +18970,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !context.promptSettled ||
             context.finalized ||
             context.interrupted ||
+            context.unrequestedCancelGraceArmed ||
             context.outcomeRetryPendingSequence === context.promptSequence
           ) {
             return;
@@ -20028,6 +20251,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                     context.promptSettled = true;
                     context.promptSettledStatus = status;
+                    context.unrequestedCancelGraceArmed = true;
                     const generation = context.backgroundFinalizeGeneration;
                     yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
                       Effect.andThen(
@@ -20175,7 +20399,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           cause: failure,
                           class: "provider_error",
                         }),
-                      { budgetDeadline: failSettleDeadline },
+                      {
+                        ...(agentAnswered && !interrupted
+                          ? { childTurnsContinue: hasSurvivingBackgroundWork(context) }
+                          : {}),
+                        budgetDeadline: failSettleDeadline,
+                      },
                     ).pipe(
                       Effect.andThen(
                         Effect.logWarning("orchestration-v2.acp-prompt-failed", {
@@ -20576,6 +20805,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 finalizedStatus: null,
                 promptSettled: false,
                 promptSettledStatus: null,
+                unrequestedCancelGraceArmed: false,
                 workAccepted: false,
                 promptWireSettled,
                 promptDispatched,
@@ -24757,6 +24987,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       const wasReplyOpen = context.replyOpen;
                       context.promptSettled = false;
                       context.promptSettledStatus = null;
+                      context.unrequestedCancelGraceArmed = false;
                       context.backgroundFinalizeGeneration += 1;
                       context.promptSentAt = yield* Clock.currentTimeMillis;
                       const previousPromptSettled = yield* Deferred.isDone(
@@ -25188,7 +25419,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             followsAgentWorkState &&
             (agentWork?.state === "running" ||
               agentWork?.state === "requires_action" ||
-              agentRequests.size > 0)
+              hasActiveAgentRequest(null))
           )
             return true;
           if ((yield* bufferedWakeCount) > 0) return true;
