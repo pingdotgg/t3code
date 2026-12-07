@@ -195,6 +195,12 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
+   * The system camera for one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * rejects when there is no camera or access is denied.
+   */
+  takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /**
    * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
    * an image MIME type under `maxImageBytes` come back as fitted images; the rest as files.
    */
