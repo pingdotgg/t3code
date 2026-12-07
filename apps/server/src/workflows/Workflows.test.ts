@@ -1040,7 +1040,10 @@ const fakeForge = () => {
         list: (query) =>
           asTheServerReads(() => {
             asked.push(query);
-            return open;
+            // As a tracker answers: newest first, at most the page asked for.
+            return open
+              .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+              .slice(0, query.limit ?? open.length);
           }),
         comment: (issue, body) =>
           asTheServerReads(
@@ -2789,6 +2792,39 @@ it.effect("does not run an issue trigger again after its skipped run is pruned",
       ),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "an issue trigger starts every issue opened while it was not looking, past one page",
+  () =>
+    Effect.gen(function* () {
+      const definition = workflow(
+        "backlog",
+        { version: 1, payload: Issue, triggers: [issues.opened({ project: PROJECT })] },
+        () => Effect.void,
+      );
+      const { boot, forge, database } = yield* harness();
+      const started = Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ idempotency_key: string }>`SELECT idempotency_key FROM workflow_runs`,
+      ).pipe(Effect.provide(database));
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          // One more than a look reads, opened a second apart while the server was not looking.
+          for (let n = 1; n <= 101; n++) {
+            forge.open.push(issueAt(String(n), new Date(60_000 + n * 1000).toISOString()));
+          }
+          yield* TestClock.adjust("5 minutes");
+          yield* workflows.sweep;
+          yield* TestClock.adjust("5 minutes");
+          yield* workflows.sweep;
+        }),
+        [definition],
+      );
+      assert.lengthOf(yield* started, 101);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a request to a hook starts a run, its retry is the same run, and a bad token none", () =>
