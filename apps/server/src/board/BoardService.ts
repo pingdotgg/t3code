@@ -417,6 +417,7 @@ export const layer = Layer.effect(
     const runEffectsNow = Effect.fn("BoardService.runEffectsNow")(
       function* (
         cardId: string,
+        columnId: string,
         moveId: BoardMoveId,
         actor: BoardMoveEffects.BoardMoveActor,
         trigger: EffectsTrigger,
@@ -427,7 +428,10 @@ export const layer = Layer.effect(
           WHERE c.card_id = ${cardId}
         `;
         const card = cards[0];
-        if (card === undefined) return;
+        // A move committed while this run waited for the card owns the effects now.
+        if (card === undefined || card.pending_move_id !== null || card.column_id !== columnId) {
+          return;
+        }
         const columns = yield* sql<ColumnRow>`
           SELECT * FROM board_columns WHERE column_id = ${card.column_id}
         `;
@@ -468,15 +472,16 @@ export const layer = Layer.effect(
         actor: BoardMoveEffects.BoardMoveActor,
         fromColumnId: string,
       ) {
-        const claimed = yield* sql`
+        const claimed = yield* sql<{ readonly column_id: string }>`
           UPDATE board_cards SET pending_move_id = NULL, pending_from_column_id = NULL,
             pending_from_position = NULL, pending_effects_at = NULL
           WHERE card_id = ${cardId} AND pending_move_id = ${moveId}
-          RETURNING card_id
+          RETURNING column_id
         `;
-        if (claimed.length === 0) return;
+        const columnId = claimed[0]?.column_id;
+        if (columnId === undefined) return;
         yield* publish;
-        yield* runEffectsNow(cardId, moveId, actor, { fromColumnId });
+        yield* runEffectsNow(cardId, columnId, moveId, actor, { fromColumnId });
       },
       Effect.catch((cause) => Effect.logWarning("Could not claim a board move", { cause })),
     );
@@ -550,7 +555,7 @@ export const layer = Layer.effect(
           }
           return runInBackground(
             input.id,
-            runEffectsNow(input.id, moveId, actor, { fromColumnId }),
+            runEffectsNow(input.id, input.columnId, moveId, actor, { fromColumnId }),
           ).pipe(Effect.flatMap(Fiber.join), Effect.as({ moveId: null }));
         }),
       );
@@ -583,18 +588,24 @@ export const layer = Layer.effect(
     const retryCard: BoardService["Service"]["retryCard"] = (input) =>
       write(input.projectId, (boardId) =>
         requireCard(boardId, input.id).pipe(
-          Effect.andThen(sql`
-            UPDATE board_cards SET last_error = NULL, pending_move_id = NULL,
-              pending_from_column_id = NULL, pending_from_position = NULL, pending_effects_at = NULL
-            WHERE card_id = ${input.id}
-          `),
+          Effect.tap(
+            () => sql`
+              UPDATE board_cards SET last_error = NULL, pending_move_id = NULL,
+                pending_from_column_id = NULL, pending_from_position = NULL, pending_effects_at = NULL
+              WHERE card_id = ${input.id}
+            `,
+          ),
         ),
       ).pipe(
-        Effect.andThen(newId()),
-        Effect.flatMap((id) =>
-          runInBackground(
-            input.id,
-            runEffectsNow(input.id, BoardMoveId.make(`move:${id}`), UI_ACTOR, "retry"),
+        Effect.flatMap((card) =>
+          newId().pipe(
+            Effect.map((id) => BoardMoveId.make(`move:${id}`)),
+            Effect.flatMap((moveId) =>
+              runInBackground(
+                input.id,
+                runEffectsNow(input.id, card.column_id, moveId, UI_ACTOR, "retry"),
+              ),
+            ),
           ),
         ),
         Effect.asVoid,

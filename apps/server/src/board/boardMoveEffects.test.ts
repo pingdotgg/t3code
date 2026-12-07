@@ -538,6 +538,31 @@ it.effect("effects runs of one card never overlap", () =>
   ),
 );
 
+it.effect("a queued MCP run leaves a drag committed while it waits to the drag", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      yield* board.addCard(issue);
+      const gate = yield* gateLaunches(fakes);
+      const firstMove = yield* moveTo(board, "In progress").pipe(Effect.forkChild);
+      yield* Deferred.await(gate.started);
+      const queuedMove = yield* moveTo(board, "Review").pipe(Effect.forkChild);
+      yield* boardWhere(
+        (current) => current.cards[0]!.columnId === columnNamed(current, "Review").id,
+      );
+      yield* moveTo(board, "QA", true);
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* Fiber.join(firstMove);
+      yield* Fiber.join(queuedMove);
+      assert.equal((yield* Ref.get(fakes.launches)).length, 1);
+      yield* TestClock.adjust("5 seconds");
+      yield* boardWhere((current) => current.cards[0]!.sessions.length === 2);
+      const launches = yield* Ref.get(fakes.launches);
+      assert.equal(launches.length, 2);
+      assert.equal(launches[1]!.title, "#1 QA: Fix login");
+    }),
+  ),
+);
+
 it.effect("an MCP caller's modes bound the sessions its moves start", () =>
   withBoard((board, fakes) =>
     Effect.gen(function* () {
