@@ -758,6 +758,17 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       }),
     );
     assert.notEqual(rotatedKey, initialKey);
+    // Importing Claude's MCP servers starts a query that leaves Claude's own config out.
+    const replacing = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+      replaceNativeMcp: true,
+    });
+    assert.isTrue(replacing.strictMcpConfig);
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, replacing),
+      initialKey,
+    );
     // A query fixes its directories at start, so a changed folder list needs a new one too.
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession,
@@ -3218,7 +3229,7 @@ describe("ClaudeAdapterV2 native fork", () => {
 
       assert.equal(openedQueries[0]?.options.resume, forkedSessionId);
       assert.equal(openedQueries[0]?.options.sessionId, undefined);
-      assert.equal(openedQueries[0]?.options.cwd, NodePath.resolve("/workspace"));
+      assert.equal(openedQueries[0]?.options.cwd, "/workspace");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
