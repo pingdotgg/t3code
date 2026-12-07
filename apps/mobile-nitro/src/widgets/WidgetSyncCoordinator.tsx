@@ -24,6 +24,7 @@ import { republishAgentActivityWidget } from "./agentActivityWidget.ts";
 import {
   buildSubscriptionUsageSnapshot,
   subscriptionUsageDeadlines,
+  WIDGET_REFRESH_INTERVAL,
 } from "./subscriptionUsageSnapshot.ts";
 import {
   createWidgetPresenceTracker,
@@ -97,6 +98,10 @@ function installSubscriptionUsageRefresh(): () => void {
       subscribeEnvironments: (onChange) =>
         appAtomRegistry.subscribe(refreshableEnvironmentsAtom, onChange),
       subscribeAppState: (onChange) => onAppStateChange(onChange),
+      startInterval: (run) => {
+        const timer = setInterval(run, WIDGET_REFRESH_INTERVAL);
+        return () => clearInterval(timer);
+      },
       widgetPresence: subscriptionUsageWidgetPresence,
     });
   }, INITIAL_WIDGET_PUBLISH_DELAY_MS);

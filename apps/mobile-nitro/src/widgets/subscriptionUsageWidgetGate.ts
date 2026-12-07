@@ -1,5 +1,4 @@
-// @effect-diagnostics globalTimers:off - The widget refresh timer runs outside an Effect runtime.
-import { createWidgetRefresher, WIDGET_REFRESH_INTERVAL } from "./subscriptionUsageSnapshot.ts";
+import { createWidgetRefresher } from "./subscriptionUsageSnapshot.ts";
 
 // apps/mobile's subscriptionUsageWidgetGate, without its checks for older native binaries.
 
@@ -50,18 +49,20 @@ export function installGatedSubscriptionUsageRefresh<Id>(deps: {
   readonly subscribeCatalog: (onChange: () => void) => () => void;
   readonly subscribeEnvironments: (onChange: () => void) => () => void;
   readonly subscribeAppState: (onChange: () => void) => () => void;
+  /** Calls `run` once per refresh interval until the returned function is called. */
+  readonly startInterval: (run: () => void) => () => void;
   readonly widgetPresence: WidgetPresenceTracker;
 }): () => void {
   const refresh = createWidgetRefresher(deps.refreshEnvironment);
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let stopInterval: (() => void) | null = null;
   let wasActive = deps.isAppActive();
   let wasInstalled = deps.widgetPresence.getSnapshot();
   let pendingCheck: Promise<boolean> | null = null;
   let disposed = false;
 
   const stopTimer = () => {
-    if (timer !== null) clearInterval(timer);
-    timer = null;
+    stopInterval?.();
+    stopInterval = null;
   };
   const update = () => {
     if (
@@ -85,7 +86,7 @@ export function installGatedSubscriptionUsageRefresh<Id>(deps: {
       stopTimer();
       return;
     }
-    timer ??= setInterval(update, WIDGET_REFRESH_INTERVAL);
+    stopInterval ??= deps.startInterval(update);
     update();
   };
   const checkPresence = () => {
