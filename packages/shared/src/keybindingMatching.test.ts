@@ -31,6 +31,14 @@ describe("resolveEventKeys", () => {
     expect(keys.has(",")).toBe(true);
     expect(keys.has("w")).toBe(true);
   });
+
+  it("does not add the physical letter for a named key from a layout's navigation layer", () => {
+    const keys = resolveEventKeys(
+      event("ArrowRight", { code: "KeyF", ctrlKey: true, shiftKey: true }),
+    );
+    expect(keys.has("arrowright")).toBe(true);
+    expect(keys.has("f")).toBe(false);
+  });
 });
 
 describe("matchesKeybindingShortcutModifiers", () => {
