@@ -99,13 +99,21 @@ class ComposerSubmitTest {
     assertEquals("\n\n", editor.text.toString())
   }
 
-  // Samsung Keyboard takes the hardware Return and sends it back from the virtual keyboard.
+  private fun pressOnScreenReturn() = pressReturn(
+    device = keyboard(KeyCharacterMap.VIRTUAL_KEYBOARD),
+    flags = KeyEvent.FLAG_SOFT_KEYBOARD
+  )
+
+  private fun releaseHardwareReturn() {
+    editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent(action = KeyEvent.ACTION_UP))
+  }
+
+  // Samsung Keyboard takes the hardware Return and sends it back from the virtual keyboard
+  // before the key is released.
   private fun pressReturnThroughKeyboardApp(metaState: Int = 0, repeatCount: Int = 0) {
     editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent(metaState, repeatCount = repeatCount))
-    pressReturn(
-      device = keyboard(KeyCharacterMap.VIRTUAL_KEYBOARD),
-      flags = KeyEvent.FLAG_SOFT_KEYBOARD
-    )
+    pressOnScreenReturn()
+    releaseHardwareReturn()
   }
 
   @Test
@@ -119,14 +127,30 @@ class ComposerSubmitTest {
   }
 
   @Test
-  fun onScreenReturnAfterAHardwareKeyInsertsANewline() {
-    // The keyboard app kept this Return, to commit a composition for example.
+  fun hardwareReturnSentBackSlowlyOrJustAfterReleaseSends() {
+    // A slow keyboard app: the key is still down, however long the resend takes.
     editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
     ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
-    pressReturn(
-      device = keyboard(KeyCharacterMap.VIRTUAL_KEYBOARD),
-      flags = KeyEvent.FLAG_SOFT_KEYBOARD
-    )
+    pressOnScreenReturn()
+    releaseHardwareReturn()
+
+    // The resend lost the race with the key-up.
+    editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
+    releaseHardwareReturn()
+    ShadowSystemClock.advanceBy(Duration.ofMillis(20))
+    pressOnScreenReturn()
+
+    assertEquals(listOf(false, false), sends)
+    assertEquals("", editor.text.toString())
+  }
+
+  @Test
+  fun onScreenReturnAfterAHardwareReturnTheKeyboardAppKeptInsertsANewline() {
+    // The keyboard app kept the hardware Return, to commit a composition for example.
+    editor.onKeyPreIme(KeyEvent.KEYCODE_ENTER, returnEvent())
+    releaseHardwareReturn()
+    ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+    pressOnScreenReturn()
 
     assertEquals(emptyList<Boolean>(), sends)
     assertEquals("\n", editor.text.toString())

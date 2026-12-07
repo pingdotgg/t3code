@@ -643,8 +643,9 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   emptyList()
 }
 
-// How long after a hardware Return its IME may send the key back; a later Return was tapped.
-private const val IME_RESEND_WINDOW_MS = 500L
+// An IME sends a hardware Return back before the key is released, about 30 ms after the press on
+// Samsung Keyboard. The grace covers a resend that loses the race with the key-up.
+private const val IME_RESEND_GRACE_MS = 100L
 
 internal class SelectionAwareEditText(
   context: Context,
@@ -658,8 +659,9 @@ internal class SelectionAwareEditText(
   var submitListener: ((Boolean) -> Unit)? = null
   var submitEnabled = false
   var returnSends = true
-  private var hardwareReturn: KeyEvent? = null
-  private var hardwareReturnAt = 0L
+  private var hardwareKeyDown: KeyEvent? = null
+  private var hardwareKeyDownAt = 0L
+  private var hardwareKeyReleased = false
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
@@ -783,19 +785,23 @@ internal class SelectionAwareEditText(
   // seen here first with its real device, so remember it; the IME still decides what Return does.
   override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
     if (event.action == KeyEvent.ACTION_DOWN) {
-      hardwareReturn = event.takeIf { isFromPhysicalKeyboard(it) }
-      hardwareReturnAt = SystemClock.uptimeMillis()
+      hardwareKeyDown = event.takeIf { isFromPhysicalKeyboard(it) }
+      hardwareKeyDownAt = SystemClock.uptimeMillis()
+      hardwareKeyReleased = false
+    } else if (event.action == KeyEvent.ACTION_UP && keyCode == hardwareKeyDown?.keyCode) {
+      hardwareKeyReleased = true
     }
     return super.onKeyPreIme(keyCode, event)
   }
 
-  // The hardware key behind this Return: the event itself, or the one its IME just sent back.
+  // The hardware key behind this Return: the event itself, or the one its IME is sending back.
+  // Once the key is up and the grace has passed, a Return from the IME was tapped on screen.
   private fun hardwareKey(keyCode: Int, event: KeyEvent): KeyEvent? {
-    val pending = hardwareReturn
-    hardwareReturn = null
+    val pending = hardwareKeyDown
+    hardwareKeyDown = null
     if (isFromPhysicalKeyboard(event)) return event
-    val recent = SystemClock.uptimeMillis() - hardwareReturnAt <= IME_RESEND_WINDOW_MS
-    return pending?.takeIf { it.keyCode == keyCode && recent }
+    val inGrace = SystemClock.uptimeMillis() - hardwareKeyDownAt <= IME_RESEND_GRACE_MS
+    return pending?.takeIf { it.keyCode == keyCode && (!hardwareKeyReleased || inGrace) }
   }
 
   override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
