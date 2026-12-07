@@ -110,7 +110,9 @@ export function useThreadTerminalMenu(input: {
         cwd: projectScriptCwd({ project: { cwd: workspaceRoot }, worktreePath }),
         worktreePath,
         env: projectScriptRuntimeEnv({ project: { cwd: workspaceRoot }, worktreePath }),
-        initialInput: projectScriptTerminalInput(script.command),
+        initialInput: projectScriptTerminalInput(script.command, {
+          closeOnSuccess: script.closeOnSuccess,
+        }),
         stopOnSettle: script.stopOnSettle ?? false,
       },
     });
