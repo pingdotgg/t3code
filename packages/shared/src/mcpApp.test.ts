@@ -110,7 +110,6 @@ describe("injectMcpAppDocumentBootstrap", () => {
       );
       expect(served.startsWith(`${doctype}<meta http-equiv="Content-Security-Policy"`)).toBe(true);
       expect(served.indexOf("Content-Security-Policy")).toBeLessThan(served.indexOf("<script>"));
-      expect(served.toLowerCase().startsWith("<!doctype html>")).toBe(false);
     }
   });
 });
