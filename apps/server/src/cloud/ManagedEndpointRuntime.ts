@@ -821,41 +821,45 @@ export const make = Effect.gen(function* () {
       connectorScope,
       Effect.suspend(() => forgetRelayClient),
     );
-    const child = yield* spawner
-      .spawn(
-        ChildProcess.make(
-          executable.executablePath,
-          [
-            "tunnel",
-            "--no-autoupdate",
-            "--loglevel",
-            "info",
-            "--output",
-            "default",
-            "--metrics",
-            "127.0.0.1:0",
-            ...(http2 ? ["--protocol", "http2"] : []),
-            "run",
-          ],
-          {
-            detached: false,
-            forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER,
-            env: {
-              ...env,
-              // cloudflared otherwise still offers the edge classical P-256 key agreement. The
-              // user's own value wins; reading it finds any spelling on Windows, where a second
-              // spelling of the name would lose to this one.
-              ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
-              TUNNEL_TOKEN: config.connectorToken,
-            },
-            shell: false,
-            stderr: "pipe",
-            stdout: "pipe",
-          },
-        ),
-      )
-      .pipe(
-        Effect.provideService(Scope.Scope, connectorScope),
+    // An interrupt before activeRef owns a supervised connector would leave its client open or unwatched.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      restore(
+        spawner
+          .spawn(
+            ChildProcess.make(
+              executable.executablePath,
+              [
+                "tunnel",
+                "--no-autoupdate",
+                "--loglevel",
+                "info",
+                "--output",
+                "default",
+                "--metrics",
+                "127.0.0.1:0",
+                ...(http2 ? ["--protocol", "http2"] : []),
+                "run",
+              ],
+              {
+                detached: false,
+                forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER,
+                env: {
+                  ...env,
+                  // cloudflared otherwise still offers the edge classical P-256 key agreement. The
+                  // user's own value wins; reading it finds any spelling on Windows, where a second
+                  // spelling of the name would lose to this one.
+                  ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
+                  TUNNEL_TOKEN: config.connectorToken,
+                },
+                shell: false,
+                stderr: "pipe",
+                stdout: "pipe",
+              },
+            ),
+          )
+          .pipe(Effect.provideService(Scope.Scope, connectorScope)),
+      ).pipe(
+        Effect.onInterrupt(() => Scope.close(connectorScope, Exit.void)),
         Effect.tap((child) =>
           Effect.logInfo("Relay client process started; waiting for tunnel connection", {
             pid: Number(child.pid),
@@ -864,6 +868,34 @@ export const make = Effect.gen(function* () {
             protocol: http2 ? "http2" : "auto",
             tunnelId: config.tunnelId,
             tunnelName: config.tunnelName,
+          }),
+        ),
+        Effect.flatMap((child) =>
+          Effect.gen(function* () {
+            forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
+            const connector = {
+              child,
+              executable,
+              scope: connectorScope,
+              configKey: nextConfigKey,
+              config,
+              startedAtMillis: yield* Clock.currentTimeMillis,
+              registered: yield* Deferred.make<void>(),
+              metricsAddress: yield* Deferred.make<string>(),
+              protocol: yield* Ref.make<string | null>(null),
+            } satisfies ActiveConnector;
+            yield* Ref.set(activeRef, connector);
+            yield* Effect.forkIn(restore(observeConnectorOutput(connector)), connectorScope);
+            yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
+            yield* Effect.forkIn(restore(watchConnectorRegistration(connector)), connectorScope);
+            yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+            return {
+              status: "running",
+              providerKind: "cloudflare_tunnel",
+              pid: Number(child.pid),
+              ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+              ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+            } satisfies CloudManagedEndpointRuntimeStatus;
           }),
         ),
         Effect.catch((cause) =>
@@ -883,52 +915,8 @@ export const make = Effect.gen(function* () {
             } satisfies CloudManagedEndpointRuntimeStatus),
           ),
         ),
-      );
-
-    if ("status" in child && child.status === "failed") {
-      return child;
-    }
-
-    if (!("status" in child)) {
-      // An interrupt before activeRef owns a supervised connector would leave its client open or unwatched.
-      yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
-          const connector = {
-            child,
-            executable,
-            scope: connectorScope,
-            configKey: nextConfigKey,
-            config,
-            startedAtMillis: yield* Clock.currentTimeMillis,
-            registered: yield* Deferred.make<void>(),
-            metricsAddress: yield* Deferred.make<string>(),
-            protocol: yield* Ref.make<string | null>(null),
-          } satisfies ActiveConnector;
-          yield* Ref.set(activeRef, connector);
-          yield* Effect.forkIn(restore(observeConnectorOutput(connector)), connectorScope);
-          yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
-          yield* Effect.forkIn(restore(watchConnectorRegistration(connector)), connectorScope);
-          yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
-        }),
-      );
-      return {
-        status: "running",
-        providerKind: "cloudflare_tunnel",
-        pid: Number(child.pid),
-        ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-        ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
-      } satisfies CloudManagedEndpointRuntimeStatus;
-    }
-
-    return {
-      status: "failed",
-      providerKind: "cloudflare_tunnel",
-      failure: "spawn-failed",
-      reason: "Relay client did not start.",
-      ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-      ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
-    } satisfies CloudManagedEndpointRuntimeStatus;
+      ),
+    );
   });
 
   const applyConfig = Effect.fn("CloudManagedEndpointRuntime.applyConfig")(
