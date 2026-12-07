@@ -389,9 +389,10 @@ function buildWholeWordRegex(searchQuery: string): string {
   return `(?:(?u:\\b)|${WORD_START})(?:${searchQuery})(?:(?u:\\b)|${WORD_END})`;
 }
 
-// git's PCRE has lookaround, so a regex hit's edges are checked as `isWholeWordRange` takes them
-// without taking in the characters next to it, and substring hits do not use up `-m` on a file.
-const PCRE_WORD = String.raw`[\p{L}\p{M}\p{N}_]`;
+// git's PCRE has lookaround, so substring hits are dropped without taking in the characters next
+// to a hit and do not use up `-m` on a file. Outside a UTF-8 locale PCRE reads bytes as Latin-1,
+// so only ASCII word characters are checked here; `isWholeWordRange` decides the rest.
+const PCRE_WORD = "[A-Za-z0-9_]";
 function buildWholeWordPcre(query: string): string {
   return `(?:(?<!${PCRE_WORD})|(?!${PCRE_WORD}))(?:${query})(?:(?!${PCRE_WORD})|(?<!${PCRE_WORD}))`;
 }

@@ -313,6 +313,19 @@ it.live("answers content searches with git grep while a slow content index build
         useRegex: true,
       })).matches.map((match) => [match.path, match.lineNumber, match.matchRanges]),
     ).toEqual([["src/names.ts", 111, [{ start: 0, end: 7 }]]]);
+    // Outside a UTF-8 locale, git's PCRE reads non-ASCII neighbours byte by byte.
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src/names.ts"),
+      'x = "getUser”\n┼getUser\nfoo getUser…\n',
+    );
+    vi.stubEnv("LC_ALL", "C");
+    const nonAsciiNeighbours = yield* search({
+      query: "get[U]ser",
+      caseSensitive: true,
+      wholeWord: true,
+      useRegex: true,
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+    expect(nonAsciiNeighbours.matches.map((match) => match.lineNumber)).toEqual([1, 2, 3]);
     yield* fileSystem.remove(path.join(cwd, "src/names.ts"));
 
     // Windows cannot name a file with a newline.
