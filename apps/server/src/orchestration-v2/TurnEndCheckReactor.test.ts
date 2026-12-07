@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
 import {
+  checkDepth,
   firstSighting,
   hookLabel,
   hookRefusal,
@@ -11,6 +12,7 @@ import {
   toolCallsOf,
   toolCallsWithin,
   turnCheckOf,
+  turnReply,
 } from "./TurnEndCheckReactor.ts";
 
 it("counts consecutive pushes from the starting message id", () => {
@@ -139,4 +141,50 @@ it("checks a run once when its completion is announced again with its checkpoint
   assert.deepStrictEqual([first("run:a"), first("run:a"), first("run:b")], [true, false, true]);
   // Past the limit the oldest id is forgotten, so memory stays bounded.
   assert.deepStrictEqual([first("run:c"), first("run:a"), first("run:c")], [true, true, false]);
+});
+
+const runItems = (items: ReadonlyArray<Record<string, unknown>>) =>
+  items.map((item, ordinal) => ({ ordinal, ...item })) as unknown as Parameters<
+    typeof turnReply
+  >[0];
+const message = (id: string, text: string, streaming = false) => ({ id, text, streaming });
+
+it("checks a turn that ends after a user message without a written reply", () => {
+  const opened = { type: "user_message", inputIntent: "turn_start", createdBy: "user", text: "go" };
+  const steer = { type: "user_message", inputIntent: "steer", createdBy: "user", text: "and?" };
+  const reply = (messageId: string) => ({ type: "assistant_message", messageId, text: "" });
+  // No assistant message at all, or only whitespace after the last user message: the hooks run with "".
+  assert.strictEqual(turnReply(runItems([opened]), []), "");
+  assert.strictEqual(turnReply(runItems([opened, reply("a")]), [message("a", "\n")]), "");
+  // A reply before the steer does not answer it.
+  assert.strictEqual(
+    turnReply(runItems([opened, reply("a"), steer, reply("b")]), [
+      message("a", "Done."),
+      message("b", "\n"),
+    ]),
+    "",
+  );
+  assert.strictEqual(
+    turnReply(runItems([opened, reply("a"), steer, reply("b"), reply("c")]), [
+      message("a", "Done."),
+      message("b", "Here it is."),
+      message("c", " "),
+    ]),
+    "Here it is.",
+  );
+  // A compaction turn writes no reply on purpose.
+  assert.isNull(turnReply(runItems([{ ...opened, text: "/compact" }]), []));
+});
+
+it("checks a steered turn like a fresh user turn", () => {
+  const pushed = "message:turn-end-check:1:c=calques@0123:t:r";
+  const steer = { type: "user_message", inputIntent: "steer", createdBy: "user", text: "and?" };
+  assert.strictEqual(checkDepth(pushed, runItems([])), 1);
+  assert.strictEqual(checkDepth(pushed, runItems([steer])), 0);
+  assert.strictEqual(
+    checkDepth(pushed, runItems([{ ...steer, inputIntent: "promoted_queued_to_steer" }])),
+    0,
+  );
+  // Only a person's steer starts the count over, so pushes stay bounded.
+  assert.strictEqual(checkDepth(pushed, runItems([{ ...steer, createdBy: "agent" }])), 1);
 });

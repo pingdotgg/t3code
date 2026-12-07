@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isCompactionCommandMessage,
   isListedThreadLineage,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -194,6 +195,51 @@ export function firstSighting(limit: number): (runId: string) => boolean {
   };
 }
 
+/** The run's check depth: a person's steer starts the count over, as if they opened the turn. */
+export function checkDepth(
+  userMessageId: string | undefined,
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): number {
+  const steered = items.some(
+    (item) =>
+      item.type === "user_message" &&
+      item.createdBy === "user" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+  );
+  return steered ? 0 : pushDepth(userMessageId);
+}
+
+/**
+ * What the run wrote after its last user message: the newest non-blank assistant text, "" when
+ * it answered nothing, or null when there is nothing to check (a compaction turn, or a run
+ * without any message).
+ */
+export function turnReply(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  messages: ReadonlyArray<{
+    readonly id: string;
+    readonly text: string;
+    readonly streaming: boolean;
+  }>,
+): string | null {
+  const ordered = items.toSorted((a, b) => a.ordinal - b.ordinal);
+  const lastUser = ordered.findLastIndex((item) => item.type === "user_message");
+  const finished = messages.filter((message) => !message.streaming);
+  if (lastUser === -1) return finished.at(-1)?.text ?? null;
+  const asked = ordered[lastUser]!;
+  if (asked.type === "user_message" && isCompactionCommandMessage({ role: "user", ...asked })) {
+    return null;
+  }
+  const after = new Set(
+    ordered
+      .slice(lastUser + 1)
+      .flatMap((item) => (item.type === "assistant_message" ? [item.messageId as string] : [])),
+  );
+  return (
+    finished.findLast((message) => after.has(message.id) && message.text.trim() !== "")?.text ?? ""
+  );
+}
+
 export class TurnEndCheckReactor extends Context.Service<
   TurnEndCheckReactor,
   {
@@ -249,25 +295,25 @@ const make = Effect.gen(function* () {
       const run = event.payload;
       if (!firstCompletion(run.id)) return;
       if (run.delegatedTaskId !== undefined || run.outputSchema !== undefined) return;
-      const depth = pushDepth(run.userMessageId);
-      if (depth >= MAX_CONSECUTIVE_PUSHES || (depth > 0 && hooks.length === 0)) return;
       const records = yield* projections.getThreadRecords(
         event.threadId,
         ["messages", "runs", "turnItems"],
         { messageRoles: ["assistant"], messageRunIds: [run.id], turnItemRunId: run.id },
       );
+      const depth = checkDepth(run.userMessageId, records.turnItems);
+      if (depth >= MAX_CONSECUTIVE_PUSHES || (depth > 0 && hooks.length === 0)) return;
       const thread = records.thread;
       if (thread.archivedAt !== null || thread.deletedAt !== null) return;
       if (!isListedThreadLineage(thread.lineage) || thread.lineage.parentThreadId !== null) return;
       // A message already waiting starts the next turn anyway.
       if (records.runs.some((candidate) => candidate.status === "queued")) return;
-      const final = records.messages.filter((message) => !message.streaming).at(-1);
-      if (final === undefined) return;
+      const reply = turnReply(records.turnItems, records.messages);
+      if (reply === null) return;
 
       const reasons: Array<string> = [];
       const checks: Array<string> = [];
       // Asks once: the turn that answers a push is let end by this check.
-      const sentence = depth === 0 ? announcedWork(final.text) : null;
+      const sentence = depth === 0 ? announcedWork(reply) : null;
       if (sentence !== null) {
         reasons.push(
           `Your last message announces work and ends the turn: "${sentence.slice(0, 200)}". Start that work now. If it truly needs the user's decision first (a product or UX choice, something outward-facing or irreversible), end with that one question in full instead of announcing.`,
@@ -296,7 +342,7 @@ const make = Effect.gen(function* () {
           thread_id: thread.id,
           provider: thread.providerInstanceId,
           cwd,
-          last_assistant_message: final.text,
+          last_assistant_message: reply,
           assistant_texts: assistantTexts,
           // The message that started the run; created_by is "user" only when a person typed it.
           user_message:
