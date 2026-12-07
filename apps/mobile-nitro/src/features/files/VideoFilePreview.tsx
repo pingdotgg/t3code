@@ -297,7 +297,7 @@ export function VideoFilePreview(props: {
       <View
         layout={
           props.inline
-            ? { height: 210, alignItems: "center", justifyContent: "center" }
+            ? { width: "100%", height: 210, alignItems: "center", justifyContent: "center", padding: 16 }
             : { flex: 1, alignItems: "center", justifyContent: "center" }
         }
         style={{ background: theme.subtle, cornerRadius: props.inline ? radius : 0 }}

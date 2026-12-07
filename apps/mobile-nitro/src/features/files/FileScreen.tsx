@@ -24,7 +24,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -211,10 +211,11 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
+  const asset = useAssetUrlState(
     props.threadRef.environmentId,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
   );
+  const url = asset._tag === "Success" ? asset.url : null;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -249,7 +250,11 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} />
       ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
+        <VideoFilePreview
+          url={url}
+          unavailable={asset._tag === "Failure"}
+          media={{ name: props.title }}
+        />
       ) : props.view === "audio" ? (
         <AudioFilePreview url={url} />
       ) : props.view === "epub" ? (

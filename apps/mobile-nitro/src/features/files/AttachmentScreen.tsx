@@ -17,7 +17,7 @@ import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -73,13 +73,14 @@ export function ThreadAttachmentScreen() {
   const locale = useFormattingLocale();
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
   const { attachment } = params;
-  const url = useAssetUrl(params.environmentId, {
+  const asset = useAssetUrlState(params.environmentId, {
     _tag: "attachment",
     attachmentId: attachment.id,
     fileName: attachment.name,
     mimeType: attachment.mimeType,
     disposition: "inline",
   });
+  const url = asset._tag === "Success" ? asset.url : null;
   const kind = filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
   const isSvg = /\.svg$/i.test(attachment.name) || attachment.mimeType === "image/svg+xml";
   const isZip = isZipFile({ name: attachment.name, mimeType: attachment.mimeType });
@@ -128,6 +129,7 @@ export function ThreadAttachmentScreen() {
           ) : kind === "video" ? (
             <VideoFilePreview
               url={url}
+              unavailable={asset._tag === "Failure"}
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
           ) : kind === "audio" ? (
