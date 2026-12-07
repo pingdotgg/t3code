@@ -1,10 +1,11 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListState,
-  ProjectId,
+import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
+  type EnvironmentId,
+  type IssueInvolvement,
+  type IssueListState,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
@@ -315,16 +316,17 @@ function AssigneeChoices(props: {
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
   const trimmed = query.trim();
-  const debouncedQuery = useDebouncedValue(trimmed, 250);
+  const searchQuery = trimmed.length <= ISSUE_CANDIDATES_QUERY_MAX_LENGTH ? trimmed : "";
+  const debouncedQuery = useDebouncedValue(searchQuery, 250);
   const searched = useIssueFilterCandidates(
-    debouncedQuery.length > 0
+    searchQuery.length > 0 && debouncedQuery.length > 0
       ? known.assigneeSearch.map((target) => ({
           ...target,
           input: { ...target.input, query: debouncedQuery },
         }))
       : [],
   );
-  const current = trimmed.length > 0 && trimmed === debouncedQuery;
+  const current = searchQuery.length > 0 && searchQuery === debouncedQuery;
   const visible = issueFilterAssigneeChoices(
     known.assignees,
     props.value,
@@ -332,7 +334,7 @@ function AssigneeChoices(props: {
     current ? searched.assignees : [],
   );
   const searching =
-    trimmed.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
+    searchQuery.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
   const error = known.error ?? (current ? searched.error : null);
   return (
     <>
