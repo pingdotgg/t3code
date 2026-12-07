@@ -17,7 +17,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
+import { AskDraft, PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 
 import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
 import { ResponseSubagent } from "../../domain/thread/timeline.ts";
@@ -202,6 +202,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     draft: Schema.optional(AskDraft),
   },
   ForwardedOpenThread: { thread: ScopedThreadRef },
+  /** A pull request's ask from the right panel, for this thread's composer. */
+  ForwardedAddToComposer: { handoff: PullRequestHandoff },
   ForwardedCheckoutThread: {
     project: ScopedProjectRef,
     branch: Schema.String,

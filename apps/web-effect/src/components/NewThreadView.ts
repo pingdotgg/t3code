@@ -92,6 +92,8 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { isElectron } from "../lib/desktop.ts";
+import { AddHandoff } from "./composer/reviewComments.ts";
+import { PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
   DraftSession,
   draftComposerKey,
@@ -474,6 +476,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   ReceivedOperateAccess: { environmentId: EnvironmentId, granted: Schema.Boolean },
   PressedToggleTerminal: {},
   PressedToggleRightPanel: {},
+  /** A pull request's ask from the right panel, for this draft's composer. */
+  RequestedAddToComposer: { handoff: PullRequestHandoff },
   RequestedOpenTerminal: {},
   PressedPanelShortcut: { command: Schema.String },
   RightClickedBranch: { branch: Schema.String, x: Schema.Number, y: Schema.Number },
@@ -2670,6 +2674,10 @@ export const NewThreadViewNoDeps = Html.component({
       const write = terminalWrite(draftPanelKeyOf($.model, project), $.reads);
       return write === null ? $.model : $.run(write);
     },
+    RequestedAddToComposer: ($, { handoff }) =>
+      $.model.draftId === null
+        ? $.model
+        : $.run(AddHandoff.make({ key: draftComposerKey($.model.draftId), handoff })),
     RequestedOpenTerminal: ($) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       const write = terminalWrite(draftPanelKeyOf($.model, project), $.reads, true);
@@ -4784,6 +4792,7 @@ export const NewThreadViewNoDeps = Html.component({
             terminalOpen,
             ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,
+            besideComposer: true,
             // A tab closed here reopens on this draft's page.
             ...(model.draftId === null
               ? {}
@@ -4806,6 +4815,8 @@ export const NewThreadViewNoDeps = Html.component({
                 return NewThreadMessage.PressedToggleTerminal();
               case "RequestedToggleDetails":
                 return NewThreadMessage.PressedToggleDetails();
+              case "RequestedAddToComposer":
+                return NewThreadMessage.RequestedAddToComposer(event);
               default:
                 return undefined;
             }

@@ -2,7 +2,24 @@ import { collectComposerContextReferences } from "@t3tools/shared/composerContex
 import { assert, it } from "@effect/vitest";
 
 import { reviewCommentContextId } from "../panel/reviewCommentContext.ts";
-import { askAboutGuideStopHandoff, handoffDraftText } from "./pullRequestHandoff.ts";
+import {
+  addSelectionToAgentHandoff,
+  appendHandoff,
+  askAboutGuideStopHandoff,
+  askAboutPullRequestHandoff,
+  explainPullRequestHandoff,
+  handoffDraftText,
+} from "./pullRequestHandoff.ts";
+
+const pullRequest = {
+  number: 142,
+  title: "Fix the sidebar",
+  url: "https://github.com/pingdotgg/t3code/pull/142",
+  headBranch: "fix/sidebar",
+  baseBranch: "main",
+  state: "open",
+  isDraft: false,
+} as const;
 
 it("a guide stop's ask drafts the question citing the pull request and the stop, as apps/web", () => {
   const handoff = askAboutGuideStopHandoff({
@@ -33,4 +50,43 @@ it("a guide stop's ask drafts the question citing the pull request and the stop,
     handoff.reviewComments.map((comment) => reviewCommentContextId(comment.id)),
   );
   assert.include(handoff.reviewComments[1]?.text ?? "", "- src/cache.ts lines 3-9");
+});
+
+it("the header's asks carry apps/web's prompts: none to ask, one to explain", () => {
+  assert.strictEqual(askAboutPullRequestHandoff(pullRequest).prompt, "");
+  assert.strictEqual(explainPullRequestHandoff(pullRequest).prompt, "Explain this pull request.");
+});
+
+it("an ask joins a composer's draft after its text, and asking again adds nothing, as apps/web", () => {
+  const explain = explainPullRequestHandoff(pullRequest);
+  const once = appendHandoff({ text: "Before merging:", reviewComments: [] }, explain);
+  assert.isTrue(once.text.startsWith("Before merging:\n\n"));
+  assert.isTrue(once.text.endsWith("Explain this pull request."));
+  assert.deepStrictEqual(
+    collectComposerContextReferences(once.text).map((reference) => reference.contextId),
+    [reviewCommentContextId(explain.reviewComments[0]?.id ?? "")],
+  );
+  assert.deepStrictEqual(appendHandoff(once, explain), once);
+  // A same-id chip takes the newer copy, unless that would turn a plain chip into an answer-only one.
+  const ask = askAboutPullRequestHandoff(pullRequest);
+  assert.deepStrictEqual(appendHandoff(once, ask), { ...once, reviewComments: ask.reviewComments });
+  const plain = addSelectionToAgentHandoff({
+    ...pullRequest,
+    request: "",
+    comment: {
+      id: "c1",
+      sectionId: "s",
+      sectionTitle: "Review guide",
+      filePath: "src/a.ts",
+      startIndex: 0,
+      endIndex: 0,
+      rangeLabel: "L1",
+      text: "",
+      diff: "",
+    },
+  }).reviewComments.slice(0, 1);
+  assert.deepStrictEqual(
+    appendHandoff({ text: "", reviewComments: plain }, ask).reviewComments,
+    plain,
+  );
 });

@@ -74,7 +74,8 @@ export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
 
 /**
  * apps/web's startAsk: a draft session whose composer holds the question and its context chips,
- * and whose right panel opens on the pull request's Guide. Nothing is sent.
+ * and, for an ask from the Guide, whose right panel opens on the pull request's Guide. Nothing is
+ * sent.
  */
 export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDraft", {
   args: { project: ScopedProjectRef, prompt: Schema.String, draft: AskDraft },
@@ -108,11 +109,14 @@ export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDra
             text: handoffDraftText({ prompt, reviewComments: draft.reviewComments }),
             attachments: [],
           });
-          yield* savePullRequestGuidePanel(threadId, draft.pullRequest);
+          if (draft.pullRequest !== undefined) {
+            yield* savePullRequestGuidePanel(threadId, draft.pullRequest);
+          }
           return AppMessage.OpenedAskDraft({
             draftId,
             thread: { environmentId: project.environmentId, threadId },
             reviewComments: draft.reviewComments,
+            keepGuide: draft.pullRequest !== undefined,
           });
         });
     }),

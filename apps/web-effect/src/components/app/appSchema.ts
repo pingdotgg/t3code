@@ -187,6 +187,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     draftId: DraftId,
     thread: ScopedThreadRef,
     reviewComments: Schema.Array(ReviewCommentContext),
+    /** The draft's right panel opens on the pull request's Guide. */
+    keepGuide: Schema.Boolean,
   },
   RequestedSettleThread: {
     thread: ScopedThreadRef,

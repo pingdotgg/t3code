@@ -883,12 +883,16 @@ export const AppNoDeps = Html.component({
         ),
       RequestedOpenAskDraft: ($, { project, prompt, draft }) =>
         $.evolve({ error: null }).run(OpenAskDraft.make({ project, prompt, draft })),
-      OpenedAskDraft: ($, { draftId, thread, reviewComments }) =>
+      OpenedAskDraft: ($, { draftId, thread, reviewComments, keepGuide }) =>
         $.run(
           DraftReviewComments.set(draftComposerKey(draftId), reviewComments),
-          RightPanelStore.set(
-            withRightPanelOpen($.reads.rightPanelStore, scopedThreadKey(thread), true),
-          ),
+          ...(keepGuide
+            ? [
+                RightPanelStore.set(
+                  withRightPanelOpen($.reads.rightPanelStore, scopedThreadKey(thread), true),
+                ),
+              ]
+            : []),
           Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop),
         ),
       RequestedSettleThread: ($, { thread, nextThread }) => {

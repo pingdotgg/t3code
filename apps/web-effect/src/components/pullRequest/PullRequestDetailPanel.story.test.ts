@@ -2,7 +2,12 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
 
-import { PullRequestDetailPanel, ReadPullRequestCommentDraft } from "./PullRequestDetailPanel.ts";
+import {
+  askOf,
+  PullRequestDetailPanel,
+  ReadPullRequestCommentDraft,
+} from "./PullRequestDetailPanel.ts";
+import { explainPullRequestHandoff } from "./pullRequestHandoff.ts";
 import {
   PullRequestDetailPanelEvents,
   PullRequestDetailPanelMessage,
@@ -54,4 +59,34 @@ it("resting on a tab that shows the activity reads it ahead of the press, as app
   assert.deepStrictEqual(prefetched(), []);
   s.send(PullRequestDetailPanelMessage.PointedAtTab({ tab: "timeline" }));
   assert.deepStrictEqual(prefetched(), [{ reference }]);
+});
+
+it("an ask goes into the composer beside the panel, else into a new draft, as apps/web", () => {
+  const detail = { projectId: ProjectId.make("proj-1") };
+  const handoff = explainPullRequestHandoff({
+    number: 142,
+    title: "Fix the sidebar",
+    url: "https://github.com/pingdotgg/t3code/pull/142",
+    headBranch: "fix/sidebar",
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+  });
+  const props = { reference, theme: "dark" } as const;
+  assert.deepStrictEqual(
+    askOf({ ...props, besideComposer: true }, detail, handoff, true),
+    PullRequestDetailPanelEvents.RequestedAddToComposer({ handoff }),
+  );
+  const draft = (keepGuide: boolean) =>
+    PullRequestDetailPanelEvents.RequestedLaunchThread({
+      project: { environmentId: reference.environmentId, projectId: detail.projectId },
+      prompt: "Explain this pull request.",
+      draft: {
+        ...(keepGuide ? { pullRequest: reference } : {}),
+        reviewComments: handoff.reviewComments,
+      },
+    });
+  // Only a Guide ask keeps the pull request beside its draft.
+  assert.deepStrictEqual(askOf(props, detail, handoff, false), draft(false));
+  assert.deepStrictEqual(askOf(props, detail, handoff, true), draft(true));
 });

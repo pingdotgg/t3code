@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { PullRequestReviewGuideStop, PullRequestState } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -17,11 +18,11 @@ export const PullRequestHandoff = Schema.Struct({
 export type PullRequestHandoff = typeof PullRequestHandoff.Type;
 
 /**
- * apps/web's startAsk: rather than sending, a draft opens with the prompt and these chips, the pull
- * request beside it on its Guide.
+ * apps/web's startAsk: rather than sending, a draft opens with the prompt and these chips; an ask
+ * from the Guide keeps the pull request beside it on its Guide.
  */
 export const AskDraft = Schema.Struct({
-  pullRequest: PullRequestRefArgs,
+  pullRequest: Schema.optional(PullRequestRefArgs),
   reviewComments: Schema.Array(ReviewCommentContext),
 });
 export type AskDraft = typeof AskDraft.Type;
@@ -96,6 +97,25 @@ function pullRequestContextComment(
   };
 }
 
+/** apps/web's buildAskAboutPullRequestHandoff: an empty prompt citing the pull request. */
+export function askAboutPullRequestHandoff(input: HandoffPullRequest): PullRequestHandoff {
+  return { prompt: "", reviewComments: [pullRequestContextComment(input, ANSWER_INSTRUCTIONS)] };
+}
+
+/** apps/web's buildExplainPullRequestHandoff. */
+export function explainPullRequestHandoff(input: HandoffPullRequest): PullRequestHandoff {
+  const term = termForUrl(input.url);
+  return {
+    prompt: `Explain this ${term}.`,
+    reviewComments: [
+      pullRequestContextComment(input, [
+        `Walk through this ${term} as if the reader is reviewing it for the first time. Cover, in this order: what the change is for; how it goes about it, file by file where that matters; anything surprising or risky in it; and what is worth reading closely before approving.`,
+        "Read the diff before answering, and say plainly where you are unsure rather than filling the gap. Explain only. Do not change any code.",
+      ]),
+    ],
+  };
+}
+
 /** apps/web's buildAskAboutGuideStopHandoff: the question, with the pull request and the stop. */
 export function askAboutGuideStopHandoff(
   input: HandoffPullRequest & {
@@ -167,3 +187,45 @@ export const handoffDraftText = (handoff: PullRequestHandoff) =>
       insertContextReference(text, text.length, reviewCommentContextReference(comment)).text,
     "",
   ) + handoff.prompt;
+
+const isPlainPullRequestContext = (comment: ReviewCommentContext) =>
+  comment.pullRequest !== undefined &&
+  comment.text === pullRequestContextComment(comment.pullRequest, []).text;
+
+/**
+ * apps/web's appendHandoff into a composer that already holds a draft: the prompt goes after what
+ * is there unless it repeats a paragraph, and chips the draft lacks are cited before it.
+ */
+export function appendHandoff(
+  existing: { readonly text: string; readonly reviewComments: ReadonlyArray<ReviewCommentContext> },
+  incoming: PullRequestHandoff,
+): { readonly text: string; readonly reviewComments: ReadonlyArray<ReviewCommentContext> } {
+  // Chips are cited inline here, so a line loses the space its chip stood before too.
+  const present = replaceComposerContextReferences(existing.text, () => "")
+    .replace(/^[ \t]+|[ \t]+$/gmu, "")
+    .trim();
+  const added = incoming.prompt.trim();
+  const isRepeat = `\n\n${present}\n\n`.includes(`\n\n${added.replace(/[ \t]+$/gmu, "")}\n\n`);
+  const incomingById = new Map(incoming.reviewComments.map((comment) => [comment.id, comment]));
+  const existingIds = new Set(existing.reviewComments.map((comment) => comment.id));
+  const fresh = incoming.reviewComments.filter((comment) => !existingIds.has(comment.id));
+  // Same-id chips take the newer copy, so a re-asked chip carries its latest text.
+  const reviewComments = [
+    ...existing.reviewComments.map((comment) => {
+      const newer = incomingById.get(comment.id);
+      if (newer === undefined) return comment;
+      // A draft that already asks for a change must not gain an answer-only pull request chip.
+      return isPlainPullRequestContext(comment) && !isPlainPullRequestContext(newer)
+        ? comment
+        : newer;
+    }),
+    ...fresh,
+  ];
+  const tail = handoffDraftText({
+    prompt: added.length === 0 || isRepeat ? "" : added,
+    reviewComments: fresh,
+  });
+  if (tail.length === 0) return { text: existing.text, reviewComments };
+  const kept = existing.text.trimEnd();
+  return { text: kept.length === 0 ? tail : `${kept}\n\n${tail}`, reviewComments };
+}

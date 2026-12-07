@@ -36,6 +36,8 @@ import {
 import { DismissedProviderStatuses, type ComposerProps } from "./composer/composerState.ts";
 import { Toast } from "../ui/index.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
+import { reviewCommentContextId } from "./panel/reviewCommentContext.ts";
+import { explainPullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
@@ -176,6 +178,36 @@ it.effect("a template's Use template adds its prompt once at the draft's end, as
     for (const pending of s.current.pending) s.keepPending(pending.command);
     assert.strictEqual(s.current.model.draft, prompt);
     s.emitted(ComposerEvents.HandledRequest({ seq: 5 }));
+  }),
+);
+
+it.effect("a pull request panel's ask joins the draft after what is typed, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(ComposerMessage.UpdatedDraft({ value: "First:" }));
+    const handoff = explainPullRequestHandoff({
+      number: 142,
+      title: "Fix the sidebar",
+      url: "https://github.com/pingdotgg/t3code/pull/142",
+      headBranch: "fix/sidebar",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+    });
+    s.send(ComposerMessage.ReceivedHandoff({ handoff }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.isTrue(s.current.model.draft.startsWith("First:\n\n"));
+    assert.isTrue(s.current.model.draft.endsWith("Explain this pull request."));
+    assert.deepStrictEqual(
+      collectComposerContextReferences(s.current.model.draft).map((ref) => ref.contextId),
+      [reviewCommentContextId(handoff.reviewComments[0]?.id ?? "")],
+    );
   }),
 );
 

@@ -91,7 +91,7 @@ import { AppRoute } from "../routes.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
 import { DetailTab } from "./pullRequest/pullRequestRef.ts";
-import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
+import { AskDraft, PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
@@ -193,6 +193,8 @@ export const DiffViewProps = Schema.Struct({
   closedViewOwner: Schema.optional(ClosedViewOwner),
   /** The project scripts' preview URLs, which the browser lists first. */
   previewUrls: Schema.optional(Schema.Array(Schema.String)),
+  /** A composer sits beside the panel: a pull request's asks go into it, as apps/web's. */
+  besideComposer: Schema.optional(Schema.Boolean),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
 
@@ -394,6 +396,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
     draft: Schema.optional(AskDraft),
   },
   RequestedOpenThreadFromPullRequest: { thread: ScopedThreadRef },
+  RequestedAddToComposerFromPullRequest: { handoff: PullRequestHandoff },
   RequestedCheckoutThreadFromPullRequest: {
     project: ScopedProjectRef,
     branch: Schema.String,
@@ -423,6 +426,8 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
     draft: Schema.optional(AskDraft),
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** A pull request's ask, for the composer beside the panel. */
+  RequestedAddToComposer: { handoff: PullRequestHandoff },
   RequestedCheckoutThread: {
     project: ScopedProjectRef,
     branch: Schema.String,
@@ -1415,6 +1420,8 @@ export const DiffViewNoDeps = Html.component({
       $.emit(DiffViewEvents.RequestedLaunchThread(event)),
     RequestedOpenThreadFromPullRequest: ($, event) =>
       $.emit(DiffViewEvents.RequestedOpenThread(event)),
+    RequestedAddToComposerFromPullRequest: ($, event) =>
+      $.emit(DiffViewEvents.RequestedAddToComposer(event)),
     RequestedCheckoutThreadFromPullRequest: ($, event) =>
       $.emit(DiffViewEvents.RequestedCheckoutThread(event)),
     ReceivedDiffReveal: ($, { path, scope }) =>
@@ -2651,11 +2658,14 @@ export const DiffViewNoDeps = Html.component({
                 ...(surface.kind === "pull-request" && surface.detailTab !== undefined
                   ? { initialTab: surface.detailTab }
                   : {}),
+                ...(props.besideComposer === true ? { besideComposer: true } : {}),
               },
               onEmit: (event) => {
                 switch (event._tag) {
                   case "RequestedLaunchThread":
                     return DiffViewMessage.RequestedLaunchThreadFromPullRequest(event);
+                  case "RequestedAddToComposer":
+                    return DiffViewMessage.RequestedAddToComposerFromPullRequest(event);
                   case "ChangedTab":
                     return DiffViewMessage.ChangedPullRequestTab({
                       id: surface.id,

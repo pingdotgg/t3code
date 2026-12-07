@@ -309,6 +309,7 @@ import { GetProviderRuntimeModeLimits } from "../queries/GetProviderRuntimeModeL
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
+import { appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
   contextDetailsLabel,
   ContextDetailsPopover,
@@ -8836,6 +8837,13 @@ export const ComposerNoDeps = ComposerDef.make({
             );
       return writeDraft($, next.text, next.cursor, { reviewComments: [...others, comment] });
     },
+    ReceivedHandoff: ($, { handoff }) => {
+      const next = appendHandoff(
+        { text: $.model.draft, reviewComments: $.reads.reviewComments },
+        handoff,
+      );
+      return writeDraft($, next.text, next.text.length, { reviewComments: next.reviewComments });
+    },
     ReceivedReviewCommentRemoval: ($, { id }) => {
       const next = withoutReference($.model.draft, $.model.cursor, reviewCommentContextId(id));
       return writeDraft($, next.text, next.cursor, {
@@ -9552,7 +9560,9 @@ export const ComposerNoDeps = ComposerDef.make({
                   Stream.map((delivery) =>
                     delivery._tag === "Add"
                       ? ComposerMessage.ReceivedReviewComment({ comment: delivery.comment })
-                      : ComposerMessage.ReceivedReviewCommentRemoval({ id: delivery.id }),
+                      : delivery._tag === "Handoff"
+                        ? ComposerMessage.ReceivedHandoff({ handoff: delivery.handoff })
+                        : ComposerMessage.ReceivedReviewCommentRemoval({ id: delivery.id }),
                   ),
                 ),
             ),

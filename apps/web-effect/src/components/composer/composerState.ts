@@ -33,6 +33,7 @@ import {
 import { HeldSendFailure } from "./heldSends.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
+import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 import { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
 import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 import {
@@ -863,6 +864,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedTerminalContext: { record: TerminalContextRecord },
   /** apps/web's addReviewComment: a panel's comment on diff or file lines, cited at the end. */
   ReceivedReviewComment: { comment: ReviewCommentContext },
+  /** apps/web's writeHandoffToComposer: a pull request panel's ask, added to the draft. */
+  ReceivedHandoff: { handoff: PullRequestHandoff },
   /** apps/web's removeReviewComment: a panel deleted one of the draft's comments. */
   ReceivedReviewCommentRemoval: { id: Schema.String },
   /** apps/web's citeAssistantText: a response's quote at the caret, its comment editor open. */

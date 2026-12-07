@@ -54,6 +54,7 @@ import {
 import type { ClientSettings, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
+import { AddHandoff, threadReviewCommentsKey } from "./composer/reviewComments.ts";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import {
@@ -1987,6 +1988,13 @@ const ThreadViewBase = Html.component({
       ForwardedLaunchThread: ($, event) => $.emit(ThreadViewEvents.RequestedLaunchThread(event)),
       ForwardedOpenThread: ($, { thread }) =>
         $.emit(ThreadViewEvents.RequestedOpenThreadRef({ thread })),
+      ForwardedAddToComposer: ($, { handoff }) =>
+        $.run(
+          AddHandoff.make({
+            key: threadReviewCommentsKey($.props.environmentId, $.props.threadId),
+            handoff,
+          }),
+        ),
       ForwardedCheckoutThread: ($, { project, branch, worktreePath, prompt }) =>
         $.emit(ThreadViewEvents.RequestedCheckoutThread({ project, branch, worktreePath, prompt })),
       ReceivedRequest: ($, { seq, ask }) =>
@@ -3931,6 +3939,7 @@ const ThreadViewBase = Html.component({
                   previewUrls: (h.props.scripts ?? []).flatMap((script) =>
                     script.previewUrl === undefined ? [] : [script.previewUrl],
                   ),
+                  besideComposer: true,
                   ...(meta?.startsSideChats === true
                     ? {
                         sideChats: {
@@ -3972,6 +3981,8 @@ const ThreadViewBase = Html.component({
                       return ThreadViewMessage.ForwardedLaunchThread(event);
                     case "RequestedOpenThread":
                       return ThreadViewMessage.ForwardedOpenThread(event);
+                    case "RequestedAddToComposer":
+                      return ThreadViewMessage.ForwardedAddToComposer(event);
                     case "RequestedCheckoutThread":
                       return ThreadViewMessage.ForwardedCheckoutThread(event);
                   }

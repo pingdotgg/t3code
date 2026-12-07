@@ -10,6 +10,7 @@ import { Command, Component, UiAtom } from "effect/ui";
 
 import { storedAtom } from "../../lib/storage.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
+import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 
 const ReviewComments = Schema.Array(ReviewCommentContext);
 
@@ -35,7 +36,8 @@ export const threadReviewCommentsKey = (environmentId: EnvironmentId, threadId: 
 /** What a panel asks of the composer that owns a draft's comments. */
 export type ReviewCommentDelivery =
   | { readonly _tag: "Add"; readonly comment: ReviewCommentContext }
-  | { readonly _tag: "Remove"; readonly id: string };
+  | { readonly _tag: "Remove"; readonly id: string }
+  | { readonly _tag: "Handoff"; readonly handoff: PullRequestHandoff };
 
 /** Deliveries to the newest composer listening on a draft key, as PreviewComposerInbox's. */
 const make = () => {
@@ -92,6 +94,18 @@ export const RemoveReviewComment = Command.make(
     Effect.gen(function* () {
       const inbox = yield* ReviewCommentInbox;
       yield* inbox.deliver(key, { _tag: "Remove", id });
+      return Component.noop;
+    }),
+);
+
+/** apps/web's writeHandoffToComposer: the prompt and its chips join the draft already there. */
+export const AddHandoff = Command.make(
+  "t3/composer/AddHandoff",
+  { args: { key: Schema.String, handoff: PullRequestHandoff } },
+  ({ key, handoff }) =>
+    Effect.gen(function* () {
+      const inbox = yield* ReviewCommentInbox;
+      yield* inbox.deliver(key, { _tag: "Handoff", handoff });
       return Component.noop;
     }),
 );

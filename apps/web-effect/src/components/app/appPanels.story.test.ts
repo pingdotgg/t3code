@@ -130,7 +130,10 @@ describe("App panel stores", () => {
           prompt: "Why here?",
           draft: { pullRequest: reference, reviewComments: [] },
         });
-        s.resolve(OpenAskDraft, AppMessage.OpenedAskDraft({ draftId, thread, reviewComments: [] }));
+        s.resolve(
+          OpenAskDraft,
+          AppMessage.OpenedAskDraft({ draftId, thread, reviewComments: [], keepGuide: true }),
+        );
         const pushed = s.pending.find(({ command }) => command.name === "effect/ui/Router/Push");
         assert.deepStrictEqual(pushed?.command.args, {
           route: AppRoute.Draft({ params: { draftId } }),
@@ -148,5 +151,37 @@ describe("App panel stores", () => {
           .resolve(DraftReviewComments.set("draft:draft-1", []), Component.noop)
           .resolve(Router.Push, "navigated");
       }),
+  );
+  it.effect("a header question opens its draft without a right panel, as apps/web", () =>
+    Effect.gen(function* () {
+      const draftId = DraftId.make("draft-2");
+      const s = yield* appStory({
+        rightPanel: emptyStore("rightPanel"),
+        terminal: emptyStore("terminal"),
+      });
+      s.send(
+        AppMessage.RequestedOpenAskDraft({
+          project: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") },
+          prompt: "",
+          draft: { reviewComments: [] },
+        }),
+      );
+      s.resolve(
+        OpenAskDraft,
+        AppMessage.OpenedAskDraft({
+          draftId,
+          thread: { environmentId: memoryEnvironmentId, threadId: ThreadId.make("draft-thread") },
+          reviewComments: [],
+          keepGuide: false,
+        }),
+      );
+      assert.isUndefined(
+        s.pending.find(({ command }) => command.name === RightPanelStore.set(rightPanel).name),
+      );
+      s.resolve(DraftReviewComments.set("draft:draft-2", []), Component.noop).resolve(
+        Router.Push,
+        "navigated",
+      );
+    }),
   );
 });

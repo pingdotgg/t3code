@@ -55,7 +55,6 @@ import {
   Menu,
   PlainButton,
   Popover,
-  Textarea,
   Tooltip,
   type LucideIconNode,
 } from "../../ui/index.ts";
@@ -600,9 +599,13 @@ function headerActions(
       value: "ask",
       label: m(msg("Ask a question")),
       icon: MessageCircleQuestion,
-      description: m(
-        msg`Opens a thread that knows which ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} you mean.`,
-      ),
+      description: model.besideComposer
+        ? m(
+            msg`Adds the ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} to this thread's composer.`,
+          )
+        : m(
+            msg`Opens a thread that knows which ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} you mean.`,
+          ),
     },
     {
       value: "explain",
@@ -751,7 +754,7 @@ function headerActionMessage(
     case "refresh":
       return Msg.PressedRefresh();
     case "ask":
-      return Msg.ToggledQuestion();
+      return Msg.PressedAskPullRequest();
     case "explain":
       return Msg.PressedExplainPullRequest();
     case "review":
@@ -1429,33 +1432,6 @@ export function PullRequestDetailHeader(
               ),
           ),
       ),
-      model.questionOpen
-        ? h.div
-            .class(
-              "col-span-2 mx-4 mb-3 flex flex-col gap-2 rounded-lg border border-border bg-card p-3",
-            )
-            .children(
-              Textarea(h, { size: "sm" })
-                .attr("rows", "2")
-                .attr("aria-label", m(msg("Question about this pull request")))
-                .attr("placeholder", m(msg("Ask anything about this change")))
-                .value(model.questionDraft)
-                .on("input", ({ value }) => Msg.UpdatedQuestionDraft({ value })),
-              h.div.class("flex justify-end gap-2").children(
-                Button(h, {
-                  variant: "ghost",
-                  size: "sm",
-                  onPress: Msg.ToggledQuestion(),
-                }).children(m(msg("Cancel"))),
-                Button(h, {
-                  variant: "default",
-                  size: "sm",
-                  disabled: model.questionDraft.trim().length === 0,
-                  onPress: Msg.PressedSendQuestion(),
-                }).children(m(msg("Ask in a thread"))),
-              ),
-            )
-        : null,
     );
 }
 

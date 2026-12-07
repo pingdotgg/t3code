@@ -19,7 +19,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { DetailTab, PullRequestRefArgs } from "./pullRequestRef.ts";
-import { AskDraft } from "./pullRequestHandoff.ts";
+import { AskDraft, PullRequestHandoff } from "./pullRequestHandoff.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import {
   PullRequestDataCases,
@@ -41,6 +41,8 @@ export const PullRequestDetailPanelProps = Schema.Struct({
   seed: Schema.optional(Schema.NullOr(PullRequestListEntry)),
   /** apps/web's initialTab: the tab the panel opens on; Summary by default. */
   initialTab: Schema.optional(DetailTab),
+  /** apps/web's composerDraftTarget: a composer sits beside the panel, and asks go into it. */
+  besideComposer: Schema.optional(Schema.Boolean),
 });
 export type PullRequestDetailPanelProps = typeof PullRequestDetailPanelProps.Type;
 
@@ -93,8 +95,6 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   commentDraft: Schema.String,
   reviewVerdict: PullRequestReviewVerdict,
   pendingComments: Schema.Array(PendingReviewComment),
-  questionOpen: Schema.Boolean,
-  questionDraft: Schema.String,
   editingTitle: Schema.NullOr(Schema.String),
   /** A saved title the host hasn't confirmed yet, which the header shows as apps/web does. */
   savingTitle: Schema.NullOr(Schema.String),
@@ -132,6 +132,7 @@ export interface DetailState extends PullRequestDetailPanelModel {
   readonly refreshing: boolean;
   /** Why the last read failed, while the previous detail stays on screen. */
   readonly error: string | null;
+  readonly besideComposer: boolean;
 }
 
 /** The body of the pull request itself reacts under this id. */
@@ -173,9 +174,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   PressedLaunchReviewThread: {},
   PressedExplainPullRequest: {},
   PressedFixChecks: {},
-  ToggledQuestion: {},
-  UpdatedQuestionDraft: { value: Schema.String },
-  PressedSendQuestion: {},
+  PressedAskPullRequest: {},
   PressedOpenLinkedThread: { threadId: ThreadId },
   RequestedOpenComposer: {},
   RequestedCloseComposer: {},
@@ -257,6 +256,8 @@ export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
     draft: Schema.optional(AskDraft),
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** apps/web's writeHandoffToComposer: an ask goes into the composer beside the panel. */
+  RequestedAddToComposer: { handoff: PullRequestHandoff },
   /** The user picked another tab, which a reopened panel starts on, as apps/web's onTabChange. */
   ChangedTab: { tab: DetailTab },
   /** A layer of this pull request's stack, in the same repository. */
