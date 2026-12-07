@@ -27,11 +27,13 @@ import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
+import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useState } from "react";
 
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
@@ -317,11 +319,17 @@ const threadCostAtom = Atom.family((key: string) => {
     }
     const projection = get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
     if (projection === undefined) return null;
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    if (presentation?.connection.phase !== "connected") return null;
+    const connection = AsyncResult.getOrElse(
+      get(environmentConnectionAtom(connectionAtomRuntime, environmentId)),
+      () => null,
+    );
+    if (connection === null || connection[0].phase !== "connected") return null;
     const input = threadUsageSummaryInput({
       threadId,
       createdAt: projection.thread.createdAt,
-      capabilities: get(environmentPresentations.presentationAtom(environmentId))?.serverConfig
-        ?.environment.capabilities,
+      capabilities: presentation.serverConfig?.environment.capabilities,
     });
     if (input === null) return { status: "unavailable", reason: "unsupportedServer" };
     const query = serverEnvironment.usageSummary({
