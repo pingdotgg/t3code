@@ -23708,5 +23708,19 @@
   "1701334d26547091": ["Permitir que otros proyectos encuentren la memoria de ", ["project"]],
   "e5cb676c70a3a50f": "No se pudo cambiar si otros proyectos encuentran este proyecto",
   "abab1458b9fdcfe8": "Proyectos que otros proyectos pueden buscar",
-  "61b558db7b80c02b": "context-agent memoria recuerdo búsqueda proyectos excluir ocultar privado"
+  "61b558db7b80c02b": "context-agent memoria recuerdo búsqueda proyectos excluir ocultar privado",
+  "d35e2b5ea1ece01f": "Generación de imágenes",
+  "12aa224a858dd229": "El comando /image crea una imagen con OpenAI a partir de lo que escribas después y pregunta antes de cada una. Cada imagen cuesta dinero, y la app context-agent necesita una clave de API de OpenAI. Nada más crea imágenes.",
+  "1c26081b9adca021": "No se pudo activar la generación de imágenes",
+  "4357d2f5e60e269b": "No se pudo desactivar la generación de imágenes",
+  "b29debf6dffae1af": "Desactivado",
+  "d4892006d771c91e": "Preguntar cada vez",
+  "bb83060b761c8f25": "Permitir siempre",
+  "f3958d4b3a6c5cc0": "Claude no crea imágenes, así que una imagen pedida en una conversación de Claude envía su prompt a OpenAI, y la cuenta de OpenAI la paga. Haber iniciado sesión en ambos no lo permite.",
+  "c1075cbe143b2bec": "Activa primero la generación de imágenes.",
+  "ff401858bd9ed474": "No se pudieron cambiar las imágenes en conversaciones de Claude",
+  "e21899425ff1f75f": "Usar la generación de imágenes",
+  "c04cd8d543008da7": "context-agent herramientas imagen generación dibujo openai de pago /image",
+  "87f11b7c1d13ab25": "Imágenes en conversaciones de Claude",
+  "dce863aa8a58726c": "context-agent herramientas imagen claude openai consentimiento prompt proveedor"
 }

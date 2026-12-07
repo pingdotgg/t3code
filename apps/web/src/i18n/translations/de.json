@@ -23782,5 +23782,19 @@
   ],
   "e5cb676c70a3a50f": "Konnte nicht ändern, ob andere Projekte dieses Projekt finden",
   "abab1458b9fdcfe8": "Projekte, die andere Projekte durchsuchen können",
-  "61b558db7b80c02b": "context-agent Gedächtnis Erinnern Suche Projekte ausschließen verbergen privat"
+  "61b558db7b80c02b": "context-agent Gedächtnis Erinnern Suche Projekte ausschließen verbergen privat",
+  "d35e2b5ea1ece01f": "Bildgenerierung",
+  "12aa224a858dd229": "Der Befehl /image erstellt mit OpenAI ein Bild aus dem, was du danach schreibst, und fragt vor jedem Bild. Jedes Bild kostet Geld, und die context-agent-App braucht einen OpenAI-API-Schlüssel. Sonst werden keine Bilder erstellt.",
+  "1c26081b9adca021": "Bildgenerierung konnte nicht eingeschaltet werden",
+  "4357d2f5e60e269b": "Bildgenerierung konnte nicht ausgeschaltet werden",
+  "b29debf6dffae1af": "Aus",
+  "d4892006d771c91e": "Jedes Mal fragen",
+  "bb83060b761c8f25": "Immer erlauben",
+  "f3958d4b3a6c5cc0": "Claude erstellt keine Bilder. Ein Bild, das in einer Claude-Unterhaltung angefordert wird, schickt deshalb seinen Prompt an OpenAI, und das OpenAI-Konto bezahlt es. Bei beiden angemeldet zu sein, erlaubt es nicht.",
+  "c1075cbe143b2bec": "Schalte zuerst die Bildgenerierung ein.",
+  "ff401858bd9ed474": "Bilder in Claude-Unterhaltungen konnten nicht geändert werden",
+  "e21899425ff1f75f": "Bildgenerierung verwenden",
+  "c04cd8d543008da7": "context-agent Werkzeuge Bild Generierung Grafik openai kostenpflichtig /image",
+  "87f11b7c1d13ab25": "Bilder in Claude-Unterhaltungen",
+  "dce863aa8a58726c": "context-agent Werkzeuge Bild claude openai Zustimmung Prompt Anbieter"
 }

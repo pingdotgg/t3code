@@ -23401,5 +23401,19 @@
   "1701334d26547091": ["Let other projects find ", ["project"], "'s memory"],
   "e5cb676c70a3a50f": "Could not change whether other projects find this project",
   "abab1458b9fdcfe8": "Projects other projects can search",
-  "61b558db7b80c02b": "context-agent memory recall search projects exclude hide private"
+  "61b558db7b80c02b": "context-agent memory recall search projects exclude hide private",
+  "d35e2b5ea1ece01f": "Image generation",
+  "12aa224a858dd229": "The /image command makes an image with OpenAI from what you write after it, and asks before each one. Every image costs money, and the context-agent app needs an OpenAI API key. Nothing else makes images.",
+  "1c26081b9adca021": "Could not turn image generation on",
+  "4357d2f5e60e269b": "Could not turn image generation off",
+  "b29debf6dffae1af": "Off",
+  "d4892006d771c91e": "Ask each time",
+  "bb83060b761c8f25": "Always allow",
+  "f3958d4b3a6c5cc0": "Claude does not make images, so an image asked for in a Claude conversation sends its prompt to OpenAI, and the OpenAI account pays for it. Being signed in to both does not allow it.",
+  "c1075cbe143b2bec": "Turn image generation on first.",
+  "ff401858bd9ed474": "Could not change images in Claude conversations",
+  "e21899425ff1f75f": "Use image generation",
+  "c04cd8d543008da7": "context-agent tools image generation picture openai paid /image",
+  "87f11b7c1d13ab25": "Images in Claude conversations",
+  "dce863aa8a58726c": "context-agent tools image claude openai consent prompt cross provider"
 }

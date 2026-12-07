@@ -228,6 +228,7 @@ const others: Omit<ContextAgentAppSettings, "goals"> = {
     watch: { _tag: "Exhausted", error: "WatchFailed" },
   },
   kagi: { _tag: "KeyRegistered", enabled: false },
+  image: { enabled: true, claudeConsent: "ask" },
 };
 
 const sent = (index = 0) => state.command.mock.calls[index]?.[0]?.input.command;
@@ -455,6 +456,31 @@ describe("ContextAgentSettingsPanel", () => {
     await expect.element(screen.getByText(/could not read this computer's keychain/)).toBeVisible();
     await expect.element(screen.getByRole("switch", { name: "Kagi web search" })).toBeDisabled();
     await expect.element(screen.getByLabelText("Kagi API key")).toBeEnabled();
+  });
+
+  it("turns image generation off, and chooses whether Claude conversations make images", async () => {
+    setup();
+    await using screen = await render(panel(<ContextAgentToolsPage />));
+    const claude = screen.getByRole("combobox", { name: "Images in Claude conversations" });
+    await expect.element(claude).toHaveTextContent("Ask each time");
+    await claude.click();
+    await browserPage.getByRole("option", { name: "Always allow" }).click();
+    expect(sent()).toEqual({ _tag: "SetClaudeImageConsent", consent: "always" });
+    await screen.getByRole("switch", { name: "Use image generation" }).click();
+    expect(sent(1)).toEqual({ _tag: "SetImageGeneration", enabled: false });
+  });
+
+  it("keeps the Claude choice until image generation is on", async () => {
+    setup();
+    state.appSettings = {
+      _tag: "Available",
+      settings: { goals, ...others, image: { enabled: false, claudeConsent: "disabled" } },
+    };
+    await using screen = await render(panel(<ContextAgentToolsPage />));
+    await expect.element(screen.getByText("Turn image generation on first.")).toBeVisible();
+    await expect
+      .element(screen.getByRole("combobox", { name: "Images in Claude conversations" }))
+      .toBeDisabled();
   });
 
   it("lists the last scan's work specifications and starts a scan again", async () => {

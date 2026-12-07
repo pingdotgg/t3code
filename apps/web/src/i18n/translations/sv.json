@@ -23547,5 +23547,19 @@
   "1701334d26547091": ["Låt andra projekt hitta minnet för ", ["project"]],
   "e5cb676c70a3a50f": "Kunde inte ändra om andra projekt hittar det här projektet",
   "abab1458b9fdcfe8": "Projekt som andra projekt kan söka i",
-  "61b558db7b80c02b": "context-agent minne återkallning sökning projekt undanta dölj privat"
+  "61b558db7b80c02b": "context-agent minne återkallning sökning projekt undanta dölj privat",
+  "d35e2b5ea1ece01f": "Bildgenerering",
+  "12aa224a858dd229": "Kommandot /image skapar en bild med OpenAI utifrån det du skriver efter det och frågar före varje bild. Varje bild kostar pengar, och context-agent-appen behöver en API-nyckel för OpenAI. Inget annat skapar bilder.",
+  "1c26081b9adca021": "Det gick inte att slå på bildgenerering",
+  "4357d2f5e60e269b": "Det gick inte att slå av bildgenerering",
+  "b29debf6dffae1af": "Av",
+  "d4892006d771c91e": "Fråga varje gång",
+  "bb83060b761c8f25": "Tillåt alltid",
+  "f3958d4b3a6c5cc0": "Claude skapar inga bilder, så en bild som begärs i en Claude-konversation skickar sin prompt till OpenAI, och OpenAI-kontot betalar för den. Att vara inloggad på båda tillåter det inte.",
+  "c1075cbe143b2bec": "Slå först på bildgenerering.",
+  "ff401858bd9ed474": "Det gick inte att ändra bilder i Claude-konversationer",
+  "e21899425ff1f75f": "Använd bildgenerering",
+  "c04cd8d543008da7": "context-agent verktyg bild generering teckning openai betald /image",
+  "87f11b7c1d13ab25": "Bilder i Claude-konversationer",
+  "dce863aa8a58726c": "context-agent verktyg bild claude openai samtycke prompt leverantör"
 }

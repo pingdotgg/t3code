@@ -25356,5 +25356,19 @@
   "1701334d26547091": ["Pozwól innym projektom znajdować pamięć projektu ", ["project"]],
   "e5cb676c70a3a50f": "Nie udało się zmienić, czy inne projekty znajdują ten projekt",
   "abab1458b9fdcfe8": "Projekty, które inne projekty mogą przeszukiwać",
-  "61b558db7b80c02b": "context-agent pamięć przypominanie wyszukiwanie projekty wyklucz ukryj prywatne"
+  "61b558db7b80c02b": "context-agent pamięć przypominanie wyszukiwanie projekty wyklucz ukryj prywatne",
+  "d35e2b5ea1ece01f": "Generowanie obrazów",
+  "12aa224a858dd229": "Polecenie /image tworzy obraz w OpenAI na podstawie tego, co napiszesz po nim, i pyta przed każdym obrazem. Każdy obraz kosztuje, a aplikacja context-agent potrzebuje klucza API OpenAI. Nic innego nie tworzy obrazów.",
+  "1c26081b9adca021": "Nie udało się włączyć generowania obrazów",
+  "4357d2f5e60e269b": "Nie udało się wyłączyć generowania obrazów",
+  "b29debf6dffae1af": "Wyłączone",
+  "d4892006d771c91e": "Pytaj za każdym razem",
+  "bb83060b761c8f25": "Zawsze zezwalaj",
+  "f3958d4b3a6c5cc0": "Claude nie tworzy obrazów, więc obraz zamówiony w rozmowie z Claude wysyła swój prompt do OpenAI, a płaci za niego konto OpenAI. Samo zalogowanie się do obu na to nie pozwala.",
+  "c1075cbe143b2bec": "Najpierw włącz generowanie obrazów.",
+  "ff401858bd9ed474": "Nie udało się zmienić obrazów w rozmowach z Claude",
+  "e21899425ff1f75f": "Używaj generowania obrazów",
+  "c04cd8d543008da7": "context-agent narzędzia obraz generowanie rysunek openai płatne /image",
+  "87f11b7c1d13ab25": "Obrazy w rozmowach z Claude",
+  "dce863aa8a58726c": "context-agent narzędzia obraz claude openai zgoda prompt dostawca"
 }
