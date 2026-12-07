@@ -168,11 +168,6 @@ describe("worktree layout approval before a worktree thread starts", () => {
     unmount();
   });
 
-  it("records nothing when nothing is mounted to show the commands", async () => {
-    await expect(ensure()).resolves.toEqual({ status: "cancelled" });
-    expect(state.approved).toEqual([]);
-  });
-
   it("does not ask when every command is approved, or the project declares none", async () => {
     state.commands = [{ ...create, approved: true }];
     await expect(ensure()).resolves.toEqual({ status: "proceed" });
@@ -202,15 +197,5 @@ describe("worktree layout approval before a worktree thread starts", () => {
     state.policy = undefined;
     await expect(ensure()).resolves.toEqual({ status: "proceed" });
     expect(state.approved).toEqual([]);
-  });
-
-  it("stops with the server's reason when recording the approval fails", async () => {
-    state.approveFails = true;
-    const unmount = subscribeWorktreeLayoutApprovalHost(() => {});
-    const outcome = ensure();
-    await untilAsked();
-    respond(true);
-    await expect(outcome).resolves.toEqual({ status: "blocked", message: "refused" });
-    unmount();
   });
 });

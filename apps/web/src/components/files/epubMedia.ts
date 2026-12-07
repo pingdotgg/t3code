@@ -28,7 +28,15 @@ const dfxpParameters = "{http://www.w3.org/2006/04/ttaf1#parameter}";
 export function mediaFragment(href: string) {
   const hash = href.indexOf("#");
   if (hash < 0) return "";
-  const time = new URLSearchParams(href.slice(hash + 1)).get("t")?.replace(/^npt:/, "");
+  // Media Fragments URI 1.0: only the last valid occurrence of a dimension is used.
+  return new URLSearchParams(href.slice(hash + 1))
+    .getAll("t")
+    .map(temporalFragment)
+    .reduce((last, fragment) => fragment || last, "");
+}
+
+function temporalFragment(value: string) {
+  const time = value.replace(/^npt:/, "");
   if (!time) return "";
   const [start, stop, extra] = time.split(",");
   if (extra !== undefined || (start && !nptTime.test(start)) || (!start && !stop)) return "";

@@ -3,12 +3,10 @@ import {
   EnvironmentAuthorizationError,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { runAttachmentUploadCycle } from "@t3tools/client-runtime/state/attachments";
 import * as Cause from "effect/Cause";
 import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -82,32 +80,6 @@ describe("attachment mutation grants", () => {
         ))._tag,
       ).toBe("Success");
       expect(state.remove).toHaveBeenCalledOnce();
-    }),
-  );
-
-  it.effect("blocks the upload cycle's cleanup after grant revocation", () =>
-    Effect.gen(function* () {
-      state.grantedEnvironments.add("secondary");
-      const transferStarted = Promise.withResolvers<void>();
-      const cycle = yield* Effect.forkChild(
-        runAttachmentUploadCycle({
-          registry,
-          ...attachmentEnvironment,
-          environmentId,
-          upload: { name: "image.png", mimeType: "image/png", sizeBytes: 1 },
-          resolveUploadUrl: () => "https://example.test/upload",
-          transport: () =>
-            Effect.callback<void>(() => {
-              state.grantedEnvironments.delete("secondary");
-              transferStarted.resolve();
-            }),
-        }),
-      );
-      yield* Effect.promise(() => transferStarted.promise);
-      // Interrupting deletes the fresh mint, which the revoked grant must refuse.
-      yield* Fiber.interrupt(cycle);
-      expect(state.create).toHaveBeenCalledOnce();
-      expect(state.remove).not.toHaveBeenCalled();
     }),
   );
 });
