@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
@@ -28,6 +29,7 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -255,6 +257,7 @@ function EnvironmentRuns(props: {
  */
 export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const theme = useTheme();
+  const insets = useSafeArea("bottom");
   const m = useMessages();
   const forgeTitle = useForgeListTitle("workflows");
   const environments = useAtomValue(forgeEnvironmentsAtom);
@@ -273,6 +276,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           ? { text: m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`) }
           : forgeTitle
       }
+      railCompose={!props?.standalone}
     />
   );
 
@@ -335,7 +339,9 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           )}
         />
       ) : (
-        <ScrollPage paddingBottom={28}>
+        <ScrollPage
+          paddingBottom={Platform.OS === "android" && !props?.standalone ? insets.bottom + 88 : 28}
+        >
           {sections.flatMap(({ environment, snapshot, error }) =>
             snapshot === null && error !== null
               ? [
