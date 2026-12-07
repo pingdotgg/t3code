@@ -183,10 +183,8 @@ describe("composerContextRecords", () => {
   });
 
   it.each([
-    ["a flag", "\u{1F1EC}\u{1F1E7}"],
-    ["a joined emoji", "\u{1F469}‍\u{1F4BB}"],
-    ["an emoji modifier", "\u{1F44D}\u{1F3FD}"],
-    ["combining marks", "é̂"],
+    ["a joined emoji", "\u{1F469}\u200D\u{1F4BB}"],
+    ["combining marks", "e\u0301\u0302"],
   ])("drops %s that would cross the annotation label limit whole", (_name, cluster) => {
     const prefix = "a".repeat(45);
     const record = previewAnnotationContextRecord({

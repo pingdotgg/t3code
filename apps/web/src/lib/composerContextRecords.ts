@@ -314,7 +314,6 @@ export function previewAnnotationContextLabel(
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    // Keep whole code points within the limit, then step back so no grapheme cluster is split.
     const characters = Array.from(comment);
     let end = 0;
     for (let units = 0; units + characters[end]!.length < PREVIEW_LABEL_MAX_CHARS; end++) {
