@@ -27,12 +27,24 @@ export interface WorkspaceFocusTarget {
   restore?: boolean;
 }
 
+// A layer painted over the app from outside its tree (a browser page) names its in-tree placeholder.
+function placeholderOf(element: Element): Element | null {
+  const selector = element.closest<HTMLElement>("[data-workspace-placeholder]")?.dataset
+    .workspacePlaceholder;
+  return selector ? element.ownerDocument.querySelector(selector) : null;
+}
+
 function workspaceArea(element: Element): HTMLElement | null {
   const area = element.closest<HTMLElement>(AREA_SELECTOR);
   if (area) return area;
+  const placeholder = placeholderOf(element);
+  if (placeholder) return workspaceArea(placeholder);
   const root = element.getRootNode();
   return root instanceof ShadowRoot ? workspaceArea(root.host) : null;
 }
+
+const holds = (container: Element, element: Element | null) =>
+  element !== null && (container.contains(element) || container.contains(placeholderOf(element)));
 
 function isWorkspaceElementVisible(element: HTMLElement): boolean {
   if (
@@ -234,7 +246,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
     // of claiming focus on the tab strip before the useful controls mount.
     if (surface && !surface.hasChildNodes()) return false;
-    if (!selector && surface?.contains(doc.activeElement)) return true;
+    if (!selector && surface && holds(surface, doc.activeElement)) return true;
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;

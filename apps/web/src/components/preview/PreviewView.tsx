@@ -932,6 +932,19 @@ export function PreviewView({
   const desktopSlotShown = Boolean(
     runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
   );
+  // After a tab switch or close the page takes keyboard focus, as after an address-bar load;
+  // otherwise it stays on the tab strip, where Space presses another tab's Close button.
+  const openTabCount = Object.keys(previewState.sessions).length;
+  const focusShownPage = useEffectEvent(() => {
+    if (visible && desktopSlotShown && runtimeTabId) focusPreviewPage(runtimeTabId);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus into the shown tab's <webview>, which lives outside React's panel tree
+  useEffect(
+    () => focusShownPage(),
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A shown or closed tab is the trigger; the page's state is read when it fires.
+    [runtimeTabId, openTabCount],
+  );
+
   const pageOverlays = (
     <>
       {runtimeTabId &&

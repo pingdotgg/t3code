@@ -395,6 +395,7 @@ export function HostedBrowserWebview(props: {
       onMouseUp={(event) => takeThumbButtonNavigation(event, navigateThumb)}
       data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
+      data-workspace-placeholder={`[data-browser-surface-slot="${CSS.escape(runtimeTabId)}"]`}
     >
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (

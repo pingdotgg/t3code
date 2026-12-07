@@ -154,6 +154,27 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(bringBack);
   });
 
+  it("treats a layer painted over a panel's placeholder as part of that panel", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const content = document.createElement("div");
+    content.setAttribute("data-right-panel-surface-content", "");
+    content.append(Object.assign(document.createElement("div"), { id: "page-slot" }));
+    panel.element.append(content);
+    // Mirrors the browser's <webview>, which sits in a fixed layer outside every area.
+    const layer = fixture.append(
+      '<div data-workspace-placeholder="#page-slot"><button>Page</button></div>',
+    );
+    const page = layer.querySelector("button")!;
+    page.focus();
+    expect(fixture.controller.focus("panel")).toBe(true);
+    expect(document.activeElement).toBe(page);
+    layer.hidden = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(panel.button));
+    expect(document.activeElement).not.toBe(composer.button);
+  });
+
   it("waits for a requested area to mount", async () => {
     using fixture = setup();
     fixture.area("composer", 2);
